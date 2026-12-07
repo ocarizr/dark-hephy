@@ -1,0 +1,17 @@
+pipeline {
+    agent { label 'darkhephy-ue5-linux' }
+
+    stages {
+        stage('Preflight') {
+            steps {
+                sh 'darkhephy run preflight --out reports'
+            }
+        }
+    }
+    post {
+        always {
+            junit testResults: 'reports/tests/*.xml', allowEmptyResults: true
+            archiveArtifacts artifacts: 'reports/**', allowEmptyArchive: true
+        }
+    }
+}

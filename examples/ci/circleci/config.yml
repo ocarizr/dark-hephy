@@ -1,0 +1,20 @@
+version: 2.1
+
+jobs:
+  preflight:
+    machine: true
+    resource_class: studio/ue5-linux
+    steps:
+      - checkout
+      - run:
+          name: Preflight
+          command: darkhephy run preflight --out reports
+      - store_test_results:
+          path: reports/tests
+      - store_artifacts:
+          path: reports
+
+workflows:
+  validate:
+    jobs:
+      - preflight

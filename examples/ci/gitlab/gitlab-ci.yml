@@ -1,0 +1,11 @@
+preflight:
+  tags:
+    - darkhephy-ue5-linux
+  script:
+    - darkhephy run preflight --out reports
+  artifacts:
+    when: always
+    paths:
+      - reports/
+    reports:
+      junit: reports/tests/*.xml

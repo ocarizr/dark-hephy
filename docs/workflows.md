@@ -1,0 +1,52 @@
+# From checkout to QA
+
+These are target user journeys for v1.0. For a realistic starting file, copy [the Harbor example](../examples/project/Build.dh) into a game checkout as `Build.dh`. Change its project path, scene and test selector to ones that exist in the game. The example assumes a provisioned editor, a working game and build tools for the selected target.
+
+## First package
+
+From a fresh checkout with one discoverable UE project, run the following.
+
+```sh
+darkhephy init
+darkhephy doctor
+darkhephy run package
+```
+
+`init` scans the checkout for project descriptors, skipping generated, hidden and dependency directories. Exactly one match writes a relative path in a two-declaration `Build.dh`. Zero or several matches produce a list or guidance to run `darkhephy init --project Harbor/Harbor.uproject`. An existing definition is preserved. `doctor` identifies the engine build, editor, SDK, writable working area and source provider. It names each missing prerequisite and the configured search location. Engine/SDK installation belongs to workstation or agent provisioning.
+
+`package` builds, cooks and stages everything needed for a local development package for the host desktop. The final line gives the product directory, manifest path and run ID. An artist can use that directory directly. `darkhephy plan package --target windows` previews which target and capabilities are needed. A Linux machine without a compatible Windows build toolchain receives an unsupported-target diagnostic before cooking.
+
+## Daily work
+
+| Intent | Command | What counts as success |
+| --- | --- | --- |
+| Check a proposed change | `darkhephy run preflight` | Editor builds, project validation passes, at least one smoke test runs and all selected tests pass |
+| Iterate on tests | `darkhephy run test` | A usable editor is available, the resource's smoke suite runs, a JUnit report names each case |
+| Bake lighting | `darkhephy run lightbake` | The declared scenes are baked in a disposable work area, validated, then exported as a change set with hashes for review |
+| Produce a QA package | `darkhephy run qa_build --target windows` | Validation passes, only the accepted scene closure ships, the verified package is visible in the QA store |
+| Reproduce a CI failure | `darkhephy run preflight --target linux` | Same checkout, provider versions, engine build, SDK and options yield the same work plan on an equivalent Linux host |
+
+A local preflight includes dirty working files. Its report explicitly records a dirty input and disables cross-run reuse. For a CI Git change, check out the immutable commit (including LFS objects). For a Perforce shelf, provision a clean client at the recorded base and overlay the shelf in that disposable client. Run the same preflight. The report carries the base and change identity needed to reconstruct it. [Source ownership](providers.md)
+
+## Ship a narrow package
+
+The Harbor example binds `harbor` to one Unreal map. `qa_build` validates the project, packages that scene and starts the game there. The run emits the cooked inventory, including dependencies and engine startup assets. If another playable map is forced in by project packaging settings, strict mode fails before publication and names the unexpected map. The engineer can correct the project or explicitly include the map. A missing store credential, failed validation or incomplete upload leaves the package unpublished.
+
+By default, running `package` writes only local products, and lighting leaves source assets untouched. The build server retains reports independently. A studio can opt into a protected source-write workflow to submit an already reviewed bake change set. This preserves a short path from “try this bake” to inspecting exactly which assets changed.
+
+The sample's directory store is local. For a shared QA drop, mount the studio share at the declared store path on the protected worker, and grant that worker the publish effect. A developer can exercise the same definition against a private checkout and local directory. Packaging or writing a receipt to a disposable CI disk alone does not deliver a build to QA.
+
+## Changing engines
+
+Two projects may both implement a logical `smoke` suite and `harbor` scene. In a future Unity project, replace the **engine block** of the Harbor example with this one. Carry the same `store` and `pipeline qa_build` declarations into the new project unchanged.
+
+```dh
+engine unity {
+  project = "HarborUnity"
+  scenes = { harbor = "Assets/Scenes/Harbor.unity" }
+  suites = { smoke = "Harbor.Smoke" }
+  bake_scenes = ["harbor"]
+}
+```
+
+The Unity adapter must prove validation and strict package inventory before this particular pipeline can run. If it only supports ordinary packages, planning points at `strict = true`. The engine change is a resource edit. Game content, editor installations and SDKs are prerequisites for their respective projects. Engine-specific steps such as `unreal.commandlet` intentionally constrain a pipeline to that engine. [Capability contract](engines.md)

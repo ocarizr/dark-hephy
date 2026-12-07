@@ -1,0 +1,66 @@
+# The .dh language, edition 1
+
+`Build.dh` is a project-owned, UTF-8 text format defined by Dark Hephy. The grammar, operation catalog, formatter and compatibility tests are shipped together. CI wrappers may use their host's native format. The build file itself has a dedicated parser and a mandatory edition header.
+
+## Grammar
+
+```ebnf
+file        = "format", "1", declaration, { declaration }, EOF ;
+declaration = "engine", name, object
+            | "store", name, object
+            | "pipeline", name, "{", step, { step }, "}" ;
+step        = qualified, [ object ] ;
+object      = "{", { name, "=", value }, "}" ;
+value       = string | "true" | "false" | integer | array | object ;
+array       = "[", [ value, { ",", value } ], "]" ;
+qualified   = name, { ".", name } ;
+name        = lower, { lower | digit | "_" } ;
+lower       = "a" … "z" ;
+digit       = "0" … "9" ;
+integer     = [ "-" ], ( "0" | nonzero, { digit } ) ;
+nonzero     = "1" … "9" ;
+```
+
+Whitespace and `#` line comments may appear between tokens. Strings use JSON double-quoted string escapes, including Unicode escapes, with valid Unicode scalar values after decoding. Newlines inside a string must be escaped. Integers fit signed 64 bits. Arrays have one element type as specified by the field. Object fields can appear in any order. Duplicate keys, trailing commas, unknown fields, overflow, invalid UTF-8 and unsupported editions are errors. A BOM at file start and CRLF or LF line endings are accepted. Declaration order has no effect on reference lookup. Steps execute in written order.
+
+Exactly one engine selects an adapter by registered ID. Store and pipeline names are each unique in their own namespace. Built-in workflow names are reserved for pipeline declarations. A step names an operation, never another pipeline. Edition 1 has no includes, interpolation, implicit environment expansion, loops, user functions or shell evaluation. The diagnostic for an unfamiliar qualified step names the missing provider or capability. Schema changes that would reinterpret a valid edition-1 file require an explicit new edition.
+
+## Resources and bindings
+
+| Declaration | Edition-1 fields | Resolution |
+| --- | --- | --- |
+| `engine unreal` | `project` required string, `scenes` and `suites` optional maps of logical names to strings, `bake_scenes` optional array of scene names | Paths resolve from the definition's directory. Scene and suite values are adapter-specific. An omitted smoke binding uses the adapter's documented smoke selection. |
+| `store name` | `provider` required string and fields declared by that provider | Built-in `directory` requires `path`. Writes outside the project require a separately provisioned allowed root. Remote services use a named credential binding from host policy. |
+| `pipeline name` | One or more operation invocations | Each name binds to a versioned catalog entry. An operation can consume prior typed output or synthesize prerequisites under its contract. |
+
+Internal paths use forward slashes. A logical scene or suite resolves in the active engine resource. A scene list must be nonempty and contain distinct known names. An explicit `boot` scene must belong to the selected set. Unknown references carry a diagnostic at the offending string, including the available names. Binding values can change with the engine while pipeline steps remain stable.
+
+## Built-in workflows
+
+| Workflow | Expansion |
+| --- | --- |
+| `preflight` | `build { role = "editor" }`, `validate`, `test { suite = "smoke" }` |
+| `package` | `package` for development and the selected target |
+| `test` | `test { suite = "smoke" }` |
+| `lightbake` | `bake { kind = "lighting" }` using `engine.bake_scenes` |
+
+The default target is the host desktop (`windows`, `linux` or `macos`). `--target` selects a game target and takes precedence over that default. An operation with no target dimension ignores it. The resolved target appears in the plan. Edition 1 has no implicit pipeline named `default`.
+
+## Portable operation catalog
+
+| Step | Fields and defaults | Required result |
+| --- | --- | --- |
+| `build` | `role` is `editor`, `game` (default) or `server`. `configuration` is `development` (default) or `shipping`. Invalid role/configuration pairs fail planning. | Build manifest for the role and target |
+| `validate` | No fields | Diagnostics for the project's registered validators |
+| `cook` | Optional `scenes`, optional `strict` (default `false`) | Cooked inventory with target and selection |
+| `stage` | No fields | Runnable staged build for the selected target |
+| `package` | Optional `scenes`, `boot`, `strict` as above and `configuration` as for build | Package manifest, inventory, product directory |
+| `test` | `suite` defaults to `smoke` | JUnit cases and engine evidence, zero matching cases fails |
+| `bake` | `kind` required (`lighting` or `navigation`), optional `scenes` defaulting to `bake_scenes` | Validated change set. Missing selection fails planning. |
+| `publish` | `to` required, names a store | Verified immutable receipt for the nearest preceding package in this pipeline |
+
+`strict = true` requires explicit scenes and a verifiable closure. Omitting scenes delegates selection to project settings. `stage` and `package` may generate their own prerequisites. They can reuse an earlier compatible build/cook in the same run when its receipt matches the project, role, target, configuration, engine build and content selection. Publication requires an earlier package step. Independent package steps each produce a distinct output. Edition 1 keeps branching, matrices and agent scheduling in the host CI.
+
+## Compatibility fixtures
+
+A valid file can place the store after a pipeline that refers to it. `pipeline check { validate test }` runs those steps in that order. `engine unreal { project = "a" project = "b" }` fails at the second key. `pipeline qa { publish { to = "qa" } }` with a valid store still fails because there is no package input. `format 2` fails before edition-1 parsing. The formatter retains comments and the order of steps. Formatting twice must produce identical bytes. The CLI and editor share these fixtures.

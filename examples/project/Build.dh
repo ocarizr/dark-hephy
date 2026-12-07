@@ -1,0 +1,15 @@
+format 1
+engine unreal {
+  project = "Harbor/Harbor.uproject"
+  scenes = { harbor = "/Game/Maps/Harbor" }
+  suites = { smoke = "Harbor.Smoke" }
+  bake_scenes = ["harbor"]
+}
+
+store qa { provider = "directory" path = "artifacts/qa" }
+
+pipeline qa_build {
+  validate
+  package { scenes = ["harbor"] boot = "harbor" strict = true }
+  publish { to = "qa" }
+}

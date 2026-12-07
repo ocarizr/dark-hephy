@@ -1,0 +1,18 @@
+<Project DefaultTargets="Build">
+  <Import Project="sources.props" />
+  <PropertyGroup>
+    <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
+    <Compiler Condition="'$(Compiler)' == ''">clang++</Compiler>
+    <Flags Condition="'$(Configuration)' == 'Debug'">-O0 -g</Flags>
+    <Flags Condition="'$(Configuration)' == 'Release'">-O2 -DNDEBUG</Flags>
+    <Host Condition="$([MSBuild]::IsOSPlatform('Linux'))">linux</Host>
+    <Host Condition="$([MSBuild]::IsOSPlatform('OSX'))">macos</Host>
+    <OutputDir>$(MSBuildProjectDirectory)/../out/$(Host)/$(Configuration)</OutputDir>
+  </PropertyGroup>
+  <Target Name="Build">
+    <Error Condition="'$(Host)' == ''" Text="Build DarkHephy.sln on Windows." />
+    <Error Condition="'$(Flags)' == ''" Text="Choose Debug or Release." />
+    <MakeDir Directories="$(OutputDir)" />
+    <Exec Command="&quot;$(Compiler)&quot; -std=c++20 -Wall -Wextra $(Flags) @(ClCompile->'&quot;%(FullPath)&quot;', ' ') -o &quot;$(OutputDir)/darkhephy&quot;" />
+  </Target>
+</Project>

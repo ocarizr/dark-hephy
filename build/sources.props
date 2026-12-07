@@ -1,0 +1,5 @@
+<Project>
+  <ItemGroup>
+    <ClCompile Include="$(MSBuildThisFileDirectory)../src/main.cpp" />
+  </ItemGroup>
+</Project>

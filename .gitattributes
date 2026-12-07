@@ -1,0 +1,4 @@
+* text=auto
+*.md text eol=lf
+*.dh text eol=lf
+*.sln text eol=crlf
