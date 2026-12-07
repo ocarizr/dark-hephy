@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AutoVisualizer xmlns="http://schemas.microsoft.com/vstudio/debugger/natvis/2010">
+  <Type Name="dh::Definition"><DisplayString>{engine.provider} project {engine.project}</DisplayString><Expand><Item Name="Engine">engine</Item><Item Name="Pipelines">pipelines</Item></Expand></Type>
+  <Type Name="dh::UnrealTools"><DisplayString>UE editor {editor}</DisplayString><Expand><Item Name="Editor">editor</Item><Item Name="Automation Tool">automation</Item><Item Name="Runtime">dotnet</Item></Expand></Type>
+  <Type Name="dh::cli::Options"><DisplayString>{command} {name}</DisplayString><Expand><Item Name="Workflow">name</Item><Item Name="Definition">file</Item><Item Name="Project">project</Item><Item Name="Engine">engine</Item><Item Name="Output">out</Item></Expand></Type>
+  <Type Name="dh::syntax::Reader"><DisplayString>Definition reader at byte {offset}</DisplayString><Expand><Item Name="Source">input</Item><Item Name="Offset">offset</Item></Expand></Type>
+  <Type Name="dh::EngineResource"><DisplayString>{provider} {project}</DisplayString></Type>
+</AutoVisualizer>

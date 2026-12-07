@@ -1,0 +1,11 @@
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup Label="Globals"><ProjectGuid>{670D0A84-F70C-4538-8279-7BE71EB83201}</ProjectGuid><NativeKind>StaticLibrary</NativeKind></PropertyGroup>
+  <Import Project="native-common.props" />
+  <ItemGroup>
+    <ClInclude Include="../src/language.hpp" />
+    <ClInclude Include="../src/model.hpp" />
+    <ClCompile Include="../src/language.cpp" />
+
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

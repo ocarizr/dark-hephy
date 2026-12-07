@@ -1,6 +1,6 @@
 # Dark Hephy design v1.0
 
-**Baseline · 7 December 2026.** This specification defines the first product release. The repository currently contains a native build scaffold. In these documents, “ships” and “must” describe release requirements. Passing the [release gates](acceptance.md) is what qualifies an implementation as v1.0.
+**Baseline · 7 December 2026.** This specification defines the first product release. The [current MVP](../README.md) implements local Unreal preflight and packaging. In these documents, “ships” and “must” describe release requirements. Passing the [release gates](acceptance.md) is what qualifies an implementation as v1.0.
 
 A team with an existing Unreal project writes one file and chooses a workflow. On a provisioned machine this is the entire description needed for a development package.
 

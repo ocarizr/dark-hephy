@@ -1,0 +1,13 @@
+BasedOnStyle: Microsoft
+ColumnLimit: 110
+IndentWidth: 4
+SeparateDefinitionBlocks: Always
+InsertBraces: true
+SpaceBeforeParens: ControlStatements
+AllowShortFunctionsOnASingleLine: None
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Never
+Macros:
+  - TEST_CLASS(name)=class name
+  - TEST_METHOD(name)=void name()

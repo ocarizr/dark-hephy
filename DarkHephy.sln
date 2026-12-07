@@ -1,8 +1,20 @@
 Microsoft Visual Studio Solution File, Format Version 12.00
-# Visual Studio Version 17
-VisualStudioVersion = 17.0.31903.59
-MinimumVisualStudioVersion = 10.0.40219.1
+# Visual Studio Version 18
+VisualStudioVersion = 18.0.0.0
+MinimumVisualStudioVersion = 18.0.0.0
 Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "darkhephy", "build\darkhephy.vcxproj", "{52205C77-4947-471D-B54E-90D3D4A34982}"
+EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "language", "build\language.vcxproj", "{670D0A84-F70C-4538-8279-7BE71EB83201}"
+EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "workflow", "build\workflow.vcxproj", "{670D0A84-F70C-4538-8279-7BE71EB83202}"
+EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "unreal", "build\unreal.vcxproj", "{670D0A84-F70C-4538-8279-7BE71EB83203}"
+EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "language_test", "build\language_test.vcxproj", "{670D0A84-F70C-4538-8279-7BE71EB83204}"
+EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "workflow_test", "build\workflow_test.vcxproj", "{670D0A84-F70C-4538-8279-7BE71EB83205}"
+EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "unreal_test", "build\unreal_test.vcxproj", "{670D0A84-F70C-4538-8279-7BE71EB83206}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -14,5 +26,29 @@ Global
 		{52205C77-4947-471D-B54E-90D3D4A34982}.Debug|x64.Build.0 = Debug|x64
 		{52205C77-4947-471D-B54E-90D3D4A34982}.Release|x64.ActiveCfg = Release|x64
 		{52205C77-4947-471D-B54E-90D3D4A34982}.Release|x64.Build.0 = Release|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83201}.Debug|x64.ActiveCfg = Debug|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83201}.Debug|x64.Build.0 = Debug|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83201}.Release|x64.ActiveCfg = Release|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83201}.Release|x64.Build.0 = Release|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83202}.Debug|x64.ActiveCfg = Debug|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83202}.Debug|x64.Build.0 = Debug|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83202}.Release|x64.ActiveCfg = Release|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83202}.Release|x64.Build.0 = Release|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83203}.Debug|x64.ActiveCfg = Debug|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83203}.Debug|x64.Build.0 = Debug|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83203}.Release|x64.ActiveCfg = Release|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83203}.Release|x64.Build.0 = Release|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83204}.Debug|x64.ActiveCfg = Debug|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83204}.Debug|x64.Build.0 = Debug|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83204}.Release|x64.ActiveCfg = Release|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83204}.Release|x64.Build.0 = Release|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83205}.Debug|x64.ActiveCfg = Debug|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83205}.Debug|x64.Build.0 = Debug|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83205}.Release|x64.ActiveCfg = Release|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83205}.Release|x64.Build.0 = Release|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83206}.Debug|x64.ActiveCfg = Debug|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83206}.Debug|x64.Build.0 = Debug|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83206}.Release|x64.ActiveCfg = Release|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83206}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 EndGlobal

@@ -1,5 +1,29 @@
 # Dark Hephy
 
-Dark Hephy lets a game team describe how to validate, build, test and package its project in a versioned `.dh` file. Unreal Engine 5 is the first engine resource. The [v1.0 design](docs/README.md) defines what teams can rely on when another engine implements the same operations.
+Dark Hephy runs Unreal Engine workflows from a small, versioned `.dh` file. The local MVP builds an editor, validates assets, runs Unreal smoke tests, and packages a development game for the host desktop.
 
-This repository starts with the design and a C++20 build scaffold. The executable currently supports `--version` and `--help`. The pipeline and CI samples are specifications for development. [Build the scaffold](docs/native-development.md) or [read the first-project walkthrough](docs/workflows.md).
+## First run
+
+Build [DarkHephy.sln](DarkHephy.sln) in Visual Studio 2026 with MSVC v145, select Release x64, and put `out/windows-x64/Release` on PATH. In the game checkout:
+
+```powershell
+$env:DARKHEPHY_ENGINE_ROOT = 'C:/Program Files/Epic Games/UE_5.8'
+darkhephy init
+darkhephy check
+darkhephy doctor
+darkhephy plan preflight
+darkhephy run preflight
+darkhephy run package
+```
+
+If the checkout has several games, use `init --project PATH`. A minimal definition and an optional custom workflow look like this:
+
+```dh
+format 1
+engine unreal { project = "Harbor/Harbor.uproject" }
+pipeline qa { validate package }
+```
+
+Run `darkhephy run qa` to execute those steps in order. Built-ins are `preflight`, `validate`, `test` and `package`. Preflight builds the editor, runs the Data Validation commandlet, then runs Unreal's Smoke filter. Engine output streams to the console. Smoke tests retain the engine log and native JSON report. A failed step stops the workflow. Runs write under `.darkhephy/runs` or an explicitly selected **new** directory (`--out PATH`). The package archive is printed at the end of its step.
+
+The MVP accepts one Unreal resource, its project path, and ordered pipelines of unparameterized validate/test/package operations. The [v1.0 specification](docs/README.md) also describes planned features, including stores, strict scene selection, isolated light bakes, JUnit reporting, workspace leasing and VS Code support. Use a separate game checkout per concurrent run. See [native development](docs/native-development.md) for tests and release procedures.

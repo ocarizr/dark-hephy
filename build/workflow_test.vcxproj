@@ -1,0 +1,9 @@
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup Label="Globals"><ProjectGuid>{670D0A84-F70C-4538-8279-7BE71EB83205}</ProjectGuid><NativeKind>DynamicLibrary</NativeKind><ProjectSubType>NativeUnitTestProject</ProjectSubType></PropertyGroup>
+  <Import Project="native-common.props" />
+  <ItemGroup>
+    <ClCompile Include="../tests/workflow_test.cpp" />
+    <ProjectReference Include="workflow.vcxproj"><Project>{670D0A84-F70C-4538-8279-7BE71EB83202}</Project></ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

@@ -1,5 +1,4 @@
 <Project DefaultTargets="Build">
-  <Import Project="sources.props" />
   <PropertyGroup>
     <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
     <Compiler Condition="'$(Compiler)' == ''">clang++</Compiler>
@@ -8,11 +7,17 @@
     <Host Condition="$([MSBuild]::IsOSPlatform('Linux'))">linux</Host>
     <Host Condition="$([MSBuild]::IsOSPlatform('OSX'))">macos</Host>
     <OutputDir>$(MSBuildProjectDirectory)/../out/$(Host)/$(Configuration)</OutputDir>
+    <Flags Condition="'$(Sanitize)' == 'true'">$(Flags) -fsanitize=address -fno-omit-frame-pointer</Flags>
+    <Options>-std=c++20 -Wall -Wextra -Werror $(Flags)</Options>
   </PropertyGroup>
+  <ItemGroup>
+    <Domain Include="language;workflow;unreal" />
+  </ItemGroup>
   <Target Name="Build">
-    <Error Condition="'$(Host)' == ''" Text="Build DarkHephy.sln on Windows." />
-    <Error Condition="'$(Flags)' == ''" Text="Choose Debug or Release." />
+    <Error Condition="'$(Host)' == '' or '$(Flags)' == ''" Text="Use Debug or Release on Linux/macOS, or DarkHephy.sln on Windows." />
     <MakeDir Directories="$(OutputDir)" />
-    <Exec Command="&quot;$(Compiler)&quot; -std=c++20 -Wall -Wextra $(Flags) @(ClCompile->'&quot;%(FullPath)&quot;', ' ') -o &quot;$(OutputDir)/darkhephy&quot;" />
+    <Exec Command="&quot;$(Compiler)&quot; $(Options) -c ../src/%(Domain.Identity).cpp -o &quot;$(OutputDir)/%(Domain.Identity).o&quot;" />
+    <Exec Command="ar rcs &quot;$(OutputDir)/lib%(Domain.Identity).a&quot; &quot;$(OutputDir)/%(Domain.Identity).o&quot;" />
+    <Exec Command="&quot;$(Compiler)&quot; $(Options) ../src/main.cpp @(Domain->'&quot;$(OutputDir)/lib%(Identity).a&quot;', ' ') -o &quot;$(OutputDir)/darkhephy&quot;" />
   </Target>
 </Project>

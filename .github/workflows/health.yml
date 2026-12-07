@@ -1,0 +1,96 @@
+name: Native health
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025-vs2026
+            host: windows-x64
+          - os: ubuntu-22.04
+            host: linux
+          - os: macos-15
+            host: macos
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set release version
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_NAME -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid release tag' }
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          Set-Content src/version.hpp "#pragma once`n#define DARKHEPHY_VERSION `"$version`""
+      - uses: microsoft/setup-msbuild@v2
+        if: runner.os == 'Windows'
+        with:
+          vs-version: '[18.0,19.0)'
+      - uses: actions/setup-dotnet@v4
+        if: runner.os != 'Windows'
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build MSVC solution
+        if: runner.os == 'Windows'
+        run: msbuild DarkHephy.sln /m /p:Configuration=Release /p:Platform=x64 /p:RunCodeAnalysis=true
+      - name: Build native libraries and executables
+        if: runner.os != 'Windows'
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '14.0'
+        run: dotnet msbuild build/native.proj -p:Configuration=Release
+      - name: Run native C++ MSTest suites
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $locator = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+          $runner = & $locator -latest -version '[18.0,19.0)' -find 'Common7/IDE/Extensions/TestPlatform/vstest.console.exe'
+          & $runner 'out/windows-x64/Release/*_test.dll' /Settings:build/tests.runsettings /Logger:trx
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install current pytest
+        run: python -m pip install --upgrade -r python/requirements-test.txt
+      - name: Exercise CLI contracts
+        shell: pwsh
+        run: |
+          $dir = 'out/${{ matrix.host }}/Release'
+          $ext = if ($IsWindows) { '.exe' } else { '' }
+          $env:DARKHEPHY_BINARY = "$dir/darkhephy$ext"
+          python -m pytest python
+      - uses: actions/upload-artifact@v4
+        if: github.ref_type == 'tag'
+        with:
+          name: darkhephy-${{ matrix.host }}
+          path: out/${{ matrix.host }}/Release/darkhephy${{ runner.os == 'Windows' && '.exe' || '' }}
+          if-no-files-found: error
+
+  quality:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test release eligibility
+        run: bash tests/release_test.sh
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --upgrade clang-format==22.1.3 -r python/requirements-test.txt
+      - run: sudo apt-get update && sudo apt-get install -y clang-tidy-18
+      - name: Formatting and static analysis
+        run: |
+          clang-format --dry-run --Werror src/*.cpp src/*.hpp tests/*.cpp
+          for file in src/*.cpp; do clang-tidy-18 "$file" -- -std=c++20; done
+      - name: AddressSanitizer
+        run: |
+          dotnet msbuild build/native.proj -p:Configuration=Debug -p:Sanitize=true
+          DARKHEPHY_BINARY=out/linux/Debug/darkhephy python -m pytest python

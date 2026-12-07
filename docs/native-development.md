@@ -1,8 +1,8 @@
 # Native development and delivery
 
-Open [DarkHephy.sln](../DarkHephy.sln) in Visual Studio on Windows. The checked-in C++ project uses MSBuild, MSVC v143, the Windows 10/11 SDK and C++20. Install the Desktop development with C++ workload and the v143 x64 build tools. Visual Studio is the primary development and debugging environment. The native executable currently implements `--help` and `--version`; the product commands specified elsewhere are implementation milestones.
+Open [DarkHephy.sln](../DarkHephy.sln) in Visual Studio 2026 on Windows. The checked-in C++ project uses MSBuild, MSVC v145, the Windows 10/11 SDK and C++20. Install the Desktop development with C++ workload and the v145 x64 build tools. Visual Studio is the primary development and debugging environment. The [MVP walkthrough](../README.md) covers the implemented commands.
 
-## Build the current scaffold
+## Build the CLI and domain tests
 
 From a Visual Studio Developer PowerShell at the repository root:
 
@@ -11,7 +11,7 @@ msbuild DarkHephy.sln /m /p:Configuration=Release /p:Platform=x64
 .\out\windows-x64\Release\darkhephy.exe --version
 ```
 
-For Linux or macOS, check out the same revision on the target host. Install a .NET SDK with MSBuild for the **build machine**, plus a native C++20 compiler and SDK. On macOS install the Xcode command-line tools and select the active SDK. Both drivers import [one list of source files](../build/sources.props). A .NET runtime is unnecessary for running the resulting C++ binary.
+For Linux or macOS, check out the same revision on the target host. Install a .NET SDK with MSBuild for the **build machine**, plus a native C++20 compiler and SDK. On macOS install the Xcode command-line tools and select the active SDK. Both builds link the language, workflow, and Unreal static libraries. A .NET runtime is unnecessary for running the resulting C++ binary.
 
 ```sh
 dotnet msbuild build/native.proj -p:Configuration=Release
@@ -21,13 +21,33 @@ dotnet msbuild build/native.proj -p:Configuration=Release
 ./out/macos/Release/darkhephy --version
 ```
 
-The Unix driver invokes `clang++` on its host (Apple Clang on macOS) and accepts `-p:Compiler=/path/to/clang++`. It builds the small current source list directly. Introduce incremental object compilation and separate test targets when the project has multiple libraries. Keep the source manifest shared. Developers can drive these native jobs from Windows through a provisioned Linux or Mac builder. The Windows solution currently builds the Windows executable. No project-generation phase is required. [Microsoft C++ toolchain support](https://learn.microsoft.com/en-us/cpp/build/clang-support-msbuild) · [Apple command-line tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/)
+The Unix driver invokes `clang++` on its host (Apple Clang on macOS) and accepts `-p:Compiler=/path/to/clang++`. It builds one static archive per domain. Developers can drive these native jobs from Windows through a provisioned Linux or Mac builder. The Windows solution currently builds the Windows executable. No project-generation phase is required. [Microsoft C++ toolchain support](https://learn.microsoft.com/en-us/cpp/build/clang-support-msbuild) · [Apple command-line tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/)
+
+## Development checks
+
+Start a behavior change with a failing test in the domain that owns it. Use the CLI contract test when the behavior crosses domains. Make the smallest implementation pass, refactor, then run the native MSTest suites and the pytest CLI contracts again. The parser owns syntax and diagnostics, the workflow library owns expansion and ordering, and the Unreal adapter owns tool discovery, native invocations and evidence. The CLI composes those libraries. Add another provider interface when a second implementation needs the boundary.
+
+In Developer PowerShell for VS 2026:
+
+```powershell
+msbuild DarkHephy.sln /m /p:Configuration=Release /p:Platform=x64 /p:RunCodeAnalysis=true
+vstest.console.exe out/windows-x64/Release/*_test.dll /Settings:build/tests.runsettings
+python -m pip install --upgrade -r python/requirements-test.txt
+$env:DARKHEPHY_BINARY = "out/windows-x64/Release/darkhephy.exe"
+python -m pytest python
+```
+
+The shared MSVC settings enable level-four warnings as errors, standards-conforming preprocessing, the standard C++ version macro and STL hardening across all libraries. Use the x64 native tools environment and add `/p:EnableASAN=true` to a separate Release build to run MSVC AddressSanitizer. The native Unix driver accepts `-p:Sanitize=true`. Visual Studio loads the shared Natvis definitions for pipeline definitions, tool paths, command options and parser position.
+
+Each Windows domain test project produces a Microsoft Native Unit Test DLL discoverable in Visual Studio Test Explorer. Linux and macOS exercise their native binaries through the same pytest CLI suite. Keep Python tooling, dependencies and tests under the root python directory. CI upgrades pytest from PyPI on each run.
+
+EditorConfig covers encoding, line endings and indentation. clang-format 22.1.3 enforces braces, control-statement spacing and separation between function definitions. clang-tidy checks native code during CI. PRs and pushes to main run native builds and tests on all three hosts plus formatting, static analysis and ASan. The release workflow requires a full numeric `vMAJOR.MINOR.PATCH` tag whose commit is reachable from main. It reruns health checks on the tagged source, packages the three tested CLI binaries and publishes checksums. Configure required status checks and tag creation permissions in the hosted repository when it is created.
 
 ## Host binaries and game targets
 
 | Planned initial host | Native artifact | Release validation |
 | --- | --- | --- |
-| Windows 11 x64 | PE executable built with MSVC v143, static release CRT | Run on a clean machine without Visual Studio. Exercise process trees, paths, exit codes and a Win64 UE fixture. |
+| Windows 11 x64 | PE executable built with MSVC v145, static release CRT | Run on a clean machine without Visual Studio. Exercise process trees, paths, exit codes and a Win64 UE fixture. |
 | Ubuntu 22.04 x86-64 | ELF executable built on the oldest supported sysroot with Clang | Record minimum glibc/libstdc++ dependencies. Run on the baseline and a newer runner, then package the Linux fixture. |
 | macOS 14 arm64 | Mach-O executable built with Apple Clang and an explicit deployment target | Build the release with `MACOSX_DEPLOYMENT_TARGET=14.0`. Run on the lowest supported OS, sign and notarize distributed binaries and package the macOS fixture. |
 

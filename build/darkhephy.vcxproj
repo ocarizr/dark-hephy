@@ -1,36 +1,13 @@
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
-  <ItemGroup Label="ProjectConfigurations">
-    <ProjectConfiguration Include="Debug|x64"><Configuration>Debug</Configuration><Platform>x64</Platform></ProjectConfiguration>
-    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+  <PropertyGroup Label="Globals"><ProjectGuid>{52205C77-4947-471D-B54E-90D3D4A34982}</ProjectGuid><NativeKind>Application</NativeKind></PropertyGroup>
+  <Import Project="native-common.props" />
+  <ItemGroup>
+    <ClInclude Include="../src/version.hpp" />
+    <ClInclude Include="../src/paths.hpp" />
+    <ClCompile Include="../src/main.cpp" />
+    <ProjectReference Include="language.vcxproj"><Project>{670D0A84-F70C-4538-8279-7BE71EB83201}</Project></ProjectReference>
+    <ProjectReference Include="workflow.vcxproj"><Project>{670D0A84-F70C-4538-8279-7BE71EB83202}</Project></ProjectReference>
+    <ProjectReference Include="unreal.vcxproj"><Project>{670D0A84-F70C-4538-8279-7BE71EB83203}</Project></ProjectReference>
   </ItemGroup>
-  <PropertyGroup Label="Globals">
-    <ProjectGuid>{52205C77-4947-471D-B54E-90D3D4A34982}</ProjectGuid>
-    <Keyword>Win32Proj</Keyword>
-    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
-  </PropertyGroup>
-  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
-  <PropertyGroup Label="Configuration">
-    <ConfigurationType>Application</ConfigurationType>
-    <PlatformToolset>v143</PlatformToolset>
-    <UseDebugLibraries Condition="'$(Configuration)' == 'Debug'">true</UseDebugLibraries>
-    <CharacterSet>Unicode</CharacterSet>
-  </PropertyGroup>
-  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
-  <PropertyGroup>
-    <OutDir>$(MSBuildProjectDirectory)\..\out\windows-x64\$(Configuration)\</OutDir>
-    <IntDir>$(OutDir)obj\</IntDir>
-  </PropertyGroup>
-  <ItemDefinitionGroup>
-    <ClCompile>
-      <LanguageStandard>stdcpp20</LanguageStandard>
-      <WarningLevel>Level4</WarningLevel>
-      <ConformanceMode>true</ConformanceMode>
-      <Optimization Condition="'$(Configuration)' == 'Release'">MaxSpeed</Optimization>
-      <RuntimeLibrary Condition="'$(Configuration)' == 'Debug'">MultiThreadedDebug</RuntimeLibrary>
-      <RuntimeLibrary Condition="'$(Configuration)' == 'Release'">MultiThreaded</RuntimeLibrary>
-    </ClCompile>
-    <Link><SubSystem>Console</SubSystem></Link>
-  </ItemDefinitionGroup>
-  <Import Project="sources.props" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

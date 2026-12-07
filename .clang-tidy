@@ -1,0 +1,3 @@
+Checks: '-*,bugprone-use-after-move,bugprone-dangling-handle,performance-for-range-copy,readability-braces-around-statements'
+WarningsAsErrors: '*'
+HeaderFilterRegex: '.*src/.*'
