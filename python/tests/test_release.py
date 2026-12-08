@@ -76,15 +76,18 @@ def test_resume_partial_upload_and_completed_retry(assets, monkeypatch):
     draft = {"tagName": tag, "targetCommitish": sha, "isDraft": True, "assets": []}
     calls = []
 
-    def gh(*args):
+    def gh(*args, notes=None):
         calls.append(args[0])
         if args[0] == "view":
             return json.dumps(draft)
         if args[0] == "upload":
             draft["assets"].extend(asset(Path(path)) for path in args[2:])
         if args[0] == "edit":
+            assert args[2:] == ("--draft=false", "--notes-file", "-")
+            assert notes == "## 1.0.0\n\n- Verified changes."
             draft["isDraft"] = False
 
+    monkeypatch.setattr(publish_release, "release_notes", lambda sha, tag: "## 1.0.0\n\n- Verified changes.")
     draft["assets"].append(asset(assets["windows.zip"]))
     monkeypatch.setattr(publish_release, "gh_release", gh)
     monkeypatch.setattr(publish_release, "ensure_tag", lambda *args: None)
@@ -124,7 +127,13 @@ def test_fresh_release_is_staged_and_verified_before_publish(assets, monkeypatch
     release = None
     events = []
 
-    def gh(action, selected_tag, *args):
+    def notes_for_commit(commit, selected_tag):
+        assert (commit, selected_tag) == (sha, tag)
+        return "## 1.0.0\n\n- Verified changes."
+
+    monkeypatch.setattr(publish_release, "release_notes", notes_for_commit)
+
+    def gh(action, selected_tag, *args, notes=None):
         nonlocal release
         assert selected_tag == tag
         events.append(action)
@@ -138,7 +147,8 @@ def test_fresh_release_is_staged_and_verified_before_publish(assets, monkeypatch
         elif action == "upload":
             release["assets"] = [asset(Path(path)) for path in args]
         elif action == "edit":
-            assert args == ("--draft=false",)
+            assert args == ("--draft=false", "--notes-file", "-")
+            assert notes == "## 1.0.0\n\n- Verified changes."
             release["isDraft"] = False
 
     monkeypatch.setattr(publish_release, "gh_release", gh)

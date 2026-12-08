@@ -38,6 +38,7 @@ jobs:
             fi
           fi
           version=$(python3 python/release_version.py "$base" "$GITHUB_SHA")
+          python3 python/changelog.py check --base "$base"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   native:

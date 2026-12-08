@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+from changelog import release_notes
 from package_release import ARCHIVES
 
 
@@ -14,10 +15,10 @@ def ensure_tag(tag, sha):
     subprocess.run(["git", "push", "origin", f"{sha}:refs/tags/{tag}"], check=True)
 
 
-def gh_release(*args):
+def gh_release(*args, notes=None):
     return subprocess.check_output(
         ["gh", "release", *args, "--repo", os.environ["GITHUB_REPOSITORY"]],
-        text=True, stderr=subprocess.PIPE,
+        input=notes, encoding="utf-8", stderr=subprocess.PIPE,
     )
 
 
@@ -52,7 +53,7 @@ def publish(tag, sha, files):
         missing = missing_assets(release, tag, sha, digests)
     ensure_tag(tag, sha)
     if release is None:
-        gh_release("create", tag, "--draft", "--verify-tag", "--target", sha, "--generate-notes")
+        gh_release("create", tag, "--draft", "--verify-tag", "--target", sha, "--title", tag, "--notes", "")
         release = lookup(tag)
         if release is None:
             raise RuntimeError(f"Created draft {tag} could not be read")
@@ -63,7 +64,7 @@ def publish(tag, sha, files):
         if release is None or missing_assets(release, tag, sha, digests):
             raise RuntimeError(f"Incomplete upload for {tag}")
     if release["isDraft"]:
-        gh_release("edit", tag, "--draft=false")
+        gh_release("edit", tag, "--draft=false", "--notes-file", "-", notes=release_notes(sha, tag))
 
 
 if __name__ == "__main__":
