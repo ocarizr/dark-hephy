@@ -1,0 +1,42 @@
+Dark Hephy Custom Attribution License
+
+Copyright (c) 2026 Rafael Ocariz
+
+Permission
+
+Anyone may use, copy, modify and redistribute Dark Hephy and its accompanying
+documentation (the Software), in source or binary form, for private or
+commercial purposes, including selling copies. These permissions are granted
+free of charge and royalty-free, subject to the following conditions.
+
+Product credit
+
+If you use the Software, including a modified version, to develop, build, test
+or package a public or commercial product or service, you must give its users
+a reasonably accessible acknowledgment that Dark Hephy was used and name each
+developer listed in the credits.txt supplied with the version you used. This
+applies even when you use Dark Hephy solely in a development or build pipeline
+and never distribute it. A later change to credits.txt creates no obligation
+to update credits for a product version built using an earlier version.
+
+For example, a game can display the credit on its in-game credits screen.
+A headless product can include it in a shipped notices file or its command-line
+help. A service can include it on a credits page linked from its user or API
+documentation. Any other placement reasonably accessible to users also suffices.
+
+Redistribution
+
+If you redistribute the Software or a substantial portion of it, whether
+modified or unmodified, include this license, the applicable credits.txt and
+all accompanying copyright notices with each source or binary distribution.
+
+Warranty and liability
+
+The Software is supplied "as is". To the extent permitted by law, the authors
+and copyright holders disclaim all express and implied warranties, including
+warranties of merchantability, fitness for a particular purpose and
+noninfringement.
+
+To the extent permitted by law, the authors and copyright holders are not
+liable for any claim, loss or damage arising from the Software or its use or
+distribution, whether under contract, tort or any other theory of liability.
