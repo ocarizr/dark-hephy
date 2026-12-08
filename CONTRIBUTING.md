@@ -10,9 +10,17 @@ Every PR into `main`, including documentation-only changes, must set `DARKHEPHY_
 
 Integrate changes into main only through a squash-merged PR. Each merged task produces one commit and one release.
 
+## Writing release notes
+
+Add a new section to the root [changelog](CHANGELOG.md) for every version bump, including tooling and documentation changes. Use `## X.Y.Z` with the exact version from `src/version.hpp`. Keep earlier sections and put the newest version first. Use **Added**, **Changed**, **Fixed**, **Deprecated**, **Removed** and **Security** as level-three headings where applicable. Describe the effect for users or contributors. Label breaking changes and explain the migration steps.
+
+After fetching main, run `python python/changelog.py check --base origin/main`. The **Release version** check verifies that the PR introduces its version heading and that each section contains reader-facing text. The reviewer must compare the entry with the PR diff and verify its accuracy, including any breaking changes and migration steps.
+
 ## Release delivery and recovery
 
 A push of one squash commit to main runs the version check, three host builds, native and CLI tests, and quality checks against that commit. After they pass, Actions tags the SHA as `vX.Y.Z` and publishes a GitHub Release containing the Windows x64 ZIP, Linux and macOS tarballs, and `SHA256SUMS`. Each archive includes the license and credits from that commit. To verify the downloaded archives, place them alongside the checksum file and run `sha256sum -c SHA256SUMS`.
+
+Release notes are read from the changelog at the tested SHA. Minor and patch releases publish their own section. Major releases such as `2.0.0` include every recorded section after the preceding published major through the current version, newest first, with version headings intact. The first published major includes all recorded version sections through that release.
 
 If publishing is interrupted, use **Re-run failed jobs** on the original main workflow run. This reuses its tested binaries. The publisher resumes a matching draft by uploading missing files and verifies each digest before publishing. A completed release with matching contents succeeds on retry. A different tag target, conflicting asset, or incomplete public release fails the job. Inspect the SHA and assets on a collision before taking any corrective action.
 

@@ -1,0 +1,30 @@
+# Changelog
+
+These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
+
+## 0.1.3
+
+### Added
+
+- Contributors can check their version's changelog entry locally and in pull requests.
+
+### Changed
+
+- GitHub Releases use the reviewed changelog entry for each minor or patch version. Major release notes collect the entries since the previous published major release.
+
+## 0.1.2
+
+[Published release and downloads](https://github.com/ocarizr/dark-hephy/releases/tag/v0.1.2)
+
+### Changed
+
+- Each squash commit on `main` now triggers a tested release. Windows, Linux and macOS archives include the applicable license and credits, with SHA-256 checksums for verification. Contributors must increase the numeric version for every PR, including documentation changes. [Release workflow commit](https://github.com/ocarizr/dark-hephy/commit/5bce4b296f3a84938d886c1ac2dc06819c3e4524)
+
+## 0.1.1
+
+Source history from [PR #1](https://github.com/ocarizr/dark-hephy/pull/1). This version had no published GitHub Release.
+
+### Added
+
+- Dark Hephy's custom license permits royalty-free private and commercial use. Products and services that use Dark Hephy and are public or commercial must display the credit from the version they use, including when the tool runs only in their build pipeline. [License and product credit](https://github.com/ocarizr/dark-hephy/blob/2ee1fc18c8b6aa717d9b5b4c9a385794c2b9416a/LICENSE)
+- Before numbered releases, the [design and native build scaffold](https://github.com/ocarizr/dark-hephy/commit/e1d32eae5d76d2eb39e243704c8ed8513374850f) established the project. The [0.1.0-dev implementation](https://github.com/ocarizr/dark-hephy/commit/de1c261a9a26410b3af435d9759ae84a4b13f819) added local Unreal editor builds, asset validation, smoke tests and development packaging.
