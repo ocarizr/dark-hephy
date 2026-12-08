@@ -2,6 +2,16 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.1.5
+
+### Changed
+
+- The CLI uses typed commands and flags with shared definitions for option validation and help. Existing invocations, output, and exit codes are preserved.
+
+### Added
+
+- CLI tests cover command and option diagnostics, help and version output, and project, definition, engine, and output paths with spaces.
+
 ## 0.1.4
 
 ### Added

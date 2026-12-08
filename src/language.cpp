@@ -15,7 +15,7 @@ class Reader
     {
         dh::Definition result;
         expect("format");
-        expect("1");
+        expect(dh::definition_format_version);
         while (!remaining().empty())
         {
             auto declaration = word();

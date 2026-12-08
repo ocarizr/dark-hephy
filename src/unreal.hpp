@@ -5,6 +5,9 @@
 
 namespace dh
 {
+inline constexpr auto unreal_provider = "unreal";
+inline constexpr auto unreal_project_extension = ".uproject";
+
 struct UnrealTools
 {
     std::filesystem::path editor, dotnet, automation;
