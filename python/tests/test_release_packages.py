@@ -26,18 +26,25 @@ def test_packages_include_tested_bytes_and_notices_and_are_repeatable(tmp_path):
     package(sha, source, bundles, assets)
     with zipfile.ZipFile(assets / "darkhephy-windows-x64.zip") as archive:
         assert {name: archive.read(name) for name in archive.namelist()} == {
-            "darkhephy.exe": b"windows-x64", **notices,
+            "darkhephy.exe": b"windows-x64",
+            **notices,
         }
+
     for host in ("linux", "macos"):
         with tarfile.open(assets / f"darkhephy-{host}.tar.gz") as archive:
-            assert {name: archive.extractfile(name).read() for name in archive.getnames()} == {
-                "darkhephy": host.encode(), **notices,
+            assert {
+                name: archive.extractfile(name).read() for name in archive.getnames()
+            } == {
+                "darkhephy": host.encode(),
+                **notices,
             }
             assert archive.getmember("darkhephy").mode == 0o755
 
     sums = (assets / "SHA256SUMS").read_text().splitlines()
-    assert sums == [f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}"
-                    for path in sorted(assets.glob("darkhephy-*"))]
+    assert sums == [
+        f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}"
+        for path in sorted(assets.glob("darkhephy-*"))
+    ]
     repeat = tmp_path / "repeat"
     package(sha, source, bundles, repeat)
     assert (repeat / "SHA256SUMS").read_text().splitlines() == sums

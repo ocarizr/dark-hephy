@@ -41,7 +41,31 @@ The shared MSVC settings enable level-four warnings as errors, standards-conform
 
 Each Windows domain test project produces a Microsoft Native Unit Test DLL discoverable in Visual Studio Test Explorer. Linux and macOS exercise their native binaries through the same pytest CLI suite. Keep Python tooling, dependencies and tests under the root python directory. CI upgrades pytest from PyPI on each run.
 
-EditorConfig covers encoding, line endings and indentation. clang-format 22.1.3 enforces braces, control-statement spacing and separation between function definitions. clang-tidy checks native code during CI. PRs and pushes to main run native builds and tests on all three hosts plus formatting, static analysis and ASan. Each squash commit on main publishes those three tested binaries with checksums. See the [contribution and release workflow](../CONTRIBUTING.md) for version selection, merge checks and release retries.
+EditorConfig covers encoding, line endings and indentation. clang-tidy checks native code during CI. PRs and pushes to main run native builds and tests on all three hosts plus formatting, static analysis and ASan. Each squash commit on main publishes those three tested binaries with checksums. See the [contribution and release workflow](../CONTRIBUTING.md) for version selection, merge checks and release retries.
+
+## Formatting
+
+From the repository root with Python 3.12 or later, Git and PowerShell 7 (`pwsh` on PATH):
+
+```sh
+python -m pip install -r python/requirements-format.txt
+python python/check_format.py
+```
+
+CI runs the same read-only command. It checks Git-tracked source and new files that Git does not ignore. Install the pinned formatters in the Python environment used for the check. If you create a virtual environment in the checkout, put it under the ignored `out/` directory.
+
+Leave a blank line between a completed control block and the next statement in its enclosing body, and separate adjacent function definitions. Keep continuation branches attached to the original block.
+
+| Source | Block and function style |
+| --- | --- |
+| C++ | Use braces around control bodies. Format with clang-format 22.1.3, then run `python python/block_spacing.py --fix` to insert missing blank lines. Keep `else`, `catch` and a do-loop's trailing `while` attached. |
+| Python | Use a colon and an indented suite. Format with `ruff format python`, then resolve any remaining blank-line diagnostics. Keep `elif`, `else`, `except` and `finally` attached. |
+| Bash and POSIX shell | Use `then`/`fi`, `do`/`done`, `case`/`esac` and braces for function bodies. Use shfmt with two spaces and the script's dialect. Keep `elif` and `else` attached. |
+| PowerShell | Use brace-delimited bodies. The PowerShell parser checks spacing without running the scripts. Keep `elseif`, `else`, `catch`, `finally` and a do-loop's trailing `while` or `until` attached. |
+
+GitHub Actions `run` steps follow their selected shell. Use a literal YAML block (`run: |`) for multiline scripts and set `shell` when the runner is specified by an expression or label list and the job supplies no shell default.
+
+Enable validation in the same change that introduces the first real source file or workflow script in a new language. For Windows batch, use parenthesized `if` and `for` blocks, keep `) else (` together, and blank-line separate completed blocks from the next command and label-based subroutines from one another. Introduce batch validation with the first `.bat`, `.cmd` or workflow `shell: cmd` script. For TypeScript, require braces on control bodies, keep `else`, `catch`, `finally` and the trailing `while` attached, and use a blank line after a completed block and between functions. Integrate its formatter and any syntax-aware spacing check when the first TypeScript source lands. Apply the same principles using the native block delimiters and attached branch syntax of any other newly introduced language.
 
 ## Host binaries and game targets
 

@@ -28,10 +28,12 @@ int launch(const fs::path &exe, const std::vector<std::string> &args)
                 ++slashes;
                 continue;
             }
+
             out.append(c == L'"' ? 2 * slashes + 1 : slashes, L'\\');
             out += c;
             slashes = 0;
         }
+
         return out.append(slashes * 2, L'\\') + L"\"";
     };
     std::wstring command = quote(exe.wstring());
@@ -39,6 +41,7 @@ int launch(const fs::path &exe, const std::vector<std::string> &args)
     {
         command += L" " + quote(dh::from_utf8(arg).wstring());
     }
+
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
@@ -47,6 +50,7 @@ int launch(const fs::path &exe, const std::vector<std::string> &args)
     {
         throw std::runtime_error("Could not start " + exe.string());
     }
+
     CloseHandle(process.hThread);
     WaitForSingleObject(process.hProcess, INFINITE);
     DWORD code = 1;
@@ -61,12 +65,14 @@ int launch(const fs::path &exe, const std::vector<std::string> &args)
     {
         argv.push_back(arg.data());
     }
+
     argv.push_back(nullptr);
     pid_t child;
     if (posix_spawn(&child, exe.c_str(), nullptr, nullptr, argv.data(), environ) != 0)
     {
         throw std::runtime_error("Could not start " + exe.string());
     }
+
     int status;
     while (waitpid(child, &status, 0) < 0)
     {
@@ -75,6 +81,7 @@ int launch(const fs::path &exe, const std::vector<std::string> &args)
             throw std::runtime_error("Failed waiting for engine");
         }
     }
+
     return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : 1;
 #endif
 }
@@ -111,14 +118,17 @@ UnrealTools locate(const fs::path &root)
                 {
                     throw std::runtime_error("Ambiguous bundled .NET runtime");
                 }
+
                 tools.dotnet = f.path();
             }
         }
     }
+
     if (!fs::is_regular_file(tools.editor) || !fs::is_regular_file(tools.automation) || tools.dotnet.empty())
     {
         throw std::runtime_error("Incomplete Unreal installation: " + root.string());
     }
+
     return tools;
 }
 
@@ -148,11 +158,13 @@ int execute(const UnrealTools &tools, const std::string &step, const fs::path &p
         return launch(tools.editor,
                       {utf8(project), "-run=DataValidation", "-unattended", "-nop4", "-NullRHI", "-stdout"});
     }
+
     if (step == "build_editor")
     {
         return launch(tools.dotnet, {utf8(tools.automation), "BuildTarget", "-target=Editor",
                                      "-project=" + utf8(project), "-notools", "-unattended", "-nop4"});
     }
+
     if (step == "test")
     {
         fs::create_directory(output);
@@ -164,6 +176,7 @@ int execute(const UnrealTools &tools, const std::string &step, const fs::path &p
         {
             return 1;
         }
+
         std::ifstream evidence(log);
         constexpr std::string_view marker = "LogAutomationCommandLine: Display: Running ";
         std::string line;
@@ -182,12 +195,15 @@ int execute(const UnrealTools &tools, const std::string &step, const fs::path &p
                 }
             }
         }
+
         return 1;
     }
+
     if (step != "package")
     {
         throw std::invalid_argument("Unsupported Unreal operation: " + step);
     }
+
     auto args = package_arguments(utf8(project), utf8(output), platform);
     args.insert(args.begin(), utf8(tools.automation));
     auto status = launch(tools.dotnet, args);
@@ -201,6 +217,7 @@ int execute(const UnrealTools &tools, const std::string &step, const fs::path &p
             }
         }
     }
+
     return 1;
 }
 } // namespace dh
