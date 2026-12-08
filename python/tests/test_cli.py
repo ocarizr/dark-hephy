@@ -5,6 +5,8 @@ import subprocess
 
 import pytest
 
+from release_version import declared_version
+
 
 @pytest.fixture
 def run(tmp_path):
@@ -23,6 +25,11 @@ def project(tmp_path, run):
     (tmp_path / "First Game.uproject").write_text("{}", encoding="utf-8")
     run("init")
     return tmp_path / "Build.dh"
+
+
+def test_binary_reports_checked_in_version(run):
+    header = Path(__file__).resolve().parents[2] / "src/version.hpp"
+    assert run("--version").strip() == f"darkhephy {declared_version(header.read_text())}"
 
 
 def test_init_requires_a_project(run):
