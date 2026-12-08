@@ -1,14 +1,45 @@
 name: Native health
 on:
   pull_request:
-  push:
     branches: [main]
   workflow_call:
+    outputs:
+      version:
+        description: Numeric version from the tested commit
+        value: ${{ jobs.version.outputs.version }}
 
 permissions:
   contents: read
 
 jobs:
+  version:
+    name: Release version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+      - id: check
+        name: Compare committed versions
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            git fetch --no-tags origin refs/heads/main
+            base=$(git rev-parse FETCH_HEAD)
+          else
+            base=$BEFORE
+            if [[ "$(git show -s --format=%P HEAD)" != "$base" ]]; then
+              echo "Expected one squash commit on main" >&2
+              exit 1
+            fi
+          fi
+          version=$(python3 python/release_version.py "$base" "$GITHUB_SHA")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   native:
     strategy:
       fail-fast: false
@@ -23,13 +54,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Set release version
-        if: github.ref_type == 'tag'
-        shell: pwsh
-        run: |
-          if ($env:GITHUB_REF_NAME -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid release tag' }
-          $version = $env:GITHUB_REF_NAME.Substring(1)
-          Set-Content src/version.hpp "#pragma once`n#define DARKHEPHY_VERSION `"$version`""
+        with:
+          ref: ${{ github.sha }}
       - uses: microsoft/setup-msbuild@v2
         if: runner.os == 'Windows'
         with:
@@ -66,9 +92,10 @@ jobs:
           $env:DARKHEPHY_BINARY = "$dir/darkhephy$ext"
           python -m pytest python
       - uses: actions/upload-artifact@v4
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push'
         with:
-          name: darkhephy-${{ matrix.host }}
+          name: darkhephy-${{ github.sha }}-${{ matrix.host }}
+          overwrite: true
           path: out/${{ matrix.host }}/Release/darkhephy${{ runner.os == 'Windows' && '.exe' || '' }}
           if-no-files-found: error
 
@@ -76,8 +103,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Test release eligibility
-        run: bash tests/release_test.sh
+        with:
+          ref: ${{ github.sha }}
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'

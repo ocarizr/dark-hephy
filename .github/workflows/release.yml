@@ -1,52 +1,35 @@
-name: Tagged release
+name: Release main commit
 on:
   push:
-    tags: ['v*']
+    branches: [main]
 
 permissions:
   contents: read
 
 jobs:
-  eligibility:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Verify numeric version and main ancestry
-        run: bash .github/scripts/check-release.sh
-
   health:
-    needs: eligibility
     uses: ./.github/workflows/health.yml
 
   publish:
     needs: health
     runs-on: ubuntu-24.04
+    concurrency:
+      group: publish-v${{ needs.health.outputs.version }}
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-      - run: bash .github/scripts/check-release.sh
+          ref: ${{ github.sha }}
       - uses: actions/download-artifact@v4
         with:
-          pattern: darkhephy-*
+          pattern: darkhephy-${{ github.sha }}-*
           path: bundles
-      - name: Archive verified binaries and create release
+      - name: Package the three tested executables
+        run: python3 python/package_release.py "$GITHUB_SHA"
+      - name: Publish verified release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir assets
-          for dir in bundles/*; do
-            name=$(basename "$dir")
-            if [[ -f "$dir/darkhephy.exe" ]]; then
-              zip -j "assets/$name.zip" "$dir/darkhephy.exe"
-            else
-              chmod +x "$dir/darkhephy"
-              tar -czf "assets/$name.tar.gz" -C "$dir" darkhephy
-            fi
-          done
-          (cd assets && sha256sum darkhephy-* > SHA256SUMS)
-          gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+          VERSION: ${{ needs.health.outputs.version }}
+        run: python3 python/publish_release.py "$VERSION" "$GITHUB_SHA" assets
