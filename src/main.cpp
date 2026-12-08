@@ -3,31 +3,172 @@
 #include "unreal.hpp"
 #include "version.hpp"
 #include "workflow.hpp"
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <set>
 #include <sstream>
+#include <utility>
 
 namespace fs = std::filesystem;
 
 namespace dh::cli
 {
+enum class Command
+{
+    Unknown,
+    Init,
+    Check,
+    Doctor,
+    Plan,
+    Run,
+    Help,
+    Version,
+};
+
+enum class Option
+{
+    None,
+    File,
+    Project,
+    Engine,
+    Out,
+};
+
+constexpr auto executable_name = "darkhephy";
+constexpr auto default_definition = "Build.dh";
+constexpr auto engine_root_environment = "DARKHEPHY_ENGINE_ROOT";
+constexpr auto state_directory = ".darkhephy";
+constexpr auto run_directory = "runs";
+constexpr auto step_directory_prefix = "step-";
+
 struct Options
 {
-    std::string command, name;
-    fs::path file = "Build.dh", project, engine, out;
+    Command command = Command::Unknown;
+    std::string name;
+    fs::path file = default_definition, project, engine, out;
 };
+
+struct OptionSpec
+{
+    Option option;
+    std::string_view spelling;
+    std::string_view value_name;
+    fs::path Options::*destination;
+};
+
+constexpr OptionSpec file_option{Option::File, "--file", "PATH", &Options::file};
+constexpr OptionSpec project_option{Option::Project, "--project", "PATH", &Options::project};
+constexpr OptionSpec engine_option{Option::Engine, "--engine", "UE_ROOT", &Options::engine};
+constexpr OptionSpec out_option{Option::Out, "--out", "NEW_DIR", &Options::out};
+constexpr OptionSpec option_specs[]{file_option, project_option, engine_option, out_option};
+
+struct CommandSpec
+{
+    Command command;
+    std::string_view spelling;
+    bool requires_workflow;
+    // All commands with path options accept --file. These are the command-specific additions.
+    std::array<Option, 2> extra_options;
+};
+
+constexpr CommandSpec help_command{Command::Help, "--help", false, {}};
+constexpr CommandSpec command_specs[]{
+    {Command::Init, "init", false, {Option::Project}},
+    {Command::Check, "check", false, {}},
+    {Command::Doctor, "doctor", false, {Option::Engine}},
+    {Command::Plan, "plan", true, {}},
+    {Command::Run, "run", true, {Option::Engine, Option::Out}},
+    help_command,
+    {Command::Version, "--version", false, {}},
+};
+
+bool is_standalone(Command command)
+{
+    return command == Command::Help || command == Command::Version;
+}
+
+bool accepts(const CommandSpec &command, Option option)
+{
+    return !is_standalone(command.command) &&
+           (option == Option::File ||
+            std::ranges::find(command.extra_options, option) != command.extra_options.end());
+}
+
+std::string option_usage(const OptionSpec &option)
+{
+    return std::string(option.spelling) + " " + std::string(option.value_name);
+}
+
+void print_help()
+{
+    std::cout << executable_name;
+    std::string_view separator = " ";
+    for (const auto &command : command_specs)
+    {
+        if (is_standalone(command.command))
+        {
+            continue;
+        }
+
+        std::cout << separator << command.spelling;
+        separator = " | ";
+        if (command.requires_workflow)
+        {
+            std::cout << " NAME";
+        }
+
+        for (const auto &option : option_specs)
+        {
+            if (option.option != Option::File && option.option != Option::Engine &&
+                accepts(command, option.option))
+            {
+                std::cout << " [" << option.spelling << ' ' << option.value_name << ']';
+            }
+        }
+    }
+
+    std::cout << "\nUse " << file_option.spelling << ' ' << file_option.value_name
+              << " to select a definition. ";
+    separator = "";
+    for (const auto &command : command_specs)
+    {
+        if (accepts(command, Option::Engine))
+        {
+            std::cout << separator << command.spelling;
+            separator = "/";
+        }
+    }
+
+    std::cout << " accept " << engine_option.spelling << ' ' << engine_option.value_name
+              << ".\nBuilt-in workflows: " << dh::preflight_workflow << ", " << dh::validate_workflow << ", "
+              << dh::test_workflow << ", " << dh::package_workflow << '\n';
+}
 
 Options options(int argc, char **argv)
 {
+    const auto command = std::ranges::find(command_specs, argc > 1 ? argv[1] : "", &CommandSpec::spelling);
+    // Help and version are standalone. Other invocations keep the normal option diagnostics.
+    constexpr CommandSpec unknown{Command::Unknown, "", false, {}};
+    const auto &spec = command == std::end(command_specs) || (argc != 2 && is_standalone(command->command))
+                           ? unknown
+                           : *command;
+
     Options o;
-    o.command = argc > 1 ? argv[1] : "";
+    o.command = spec.command;
+    if (is_standalone(o.command))
+    {
+        return o;
+    }
+
     int i = 2;
-    if (o.command == "run" || o.command == "plan")
+    if (spec.requires_workflow)
     {
         if (i == argc)
         {
@@ -37,36 +178,23 @@ Options options(int argc, char **argv)
         o.name = argv[i++];
     }
 
-    std::set<std::string> seen;
+    std::set<Option> seen;
     while (i < argc)
     {
-        std::string key = argv[i++];
-        if (i == argc || !seen.insert(key).second)
+        std::string_view key = argv[i++];
+        const auto option = std::ranges::find(option_specs, key, &OptionSpec::spelling);
+        if (i == argc || (option != std::end(option_specs) && !seen.insert(option->option).second))
         {
-            throw std::invalid_argument("Missing value or repeated option: " + key);
+            throw std::invalid_argument("Missing value or repeated option: " + std::string(key));
         }
 
-        fs::path value = dh::from_utf8(argv[i++]);
-        if (key == "--file")
+        auto value = dh::from_utf8(argv[i++]);
+        if (option == std::end(option_specs) || !accepts(spec, option->option))
         {
-            o.file = value;
+            throw std::invalid_argument("Unsupported option: " + std::string(key));
         }
-        else if (key == "--project" && o.command == "init")
-        {
-            o.project = value;
-        }
-        else if (key == "--engine" && (o.command == "run" || o.command == "doctor"))
-        {
-            o.engine = value;
-        }
-        else if (key == "--out" && o.command == "run")
-        {
-            o.out = value;
-        }
-        else
-        {
-            throw std::invalid_argument("Unsupported option: " + key);
-        }
+
+        o.*(option->destination) = std::move(value);
     }
 
     o.file = fs::absolute(o.file);
@@ -94,11 +222,11 @@ void init(const Options &o)
                 continue;
             }
 
-            if (it->is_regular_file() && it->path().extension() == ".uproject")
+            if (it->is_regular_file() && it->path().extension() == dh::unreal_project_extension)
             {
                 if (!project.empty())
                 {
-                    throw std::invalid_argument("Multiple projects; select --project PATH");
+                    throw std::invalid_argument("Multiple projects; select " + option_usage(project_option));
                 }
 
                 project = it->path();
@@ -106,15 +234,16 @@ void init(const Options &o)
         }
     }
 
-    if (project.extension() != ".uproject" || !fs::is_regular_file(project))
+    if (project.extension() != dh::unreal_project_extension || !fs::is_regular_file(project))
     {
-        throw std::invalid_argument("Select an existing .uproject with --project PATH");
+        throw std::invalid_argument("Select an existing " + std::string(dh::unreal_project_extension) +
+                                    " with " + option_usage(project_option));
     }
 
     auto bytes = fs::relative(project, o.file.parent_path()).generic_u8string();
     std::ostringstream definition;
-    definition << "format 1\nengine unreal { project = "
-               << std::quoted(std::string(bytes.begin(), bytes.end())) << " }\n";
+    definition << "format " << dh::definition_format_version << "\nengine " << dh::unreal_provider
+               << " { project = " << std::quoted(std::string(bytes.begin(), bytes.end())) << " }\n";
     auto data = definition.str();
     dh::parse(data);
 #ifdef _WIN32
@@ -138,15 +267,16 @@ void init(const Options &o)
 
 int dispatch(const Options &o)
 {
-    if (o.command == "init")
+    if (o.command == Command::Init)
     {
         init(o);
         return 0;
     }
 
-    if (o.command != "check" && o.command != "plan" && o.command != "doctor" && o.command != "run")
+    if (o.command == Command::Unknown)
     {
-        throw std::invalid_argument("Unknown command. Run darkhephy --help");
+        throw std::invalid_argument("Unknown command. Run " + std::string(executable_name) + " " +
+                                    std::string(help_command.spelling));
     }
 
     std::ifstream stream(o.file, std::ios::binary);
@@ -158,19 +288,19 @@ int dispatch(const Options &o)
     std::ostringstream source;
     source << stream.rdbuf();
     auto file = dh::parse(source.str());
-    if (file.engine.provider != "unreal")
+    if (file.engine.provider != dh::unreal_provider)
     {
         throw std::invalid_argument("Engine adapter unavailable: " + file.engine.provider);
     }
 
-    if (o.command == "check")
+    if (o.command == Command::Check)
     {
         std::cout << "Definition valid\n";
         return 0;
     }
 
-    auto steps = o.command == "doctor" ? std::vector<std::string>{} : dh::plan(file, o.name);
-    if (o.command == "plan")
+    auto steps = o.command == Command::Doctor ? std::vector<std::string>{} : dh::plan(file, o.name);
+    if (o.command == Command::Plan)
     {
         for (const auto &step : steps)
         {
@@ -181,7 +311,7 @@ int dispatch(const Options &o)
     }
 
     auto project = o.file.parent_path() / dh::from_utf8(file.engine.project);
-    if (project.extension() != ".uproject" || !fs::is_regular_file(project))
+    if (project.extension() != dh::unreal_project_extension || !fs::is_regular_file(project))
     {
         throw std::runtime_error("Missing Unreal project: " + project.string());
     }
@@ -189,7 +319,7 @@ int dispatch(const Options &o)
     auto engine = o.engine;
     if (engine.empty())
     {
-        if (auto *path = std::getenv("DARKHEPHY_ENGINE_ROOT"))
+        if (auto *path = std::getenv(engine_root_environment))
         {
             engine = dh::from_utf8(path);
         }
@@ -197,11 +327,12 @@ int dispatch(const Options &o)
 
     if (engine.empty())
     {
-        throw std::runtime_error("Set DARKHEPHY_ENGINE_ROOT or pass --engine PATH");
+        throw std::runtime_error("Set " + std::string(engine_root_environment) + " or pass " +
+                                 std::string(engine_option.spelling) + " PATH");
     }
 
     auto tools = dh::locate(fs::absolute(engine));
-    if (o.command == "doctor")
+    if (o.command == Command::Doctor)
     {
         std::cout << "Project " << project << "\nEditor " << tools.editor << "\nUAT " << tools.automation
                   << '\n';
@@ -209,7 +340,8 @@ int dispatch(const Options &o)
     }
 
     auto id = std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
-    auto out = fs::absolute(o.out.empty() ? o.file.parent_path() / ".darkhephy" / "runs" / id : o.out);
+    auto out =
+        fs::absolute(o.out.empty() ? o.file.parent_path() / state_directory / run_directory / id : o.out);
     fs::create_directories(out.parent_path());
     if (!fs::create_directory(out))
     {
@@ -219,7 +351,7 @@ int dispatch(const Options &o)
     size_t index = 0;
     for (const auto &step : steps)
     {
-        auto product = out / ("step-" + std::to_string(++index));
+        auto product = out / (step_directory_prefix + std::to_string(++index));
         std::cout << step << " -> " << product << std::endl;
         if (dh::execute(tools, step, project, product) != 0)
         {
@@ -237,21 +369,18 @@ int main(int argc, char **argv)
 {
     try
     {
-        if (argc == 2 && std::string_view(argv[1]) == "--version")
+        const auto options = dh::cli::options(argc, argv);
+        switch (options.command)
         {
-            std::cout << "darkhephy " << DARKHEPHY_VERSION << '\n';
+        case dh::cli::Command::Version:
+            std::cout << dh::cli::executable_name << ' ' << DARKHEPHY_VERSION << '\n';
             return 0;
-        }
-
-        if (argc == 2 && std::string_view(argv[1]) == "--help")
-        {
-            std::cout << "darkhephy init [--project PATH] | check | doctor | plan NAME | run NAME [--out "
-                         "NEW_DIR]\nUse --file PATH to select a definition. doctor/run accept --engine "
-                         "UE_ROOT.\nBuilt-in workflows: preflight, validate, test, package\n";
+        case dh::cli::Command::Help:
+            dh::cli::print_help();
             return 0;
+        default:
+            return dh::cli::dispatch(options);
         }
-
-        return dh::cli::dispatch(dh::cli::options(argc, argv));
     }
     catch (const std::invalid_argument &error)
     {

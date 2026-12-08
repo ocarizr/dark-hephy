@@ -4,12 +4,12 @@ namespace dh
 {
 std::vector<std::string> plan(const Definition &file, const std::string &name)
 {
-    if (name == "preflight")
+    if (name == preflight_workflow)
     {
         return {"build_editor", "validate", "test"};
     }
 
-    if (name == "package" || name == "validate" || name == "test")
+    if (name == package_workflow || name == validate_workflow || name == test_workflow)
     {
         return {name};
     }
