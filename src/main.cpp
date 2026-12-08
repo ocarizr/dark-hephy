@@ -360,7 +360,7 @@ InstalledUnreal locate_unreal(const Options &o, const dh::EngineResource &resour
 
 int run(const Options &o, const dh::ResolvedPlan &plan)
 {
-    const auto [project, tools] = locate_unreal(o, plan.engine(), plan.target());
+    const auto installed = locate_unreal(o, plan.engine(), plan.target());
     auto id = std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
     auto out =
         fs::absolute(o.out.empty() ? o.file.parent_path() / state_directory / run_directory / id : o.out);
@@ -374,7 +374,7 @@ int run(const Options &o, const dh::ResolvedPlan &plan)
         const auto name = dh::operation_name(step.operation);
         auto product = out / (step_directory_prefix + std::to_string(index));
         std::cout << name << " -> " << product << std::endl;
-        if (dh::execute(tools, step.operation, plan.target(), project, product) != 0)
+        if (dh::execute(installed.tools, step.operation, plan.target(), installed.project, product) != 0)
         {
             std::cerr << name << " failed\n";
             return 1;
