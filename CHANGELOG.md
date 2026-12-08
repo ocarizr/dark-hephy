@@ -2,6 +2,16 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.1.6
+
+### Added
+
+- `darkhephy plan NAME --json` previews the engine provider, host target, ordered operations and required capabilities without an engine installation.
+
+### Changed
+
+- Workflow previews and runs share the same resolved plan. A run checks every step's required capabilities before starting any engine operation.
+
 ## 0.1.5
 
 ### Changed

@@ -2,6 +2,27 @@
 
 These are target user journeys for v1.0. For a realistic starting file, copy [the Harbor example](../examples/project/Build.dh) into a game checkout as `Build.dh`. Change its project path, scene and test selector to ones that exist in the game. The example assumes a provisioned editor, a working game and build tools for the selected target.
 
+## Preview a local workflow
+
+`darkhephy plan NAME` prints one operation per line. `darkhephy plan NAME --json` prints a single JSON object to stdout. Both commands accept `--file PATH` and default to `Build.dh`.
+
+```json
+{
+  "workflow": "preflight",
+  "engine_provider": "unreal",
+  "host_target": "windows",
+  "steps": [
+    {"operation": "build_editor", "required_capabilities": ["editor_build"]},
+    {"operation": "validate", "required_capabilities": ["asset_validation"]},
+    {"operation": "test", "required_capabilities": ["automation_tests"]}
+  ]
+}
+```
+
+`workflow` is the requested built-in or custom workflow name. `engine_provider` is the provider ID from the engine declaration. `host_target` is `windows`, `linux` or `macos`, based on the host running the command. `steps` preserves execution order, including repeated operations. Each step names one operation and lists its required capability IDs. The `package` operation requires `development_package`.
+
+Planning resolves the provider and checks every step against its declared capabilities offline. An unknown provider or missing capability produces a diagnostic on stderr and exits with status 2. `run` resolves the same plan and checks the installed engine and project before starting any operation.
+
 ## First package
 
 From a fresh checkout with one discoverable UE project, run the following.

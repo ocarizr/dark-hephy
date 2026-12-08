@@ -85,14 +85,30 @@ int launch(const fs::path &exe, const std::vector<std::string> &args)
     return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : 1;
 #endif
 }
-#if defined(_WIN32)
-constexpr auto platform = "Win64", editor = "Win64/UnrealEditor-Cmd.exe", runtime = "dotnet.exe",
-               rid = "win-x64";
-#elif defined(__APPLE__)
-constexpr auto platform = "Mac", editor = "Mac/UnrealEditor-Cmd", runtime = "dotnet", rid = "mac-arm64";
-#else
-constexpr auto platform = "Linux", editor = "Linux/UnrealEditor-Cmd", runtime = "dotnet", rid = "linux-x64";
-#endif
+
+struct UnrealPlatform
+{
+    const char *name;
+    const char *editor;
+    const char *runtime;
+    const char *rid;
+};
+
+UnrealPlatform unreal_platform(dh::HostTarget target)
+{
+    switch (target)
+    {
+    case dh::HostTarget::Windows:
+        return {"Win64", "Win64/UnrealEditor-Cmd.exe", "dotnet.exe", "win-x64"};
+    case dh::HostTarget::MacOS:
+        return {"Mac", "Mac/UnrealEditor-Cmd", "dotnet", "mac-arm64"};
+    case dh::HostTarget::Linux:
+        return {"Linux", "Linux/UnrealEditor-Cmd", "dotnet", "linux-x64"};
+    }
+
+    throw std::logic_error("Unknown Unreal host target");
+}
+
 std::string utf8(const fs::path &path)
 {
     auto s = path.u8string();
@@ -102,17 +118,18 @@ std::string utf8(const fs::path &path)
 
 namespace dh
 {
-UnrealTools locate(const fs::path &root)
+UnrealTools locate(const fs::path &root, HostTarget target)
 {
+    const auto platform = unreal_platform(target);
     auto bin = root / "Engine/Binaries";
-    UnrealTools tools{bin / editor, {}, bin / "DotNET/AutomationTool/AutomationTool.dll"};
+    UnrealTools tools{bin / platform.editor, {}, bin / "DotNET/AutomationTool/AutomationTool.dll"};
     auto bundled = bin / "ThirdParty/DotNet";
     if (fs::is_directory(bundled))
     {
         for (auto &f : fs::recursive_directory_iterator(bundled))
         {
-            if (f.path().filename() == runtime && f.path().parent_path().filename() == rid &&
-                f.is_regular_file())
+            if (f.path().filename() == platform.runtime &&
+                f.path().parent_path().filename() == platform.rid && f.is_regular_file())
             {
                 if (!tools.dotnet.empty())
                 {
@@ -133,11 +150,11 @@ UnrealTools locate(const fs::path &root)
 }
 
 std::vector<std::string> package_arguments(const std::string &project, const std::string &archive,
-                                           const std::string &target)
+                                           HostTarget target)
 {
     return {"BuildCookRun",
             "-project=" + project,
-            "-platform=" + target,
+            std::string("-platform=") + unreal_platform(target).name,
             "-clientconfig=Development",
             "-build",
             "-cook",
@@ -150,22 +167,22 @@ std::vector<std::string> package_arguments(const std::string &project, const std
             "-nop4"};
 }
 
-int execute(const UnrealTools &tools, const std::string &step, const fs::path &project,
+int execute(const UnrealTools &tools, Operation operation, HostTarget target, const fs::path &project,
             const fs::path &output)
 {
-    if (step == "validate")
+    if (operation == Operation::Validate)
     {
         return launch(tools.editor,
                       {utf8(project), "-run=DataValidation", "-unattended", "-nop4", "-NullRHI", "-stdout"});
     }
 
-    if (step == "build_editor")
+    if (operation == Operation::BuildEditor)
     {
         return launch(tools.dotnet, {utf8(tools.automation), "BuildTarget", "-target=Editor",
                                      "-project=" + utf8(project), "-notools", "-unattended", "-nop4"});
     }
 
-    if (step == "test")
+    if (operation == Operation::Test)
     {
         fs::create_directory(output);
         auto log = output / "automation.log";
@@ -199,12 +216,12 @@ int execute(const UnrealTools &tools, const std::string &step, const fs::path &p
         return 1;
     }
 
-    if (step != "package")
+    if (operation != Operation::Package)
     {
-        throw std::invalid_argument("Unsupported Unreal operation: " + step);
+        throw std::logic_error("Unknown Unreal operation");
     }
 
-    auto args = package_arguments(utf8(project), utf8(output), platform);
+    auto args = package_arguments(utf8(project), utf8(output), target);
     args.insert(args.begin(), utf8(tools.automation));
     auto status = launch(tools.dotnet, args);
     if (status == 0 && fs::is_directory(output))

@@ -1,8 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <AutoVisualizer xmlns="http://schemas.microsoft.com/vstudio/debugger/natvis/2010">
   <Type Name="dh::Definition"><DisplayString>{engine.provider} project {engine.project}</DisplayString><Expand><Item Name="Engine">engine</Item><Item Name="Pipelines">pipelines</Item></Expand></Type>
+  <Type Name="dh::EngineAdapter">
+    <DisplayString>{provider}</DisplayString>
+    <Expand><Item Name="Provider">provider</Item><Item Name="Capabilities">capabilities</Item></Expand>
+  </Type>
+  <Type Name="dh::ResolvedPlan">
+    <DisplayString>{workflow_name} via {engine_resource.provider} on {host_target}</DisplayString>
+    <Expand>
+      <Item Name="Workflow">workflow_name</Item>
+      <Item Name="Engine">engine_resource</Item>
+      <Item Name="Host Target">host_target</Item>
+      <Item Name="Steps">resolved_steps</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::ResolvedStep">
+    <DisplayString>{operation}</DisplayString>
+    <Expand><Item Name="Operation">operation</Item><Item Name="Required Capabilities">required_capabilities</Item></Expand>
+  </Type>
   <Type Name="dh::UnrealTools"><DisplayString>UE editor {editor}</DisplayString><Expand><Item Name="Editor">editor</Item><Item Name="Automation Tool">automation</Item><Item Name="Runtime">dotnet</Item></Expand></Type>
-  <Type Name="dh::cli::Options"><DisplayString>{command} {name}</DisplayString><Expand><Item Name="Workflow">name</Item><Item Name="Definition">file</Item><Item Name="Project">project</Item><Item Name="Engine">engine</Item><Item Name="Output">out</Item></Expand></Type>
+  <Type Name="dh::cli::Options"><DisplayString>{command} {name}</DisplayString><Expand><Item Name="Workflow">name</Item><Item Name="Definition">file</Item><Item Name="Project">project</Item><Item Name="Engine">engine</Item><Item Name="Output">out</Item><Item Name="JSON">json</Item></Expand></Type>
   <Type Name="dh::syntax::Reader"><DisplayString>Definition reader at byte {offset}</DisplayString><Expand><Item Name="Source">input</Item><Item Name="Offset">offset</Item></Expand></Type>
   <Type Name="dh::EngineResource"><DisplayString>{provider} {project}</DisplayString></Type>
 </AutoVisualizer>
