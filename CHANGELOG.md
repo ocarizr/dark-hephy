@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.1.8
+
+### Added
+
+- An opt-in Unreal Win64 fixture generates maps on the selected engine, records the uncooked dependency graph, inventories staged Pak files, and checks default-map startup. The qualification matrix records results and rerun instructions for each target build.
+
 ## 0.1.7
 
 ### Added

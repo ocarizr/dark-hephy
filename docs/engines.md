@@ -39,6 +39,8 @@ The provisioner must supply a clean disposable copy including a local developer'
 
 ## Host and target coverage
 
+See [Win64 Unreal package inventory qualification](unreal-package-qualification.md) for the standalone package evidence fixture, per-build observations and rerun procedure.
+
 First certification fixture is one **pinned UE 5.6 patch/build ID** with a small C++ game, editor target, two maps sharing a dependency, an unrelated map, a deliberately broken asset, a static-lighting level and a smoke test. Record the exact patch, source/installed distribution, toolchain and SDKs in the fixture manifest before claiming support. Certify Win64 on Windows first, then Linux on Linux and macOS on macOS. Each cell requires a native CLI run and an engine package smoke test. A newer engine minor must pass the same evidence gate. Editor-only validation can be available on a host that lacks a game target SDK.
 
 Android and iOS require SDK/device or signing profiles. PlayStation, Xbox and Switch require licensed kits, SDKs and a private provider. Each target graduates independently; the public catalog can represent it before a release advertises support. Keep restricted commands and vendor material in licensed studio packages.
