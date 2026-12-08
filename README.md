@@ -27,3 +27,9 @@ pipeline qa { validate package }
 Run `darkhephy run qa` to execute those steps in order. Built-ins are `preflight`, `validate`, `test` and `package`. Preflight builds the editor, runs the Data Validation commandlet, then runs Unreal's Smoke filter. Engine output streams to the console. Smoke tests retain the engine log and native JSON report. A failed step stops the workflow. Runs write under `.darkhephy/runs` or an explicitly selected **new** directory (`--out PATH`). The package archive is printed at the end of its step.
 
 The MVP accepts one Unreal resource, its project path, and ordered pipelines of unparameterized validate/test/package operations. The [v1.0 specification](docs/README.md) also describes planned features, including stores, strict scene selection, isolated light bakes, JUnit reporting, workspace leasing and VS Code support. Use a separate game checkout per concurrent run. See [native development](docs/native-development.md) for tests and release procedures.
+
+## License and product credit
+
+Dark Hephy's [custom attribution license](LICENSE) permits royalty-free private and commercial use. If you use Dark Hephy to develop or build a public or commercial product or service, copy the line from the [credits.txt](credits.txt) shipped with your version into a place your users can find, such as a game's credits screen. This applies even if Dark Hephy runs only in CI.
+
+> Built with Dark Hephy, developed by Rafael Ocariz.
