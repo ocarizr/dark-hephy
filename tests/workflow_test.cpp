@@ -1,3 +1,4 @@
+#include "../src/language.hpp"
 #include "../src/unreal.hpp"
 #include "../src/workflow.hpp"
 #include <CppUnitTest.h>
@@ -9,15 +10,16 @@ namespace tests
 {
 namespace
 {
-constexpr dh::Capability studio_capabilities[]{dh::Capability::AssetValidation,
-                                               dh::Capability::DevelopmentPackage};
+constexpr dh::Capability studio_capabilities[]{
+    dh::Capability::AssetValidation, dh::Capability::DevelopmentPackage,
+    dh::Capability::PackageSceneSelection, dh::Capability::PackageBootScene, dh::Capability::StrictPackage};
 constexpr dh::EngineAdapter studio_adapter{"studio", studio_capabilities};
 constexpr dh::EngineAdapter adapters[]{dh::unreal_adapter, studio_adapter};
 
 dh::Definition qa_definition()
 {
     return {{std::string(dh::unreal_adapter.provider), "Game.uproject"},
-            {{"qa", {dh::Operation::Validate, dh::Operation::Package}}}};
+            {{"qa", {{dh::Operation::Validate}, {dh::Operation::Package}}}}};
 }
 } // namespace
 
@@ -64,7 +66,7 @@ TEST_CLASS(WorkflowTests)
     {
         auto file = qa_definition();
         file.engine = {"studio", "Game"};
-        file.pipelines.at("qa").push_back(dh::Operation::Test);
+        file.pipelines.at("qa").push_back({dh::Operation::Test});
 
         size_t started = 0;
         std::string diagnostic;
@@ -90,6 +92,57 @@ TEST_CLASS(WorkflowTests)
     {
         Assert::ExpectException<std::invalid_argument>(
             [] { dh::plan(qa_definition(), "missing", adapters, dh::HostTarget::Windows); });
+    }
+
+    TEST_METHOD(ResolvesAndExecutesIndependentPackageSelectionsAcrossResources)
+    {
+        constexpr std::string_view source = R"(format 1
+pipeline qa {
+    package { scenes = ["night", "harbor"] boot = "harbor" strict = true }
+    package { scenes = ["harbor"] }
+    package
+}
+engine studio { project = "A" scenes = { harbor = "level:1" night = "level:2" } }
+)";
+        auto definition = dh::parse(source);
+        const auto a = dh::plan(definition, "qa", adapters, dh::HostTarget::Windows);
+        definition.engine =
+            dh::parse(
+                R"(format 1 engine studio { project = "B" scenes = { night = "world:b" harbor = "world:a" } })")
+                .engine;
+        const auto b = dh::plan(definition, "qa", adapters, dh::HostTarget::Windows);
+        const auto &first = a.steps().at(0);
+        const auto &second = a.steps().at(1);
+        Assert::IsTrue(first.required_capabilities ==
+                       std::vector{dh::Capability::DevelopmentPackage, dh::Capability::PackageSceneSelection,
+                                   dh::Capability::PackageBootScene, dh::Capability::StrictPackage});
+        Assert::IsTrue(first.package.scenes == std::vector<dh::ResolvedScene>{
+                                                   {"night", "level:2", {source.find("\"night\"") + 1}},
+                                                   {"harbor", "level:1", {source.find("\"harbor\"") + 1}}});
+        Assert::IsTrue(first.package.boot->name == "harbor" && first.package.boot->asset_id == "level:1");
+        Assert::IsTrue(first.package.strict == true);
+        Assert::IsTrue(second.package.scenes.at(0).asset_id == "level:1");
+        Assert::IsFalse(second.package.boot.has_value());
+        Assert::IsFalse(second.package.strict.has_value());
+        Assert::IsTrue(a.steps().at(2).package == dh::ResolvedPackageOptions{});
+
+        std::vector<std::string> received;
+        const auto status = dh::execute_plan(b, [&](const dh::ResolvedStep &step, size_t index) {
+            Assert::IsTrue(step == b.steps().at(index - 1));
+            for (const auto &scene : step.package.scenes)
+            {
+                received.push_back(scene.asset_id);
+            }
+
+            if (step.package.boot)
+            {
+                received.push_back(step.package.boot->asset_id);
+            }
+
+            return 0;
+        });
+        Assert::AreEqual(0, status);
+        Assert::IsTrue(received == std::vector<std::string>{"world:b", "world:a", "world:a", "world:a"});
     }
 };
 } // namespace tests

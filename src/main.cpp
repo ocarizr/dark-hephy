@@ -291,6 +291,44 @@ void init(const Options &o)
     std::cout << o.file << '\n';
 }
 
+void print_scene(const dh::ResolvedScene &scene)
+{
+    std::cout << "{\"name\":" << std::quoted(scene.name) << ",\"asset_id\":" << std::quoted(scene.asset_id)
+              << '}';
+}
+
+void print_package_options(const dh::ResolvedPackageOptions &options)
+{
+    std::string_view separator;
+    std::cout << ",\"package\":{";
+    if (!options.scenes.empty())
+    {
+        std::cout << "\"scenes\":[";
+        for (const auto &scene : options.scenes)
+        {
+            std::cout << separator;
+            print_scene(scene);
+            separator = ",";
+        }
+
+        std::cout << ']';
+    }
+
+    if (options.boot)
+    {
+        std::cout << separator << "\"boot\":";
+        print_scene(*options.boot);
+        separator = ",";
+    }
+
+    if (options.strict)
+    {
+        std::cout << separator << "\"strict\":" << (*options.strict ? "true" : "false");
+    }
+
+    std::cout << '}';
+}
+
 void print_plan(const dh::ResolvedPlan &plan, bool json)
 {
     if (!json)
@@ -303,7 +341,6 @@ void print_plan(const dh::ResolvedPlan &plan, bool json)
         return;
     }
 
-    // Names in this output are definition identifiers or spellings from the domain vocabulary.
     std::cout << "{\"workflow\":" << std::quoted(plan.workflow())
               << ",\"engine_provider\":" << std::quoted(plan.engine().provider)
               << ",\"host_target\":" << std::quoted(dh::host_target_name(plan.target())) << ",\"steps\":[";
@@ -319,7 +356,13 @@ void print_plan(const dh::ResolvedPlan &plan, bool json)
             capability_separator = ",";
         }
 
-        std::cout << "]}";
+        std::cout << ']';
+        if (!step.package.scenes.empty() || step.package.boot || step.package.strict)
+        {
+            print_package_options(step.package);
+        }
+
+        std::cout << '}';
         separator = ",";
     }
 
@@ -374,7 +417,7 @@ int run(const Options &o, const dh::ResolvedPlan &plan)
         const auto name = dh::operation_name(step.operation);
         auto product = out / (step_directory_prefix + std::to_string(index));
         std::cout << name << " -> " << product << std::endl;
-        if (dh::execute(installed.tools, step.operation, plan.target(), installed.project, product) != 0)
+        if (dh::execute(installed.tools, step, plan.target(), installed.project, product) != 0)
         {
             std::cerr << name << " failed\n";
             return 1;
@@ -418,6 +461,7 @@ int dispatch(const Options &o)
     if (o.command == Command::Check || o.command == Command::Doctor)
     {
         dh::resolve_adapter(adapters, file.engine.provider);
+        dh::validate_package_selections(file);
         if (o.command == Command::Check)
         {
             std::cout << "Definition valid\n";

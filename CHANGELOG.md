@@ -2,6 +2,13 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.1.7
+
+### Added
+
+- Define engine scene aliases and set `scenes`, `boot` and `strict` independently for each package step. `darkhephy check` validates the selections offline and reports invalid references at their source locations.
+- Planning resolves logical scene names to adapter asset IDs and reports missing package capabilities before a run starts. Unreal continues to use project settings for bare packages. Explicit scene selection, boot overrides and strict packaging require adapter support.
+
 ## 0.1.6
 
 ### Added

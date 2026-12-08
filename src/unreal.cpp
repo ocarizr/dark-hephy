@@ -167,9 +167,20 @@ std::vector<std::string> package_arguments(const std::string &project, const std
             "-nop4"};
 }
 
-int execute(const UnrealTools &tools, Operation operation, HostTarget target, const fs::path &project,
+int execute(const UnrealTools &tools, const ResolvedStep &step, HostTarget target, const fs::path &project,
             const fs::path &output)
 {
+    if (step.package.strict.value_or(false))
+    {
+        throw std::invalid_argument("Unreal strict packaging requires a qualified inventory verifier");
+    }
+
+    if (!step.package.scenes.empty() || step.package.boot)
+    {
+        throw std::invalid_argument("Unreal does not support explicit package scene selection");
+    }
+
+    const auto operation = step.operation;
     if (operation == Operation::Validate)
     {
         return launch(tools.editor,

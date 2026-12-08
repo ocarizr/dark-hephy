@@ -25,6 +25,15 @@ TEST_CLASS(LanguageTests)
         Assert::ExpectException<std::invalid_argument>([] { dh::parse("format 2"); });
     }
 
+    TEST_METHOD(AcceptsPackageSelectionBeforeEngine)
+    {
+        const auto file = dh::parse(R"(format 1
+pipeline custom { package { scenes = ["night", "harbor"] strict = true boot = "harbor" } package }
+engine unreal { scenes = { harbor = "/Game/Harbor" night = "/Game/Night" } project = "Game.uproject" }
+)");
+        Assert::AreEqual(size_t{2}, file.pipelines.at("custom").size());
+    }
+
     TEST_METHOD(RejectsEmptyPipeline)
     {
         Assert::ExpectException<std::invalid_argument>(
