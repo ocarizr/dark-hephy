@@ -1,13 +1,75 @@
 #pragma once
 #include "model.hpp"
-#include <stdexcept>
+#include <functional>
+#include <span>
 
 namespace dh
 {
-inline constexpr auto preflight_workflow = "preflight";
-inline constexpr auto validate_workflow = "validate";
-inline constexpr auto test_workflow = "test";
-inline constexpr auto package_workflow = "package";
+enum class Capability
+{
+    EditorBuild,
+    AssetValidation,
+    AutomationTests,
+    DevelopmentPackage,
+};
 
-std::vector<std::string> plan(const Definition &file, const std::string &name);
+enum class HostTarget
+{
+    Windows,
+    Linux,
+    MacOS,
+};
+
+constexpr HostTarget current_host_target()
+{
+#if defined(_WIN32)
+    return HostTarget::Windows;
+#elif defined(__APPLE__)
+    return HostTarget::MacOS;
+#else
+    return HostTarget::Linux;
+#endif
+}
+
+std::string_view operation_name(Operation operation);
+std::string_view capability_name(Capability capability);
+std::string_view host_target_name(HostTarget target);
+
+struct EngineAdapter
+{
+    std::string_view provider;
+    std::span<const Capability> capabilities;
+};
+
+const EngineAdapter &resolve_adapter(std::span<const EngineAdapter> adapters, std::string_view provider);
+
+struct ResolvedStep
+{
+    Operation operation;
+    std::vector<Capability> required_capabilities;
+    bool operator==(const ResolvedStep &) const = default;
+};
+
+class ResolvedPlan
+{
+  public:
+    const std::string &workflow() const;
+    const EngineResource &engine() const;
+    HostTarget target() const;
+    const std::vector<ResolvedStep> &steps() const;
+
+  private:
+    ResolvedPlan(std::string_view workflow, const EngineResource &engine, HostTarget target);
+    friend ResolvedPlan plan(const Definition &, std::string_view, std::span<const EngineAdapter>,
+                             HostTarget);
+
+    std::string workflow_name;
+    EngineResource engine_resource;
+    HostTarget host_target;
+    std::vector<ResolvedStep> resolved_steps;
+};
+
+ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const EngineAdapter> adapters,
+                  HostTarget target);
+int execute_plan(const ResolvedPlan &plan, const std::function<int(const ResolvedStep &, size_t)> &perform);
 } // namespace dh

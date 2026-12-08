@@ -1,5 +1,6 @@
 """Black-box checks against the native executable selected by DARKHEPHY_BINARY."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -56,8 +57,42 @@ def test_local_plan(project, run):
         definition.write("pipeline qa { validate package }\n")
 
     run("check")
-    assert run("plan", "qa").splitlines() == ["validate", "package"]
-    assert run("plan", "preflight").splitlines() == ["build_editor", "validate", "test"]
+    assert run("plan", "qa") == "validate\npackage\n"
+    assert run("plan", "preflight") == "build_editor\nvalidate\ntest\n"
+
+
+def test_json_preflight_is_stable_and_offline(tmp_path, run, monkeypatch):
+    (tmp_path / "Offline Build.dh").write_text(
+        'format 1\nengine unreal { project = "Absent.uproject" }\n', encoding="utf-8"
+    )
+    monkeypatch.setenv("DARKHEPHY_ENGINE_ROOT", str(tmp_path / "missing-engine"))
+    first = run("plan", "preflight", "--json", "--file", "Offline Build.dh", stderr="")
+    assert first == run("plan", "preflight", "--file", "Offline Build.dh", "--json")
+    assert json.loads(first) == {
+        "workflow": "preflight",
+        "engine_provider": "unreal",
+        "host_target": {"win32": "windows", "darwin": "macos", "linux": "linux"}[
+            sys.platform
+        ],
+        "steps": [
+            {"operation": "build_editor", "required_capabilities": ["editor_build"]},
+            {"operation": "validate", "required_capabilities": ["asset_validation"]},
+            {"operation": "test", "required_capabilities": ["automation_tests"]},
+        ],
+    }
+
+
+def test_json_custom_workflow_preserves_repeated_operations(project, run):
+    with project.open("a", encoding="utf-8") as definition:
+        definition.write("pipeline qa_v2 { validate package validate }\n")
+
+    preview = json.loads(run("plan", "qa_v2", "--json"))
+    assert preview["workflow"] == "qa_v2"
+    assert preview["steps"] == [
+        {"operation": "validate", "required_capabilities": ["asset_validation"]},
+        {"operation": "package", "required_capabilities": ["development_package"]},
+        {"operation": "validate", "required_capabilities": ["asset_validation"]},
+    ]
 
 
 def test_missing_engine_is_an_infrastructure_error(project, run):
@@ -68,9 +103,33 @@ def test_unknown_workflow_is_a_definition_error(project, run):
     run("plan", "absent", code=2)
 
 
+@pytest.mark.parametrize("command", ["plan", "run"])
+def test_unavailable_provider_is_rejected_before_runtime_setup(tmp_path, run, command):
+    (tmp_path / "Build.dh").write_text(
+        'format 1\nengine unregistered { project = "Absent" }\n', encoding="utf-8"
+    )
+    args = ["--json"] if command == "plan" else ["--out", "results"]
+    assert (
+        run(
+            command,
+            "preflight",
+            *args,
+            code=2,
+            stderr="Engine adapter unavailable: unregistered\n",
+        )
+        == ""
+    )
+    assert not (tmp_path / "results").exists()
+
+
 @pytest.mark.parametrize(
     "declaration",
-    ["pipeline qa { publish }", "pipeline qa {}", "pipeline test { validate }"],
+    [
+        "pipeline qa { publish }",
+        "pipeline qa { build_editor }",
+        "pipeline qa {}",
+        "pipeline test { validate }",
+    ],
 )
 def test_invalid_pipeline_is_rejected(project, run, declaration):
     with project.open("a", encoding="utf-8") as definition:
@@ -81,7 +140,7 @@ def test_invalid_pipeline_is_rejected(project, run, declaration):
 
 def test_help_text(run):
     assert run("--help").splitlines() == [
-        "darkhephy init [--project PATH] | check | doctor | plan NAME | run NAME [--out NEW_DIR]",
+        "darkhephy init [--project PATH] | check | doctor | plan NAME [--json] | run NAME [--out NEW_DIR]",
         "Use --file PATH to select a definition. doctor/run accept --engine UE_ROOT.",
         "Built-in workflows: preflight, validate, test, package",
     ]
@@ -91,6 +150,21 @@ def test_help_text(run):
     ("args", "diagnostic"),
     [
         (("plan",), "Expected workflow name"),
+        (("plan", "--json"), "Expected workflow name"),
+        (
+            ("plan", "package", "--json", "--json"),
+            "Missing value or repeated option: --json",
+        ),
+        (
+            ("plan", "package", "--json", "true"),
+            "Missing value or repeated option: true",
+        ),
+        (
+            ("plan", "package", "--file", "--json"),
+            "Missing value or repeated option: --file",
+        ),
+        (("run", "package", "--json"), "Unsupported option: --json"),
+        (("check", "--json"), "Unsupported option: --json"),
         (("run",), "Expected workflow name"),
         (("check", "--file"), "Missing value or repeated option: --file"),
         (("check", "--unknown"), "Missing value or repeated option: --unknown"),

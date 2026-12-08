@@ -25,7 +25,7 @@ The Unix driver invokes `clang++` on its host (Apple Clang on macOS) and accepts
 
 ## Development checks
 
-Start a behavior change with a failing test in the domain that owns it. Use the CLI contract test when the behavior crosses domains. Make the smallest implementation pass, refactor, then run the native MSTest suites and the pytest CLI contracts again. The parser owns syntax and diagnostics, the workflow library owns expansion and ordering, and the Unreal adapter owns tool discovery, native invocations and evidence. The CLI composes those libraries. Add another provider interface when a second implementation needs the boundary.
+Start a behavior change with a failing test in the domain that owns it. Use the CLI contract test when the behavior crosses domains. Make the smallest implementation pass, refactor, then run the native MSTest suites and the pytest CLI contracts again. The parser binds operation spellings, the workflow library resolves ordered steps against an adapter's declared capabilities, and the Unreal adapter owns tool discovery, native invocations and evidence. The CLI composes those libraries and passes the resolved plan to execution.
 
 In Developer PowerShell for VS 2026:
 

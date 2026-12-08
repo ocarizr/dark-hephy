@@ -1,4 +1,5 @@
 #include "language.hpp"
+#include <algorithm>
 #include <cctype>
 #include <stdexcept>
 
@@ -36,8 +37,8 @@ class Reader
             else if (declaration == "pipeline")
             {
                 auto name = word();
-                if (name == "package" || name == "validate" || name == "preflight" || name == "test" ||
-                    name == "lightbake" || result.pipelines.contains(name))
+                if (std::ranges::find(builtin_workflows, name) != std::end(builtin_workflows) ||
+                    name == reserved_lightbake_workflow || result.pipelines.contains(name))
                 {
                     fail("duplicate or reserved workflow name");
                 }
@@ -46,13 +47,14 @@ class Reader
                 auto &steps = result.pipelines[name];
                 while (!remaining().starts_with("}"))
                 {
-                    auto step = word();
-                    if (step != "package" && step != "validate" && step != "test")
+                    const auto step = word();
+                    const auto operation = std::ranges::find(operations, step, &OperationSpec::spelling);
+                    if (operation == std::end(operations) || !operation->allowed_in_pipeline)
                     {
                         fail("unsupported operation: " + step);
                     }
 
-                    steps.push_back(step);
+                    steps.push_back(operation->operation);
                 }
 
                 if (steps.empty())

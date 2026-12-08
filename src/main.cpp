@@ -39,6 +39,7 @@ enum class Option
     Project,
     Engine,
     Out,
+    Json,
 };
 
 constexpr auto executable_name = "darkhephy";
@@ -47,12 +48,14 @@ constexpr auto engine_root_environment = "DARKHEPHY_ENGINE_ROOT";
 constexpr auto state_directory = ".darkhephy";
 constexpr auto run_directory = "runs";
 constexpr auto step_directory_prefix = "step-";
+constexpr dh::EngineAdapter adapters[]{dh::unreal_adapter};
 
 struct Options
 {
     Command command = Command::Unknown;
     std::string name;
     fs::path file = default_definition, project, engine, out;
+    bool json = false;
 };
 
 struct OptionSpec
@@ -61,20 +64,22 @@ struct OptionSpec
     std::string_view spelling;
     std::string_view value_name;
     fs::path Options::*destination;
+    bool Options::*flag = nullptr;
 };
 
 constexpr OptionSpec file_option{Option::File, "--file", "PATH", &Options::file};
 constexpr OptionSpec project_option{Option::Project, "--project", "PATH", &Options::project};
 constexpr OptionSpec engine_option{Option::Engine, "--engine", "UE_ROOT", &Options::engine};
 constexpr OptionSpec out_option{Option::Out, "--out", "NEW_DIR", &Options::out};
-constexpr OptionSpec option_specs[]{file_option, project_option, engine_option, out_option};
+constexpr OptionSpec json_option{Option::Json, "--json", {}, nullptr, &Options::json};
+constexpr OptionSpec option_specs[]{file_option, project_option, engine_option, out_option, json_option};
 
 struct CommandSpec
 {
     Command command;
     std::string_view spelling;
     bool requires_workflow;
-    // All commands with path options accept --file. These are the command-specific additions.
+    // All work commands accept --file. These are the command-specific additions.
     std::array<Option, 2> extra_options;
 };
 
@@ -83,7 +88,7 @@ constexpr CommandSpec command_specs[]{
     {Command::Init, "init", false, {Option::Project}},
     {Command::Check, "check", false, {}},
     {Command::Doctor, "doctor", false, {Option::Engine}},
-    {Command::Plan, "plan", true, {}},
+    {Command::Plan, "plan", true, {Option::Json}},
     {Command::Run, "run", true, {Option::Engine, Option::Out}},
     help_command,
     {Command::Version, "--version", false, {}},
@@ -103,6 +108,11 @@ bool accepts(const CommandSpec &command, Option option)
 
 std::string option_usage(const OptionSpec &option)
 {
+    if (option.flag)
+    {
+        return std::string(option.spelling);
+    }
+
     return std::string(option.spelling) + " " + std::string(option.value_name);
 }
 
@@ -129,7 +139,7 @@ void print_help()
             if (option.option != Option::File && option.option != Option::Engine &&
                 accepts(command, option.option))
             {
-                std::cout << " [" << option.spelling << ' ' << option.value_name << ']';
+                std::cout << " [" << option_usage(option) << ']';
             }
         }
     }
@@ -147,8 +157,15 @@ void print_help()
     }
 
     std::cout << " accept " << engine_option.spelling << ' ' << engine_option.value_name
-              << ".\nBuilt-in workflows: " << dh::preflight_workflow << ", " << dh::validate_workflow << ", "
-              << dh::test_workflow << ", " << dh::package_workflow << '\n';
+              << ".\nBuilt-in workflows: ";
+    separator = "";
+    for (const auto workflow : dh::builtin_workflows)
+    {
+        std::cout << separator << workflow;
+        separator = ", ";
+    }
+
+    std::cout << '\n';
 }
 
 Options options(int argc, char **argv)
@@ -170,7 +187,7 @@ Options options(int argc, char **argv)
     int i = 2;
     if (spec.requires_workflow)
     {
-        if (i == argc)
+        if (i == argc || argv[i] == json_option.spelling)
         {
             throw std::invalid_argument("Expected workflow name");
         }
@@ -183,18 +200,27 @@ Options options(int argc, char **argv)
     {
         std::string_view key = argv[i++];
         const auto option = std::ranges::find(option_specs, key, &OptionSpec::spelling);
-        if (i == argc || (option != std::end(option_specs) && !seen.insert(option->option).second))
+        const bool known = option != std::end(option_specs);
+        const bool flag = known && option->flag;
+        if ((!flag && (i == argc || argv[i] == json_option.spelling)) ||
+            (known && !seen.insert(option->option).second))
         {
             throw std::invalid_argument("Missing value or repeated option: " + std::string(key));
         }
 
-        auto value = dh::from_utf8(argv[i++]);
-        if (option == std::end(option_specs) || !accepts(spec, option->option))
+        if (!known || !accepts(spec, option->option))
         {
             throw std::invalid_argument("Unsupported option: " + std::string(key));
         }
 
-        o.*(option->destination) = std::move(value);
+        if (flag)
+        {
+            o.*(option->flag) = true;
+        }
+        else
+        {
+            o.*(option->destination) = dh::from_utf8(argv[i++]);
+        }
     }
 
     o.file = fs::absolute(o.file);
@@ -265,6 +291,106 @@ void init(const Options &o)
     std::cout << o.file << '\n';
 }
 
+void print_plan(const dh::ResolvedPlan &plan, bool json)
+{
+    if (!json)
+    {
+        for (const auto &step : plan.steps())
+        {
+            std::cout << dh::operation_name(step.operation) << '\n';
+        }
+
+        return;
+    }
+
+    // Names in this output are definition identifiers or spellings from the domain vocabulary.
+    std::cout << "{\"workflow\":" << std::quoted(plan.workflow())
+              << ",\"engine_provider\":" << std::quoted(plan.engine().provider)
+              << ",\"host_target\":" << std::quoted(dh::host_target_name(plan.target())) << ",\"steps\":[";
+    std::string_view separator;
+    for (const auto &step : plan.steps())
+    {
+        std::cout << separator << "{\"operation\":" << std::quoted(dh::operation_name(step.operation))
+                  << ",\"required_capabilities\":[";
+        std::string_view capability_separator;
+        for (const auto capability : step.required_capabilities)
+        {
+            std::cout << capability_separator << std::quoted(dh::capability_name(capability));
+            capability_separator = ",";
+        }
+
+        std::cout << "]}";
+        separator = ",";
+    }
+
+    std::cout << "]}\n";
+}
+
+struct InstalledUnreal
+{
+    fs::path project;
+    dh::UnrealTools tools;
+};
+
+InstalledUnreal locate_unreal(const Options &o, const dh::EngineResource &resource, dh::HostTarget target)
+{
+    auto project = o.file.parent_path() / dh::from_utf8(resource.project);
+    if (project.extension() != dh::unreal_project_extension || !fs::is_regular_file(project))
+    {
+        throw std::runtime_error("Missing Unreal project: " + project.string());
+    }
+
+    auto engine = o.engine;
+    if (engine.empty())
+    {
+        if (auto *path = std::getenv(engine_root_environment))
+        {
+            engine = dh::from_utf8(path);
+        }
+    }
+
+    if (engine.empty())
+    {
+        throw std::runtime_error("Set " + std::string(engine_root_environment) + " or pass " +
+                                 std::string(engine_option.spelling) + " PATH");
+    }
+
+    return {std::move(project), dh::locate(fs::absolute(engine), target)};
+}
+
+int run(const Options &o, const dh::ResolvedPlan &plan)
+{
+    const auto [project, tools] = locate_unreal(o, plan.engine(), plan.target());
+    auto id = std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
+    auto out =
+        fs::absolute(o.out.empty() ? o.file.parent_path() / state_directory / run_directory / id : o.out);
+    fs::create_directories(out.parent_path());
+    if (!fs::create_directory(out))
+    {
+        throw std::runtime_error("Output directory already exists: " + out.string());
+    }
+
+    const auto status = dh::execute_plan(plan, [&](const dh::ResolvedStep &step, size_t index) {
+        const auto name = dh::operation_name(step.operation);
+        auto product = out / (step_directory_prefix + std::to_string(index));
+        std::cout << name << " -> " << product << std::endl;
+        if (dh::execute(tools, step.operation, plan.target(), project, product) != 0)
+        {
+            std::cerr << name << " failed\n";
+            return 1;
+        }
+
+        return 0;
+    });
+    if (status != 0)
+    {
+        return status;
+    }
+
+    std::cout << "Succeeded: " << out << '\n';
+    return 0;
+}
+
 int dispatch(const Options &o)
 {
     if (o.command == Command::Init)
@@ -287,81 +413,33 @@ int dispatch(const Options &o)
 
     std::ostringstream source;
     source << stream.rdbuf();
-    auto file = dh::parse(source.str());
-    if (file.engine.provider != dh::unreal_provider)
+    const auto file = dh::parse(source.str());
+    constexpr auto target = dh::current_host_target();
+    if (o.command == Command::Check || o.command == Command::Doctor)
     {
-        throw std::invalid_argument("Engine adapter unavailable: " + file.engine.provider);
-    }
+        dh::resolve_adapter(adapters, file.engine.provider);
+        if (o.command == Command::Check)
+        {
+            std::cout << "Definition valid\n";
+        }
+        else
+        {
+            const auto [project, tools] = locate_unreal(o, file.engine, target);
+            std::cout << "Project " << project << "\nEditor " << tools.editor << "\nUAT " << tools.automation
+                      << '\n';
+        }
 
-    if (o.command == Command::Check)
-    {
-        std::cout << "Definition valid\n";
         return 0;
     }
 
-    auto steps = o.command == Command::Doctor ? std::vector<std::string>{} : dh::plan(file, o.name);
+    const auto plan = dh::plan(file, o.name, adapters, target);
     if (o.command == Command::Plan)
     {
-        for (const auto &step : steps)
-        {
-            std::cout << step << '\n';
-        }
-
+        print_plan(plan, o.json);
         return 0;
     }
 
-    auto project = o.file.parent_path() / dh::from_utf8(file.engine.project);
-    if (project.extension() != dh::unreal_project_extension || !fs::is_regular_file(project))
-    {
-        throw std::runtime_error("Missing Unreal project: " + project.string());
-    }
-
-    auto engine = o.engine;
-    if (engine.empty())
-    {
-        if (auto *path = std::getenv(engine_root_environment))
-        {
-            engine = dh::from_utf8(path);
-        }
-    }
-
-    if (engine.empty())
-    {
-        throw std::runtime_error("Set " + std::string(engine_root_environment) + " or pass " +
-                                 std::string(engine_option.spelling) + " PATH");
-    }
-
-    auto tools = dh::locate(fs::absolute(engine));
-    if (o.command == Command::Doctor)
-    {
-        std::cout << "Project " << project << "\nEditor " << tools.editor << "\nUAT " << tools.automation
-                  << '\n';
-        return 0;
-    }
-
-    auto id = std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
-    auto out =
-        fs::absolute(o.out.empty() ? o.file.parent_path() / state_directory / run_directory / id : o.out);
-    fs::create_directories(out.parent_path());
-    if (!fs::create_directory(out))
-    {
-        throw std::runtime_error("Output directory already exists: " + out.string());
-    }
-
-    size_t index = 0;
-    for (const auto &step : steps)
-    {
-        auto product = out / (step_directory_prefix + std::to_string(++index));
-        std::cout << step << " -> " << product << std::endl;
-        if (dh::execute(tools, step, project, product) != 0)
-        {
-            std::cerr << step << " failed\n";
-            return 1;
-        }
-    }
-
-    std::cout << "Succeeded: " << out << '\n';
-    return 0;
+    return run(o, plan);
 }
 } // namespace dh::cli
 
