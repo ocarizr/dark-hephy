@@ -1,4 +1,5 @@
 """Version and publication contracts for main-commit releases."""
+
 import hashlib
 import json
 from pathlib import Path
@@ -14,19 +15,34 @@ def header(version):
     return f'#pragma once\n#define DARKHEPHY_VERSION "{version}"\n'
 
 
-@pytest.mark.parametrize(("base", "candidate"), [
-    ("0.1.0-dev", "0.1.0"), ("1.9.9", "1.10.0"), ("1.99.9", "2.0.0"),
-])
+@pytest.mark.parametrize(
+    ("base", "candidate"),
+    [
+        ("0.1.0-dev", "0.1.0"),
+        ("1.9.9", "1.10.0"),
+        ("1.99.9", "2.0.0"),
+    ],
+)
 def test_version_increases_numerically(base, candidate):
     assert next_version(header(base), header(candidate)) == candidate
 
 
-@pytest.mark.parametrize(("base", "candidate"), [
-    ("0.1.0-dev", "0.0.9"), ("0.1.0-dev", "0.1.1"), ("0.1.0", "0.1.0-dev"),
-    ("1.10.0", "1.9.9"), ("1.2.3", "1.2.3"), ("0.0.1", "01.2.3"),
-    ("0.0.1", "1.2"), ("0.0.1", "v1.2.3"), ("0.0.1", "1.2.3+build"),
-    ("0.0.1", "１.2.3"), ("1.2.3-dev", "1.2.3"),
-])
+@pytest.mark.parametrize(
+    ("base", "candidate"),
+    [
+        ("0.1.0-dev", "0.0.9"),
+        ("0.1.0-dev", "0.1.1"),
+        ("0.1.0", "0.1.0-dev"),
+        ("1.10.0", "1.9.9"),
+        ("1.2.3", "1.2.3"),
+        ("0.0.1", "01.2.3"),
+        ("0.0.1", "1.2"),
+        ("0.0.1", "v1.2.3"),
+        ("0.0.1", "1.2.3+build"),
+        ("0.0.1", "１.2.3"),
+        ("1.2.3-dev", "1.2.3"),
+    ],
+)
 def test_version_rejects_invalid_transition(base, candidate):
     with pytest.raises(ValueError):
         next_version(header(base), header(candidate))
@@ -45,8 +61,20 @@ def test_tag_retry_and_collision(tmp_path, monkeypatch):
     subprocess.run(["git", "remote", "add", "origin", "../remote"], check=True)
 
     def commit(message):
-        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
-                        "commit", "--allow-empty", "-m", message], check=True)
+        subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "commit",
+                "--allow-empty",
+                "-m",
+                message,
+            ],
+            check=True,
+        )
         return subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
 
     first = commit("first")
@@ -55,20 +83,31 @@ def test_tag_retry_and_collision(tmp_path, monkeypatch):
     second = commit("second")
     with pytest.raises(subprocess.CalledProcessError):
         publish_release.ensure_tag("v1.0.0", second)
-    remote = subprocess.check_output(["git", "ls-remote", "origin", "refs/tags/v1.0.0"], text=True)
+
+    remote = subprocess.check_output(
+        ["git", "ls-remote", "origin", "refs/tags/v1.0.0"], text=True
+    )
     assert remote.split()[0] == first
 
 
 @pytest.fixture
 def assets(tmp_path):
-    files = {name: tmp_path / name for name in ("windows.zip", "linux.tar.gz", "macos.tar.gz", "SHA256SUMS")}
+    files = {
+        name: tmp_path / name
+        for name in ("windows.zip", "linux.tar.gz", "macos.tar.gz", "SHA256SUMS")
+    }
     for name, path in files.items():
         path.write_bytes(name.encode())
+
     return files
 
 
 def asset(path):
-    return {"name": path.name, "state": "uploaded", "digest": "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()}
+    return {
+        "name": path.name,
+        "state": "uploaded",
+        "digest": "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest(),
+    }
 
 
 def test_resume_partial_upload_and_completed_retry(assets, monkeypatch):
@@ -80,14 +119,20 @@ def test_resume_partial_upload_and_completed_retry(assets, monkeypatch):
         calls.append(args[0])
         if args[0] == "view":
             return json.dumps(draft)
+
         if args[0] == "upload":
             draft["assets"].extend(asset(Path(path)) for path in args[2:])
+
         if args[0] == "edit":
             assert args[2:] == ("--draft=false", "--notes-file", "-")
             assert notes == "## 1.0.0\n\n- Verified changes."
             draft["isDraft"] = False
 
-    monkeypatch.setattr(publish_release, "release_notes", lambda sha, tag: "## 1.0.0\n\n- Verified changes.")
+    monkeypatch.setattr(
+        publish_release,
+        "release_notes",
+        lambda sha, tag: "## 1.0.0\n\n- Verified changes.",
+    )
     draft["assets"].append(asset(assets["windows.zip"]))
     monkeypatch.setattr(publish_release, "gh_release", gh)
     monkeypatch.setattr(publish_release, "ensure_tag", lambda *args: None)
@@ -99,7 +144,9 @@ def test_resume_partial_upload_and_completed_retry(assets, monkeypatch):
     assert set(calls) == {"view"}
 
 
-@pytest.mark.parametrize("conflict", ["commit", "unexpected asset", "wrong digest", "incomplete published"])
+@pytest.mark.parametrize(
+    "conflict", ["commit", "unexpected asset", "wrong digest", "incomplete published"]
+)
 def test_release_collisions_preserve_existing_assets(conflict, assets, monkeypatch):
     tag, sha = "v1.0.0", "a" * 40
     release = {"tagName": tag, "targetCommitish": sha, "isDraft": True, "assets": []}
@@ -139,11 +186,24 @@ def test_fresh_release_is_staged_and_verified_before_publish(assets, monkeypatch
         events.append(action)
         if action == "view":
             if release is None:
-                raise subprocess.CalledProcessError(1, "gh", stderr="release not found\n")
+                raise subprocess.CalledProcessError(
+                    1, "gh", stderr="release not found\n"
+                )
+
             return json.dumps(release)
+
         if action == "create":
-            assert "--draft" in args and "--verify-tag" in args and args[args.index("--target") + 1] == sha
-            release = {"tagName": tag, "targetCommitish": sha, "isDraft": True, "assets": []}
+            assert (
+                "--draft" in args
+                and "--verify-tag" in args
+                and args[args.index("--target") + 1] == sha
+            )
+            release = {
+                "tagName": tag,
+                "targetCommitish": sha,
+                "isDraft": True,
+                "assets": [],
+            }
         elif action == "upload":
             release["assets"] = [asset(Path(path)) for path in args]
         elif action == "edit":
@@ -152,6 +212,8 @@ def test_fresh_release_is_staged_and_verified_before_publish(assets, monkeypatch
             release["isDraft"] = False
 
     monkeypatch.setattr(publish_release, "gh_release", gh)
-    monkeypatch.setattr(publish_release, "ensure_tag", lambda *args: events.append("tag"))
+    monkeypatch.setattr(
+        publish_release, "ensure_tag", lambda *args: events.append("tag")
+    )
     publish_release.publish(tag, sha, assets)
     assert events == ["view", "tag", "create", "view", "upload", "view", "edit"]

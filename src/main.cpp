@@ -33,8 +33,10 @@ Options options(int argc, char **argv)
         {
             throw std::invalid_argument("Expected workflow name");
         }
+
         o.name = argv[i++];
     }
+
     std::set<std::string> seen;
     while (i < argc)
     {
@@ -43,6 +45,7 @@ Options options(int argc, char **argv)
         {
             throw std::invalid_argument("Missing value or repeated option: " + key);
         }
+
         fs::path value = dh::from_utf8(argv[i++]);
         if (key == "--file")
         {
@@ -65,6 +68,7 @@ Options options(int argc, char **argv)
             throw std::invalid_argument("Unsupported option: " + key);
         }
     }
+
     o.file = fs::absolute(o.file);
     return o;
 }
@@ -75,6 +79,7 @@ void init(const Options &o)
     {
         throw std::invalid_argument("Definition already exists");
     }
+
     auto project = o.project;
     if (project.empty())
     {
@@ -88,20 +93,24 @@ void init(const Options &o)
                 it.disable_recursion_pending();
                 continue;
             }
+
             if (it->is_regular_file() && it->path().extension() == ".uproject")
             {
                 if (!project.empty())
                 {
                     throw std::invalid_argument("Multiple projects; select --project PATH");
                 }
+
                 project = it->path();
             }
         }
     }
+
     if (project.extension() != ".uproject" || !fs::is_regular_file(project))
     {
         throw std::invalid_argument("Select an existing .uproject with --project PATH");
     }
+
     auto bytes = fs::relative(project, o.file.parent_path()).generic_u8string();
     std::ostringstream definition;
     definition << "format 1\nengine unreal { project = "
@@ -117,11 +126,13 @@ void init(const Options &o)
     {
         throw std::runtime_error("Cannot create definition");
     }
+
     auto count = std::fwrite(data.data(), 1, data.size(), out);
     if (std::fclose(out) != 0 || count != data.size())
     {
         throw std::runtime_error("Incomplete definition write");
     }
+
     std::cout << o.file << '\n';
 }
 
@@ -132,15 +143,18 @@ int dispatch(const Options &o)
         init(o);
         return 0;
     }
+
     if (o.command != "check" && o.command != "plan" && o.command != "doctor" && o.command != "run")
     {
         throw std::invalid_argument("Unknown command. Run darkhephy --help");
     }
+
     std::ifstream stream(o.file, std::ios::binary);
     if (!stream)
     {
         throw std::runtime_error("Cannot open " + o.file.string());
     }
+
     std::ostringstream source;
     source << stream.rdbuf();
     auto file = dh::parse(source.str());
@@ -148,11 +162,13 @@ int dispatch(const Options &o)
     {
         throw std::invalid_argument("Engine adapter unavailable: " + file.engine.provider);
     }
+
     if (o.command == "check")
     {
         std::cout << "Definition valid\n";
         return 0;
     }
+
     auto steps = o.command == "doctor" ? std::vector<std::string>{} : dh::plan(file, o.name);
     if (o.command == "plan")
     {
@@ -160,13 +176,16 @@ int dispatch(const Options &o)
         {
             std::cout << step << '\n';
         }
+
         return 0;
     }
+
     auto project = o.file.parent_path() / dh::from_utf8(file.engine.project);
     if (project.extension() != ".uproject" || !fs::is_regular_file(project))
     {
         throw std::runtime_error("Missing Unreal project: " + project.string());
     }
+
     auto engine = o.engine;
     if (engine.empty())
     {
@@ -175,10 +194,12 @@ int dispatch(const Options &o)
             engine = dh::from_utf8(path);
         }
     }
+
     if (engine.empty())
     {
         throw std::runtime_error("Set DARKHEPHY_ENGINE_ROOT or pass --engine PATH");
     }
+
     auto tools = dh::locate(fs::absolute(engine));
     if (o.command == "doctor")
     {
@@ -186,6 +207,7 @@ int dispatch(const Options &o)
                   << '\n';
         return 0;
     }
+
     auto id = std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
     auto out = fs::absolute(o.out.empty() ? o.file.parent_path() / ".darkhephy" / "runs" / id : o.out);
     fs::create_directories(out.parent_path());
@@ -193,6 +215,7 @@ int dispatch(const Options &o)
     {
         throw std::runtime_error("Output directory already exists: " + out.string());
     }
+
     size_t index = 0;
     for (const auto &step : steps)
     {
@@ -204,6 +227,7 @@ int dispatch(const Options &o)
             return 1;
         }
     }
+
     std::cout << "Succeeded: " << out << '\n';
     return 0;
 }
@@ -218,6 +242,7 @@ int main(int argc, char **argv)
             std::cout << "darkhephy " << DARKHEPHY_VERSION << '\n';
             return 0;
         }
+
         if (argc == 2 && std::string_view(argv[1]) == "--help")
         {
             std::cout << "darkhephy init [--project PATH] | check | doctor | plan NAME | run NAME [--out "
@@ -225,6 +250,7 @@ int main(int argc, char **argv)
                          "UE_ROOT.\nBuilt-in workflows: preflight, validate, test, package\n";
             return 0;
         }
+
         return dh::cli::dispatch(dh::cli::options(argc, argv));
     }
     catch (const std::invalid_argument &error)

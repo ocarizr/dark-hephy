@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.1.4
+
+### Added
+
+- Contributors can run the same formatting check as CI for C++, Python, Bash and PowerShell, including scripts embedded in GitHub Actions workflows. The check enforces separation after completed control blocks and between functions.
+
 ## 0.1.3
 
 ### Added

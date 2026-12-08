@@ -1,4 +1,5 @@
 """Bundle the binaries tested for one SHA with that revision's notices."""
+
 import gzip
 import hashlib
 from pathlib import Path
@@ -19,7 +20,11 @@ def package(sha, source, bundles, assets):
     checksums = {}
     for host, name in ARCHIVES.items():
         binary = "darkhephy.exe" if host == "windows-x64" else "darkhephy"
-        files = [bundles / f"darkhephy-{sha}-{host}" / binary, source / "LICENSE", source / "credits.txt"]
+        files = [
+            bundles / f"darkhephy-{sha}-{host}" / binary,
+            source / "LICENSE",
+            source / "credits.txt",
+        ]
         output = assets / name
         # Fixed archive metadata keeps a publish retry byte-identical for the same tested files.
         if host == "windows-x64":
@@ -28,9 +33,14 @@ def package(sha, source, bundles, assets):
                     info = zipfile.ZipInfo(path.name)
                     info.create_system = 3
                     info.external_attr = 0o100644 << 16
-                    archive.writestr(info, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
+                    archive.writestr(
+                        info, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED
+                    )
         else:
-            with output.open("wb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as stream:
+            with (
+                output.open("wb") as raw,
+                gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as stream,
+            ):
                 with tarfile.open(fileobj=stream, mode="w|") as archive:
                     for path in files:
                         member = tarfile.TarInfo(path.name)
@@ -38,6 +48,7 @@ def package(sha, source, bundles, assets):
                         member.size = path.stat().st_size
                         with path.open("rb") as content:
                             archive.addfile(member, content)
+
         checksums[name] = hashlib.sha256(output.read_bytes()).hexdigest()
 
     manifest = "".join(f"{checksums[name]}  {name}\n" for name in sorted(checksums))

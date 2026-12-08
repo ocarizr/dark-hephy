@@ -30,6 +30,7 @@ class Reader
                 {
                     fail("expected a project path");
                 }
+
                 expect("}");
             }
             else if (declaration == "pipeline")
@@ -40,6 +41,7 @@ class Reader
                 {
                     fail("duplicate or reserved workflow name");
                 }
+
                 expect("{");
                 auto &steps = result.pipelines[name];
                 while (!remaining().starts_with("}"))
@@ -49,12 +51,15 @@ class Reader
                     {
                         fail("unsupported operation: " + step);
                     }
+
                     steps.push_back(step);
                 }
+
                 if (steps.empty())
                 {
                     fail("empty pipeline");
                 }
+
                 expect("}");
             }
             else
@@ -62,10 +67,12 @@ class Reader
                 fail("unknown or duplicate declaration: " + declaration);
             }
         }
+
         if (result.engine.project.empty())
         {
             fail("missing engine declaration");
         }
+
         return result;
     }
 
@@ -98,6 +105,7 @@ class Reader
                 break;
             }
         }
+
         return input.substr(offset);
     }
 
@@ -111,10 +119,12 @@ class Reader
         {
             ++offset;
         }
+
         if (offset == start || !std::islower(static_cast<unsigned char>(input[start])))
         {
             fail("expected identifier");
         }
+
         return std::string(input.substr(start, offset - start));
     }
 
@@ -124,6 +134,7 @@ class Reader
         {
             fail("expected " + std::string(token));
         }
+
         offset += token.size();
         if (std::isalnum(static_cast<unsigned char>(token.back())) && offset < input.size() &&
             (std::isalnum(static_cast<unsigned char>(input[offset])) || input[offset] == '_'))
@@ -143,10 +154,12 @@ class Reader
             {
                 return value;
             }
+
             if (static_cast<unsigned char>(c) < 32)
             {
                 fail("control character in path");
             }
+
             if (c == '\\')
             {
                 if (offset == input.size() ||
@@ -154,10 +167,13 @@ class Reader
                 {
                     fail("unsupported path escape");
                 }
+
                 c = input[offset++];
             }
+
             value += c;
         }
+
         fail("unterminated path");
     }
 };
@@ -171,6 +187,7 @@ Definition parse(std::string_view text)
     {
         text.remove_prefix(3);
     }
+
     return syntax::Reader(text).read();
 }
 } // namespace dh
