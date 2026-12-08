@@ -1,14 +1,40 @@
 #include "language.hpp"
 #include <algorithm>
 #include <cctype>
+#include <set>
 #include <stdexcept>
+#include <utility>
 
 namespace dh::syntax
 {
+enum class EngineField
+{
+    Project,
+    Scenes,
+};
+
+enum class PackageField
+{
+    Scenes,
+    Boot,
+    Strict,
+};
+
+template <typename Field> struct FieldSpec
+{
+    Field field;
+    std::string_view spelling;
+};
+
+constexpr FieldSpec<EngineField> engine_fields[]{{EngineField::Project, "project"},
+                                                 {EngineField::Scenes, "scenes"}};
+constexpr FieldSpec<PackageField> package_fields[]{
+    {PackageField::Scenes, "scenes"}, {PackageField::Boot, "boot"}, {PackageField::Strict, "strict"}};
+
 class Reader
 {
   public:
-    explicit Reader(std::string_view text) : input(text)
+    explicit Reader(std::string_view text) : input(text), offset(text.starts_with("\xef\xbb\xbf") ? 3 : 0)
     {
     }
 
@@ -22,17 +48,7 @@ class Reader
             auto declaration = word();
             if (declaration == "engine" && result.engine.project.empty())
             {
-                result.engine.provider = word();
-                expect("{");
-                expect("project");
-                expect("=");
-                result.engine.project = quoted();
-                if (result.engine.project.empty())
-                {
-                    fail("expected a project path");
-                }
-
-                expect("}");
+                result.engine = engine();
             }
             else if (declaration == "pipeline")
             {
@@ -47,14 +63,21 @@ class Reader
                 auto &steps = result.pipelines[name];
                 while (!remaining().starts_with("}"))
                 {
-                    const auto step = word();
-                    const auto operation = std::ranges::find(operations, step, &OperationSpec::spelling);
+                    const auto start = location();
+                    const auto spelling = word();
+                    const auto operation = std::ranges::find(operations, spelling, &OperationSpec::spelling);
                     if (operation == std::end(operations) || !operation->allowed_in_pipeline)
                     {
-                        fail("unsupported operation: " + step);
+                        fail("unsupported operation: " + spelling, start);
                     }
 
-                    steps.push_back(operation->operation);
+                    Step step{operation->operation};
+                    if (step.operation == Operation::Package && remaining().starts_with("{"))
+                    {
+                        step.package = package();
+                    }
+
+                    steps.push_back(std::move(step));
                 }
 
                 if (steps.empty())
@@ -80,11 +103,145 @@ class Reader
 
   private:
     std::string_view input;
-    size_t offset = 0;
+    size_t offset;
+
+    SourceLocation location()
+    {
+        remaining();
+        return {offset + 1};
+    }
+
+    [[noreturn]] void fail(const std::string &message, SourceLocation source) const
+    {
+        throw std::invalid_argument(at_source(source, message));
+    }
 
     [[noreturn]] void fail(const std::string &message) const
     {
-        throw std::invalid_argument("byte " + std::to_string(offset + 1) + ": " + message);
+        fail(message, {offset + 1});
+    }
+
+    template <typename Field, size_t N>
+    Field read_field(const FieldSpec<Field> (&catalog)[N], std::set<Field> &seen)
+    {
+        const auto start = location();
+        const auto name = word();
+        const auto match = std::ranges::find(catalog, name, &FieldSpec<Field>::spelling);
+        if (match == std::end(catalog))
+        {
+            fail("unknown field: " + name, start);
+        }
+
+        if (!seen.insert(match->field).second)
+        {
+            fail("duplicate field: " + name, start);
+        }
+
+        expect("=");
+        return match->field;
+    }
+
+    EngineResource engine()
+    {
+        EngineResource result{word(), {}};
+        expect("{");
+        std::set<EngineField> seen;
+        while (!remaining().starts_with("}"))
+        {
+            switch (read_field(engine_fields, seen))
+            {
+            case EngineField::Project: {
+                const auto start = location();
+                result.project = quoted();
+                if (result.project.empty())
+                {
+                    fail("expected a project path", start);
+                }
+
+                break;
+            }
+            case EngineField::Scenes:
+                expect("{");
+                while (!remaining().starts_with("}"))
+                {
+                    const auto start = location();
+                    auto alias = word();
+                    if (result.scenes.contains(alias))
+                    {
+                        fail("duplicate scene alias: " + alias, start);
+                    }
+
+                    expect("=");
+                    result.scenes.emplace(std::move(alias), scene_string());
+                }
+
+                expect("}");
+                break;
+            }
+        }
+
+        if (!seen.contains(EngineField::Project))
+        {
+            fail("missing required field: project");
+        }
+
+        expect("}");
+        return result;
+    }
+
+    PackageOptions package()
+    {
+        PackageOptions result;
+        expect("{");
+        std::set<PackageField> seen;
+        while (!remaining().starts_with("}"))
+        {
+            const auto field_start = location();
+            switch (read_field(package_fields, seen))
+            {
+            case PackageField::Scenes: {
+                expect("[");
+                std::vector<SceneReference> scenes;
+                if (!remaining().starts_with("]"))
+                {
+                    scenes.push_back(scene_string());
+                    while (remaining().starts_with(","))
+                    {
+                        expect(",");
+                        scenes.push_back(scene_string());
+                    }
+                }
+
+                expect("]");
+                result.scenes = Located<std::vector<SceneReference>>{std::move(scenes), field_start};
+                break;
+            }
+            case PackageField::Boot:
+                result.boot = scene_string();
+                break;
+            case PackageField::Strict: {
+                const auto start = location();
+                const bool value = remaining().starts_with("true");
+                if (!value && !remaining().starts_with("false"))
+                {
+                    fail("expected a boolean", start);
+                }
+
+                expect(value ? "true" : "false");
+                result.strict = Located<bool>{value, start};
+                break;
+            }
+            }
+        }
+
+        expect("}");
+        return result;
+    }
+
+    Located<std::string> scene_string()
+    {
+        const auto start = location();
+        return {quoted(), start};
     }
 
     std::string_view remaining()
@@ -147,7 +304,12 @@ class Reader
 
     std::string quoted()
     {
-        expect("\"");
+        if (!remaining().starts_with('"'))
+        {
+            fail("expected a string");
+        }
+
+        ++offset;
         std::string value;
         while (offset < input.size())
         {
@@ -159,7 +321,7 @@ class Reader
 
             if (static_cast<unsigned char>(c) < 32)
             {
-                fail("control character in path");
+                fail("control character in string");
             }
 
             if (c == '\\')
@@ -167,7 +329,7 @@ class Reader
                 if (offset == input.size() ||
                     (input[offset] != '\\' && input[offset] != '"' && input[offset] != '/'))
                 {
-                    fail("unsupported path escape");
+                    fail("unsupported string escape");
                 }
 
                 c = input[offset++];
@@ -176,7 +338,7 @@ class Reader
             value += c;
         }
 
-        fail("unterminated path");
+        fail("unterminated string");
     }
 };
 } // namespace dh::syntax
@@ -185,11 +347,6 @@ namespace dh
 {
 Definition parse(std::string_view text)
 {
-    if (text.starts_with("\xef\xbb\xbf"))
-    {
-        text.remove_prefix(3);
-    }
-
     return syntax::Reader(text).read();
 }
 } // namespace dh

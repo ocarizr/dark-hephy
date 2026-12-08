@@ -1,6 +1,7 @@
 #include "../src/unreal.hpp"
 #include <CppUnitTest.h>
 #include <algorithm>
+#include <stdexcept>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 
@@ -23,6 +24,18 @@ TEST_CLASS(UnrealTests)
     {
         Assert::ExpectException<std::runtime_error>(
             [] { dh::locate("absent-unreal-fixture", dh::current_host_target()); });
+    }
+
+    TEST_METHOD(RejectsSelectionBeforeUsingAnyEngineTools)
+    {
+        dh::ResolvedStep step{dh::Operation::Package, {dh::Capability::DevelopmentPackage}};
+        step.package.scenes.push_back({"harbor", "/Game/Harbor", {}});
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { dh::execute({}, step, dh::current_host_target(), {}, {}); });
+        step.package.scenes.clear();
+        step.package.strict = true;
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { dh::execute({}, step, dh::current_host_target(), {}, {}); });
     }
 };
 } // namespace tests

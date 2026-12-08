@@ -35,6 +35,12 @@ Exactly one engine selects an adapter by registered ID. Store and pipeline names
 
 Internal paths use forward slashes. A logical scene or suite resolves in the active engine resource. A scene list must be nonempty and contain distinct known names. An explicit `boot` scene must belong to the selected set. Unknown references carry a diagnostic at the offending string, including the available names. Binding values can change with the engine while pipeline steps remain stable.
 
+### Package scene selection in the current CLI
+
+The engine's `scenes` object maps user-defined identifiers to adapter asset ID strings. A `package` step may specify `scenes` as a comma-separated array of quoted logical names, `boot` as one quoted logical name from that array, and `strict` as a boolean. Each step keeps its own options and the scenes stay in the order written. The engine declaration can appear after its pipelines. See the [Harbor example](../examples/project/Build.dh).
+
+`darkhephy check` validates these bindings without opening a project or loading an engine. [`plan` and `run`](workflows.md#preview-a-local-workflow) also require the selected adapter to support every requested option. Unreal supports bare development packaging using project settings. Explicit scene selection and boot overrides require new adapter capabilities. Strict packaging requires a qualified inventory verifier.
+
 ## Built-in workflows
 
 | Workflow | Expansion |

@@ -11,6 +11,9 @@ enum class Capability
     AssetValidation,
     AutomationTests,
     DevelopmentPackage,
+    PackageSceneSelection,
+    PackageBootScene,
+    StrictPackage,
 };
 
 enum class HostTarget
@@ -42,11 +45,29 @@ struct EngineAdapter
 };
 
 const EngineAdapter &resolve_adapter(std::span<const EngineAdapter> adapters, std::string_view provider);
+void validate_package_selections(const Definition &file);
+
+struct ResolvedScene
+{
+    std::string name;
+    std::string asset_id;
+    SourceLocation source;
+    bool operator==(const ResolvedScene &) const = default;
+};
+
+struct ResolvedPackageOptions
+{
+    std::vector<ResolvedScene> scenes;
+    std::optional<ResolvedScene> boot;
+    std::optional<bool> strict;
+    bool operator==(const ResolvedPackageOptions &) const = default;
+};
 
 struct ResolvedStep
 {
     Operation operation;
     std::vector<Capability> required_capabilities;
+    ResolvedPackageOptions package{};
     bool operator==(const ResolvedStep &) const = default;
 };
 

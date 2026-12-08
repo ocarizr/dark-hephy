@@ -8,6 +8,7 @@ namespace dh
 {
 inline constexpr auto unreal_provider = "unreal";
 inline constexpr auto unreal_project_extension = ".uproject";
+// Advertise StrictPackage only after the package inventory verifier is implemented and qualified.
 inline constexpr Capability unreal_capabilities[]{Capability::EditorBuild, Capability::AssetValidation,
                                                   Capability::AutomationTests,
                                                   Capability::DevelopmentPackage};
@@ -21,6 +22,6 @@ struct UnrealTools
 UnrealTools locate(const std::filesystem::path &root, HostTarget target);
 std::vector<std::string> package_arguments(const std::string &project, const std::string &archive,
                                            HostTarget target);
-int execute(const UnrealTools &tools, Operation operation, HostTarget target,
+int execute(const UnrealTools &tools, const ResolvedStep &step, HostTarget target,
             const std::filesystem::path &project, const std::filesystem::path &output);
 } // namespace dh

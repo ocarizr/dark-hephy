@@ -16,10 +16,32 @@
   </Type>
   <Type Name="dh::ResolvedStep">
     <DisplayString>{operation}</DisplayString>
-    <Expand><Item Name="Operation">operation</Item><Item Name="Required Capabilities">required_capabilities</Item></Expand>
+    <Expand><Item Name="Operation">operation</Item><Item Name="Required Capabilities">required_capabilities</Item><Item Name="Package">package</Item></Expand>
   </Type>
+  <Type Name="dh::Step">
+    <DisplayString>{operation}</DisplayString>
+    <Expand><Item Name="Operation">operation</Item><Item Name="Package">package</Item></Expand>
+  </Type>
+  <Type Name="dh::PackageOptions">
+    <Expand><Item Name="Scenes">scenes</Item><Item Name="Boot">boot</Item><Item Name="Strict">strict</Item></Expand>
+  </Type>
+  <Type Name="dh::ResolvedPackageOptions">
+    <Expand><Item Name="Scenes">scenes</Item><Item Name="Boot">boot</Item><Item Name="Strict">strict</Item></Expand>
+  </Type>
+  <Type Name="dh::ResolvedScene">
+    <DisplayString>{name} = {asset_id}</DisplayString>
+    <Expand><Item Name="Name">name</Item><Item Name="Asset ID">asset_id</Item><Item Name="Source">source</Item></Expand>
+  </Type>
+  <Type Name="dh::Located&lt;*&gt;">
+    <DisplayString>{value} at {source}</DisplayString>
+    <Expand><Item Name="Value">value</Item><Item Name="Source">source</Item></Expand>
+  </Type>
+  <Type Name="dh::SourceLocation"><DisplayString>Byte {byte}</DisplayString></Type>
   <Type Name="dh::UnrealTools"><DisplayString>UE editor {editor}</DisplayString><Expand><Item Name="Editor">editor</Item><Item Name="Automation Tool">automation</Item><Item Name="Runtime">dotnet</Item></Expand></Type>
   <Type Name="dh::cli::Options"><DisplayString>{command} {name}</DisplayString><Expand><Item Name="Workflow">name</Item><Item Name="Definition">file</Item><Item Name="Project">project</Item><Item Name="Engine">engine</Item><Item Name="Output">out</Item><Item Name="JSON">json</Item></Expand></Type>
   <Type Name="dh::syntax::Reader"><DisplayString>Definition reader at byte {offset}</DisplayString><Expand><Item Name="Source">input</Item><Item Name="Offset">offset</Item></Expand></Type>
-  <Type Name="dh::EngineResource"><DisplayString>{provider} {project}</DisplayString></Type>
+  <Type Name="dh::EngineResource">
+    <DisplayString>{provider} {project}</DisplayString>
+    <Expand><Item Name="Provider">provider</Item><Item Name="Project">project</Item><Item Name="Scenes">scenes</Item></Expand>
+  </Type>
 </AutoVisualizer>

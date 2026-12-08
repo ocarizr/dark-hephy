@@ -1,6 +1,7 @@
 #pragma once
-#include <functional>
+#include <cstddef>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -37,15 +38,56 @@ inline constexpr std::string_view reserved_lightbake_workflow = "lightbake";
 inline constexpr std::string_view builtin_workflows[]{preflight_workflow, validate_workflow, test_workflow,
                                                       package_workflow};
 
+struct SourceLocation
+{
+    size_t byte = 0;
+    bool operator==(const SourceLocation &) const = default;
+};
+
+inline std::string at_source(SourceLocation source, std::string_view message)
+{
+    if (source.byte != 0)
+    {
+        return "byte " + std::to_string(source.byte) + ": " + std::string(message);
+    }
+
+    return std::string(message);
+}
+
+template <typename T> struct Located
+{
+    T value;
+    SourceLocation source;
+    bool operator==(const Located &) const = default;
+};
+
+using SceneReference = Located<std::string>;
+
+struct PackageOptions
+{
+    std::optional<Located<std::vector<SceneReference>>> scenes;
+    std::optional<SceneReference> boot;
+    std::optional<Located<bool>> strict;
+    bool operator==(const PackageOptions &) const = default;
+};
+
+struct Step
+{
+    Operation operation;
+    PackageOptions package{};
+    bool operator==(const Step &) const = default;
+};
+
 struct EngineResource
 {
     std::string provider;
     std::string project;
+    std::map<std::string, Located<std::string>, std::less<>> scenes{};
 };
 
 struct Definition
 {
     EngineResource engine;
-    std::map<std::string, std::vector<Operation>, std::less<>> pipelines;
+    std::map<std::string, std::vector<Step>, std::less<>> pipelines;
 };
 } // namespace dh

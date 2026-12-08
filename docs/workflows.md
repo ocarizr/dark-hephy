@@ -1,6 +1,6 @@
 # From checkout to QA
 
-These are target user journeys for v1.0. For a realistic starting file, copy [the Harbor example](../examples/project/Build.dh) into a game checkout as `Build.dh`. Change its project path, scene and test selector to ones that exist in the game. The example assumes a provisioned editor, a working game and build tools for the selected target.
+For a starting file, copy [the Harbor example](../examples/project/Build.dh) into a game checkout as `Build.dh` and update the project path and map IDs. The `qa_build` workflow uses the installed Unreal tools. The `qa_scenes` workflow demonstrates offline validation of explicit selections. This guide also describes target user journeys for v1.0.
 
 ## Preview a local workflow
 
@@ -21,7 +21,9 @@ These are target user journeys for v1.0. For a realistic starting file, copy [th
 
 `workflow` is the requested built-in or custom workflow name. `engine_provider` is the provider ID from the engine declaration. `host_target` is `windows`, `linux` or `macos`, based on the host running the command. `steps` preserves execution order, including repeated operations. Each step names one operation and lists its required capability IDs. The `package` operation requires `development_package`.
 
-Planning resolves the provider and checks every step against its declared capabilities offline. An unknown provider or missing capability produces a diagnostic on stderr and exits with status 2. `run` resolves the same plan and checks the installed engine and project before starting any operation.
+For package steps with options, JSON also includes a `package` object. `scenes` is an ordered array of objects with `name` and `asset_id` strings, `boot` is one object with the same keys, and `strict` is a boolean. Omitted fields are left out of JSON, and bare package steps retain their original shape. The plain preview continues to print one operation per line.
+
+`darkhephy check` validates all scene selections offline. `plan` binds and checks each step of the requested workflow against the provider's declared capabilities offline. Explicit scene selection requires `package_scene_selection`, an explicit boot scene requires `package_boot_scene`, and `strict = true` requires `strict_package`. The Unreal adapter currently supports project-default development packages. An unknown provider or missing capability produces a diagnostic on stderr and exits with status 2. `run` resolves the same plan before checking the installed engine and project or starting any operation.
 
 ## First package
 
@@ -51,23 +53,21 @@ A local preflight includes dirty working files. Its report explicitly records a 
 
 ## Ship a narrow package
 
-The Harbor example binds `harbor` to one Unreal map. `qa_build` validates the project, packages that scene and starts the game there. The run emits the cooked inventory, including dependencies and engine startup assets. If another playable map is forced in by project packaging settings, strict mode fails before publication and names the unexpected map. The engineer can correct the project or explicitly include the map. A missing store credential, failed validation or incomplete upload leaves the package unpublished.
+The Harbor example binds `harbor` and `night` to Unreal maps. `darkhephy check` validates the two selections in `qa_scenes`. Today Unreal rejects that workflow at planning, and `qa_build` packages according to project settings. In the target strict packaging journey, the run emits the cooked inventory, including dependencies and engine startup assets. If another playable map is forced in by project packaging settings, strict mode fails before publication and names the unexpected map. The engineer can correct the project or explicitly include the map. A missing store credential, failed validation or incomplete upload leaves the package unpublished.
 
 By default, running `package` writes only local products, and lighting leaves source assets untouched. The build server retains reports independently. A studio can opt into a protected source-write workflow to submit an already reviewed bake change set. This preserves a short path from “try this bake” to inspecting exactly which assets changed.
 
-The sample's directory store is local. For a shared QA drop, mount the studio share at the declared store path on the protected worker, and grant that worker the publish effect. A developer can exercise the same definition against a private checkout and local directory. Packaging or writing a receipt to a disposable CI disk alone does not deliver a build to QA.
+For a future shared QA drop with a directory store, mount the studio share at the declared store path on the protected worker, and grant that worker the publish effect. A developer can exercise the same definition against a private checkout and local directory. Packaging or writing a receipt to a disposable CI disk alone does not deliver a build to QA.
 
 ## Changing engines
 
-Two projects may both implement a logical `smoke` suite and `harbor` scene. In a future Unity project, replace the **engine block** of the Harbor example with this one. Carry the same `store` and `pipeline qa_build` declarations into the new project unchanged.
+Two projects may both implement the logical `harbor` and `night` scenes. In a future Unity project, replacing the engine block of the Harbor example would let the same `qa_scenes` workflow bind to Unity asset IDs.
 
 ```dh
 engine unity {
   project = "HarborUnity"
-  scenes = { harbor = "Assets/Scenes/Harbor.unity" }
-  suites = { smoke = "Harbor.Smoke" }
-  bake_scenes = ["harbor"]
+  scenes = { harbor = "Assets/Scenes/Harbor.unity" night = "Assets/Scenes/Night.unity" }
 }
 ```
 
-The Unity adapter must prove validation and strict package inventory before this particular pipeline can run. If it only supports ordinary packages, planning points at `strict = true`. The engine change is a resource edit. Game content, editor installations and SDKs are prerequisites for their respective projects. Engine-specific steps such as `unreal.commandlet` intentionally constrain a pipeline to that engine. [Capability contract](engines.md)
+The future Unity adapter would need to support scene selection, boot overrides and a qualified strict package verifier before `qa_scenes` can run. The engine change is a resource edit. Game content, editor installations and SDKs are prerequisites for their respective projects. Engine-specific steps such as `unreal.commandlet` intentionally constrain a pipeline to that engine. [Capability contract](engines.md)

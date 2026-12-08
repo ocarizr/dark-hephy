@@ -7,18 +7,18 @@ namespace dh
 {
 namespace
 {
-std::vector<Operation> workflow_operations(const Definition &file, std::string_view name)
+std::vector<Step> workflow_steps(const Definition &file, std::string_view name)
 {
     if (name == preflight_workflow)
     {
-        return {Operation::BuildEditor, Operation::Validate, Operation::Test};
+        return {{Operation::BuildEditor}, {Operation::Validate}, {Operation::Test}};
     }
 
     for (const auto &operation : operations)
     {
         if (operation.allowed_in_pipeline && operation.spelling == name)
         {
-            return {operation.operation};
+            return {{operation.operation}};
         }
     }
 
@@ -30,21 +30,104 @@ std::vector<Operation> workflow_operations(const Definition &file, std::string_v
     throw std::invalid_argument("Unknown workflow: " + std::string(name));
 }
 
-std::vector<Capability> required_capabilities(Operation operation)
+Capability operation_capability(Operation operation)
 {
     switch (operation)
     {
     case Operation::BuildEditor:
-        return {Capability::EditorBuild};
+        return Capability::EditorBuild;
     case Operation::Validate:
-        return {Capability::AssetValidation};
+        return Capability::AssetValidation;
     case Operation::Test:
-        return {Capability::AutomationTests};
+        return Capability::AutomationTests;
     case Operation::Package:
-        return {Capability::DevelopmentPackage};
+        return Capability::DevelopmentPackage;
     }
 
     throw std::logic_error("Unknown operation");
+}
+
+ResolvedScene bind_scene(const EngineResource &engine, const SceneReference &reference)
+{
+    const auto alias = engine.scenes.find(reference.value);
+    if (alias == engine.scenes.end())
+    {
+        std::string message = "unknown scene: " + reference.value + "; available scenes:";
+        std::string_view separator = " ";
+        for (const auto &scene : engine.scenes)
+        {
+            message += separator;
+            message += scene.first;
+            separator = ", ";
+        }
+
+        if (engine.scenes.empty())
+        {
+            message += " (none)";
+        }
+
+        throw std::invalid_argument(at_source(reference.source, message));
+    }
+
+    return {alias->first, alias->second.value, reference.source};
+}
+
+ResolvedPackageOptions bind_package(const EngineResource &engine, const PackageOptions &options)
+{
+    ResolvedPackageOptions result;
+    if (options.scenes)
+    {
+        if (options.scenes->value.empty())
+        {
+            throw std::invalid_argument(at_source(options.scenes->source, "scene list must be nonempty"));
+        }
+
+        for (const auto &scene : options.scenes->value)
+        {
+            if (std::ranges::find(result.scenes, scene.value, &ResolvedScene::name) != result.scenes.end())
+            {
+                throw std::invalid_argument(at_source(scene.source, "duplicate scene: " + scene.value));
+            }
+
+            result.scenes.push_back(bind_scene(engine, scene));
+        }
+    }
+
+    if (options.boot)
+    {
+        result.boot = bind_scene(engine, *options.boot);
+        if (std::ranges::find(result.scenes, result.boot->name, &ResolvedScene::name) == result.scenes.end())
+        {
+            std::string message = "boot scene is outside the selected set: " + result.boot->name;
+            message += "; selected scenes:";
+            std::string_view separator = " ";
+            for (const auto &scene : result.scenes)
+            {
+                message += separator;
+                message += scene.name;
+                separator = ", ";
+            }
+
+            if (result.scenes.empty())
+            {
+                message += " (none)";
+            }
+
+            throw std::invalid_argument(at_source(options.boot->source, message));
+        }
+    }
+
+    if (options.strict)
+    {
+        result.strict = options.strict->value;
+        if (*result.strict && !options.scenes)
+        {
+            throw std::invalid_argument(
+                at_source(options.strict->source, "strict = true requires explicit scenes"));
+        }
+    }
+
+    return result;
 }
 } // namespace
 
@@ -71,6 +154,12 @@ std::string_view capability_name(Capability capability)
         return "automation_tests";
     case Capability::DevelopmentPackage:
         return "development_package";
+    case Capability::PackageSceneSelection:
+        return "package_scene_selection";
+    case Capability::PackageBootScene:
+        return "package_boot_scene";
+    case Capability::StrictPackage:
+        return "strict_package";
     }
 
     throw std::logic_error("Unknown capability");
@@ -100,6 +189,20 @@ const EngineAdapter &resolve_adapter(std::span<const EngineAdapter> adapters, st
     }
 
     return *adapter;
+}
+
+void validate_package_selections(const Definition &file)
+{
+    for (const auto &pipeline : file.pipelines)
+    {
+        for (const auto &step : pipeline.second)
+        {
+            if (step.operation == Operation::Package)
+            {
+                bind_package(file.engine, step.package);
+            }
+        }
+    }
 }
 
 ResolvedPlan::ResolvedPlan(std::string_view workflow, const EngineResource &engine, HostTarget target)
@@ -132,21 +235,51 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
 {
     const auto &adapter = resolve_adapter(adapters, file.engine.provider);
     ResolvedPlan result(name, file.engine, target);
-    for (const auto operation : workflow_operations(file, name))
+    for (const auto &step : workflow_steps(file, name))
     {
-        auto requirements = required_capabilities(operation);
-        for (const auto capability : requirements)
-        {
+        ResolvedStep resolved{step.operation, {}};
+        std::string missing;
+        const auto require = [&](Capability capability, SourceLocation source = {}) {
+            resolved.required_capabilities.push_back(capability);
             if (std::ranges::find(adapter.capabilities, capability) == adapter.capabilities.end())
             {
-                throw std::invalid_argument("Engine provider " + std::string(adapter.provider) +
-                                            " cannot perform " + std::string(operation_name(operation)) +
-                                            ": missing capability " +
-                                            std::string(capability_name(capability)));
+                if (!missing.empty())
+                {
+                    missing += '\n';
+                }
+
+                missing +=
+                    at_source(source, "Engine provider " + std::string(adapter.provider) +
+                                          " cannot perform " + std::string(operation_name(step.operation)) +
+                                          ": missing capability " + std::string(capability_name(capability)));
+            }
+        };
+        require(operation_capability(step.operation));
+        if (step.operation == Operation::Package)
+        {
+            resolved.package = bind_package(file.engine, step.package);
+            if (step.package.scenes)
+            {
+                require(Capability::PackageSceneSelection, step.package.scenes->source);
+            }
+
+            if (step.package.boot)
+            {
+                require(Capability::PackageBootScene, step.package.boot->source);
+            }
+
+            if (resolved.package.strict.value_or(false))
+            {
+                require(Capability::StrictPackage, step.package.strict->source);
             }
         }
 
-        result.resolved_steps.push_back({operation, std::move(requirements)});
+        if (!missing.empty())
+        {
+            throw std::invalid_argument(missing);
+        }
+
+        result.resolved_steps.push_back(std::move(resolved));
     }
 
     return result;
