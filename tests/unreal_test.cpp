@@ -84,6 +84,22 @@ TEST_CLASS(UnrealTests)
         Assert::IsFalse(expected.at("/engine/tex").required);
     }
 
+    TEST_METHOD(ReadsLegacyCookListDependencyInstigators)
+    {
+        const auto expected = dh::cook_list_packages(
+            "LogCookList: Display: /Engine/Entry, Instigator: CommandLinePackage\n"
+            "LogCookList: Display: /Engine/EntryData, Instigator: HardDependency: /Engine/Entry\n"
+            "LogCookList: Display: /Engine/Startup, Instigator: StartupPackage\n"
+            "LogCookList: Display: /Engine/Tex, Instigator: SoftDependency: /Engine/Startup\n"
+            "LogCookList: Display: /Engine/Injected, Instigator: AlwaysCookMap\n"
+            "LogCookList: Display: /Engine/Extra, Instigator: HardDependency: /Engine/Injected\n"
+            "LogInit: Display: Success - 0 error(s), 0 warning(s)\n",
+            {{"/engine/entry", "Installed ServerDefaultMap"}});
+        Assert::AreEqual(size_t{4}, expected.size());
+        Assert::IsTrue(expected.at("/engine/entrydata").required);
+        Assert::IsFalse(expected.at("/engine/tex").required);
+    }
+
     TEST_METHOD(ChecksFirstWorldStartedForPlay)
     {
         constexpr auto coast = "LogWorld: Bringing World /Game/Coast.Coast up for play (max tick rate 0)";
@@ -104,6 +120,22 @@ TEST_CLASS(UnrealTests)
             "Arbitrary");
         Assert::IsTrue(entries.contains("/game/areas/coast"));
         Assert::IsTrue(entries.at("/game/areas/coast").map);
+    }
+
+    TEST_METHOD(ReadsLegacyUnrealPakMountAndRequiresCompleteEntries)
+    {
+        const std::string listing = "LogPakFile: Mount point ../../../\n"
+                                    "LogPakFile: Display: \"Harbor/Content/Coast.umap\" offset: 0\n"
+                                    "LogPakFile: Display: \"Harbor/Content/Coast.uexp\" offset: 10\n"
+                                    "LogPakFile: Display: 2 files (10 bytes), (0 filtered bytes).\n";
+        const auto legacy = dh::PakListingFormat::LegacyMount;
+        const auto packages = dh::parse_pak_listing(listing, "Harbor", legacy);
+        Assert::IsTrue(packages.at("/game/coast").map);
+        Assert::ExpectException<std::runtime_error>([&] { dh::parse_pak_listing(listing, "Harbor"); });
+        Assert::ExpectException<std::runtime_error>(
+            [&] { dh::parse_pak_listing(listing.substr(listing.find('\n') + 1), "Harbor", legacy); });
+        Assert::ExpectException<std::runtime_error>(
+            [&] { dh::parse_pak_listing(listing.substr(0, listing.rfind("LogPakFile")), "Harbor", legacy); });
     }
 
     TEST_METHOD(UnqualifiedAndUnidentifiedInstallationsNeverAdvertiseStrict)

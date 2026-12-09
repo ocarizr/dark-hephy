@@ -16,7 +16,7 @@ When both Git and Perforce are detectable, require an explicit host source bindi
 
 | Family | v1 contract and reference implementation | Subsequent integrations |
 | --- | --- | --- |
-| Artifact store | `putVerified(manifest, key) → receipt`. Built-in directory store, including mounted shares that pass the commit/locking probe. Editor, game, server, QA and release products use typed manifests. | S3, Azure Blob, GitLab Packages, GitHub Releases, studio deploy/release services |
+| Artifact store | `putVerified(manifest, key) â†’ receipt`. Built-in directory store, including mounted shares that pass the commit/locking probe. Editor, game, server, QA and release products use typed manifests. | S3, Azure Blob, GitLab Packages, GitHub Releases, studio deploy/release services |
 | Symbols | Enumerate symbols from build receipts and verify build IDs against the binary. v1 inventories and retains local symbol bundles separately from player packages. | SymStore/studio servers, verified upload, retention and authorized cleanup |
 | Engine cache | Adapter can bind an existing UE DDC/Zen configuration and report cache identity and availability. Cache contents remain disposable. v1 uses the provisioned engine defaults. | Explicit generate, verify, upload and download for Zen, Unreal Cloud DDC or studio providers |
 | Distributed builder | Local execution is the v1 default. Record compiler, acceleration provider identity and target limits. The builder receives a bounded build request. | FASTBuild, SN-DBS and Incredibuild after independent compatibility tests |
@@ -26,7 +26,7 @@ Publication computes the key from the store namespace, product type and manifest
 
 ### Directory QA drops
 
-The current producer is strict selected-scene packaging on the qualified Epic Launcher Unreal 5.8.4 CL 58902052 Win64 Development legacy Pak path. The producer hands the staged file paths, byte counts and SHA-256 digests directly to the publish step after inventory verification and any requested boot verification pass. Publish copies the verified stage without running Unreal again.
+The producer is strict selected-scene packaging for Win64 Development legacy Pak on the exact builds listed in the Unreal qualification matrix. The producer hands the staged file paths, byte counts and SHA-256 digests directly to the publish step after inventory verification and any requested boot verification pass. Publish copies the verified stage without running Unreal again.
 
 With no profile, a relative directory store resolves beneath the directory that contains `Build.dh`. To switch destinations, keep the pipeline and store name and change the store's `path`. For a mounted QA destination, the operator provides an existing allowed directory, grants `publish` to the job and binds the store name to that root in `DARKHEPHY_PROFILE`. Use forward slashes in the definition, for example `Q:/Harbor/QA` with the mapped drive available to the worker's service account. The supported profile fields for publication are `schema`, `effects` and `stores.<name>.allowedRoot`. The broader engine and source settings shown below describe the host profile design.
 

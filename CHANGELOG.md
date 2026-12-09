@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.1.12
+
+### Added
+
+- Select scenes, verify the default boot map and publish strictly verified Win64 Development legacy Pak stages on the exact Epic Launcher builds listed in the Unreal qualification matrix, from UE 5.3.2 through 5.9.0 Preview 2. Package reports identify the matched engine build.
+
 ## 0.1.11
 
 ### Fixed
