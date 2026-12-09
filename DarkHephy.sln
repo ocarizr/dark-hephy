@@ -16,6 +16,10 @@ Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "workflow_test", "build\work
 EndProject
 Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "unreal_test", "build\unreal_test.vcxproj", "{670D0A84-F70C-4538-8279-7BE71EB83206}"
 EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "artifacts", "build\artifacts.vcxproj", "{670D0A84-F70C-4538-8279-7BE71EB83207}"
+EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "artifacts_test", "build\artifacts_test.vcxproj", "{670D0A84-F70C-4538-8279-7BE71EB83208}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -50,5 +54,13 @@ Global
 		{670D0A84-F70C-4538-8279-7BE71EB83206}.Debug|x64.Build.0 = Debug|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83206}.Release|x64.ActiveCfg = Release|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83206}.Release|x64.Build.0 = Release|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83207}.Debug|x64.ActiveCfg = Debug|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83207}.Debug|x64.Build.0 = Debug|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83207}.Release|x64.ActiveCfg = Release|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83207}.Release|x64.Build.0 = Release|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83208}.Debug|x64.ActiveCfg = Debug|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83208}.Debug|x64.Build.0 = Debug|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83208}.Release|x64.ActiveCfg = Release|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83208}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 EndGlobal

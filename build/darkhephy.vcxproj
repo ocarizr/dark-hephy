@@ -8,6 +8,7 @@
     <ProjectReference Include="language.vcxproj"><Project>{670D0A84-F70C-4538-8279-7BE71EB83201}</Project></ProjectReference>
     <ProjectReference Include="workflow.vcxproj"><Project>{670D0A84-F70C-4538-8279-7BE71EB83202}</Project></ProjectReference>
     <ProjectReference Include="unreal.vcxproj"><Project>{670D0A84-F70C-4538-8279-7BE71EB83203}</Project></ProjectReference>
+    <ProjectReference Include="artifacts.vcxproj"><Project>{670D0A84-F70C-4538-8279-7BE71EB83207}</Project></ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

@@ -16,7 +16,8 @@ std::vector<Step> workflow_steps(const Definition &file, std::string_view name)
 
     for (const auto &operation : operations)
     {
-        if (operation.allowed_in_pipeline && operation.spelling == name)
+        if (operation.operation != Operation::Publish && operation.allowed_in_pipeline &&
+            operation.spelling == name)
         {
             return {{operation.operation}};
         }
@@ -42,6 +43,8 @@ Capability operation_capability(Operation operation)
         return Capability::AutomationTests;
     case Operation::Package:
         return Capability::DevelopmentPackage;
+    case Operation::Publish:
+        break;
     }
 
     throw std::logic_error("Unknown operation");
@@ -129,6 +132,29 @@ ResolvedPackageOptions bind_package(const EngineResource &engine, const PackageO
 
     return result;
 }
+
+PublishEffect bind_publish(const Definition &file, const Step &step, const Step *package, size_t package_step)
+{
+    if (!step.publish_to)
+    {
+        throw std::invalid_argument("publish requires a store reference");
+    }
+
+    const auto &to = *step.publish_to;
+    const auto store = file.stores.find(to.value);
+    if (store == file.stores.end())
+    {
+        throw std::invalid_argument(at_source(to.source, "unknown store: " + to.value));
+    }
+
+    if (!package || !package->package.strict || !package->package.strict->value)
+    {
+        throw std::invalid_argument(
+            at_source(to.source, "publish requires the nearest preceding package to use strict = true"));
+    }
+
+    return {store->first, store->second.path.value, package_step};
+}
 } // namespace
 
 std::string_view operation_name(Operation operation)
@@ -191,15 +217,32 @@ const EngineAdapter &resolve_adapter(std::span<const EngineAdapter> adapters, st
     return *adapter;
 }
 
-void validate_package_selections(const Definition &file)
+void validate_bindings(const Definition &file)
 {
-    for (const auto &pipeline : file.pipelines)
+    for (const auto &[name, store] : file.stores)
     {
-        for (const auto &step : pipeline.second)
+        if (store.provider.value != directory_provider)
         {
+            throw std::invalid_argument(
+                at_source(store.provider.source,
+                          "unsupported store provider for " + name + ": " + store.provider.value));
+        }
+    }
+
+    for (const auto &[name, steps] : file.pipelines)
+    {
+        size_t package_step = 0;
+        for (size_t index = 0; index < steps.size(); ++index)
+        {
+            const auto &step = steps[index];
             if (step.operation == Operation::Package)
             {
                 bind_package(file.engine, step.package);
+                package_step = index + 1;
+            }
+            else if (step.operation == Operation::Publish)
+            {
+                bind_publish(file, step, package_step ? &steps[package_step - 1] : nullptr, package_step);
             }
         }
     }
@@ -234,8 +277,11 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
                   HostTarget target)
 {
     const auto &adapter = resolve_adapter(adapters, file.engine.provider);
+    validate_bindings(file);
     ResolvedPlan result(name, file.engine, target);
-    for (const auto &step : workflow_steps(file, name))
+    const auto steps = workflow_steps(file, name);
+    size_t package_step = 0;
+    for (const auto &step : steps)
     {
         ResolvedStep resolved{step.operation, {}};
         std::string missing;
@@ -254,9 +300,18 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
                                           ": missing capability " + std::string(capability_name(capability)));
             }
         };
-        require(operation_capability(step.operation));
+        if (step.operation == Operation::Publish)
+        {
+            resolved.publish = bind_publish(file, step, &steps.at(package_step - 1), package_step);
+        }
+        else
+        {
+            require(operation_capability(step.operation));
+        }
+
         if (step.operation == Operation::Package)
         {
+            package_step = result.resolved_steps.size() + 1;
             resolved.package = bind_package(file.engine, step.package);
             if (step.package.scenes)
             {

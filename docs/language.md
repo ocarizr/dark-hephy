@@ -41,6 +41,21 @@ The engine's `scenes` object maps user-defined identifiers to adapter asset ID s
 
 `darkhephy check` validates these bindings without opening a project or loading an engine. [`plan` and `run`](workflows.md#preview-a-local-workflow) also require the selected adapter to support every requested option. Unreal supports bare development packaging using project settings. Explicit scene selection and boot overrides require new adapter capabilities. Strict packaging requires a qualified inventory verifier.
 
+### Publishing a verified package
+
+```text
+pipeline qa_drop {
+  package { scenes = ["harbor"] boot = "harbor" strict = true }
+  publish { to = "qa" }
+}
+
+store qa { provider = "directory" path = "artifacts/qa" }
+```
+
+Use this pipeline with an existing Unreal engine declaration that binds `harbor`. A publish step uses the nearest preceding package in the same pipeline. Unrelated steps between them leave the binding intact. A nearer bare or non-strict package makes the publication invalid, even when the pipeline has an earlier strict package. A strict verification failure stops the workflow before publication.
+
+Run `darkhephy check` to validate the definition and store bindings. Use `darkhephy plan qa_drop --json` to see the planned write and its one-based `package_step`, then `darkhephy run qa_drop` to package, verify and publish. The same pipeline runs with a [provisioned store path](providers.md#directory-qa-drops). Bare packages remain available through `darkhephy run package`.
+
 ## Built-in workflows
 
 | Workflow | Expansion |

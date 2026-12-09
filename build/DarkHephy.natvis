@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <AutoVisualizer xmlns="http://schemas.microsoft.com/vstudio/debugger/natvis/2010">
-  <Type Name="dh::Definition"><DisplayString>{engine.provider} project {engine.project}</DisplayString><Expand><Item Name="Engine">engine</Item><Item Name="Pipelines">pipelines</Item></Expand></Type>
+  <Type Name="dh::Definition"><DisplayString>{engine.provider} project {engine.project}</DisplayString><Expand><Item Name="Engine">engine</Item><Item Name="Pipelines">pipelines</Item><Item Name="Stores">stores</Item></Expand></Type>
   <Type Name="dh::EngineAdapter">
     <DisplayString>{provider}</DisplayString>
     <Expand><Item Name="Provider">provider</Item><Item Name="Capabilities">capabilities</Item></Expand>
@@ -16,7 +16,7 @@
   </Type>
   <Type Name="dh::ResolvedStep">
     <DisplayString>{operation}</DisplayString>
-    <Expand><Item Name="Operation">operation</Item><Item Name="Required Capabilities">required_capabilities</Item><Item Name="Package">package</Item></Expand>
+    <Expand><Item Name="Operation">operation</Item><Item Name="Required Capabilities">required_capabilities</Item><Item Name="Package">package</Item><Item Name="Publication">publish</Item></Expand>
   </Type>
   <Type Name="dh::Step">
     <DisplayString>{operation}</DisplayString>
@@ -43,5 +43,14 @@
   <Type Name="dh::EngineResource">
     <DisplayString>{provider} {project}</DisplayString>
     <Expand><Item Name="Provider">provider</Item><Item Name="Project">project</Item><Item Name="Scenes">scenes</Item></Expand>
+  </Type>
+  <Type Name="dh::PublishEffect">
+    <DisplayString>Package step {package_step} to {store}</DisplayString>
+    <Expand><Item Name="Store">store</Item><Item Name="Configured Path">path</Item><Item Name="Package Step">package_step</Item></Expand>
+  </Type>
+  <Type Name="dh::artifacts::ProductKey"><DisplayString>{digest}</DisplayString></Type>
+  <Type Name="dh::artifacts::Receipt">
+    <DisplayString>{key} at {directory}</DisplayString>
+    <Expand><Item Name="Key">key</Item><Item Name="Directory">directory</Item></Expand>
   </Type>
 </AutoVisualizer>

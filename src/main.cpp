@@ -329,13 +329,102 @@ void print_package_options(const dh::ResolvedPackageOptions &options)
     std::cout << '}';
 }
 
-void print_plan(const dh::ResolvedPlan &plan, bool json)
+using Destinations = std::map<std::string, fs::path, std::less<>>;
+constexpr auto profile_environment = "DARKHEPHY_PROFILE";
+
+Destinations publication_destinations(const Options &o, const dh::Definition &file)
+{
+    const auto base = o.file.parent_path().lexically_normal();
+    std::optional<dh::PublicationProfile> profile;
+    if (const auto *name = std::getenv(profile_environment))
+    {
+        const auto path = dh::from_utf8(name);
+        if (!path.is_absolute())
+        {
+            throw std::invalid_argument("DARKHEPHY_PROFILE must be an absolute file path");
+        }
+
+        std::ifstream stream(path, std::ios::binary);
+        if (!stream)
+        {
+            throw std::invalid_argument("Cannot open the operator publication profile");
+        }
+
+        const std::string source{std::istreambuf_iterator<char>(stream), {}};
+        profile = dh::parse_publication_profile(source);
+        const auto workflow = file.pipelines.find(o.name);
+        if (o.command == Command::Run && workflow != file.pipelines.end() &&
+            std::ranges::any_of(workflow->second,
+                                [](const auto &step) { return step.publish_to.has_value(); }) &&
+            (!profile->effects.contains("read") || !profile->effects.contains("write_scratch")))
+        {
+            throw std::invalid_argument(
+                "Publishing workflows require read and write_scratch in the operator profile");
+        }
+    }
+
+    Destinations result;
+    for (const auto &[name, store] : file.stores)
+    {
+        auto root = base;
+        if (profile)
+        {
+            const auto allowed = profile->allowed_roots.find(name);
+            if (!profile->effects.contains("publish") || allowed == profile->allowed_roots.end())
+            {
+                throw std::invalid_argument("Operator profile denies publication to store: " + name);
+            }
+
+            root = dh::from_utf8(allowed->second);
+            if (!root.is_absolute())
+            {
+                throw std::invalid_argument("The allowedRoot must be absolute for store: " + name);
+            }
+        }
+
+        auto path = dh::artifacts::resolve_destination(base, root, store.path.value);
+        if (dh::artifacts::contains_path(path, base) || dh::artifacts::contains_path(base / ".git", path) ||
+            dh::artifacts::contains_path(base / state_directory, path))
+        {
+            throw std::invalid_argument("Artifact store overlaps the definition or reserved state: " + name);
+        }
+
+        for (const auto &[other, destination] : result)
+        {
+            if (dh::artifacts::contains_path(destination, path) ||
+                dh::artifacts::contains_path(path, destination))
+            {
+                throw std::invalid_argument("Overlapping artifact stores: " + other + " and " + name);
+            }
+        }
+
+        result.emplace(name, std::move(path));
+    }
+
+    return result;
+}
+
+std::string path_utf8(const fs::path &path)
+{
+    const auto bytes = path.generic_u8string();
+    return {bytes.begin(), bytes.end()};
+}
+
+void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, bool json)
 {
     if (!json)
     {
         for (const auto &step : plan.steps())
         {
-            std::cout << dh::operation_name(step.operation) << '\n';
+            std::cout << dh::operation_name(step.operation);
+            if (step.publish)
+            {
+                const auto &effect = *step.publish;
+                std::cout << " package step " << effect.package_step << " -> " << effect.store << " ("
+                          << path_utf8(destinations.at(effect.store)) << ")";
+            }
+
+            std::cout << '\n';
         }
 
         return;
@@ -360,6 +449,15 @@ void print_plan(const dh::ResolvedPlan &plan, bool json)
         if (!step.package.scenes.empty() || step.package.boot || step.package.strict)
         {
             print_package_options(step.package);
+        }
+
+        if (step.publish)
+        {
+            const auto &effect = *step.publish;
+            std::cout << ",\"publish\":{\"effect\":\"write\",\"provider\":\"directory\",\"to\":"
+                      << dh::artifacts::json_string(effect.store)
+                      << ",\"path\":" << dh::artifacts::json_string(path_utf8(destinations.at(effect.store)))
+                      << ",\"package_step\":" << effect.package_step << '}';
         }
 
         std::cout << '}';
@@ -408,7 +506,7 @@ InstalledUnreal locate_unreal(const Options &o, const dh::EngineResource &resour
     return {std::move(project), dh::locate(fs::absolute(engine), target)};
 }
 
-int run(const Options &o, const dh::ResolvedPlan &plan)
+int run(const Options &o, const dh::ResolvedPlan &plan, const Destinations &destinations)
 {
     const auto installed = locate_unreal(o, plan.engine(), plan.target());
     auto id = std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
@@ -420,6 +518,25 @@ int run(const Options &o, const dh::ResolvedPlan &plan)
         dh::validate_unreal_package_output(installed.project, out);
     }
 
+    const auto resolved_out = fs::weakly_canonical(out);
+    std::map<size_t, std::optional<dh::artifacts::VerifiedProduct>> publication_products;
+    for (const auto &step : plan.steps())
+    {
+        if (step.publish)
+        {
+            const auto &store = destinations.at(step.publish->store);
+            if (dh::artifacts::contains_path(store, resolved_out) ||
+                dh::artifacts::contains_path(resolved_out, store) ||
+                dh::artifacts::contains_path(store, fs::canonical(installed.project)))
+            {
+                throw std::invalid_argument("Artifact store overlaps the run output or Unreal project");
+            }
+
+            dh::validate_unreal_package_output(installed.project, store);
+            publication_products.try_emplace(step.publish->package_step);
+        }
+    }
+
     fs::create_directories(out.parent_path());
     if (!fs::create_directory(out))
     {
@@ -429,8 +546,25 @@ int run(const Options &o, const dh::ResolvedPlan &plan)
     const auto status = dh::execute_plan(plan, [&](const dh::ResolvedStep &step, size_t index) {
         const auto name = dh::operation_name(step.operation);
         auto product = out / (step_directory_prefix + std::to_string(index));
+        if (step.publish)
+        {
+            const auto &effect = *step.publish;
+            const auto &verified = publication_products.at(effect.package_step);
+            if (!verified)
+            {
+                throw std::logic_error("Publish did not receive a verified package product");
+            }
+
+            const auto receipt =
+                dh::artifacts::put_verified(destinations.at(effect.store), effect.store, *verified);
+            std::cout << name << " -> " << receipt.directory / dh::artifacts::receipt_filename << std::endl;
+            return 0;
+        }
+
+        const auto requested = publication_products.find(index);
+        auto *verified = requested == publication_products.end() ? nullptr : &requested->second;
         std::cout << name << " -> " << product << std::endl;
-        if (dh::execute(installed.tools, step, plan.target(), installed.project, product) != 0)
+        if (dh::execute(installed.tools, step, plan.target(), installed.project, product, verified) != 0)
         {
             std::cerr << name << " failed\n";
             return 1;
@@ -470,11 +604,12 @@ int dispatch(const Options &o)
     std::ostringstream source;
     source << stream.rdbuf();
     const auto file = dh::parse(source.str());
+    dh::validate_bindings(file);
+    const auto destinations = file.stores.empty() ? Destinations{} : publication_destinations(o, file);
     constexpr auto target = dh::current_host_target();
     if (o.command == Command::Check || o.command == Command::Doctor)
     {
         dh::resolve_adapter(adapters, file.engine.provider);
-        dh::validate_package_selections(file);
         if (o.command == Command::Check)
         {
             std::cout << "Definition valid\n";
@@ -505,11 +640,11 @@ int dispatch(const Options &o)
     const auto plan = dh::plan(file, o.name, std::span(&adapter, 1), target);
     if (o.command == Command::Plan)
     {
-        print_plan(plan, o.json);
+        print_plan(plan, destinations, o.json);
         return 0;
     }
 
-    return run(o, plan);
+    return run(o, plan, destinations);
 }
 } // namespace dh::cli
 

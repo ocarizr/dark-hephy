@@ -11,70 +11,13 @@
 #include <stdexcept>
 #include <windows.h>
 
-#include <bcrypt.h>
-#pragma comment(lib, "bcrypt.lib")
-
 namespace fs = std::filesystem;
 
 namespace
 {
+using dh::artifacts::json_string;
 using dh::unreal_detail::launch;
 using dh::unreal_detail::utf8;
-
-std::string sha256(const fs::path &path)
-{
-    std::ifstream input(path, std::ios::binary);
-
-    struct Hash
-    {
-        BCRYPT_ALG_HANDLE algorithm = nullptr;
-        BCRYPT_HASH_HANDLE handle = nullptr;
-
-        ~Hash()
-        {
-            if (handle)
-            {
-                BCryptDestroyHash(handle);
-            }
-
-            if (algorithm)
-            {
-                BCryptCloseAlgorithmProvider(algorithm, 0);
-            }
-        }
-    } hash;
-
-    if (!input || BCryptOpenAlgorithmProvider(&hash.algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0 ||
-        BCryptCreateHash(hash.algorithm, &hash.handle, nullptr, 0, nullptr, 0, 0) != 0)
-    {
-        throw std::runtime_error("Could not open SHA-256 evidence: " + path.string());
-    }
-
-    std::vector<unsigned char> buffer(65536);
-    while (input.read(reinterpret_cast<char *>(buffer.data()), buffer.size()) || input.gcount() != 0)
-    {
-        if (BCryptHashData(hash.handle, buffer.data(), static_cast<ULONG>(input.gcount()), 0) != 0)
-        {
-            throw std::runtime_error("Could not hash evidence: " + path.string());
-        }
-    }
-
-    std::array<unsigned char, 32> digest{};
-    if (input.bad() || !input.eof() ||
-        BCryptFinishHash(hash.handle, digest.data(), static_cast<ULONG>(digest.size()), 0) != 0)
-    {
-        throw std::runtime_error("Could not read and hash all evidence: " + path.string());
-    }
-
-    std::ostringstream result;
-    result << std::hex << std::setfill('0');
-    for (const auto byte : digest)
-    {
-        result << std::setw(2) << static_cast<unsigned>(byte);
-    }
-
-    return result.str();
-}
 
 constexpr const char *project_inputs[]{"Config",    "Content", "Source",       "Plugins",  "Build",
                                        "Platforms", "Shaders", "Localization", "Binaries", "Restricted"};
@@ -97,32 +40,6 @@ constexpr std::pair<std::string_view, std::string_view> qualified_files[] = {
      "9fa2254f686132d65d30dcfdca8991885b45d6f37f6cef4dd5f8618bd9902705"},
     {"Config/BaseEngine.ini", "6ca4023652e67d6e2cda2a33bf1373f9fca45c738228654ea37c227d2438258c"},
 };
-
-std::string json(std::string_view value)
-{
-    constexpr char hex[] = "0123456789abcdef";
-    std::string result = "\"";
-    for (const unsigned char c : value)
-    {
-        if (c == '"' || c == '\\')
-        {
-            result += '\\';
-        }
-
-        if (c < 32)
-        {
-            result += "\\u00";
-            result += hex[c >> 4];
-            result += hex[c & 15];
-        }
-        else
-        {
-            result += static_cast<char>(c);
-        }
-    }
-
-    return result + '"';
-}
 
 void write_evidence(const fs::path &path, std::string_view content)
 {
@@ -157,10 +74,10 @@ std::string read_evidence(const fs::path &path)
 void invoke(const fs::path &output, std::string name, const fs::path &exe,
             const std::vector<std::string> &args, unsigned timeout_ms = 0)
 {
-    std::string receipt = "{\"cwd\":" + json(utf8(output)) + ",\"argv\":[" + json(utf8(exe));
+    std::string receipt = "{\"cwd\":" + json_string(utf8(output)) + ",\"argv\":[" + json_string(utf8(exe));
     for (const auto &arg : args)
     {
-        receipt += "," + json(arg);
+        receipt += "," + json_string(arg);
     }
 
     write_evidence(output / (name + ".argv.json"), receipt + "]}\n");
@@ -340,10 +257,16 @@ struct ObservedPackage
     std::string archive, listing;
 };
 
+std::string stage_path(const fs::path &path)
+{
+    const auto value = path.generic_u8string();
+    return {value.begin(), value.end()};
+}
+
 struct StageInventory
 {
     std::map<std::string, ObservedPackage> packages;
-    std::map<std::string, std::string> files;
+    std::map<std::string, dh::artifacts::FileEvidence, std::less<>> files;
 };
 
 void inspect_stage(const dh::UnrealTools &tools, const fs::path &output, const fs::path &stage,
@@ -369,7 +292,7 @@ void inspect_stage(const dh::UnrealTools &tools, const fs::path &output, const f
             throw std::runtime_error("Unsupported loose package or IoStore evidence: " + path.string());
         }
 
-        inventory.files.emplace(utf8(path.lexically_relative(stage)), sha256(path));
+        inventory.files.emplace(stage_path(path.lexically_relative(stage)), dh::artifacts::measure(path));
         if (ext == L".pak")
         {
             paks.insert(path);
@@ -406,14 +329,16 @@ void write_inventory(const fs::path &output, const dh::ExpectedPackages &expecte
                      const std::vector<std::string> &errors)
 {
     std::ostringstream report;
-    report << "{\n\"schema\":1,\n\"status\":" << json(status)
-           << ",\n\"engine\":" << json(qualified_unreal_build)
+    report << "{\n\"schema\":1,\n\"status\":" << json_string(status)
+           << ",\n\"engine\":" << json_string(qualified_unreal_build)
            << ",\n\"mode\":\"Windows x64 / Win64 Development legacy Pak\",\n\"boot_verified\":"
            << (booted ? (*booted ? "true" : "false") : "null") << ",\n\"files\":{";
     std::string_view separator;
     for (const auto &[path, digest] : inventory.files)
     {
-        report << separator << '\n' << json(path) << ':' << json(digest);
+        report << separator << '\n'
+               << json_string(utf8(dh::from_utf8(path).make_preferred())) << ':'
+               << json_string(digest.sha256);
         separator = ",";
     }
 
@@ -422,9 +347,9 @@ void write_inventory(const fs::path &output, const dh::ExpectedPackages &expecte
     for (const auto &[id, evidence] : expected)
     {
         report << separator << '\n'
-               << json(id) << ":{\"reason\":" << json(evidence.reason) << ",\"evidence\":"
-               << json(evidence.required ? "project/Saved/Reports/AssetRegistryStatePages"
-                                         : "engine-startup.stdout.log")
+               << json_string(id) << ":{\"reason\":" << json_string(evidence.reason) << ",\"evidence\":"
+               << json_string(evidence.required ? "project/Saved/Reports/AssetRegistryStatePages"
+                                                : "engine-startup.stdout.log")
                << ",\"required\":" << (evidence.required ? "true" : "false") << '}';
         separator = ",";
     }
@@ -434,18 +359,18 @@ void write_inventory(const fs::path &output, const dh::ExpectedPackages &expecte
     for (const auto &[id, evidence] : inventory.packages)
     {
         report << separator << '\n'
-               << json(id) << ":{\"archive\":" << json(evidence.archive)
-               << ",\"entry\":" << json(evidence.package.entry) << ",\"listing\":" << json(evidence.listing)
-               << '}';
+               << json_string(id) << ":{\"archive\":" << json_string(evidence.archive)
+               << ",\"entry\":" << json_string(evidence.package.entry)
+               << ",\"listing\":" << json_string(evidence.listing) << '}';
         separator = ",";
     }
 
     auto sequence = [&](std::string_view field, const auto &values) {
-        report << ",\n" << json(field) << ":[";
+        report << ",\n" << json_string(field) << ":[";
         std::string_view comma;
         for (const auto &value : values)
         {
-            report << comma << json(value);
+            report << comma << json_string(value);
             comma = ",";
         }
 
@@ -471,7 +396,7 @@ EngineAdapter unreal_package_adapter(const fs::path &root, HostTarget target)
         try
         {
             if (std::all_of(std::begin(qualified_files), std::end(qualified_files), [&](const auto &file) {
-                    return sha256(root / "Engine" / file.first) == file.second;
+                    return artifacts::measure(root / "Engine" / file.first).sha256 == file.second;
                 }))
             {
                 locate(root, target);
@@ -523,7 +448,8 @@ void validate_unreal_package_output(const fs::path &project, const fs::path &out
 namespace dh::unreal_detail
 {
 int package_selected(const dh::UnrealTools &tools, const dh::ResolvedPackageOptions &options,
-                     const fs::path &source, const fs::path &output)
+                     const fs::path &source, const fs::path &output,
+                     std::optional<dh::artifacts::VerifiedProduct> *verified)
 {
     dh::validate_unreal_package_output(source, output);
     create_fresh_directory(output);
@@ -655,6 +581,12 @@ int package_selected(const dh::UnrealTools &tools, const dh::ResolvedPackageOpti
     const bool ok = errors.empty() && comparison.missing.empty() && (!strict || comparison.verified());
     write_inventory(output, expected, inventory, comparison,
                     ok ? (strict ? "verified" : "selection-checked") : "failed", booted, errors);
+    if (ok && strict && verified)
+    {
+        verified->emplace(dh::artifacts::VerifiedProduct{"unreal-win64-development-legacy-pak", stage,
+                                                         std::move(inventory.files)});
+    }
+
     return ok ? 0 : 1;
 }
 } // namespace dh::unreal_detail
