@@ -6,7 +6,7 @@ These sections track versions in source. Published builds appear in [GitHub Rele
 
 ### Added
 
-- Select scenes, verify the default boot map and publish strictly verified Win64 Development legacy Pak stages on the qualified Epic Launcher Unreal 5.5.4, 5.6.1, 5.7.4, 5.8.4 and 5.9.0 Preview 2 builds. Package reports identify the matched engine build.
+- Select scenes, verify the default boot map and publish strictly verified Win64 Development legacy Pak stages on the exact Epic Launcher builds listed in the Unreal qualification matrix, from UE 5.3.2 through 5.9.0 Preview 2. Package reports identify the matched engine build.
 
 ## 0.1.11
 

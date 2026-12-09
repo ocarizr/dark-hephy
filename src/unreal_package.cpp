@@ -309,7 +309,8 @@ PackageComparison compare_packages(const ExpectedPackages &expected, const std::
     return result;
 }
 
-std::map<std::string, PakPackage> parse_pak_listing(std::string_view log, std::string_view project)
+std::map<std::string, PakPackage> parse_pak_listing(std::string_view log, std::string_view project,
+                                                    PakListingFormat format)
 {
     constexpr std::string_view path_base = "../../../";
     const auto project_name = lowercase(project);
@@ -328,16 +329,28 @@ std::map<std::string, PakPackage> parse_pak_listing(std::string_view log, std::s
 
         const auto message = pak_message(line);
         constexpr std::string_view mount_marker = " with mount point \"";
+        constexpr std::string_view legacy_mount = "Mount point ";
         const auto found = message.find(mount_marker);
-        if (message.starts_with("Listing ") && found != message.npos && message.ends_with('"'))
+        std::optional<std::string_view> mount_point;
+        if (format == PakListingFormat::LegacyMount && message.starts_with(legacy_mount))
+        {
+            mount_point = message.substr(legacy_mount.size());
+        }
+        else if (format == PakListingFormat::QuotedMount && message.starts_with("Listing ") &&
+                 found != message.npos && message.ends_with('"'))
+        {
+            mount_point =
+                message.substr(found + mount_marker.size(), message.size() - found - mount_marker.size() - 1);
+        }
+
+        if (mount_point)
         {
             if (!mount.empty() || count)
             {
                 throw std::runtime_error("Duplicate or misplaced UnrealPak mount");
             }
 
-            mount = normalize_path(message.substr(found + mount_marker.size(),
-                                                  message.size() - found - mount_marker.size() - 1));
+            mount = normalize_path(*mount_point);
             const auto relative = std::string_view(mount).substr(std::min(mount.size(), path_base.size()));
             if (!mount.starts_with(path_base) || !mount.ends_with('/') || relative.starts_with('/') ||
                 relative.find("..") != relative.npos || relative.find(':') != relative.npos)
@@ -379,6 +392,11 @@ std::map<std::string, PakPackage> parse_pak_listing(std::string_view log, std::s
 
         ++entries;
         const auto entry = message.substr(1, end - 1);
+        if (entry.find("<FileNamesNotLoaded>") != entry.npos)
+        {
+            throw std::runtime_error("UnrealPak entry name is unavailable");
+        }
+
         auto path = normalize_path(entry);
         if (!path.starts_with(path_base))
         {

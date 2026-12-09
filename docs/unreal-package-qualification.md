@@ -6,8 +6,8 @@ The qualification uses a Windows x64 host, Win64 Development, legacy Pak storage
 
 | Epic Launcher engine | Editor BuildId | Win64 Development legacy Pak result |
 | --- | --- | --- |
-| 5.3.2 CL 29314046 | 27405482 | **Disabled.** Independent source and startup checks ran. The host's MSVC 14.52 and 14.42 failed compiling the engine headers. UBT refused MSVC 14.30. |
-| 5.4.4 CL 35576357 | 33043543 | **Disabled.** Independent source and startup checks ran. MSVC 14.52 and 14.42 failed compiling the engine headers. UBT requires MSVC 14.34.31933 or later and prefers 14.38.33130 on this build. |
+| 5.3.2 CL 29314046 | 27405482 | **Passed.** MSVC 14.36.32548 and Windows SDK 10.0.26100.0. |
+| 5.4.4 CL 35576357 | 33043543 | **Passed.** MSVC 14.38.33145 and Windows SDK 10.0.26100.0. |
 | 5.5.4 CL 40574608 | 37670630 | **Passed.** MSVC 14.52.36815 and Windows SDK 10.0.26100.0. Headless boot verification uses NullRHI Shader Model 5. |
 | 5.6.1 CL 44394996 | 43139311 | **Passed.** MSVC 14.52.36815 and Windows SDK 10.0.26100.0. |
 | 5.7.4 CL 51494982 | 47537391 | **Passed.** MSVC 14.44.35229 and Windows SDK 10.0.26100.0. |
@@ -19,7 +19,7 @@ Launcher manifests and on-disk build metadata identified seven installations on 
 
 ## Build tool prerequisites
 
-| Engine awaiting qualification | Visual Studio 2022 individual component | UBT compiler family to select |
+| Engine build | Visual Studio 2022 individual component | UBT compiler family to select |
 | --- | --- | --- |
 | 5.3.2 CL 29314046 | `Microsoft.VisualStudio.Component.VC.14.36.17.6.x86.x64` | `14.36.32532` |
 | 5.4.4 CL 35576357 | `Microsoft.VisualStudio.Component.VC.14.38.17.8.x86.x64` | `14.38.33130` |
@@ -44,11 +44,13 @@ darkhephy run qa_scenes --out out/scene-check
 
 The Win64 Launcher capability check requires the fingerprints of the qualified build identity, editor, cooker module, AutomationTool, UnrealPak and base configuration. It checks files relative to the supplied engine root, so moving an installation preserves its identity. The Preview 2 fingerprints also cover the Cascade descriptor and its editor modules. A report identifies the matched installation, including its Preview channel where applicable. A bare package still uses the normal project-default path.
 
+UE 5.3.2 and 5.4.4 ship UnrealPak builds that report the mount point at Log verbosity. The adapter captures the full output and requires the mount record and matching entry count before interpreting package paths. These engines also bundle .NET under the legacy Windows runtime directory.
+
 The package step's `inventory.json` lists the normalized expected package IDs, their evidence and required status, the observed archive entry and listing for each package, and a SHA-256 for each staged file. `stage` is the root for the file paths. It also records whether the explicit boot request verified, any missing or unexpected package IDs, and evidence errors. The step retains the source registry pages, engine startup list, UAT, Pak and boot logs, and the invocation arguments and exit statuses. Strict discrepancies leave the stage and report available for inspection.
 
 ### Opt-in CLI reproduction
 
-Build the native executable and install the Python test dependencies. Set `DARKHEPHY_QUALIFY_UE55`, `DARKHEPHY_QUALIFY_UE56`, `DARKHEPHY_QUALIFY_UE57`, `DARKHEPHY_QUALIFY_UE58` and `DARKHEPHY_QUALIFY_UE59_PREVIEW2` to the installed roots you want to exercise. Check the actual `Build.version` and editor module manifest if a Launcher record points to a former location. Use an existing, short output root so UAT has room for generated subdirectories. Before fixture generation the qualification test verifies the build-specific MSVC x64 compiler, linker, runtime libraries and Windows SDK. It pins those versions in the disposable fixture and verifies the versions UBT actually selected in each UAT log. For 5.3 or 5.4, provision the preferred MSVC family listed in that engine's UBT SDK configuration before attempting a new qualification.
+Build the native executable and install the Python test dependencies. Set `DARKHEPHY_QUALIFY_UE53`, `DARKHEPHY_QUALIFY_UE54`, `DARKHEPHY_QUALIFY_UE55`, `DARKHEPHY_QUALIFY_UE56`, `DARKHEPHY_QUALIFY_UE57`, `DARKHEPHY_QUALIFY_UE58` and `DARKHEPHY_QUALIFY_UE59_PREVIEW2` to the installed roots you want to exercise. Check the actual `Build.version` and editor module manifest if a Launcher record points to a former location. Use an existing, short output root so UAT has room for generated subdirectories. Before fixture generation the qualification test verifies the build-specific MSVC x64 compiler, linker, runtime libraries and Windows SDK. It pins those versions in the disposable fixture and verifies the versions UBT actually selected in each UAT log. For 5.3 or 5.4, provision the preferred MSVC family listed in that engine's UBT SDK configuration before attempting a new qualification.
 
 ```powershell
 $env:DARKHEPHY_BINARY = (Resolve-Path out/windows-x64/Release/darkhephy.exe).Path
@@ -86,6 +88,8 @@ The December 9 AUD-02 evidence is under `D:/Projects/dark-hephy/out/aud02` on th
 
 | Relocated build | Clean package IDs | Injected-map package IDs | Clean staged files | Changed digests | Evidence directory |
 | --- | ---: | ---: | ---: | ---: | --- |
+| 5.3 | 3197 | 3198 | 26 | 6 | `older3/cli-2i2jqmt1` |
+| 5.4 | 124 | 125 | 37 | 6 | `older4/cli-fbzhnryt` |
 | 5.5 | 134 | 135 | 38 | 6 | `ue55-final/cli-gveyjsql` |
 | 5.6 | 132 | 133 | 40 | 6 | `u6/cli-bq2ofg47` |
 | 5.7 | 134 | 135 | 40 | 6 | `u7/cli-ob63rmta` |

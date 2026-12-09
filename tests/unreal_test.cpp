@@ -122,6 +122,22 @@ TEST_CLASS(UnrealTests)
         Assert::IsTrue(entries.at("/game/areas/coast").map);
     }
 
+    TEST_METHOD(ReadsLegacyUnrealPakMountAndRequiresCompleteEntries)
+    {
+        const std::string listing = "LogPakFile: Mount point ../../../\n"
+                                    "LogPakFile: Display: \"Harbor/Content/Coast.umap\" offset: 0\n"
+                                    "LogPakFile: Display: \"Harbor/Content/Coast.uexp\" offset: 10\n"
+                                    "LogPakFile: Display: 2 files (10 bytes), (0 filtered bytes).\n";
+        const auto legacy = dh::PakListingFormat::LegacyMount;
+        const auto packages = dh::parse_pak_listing(listing, "Harbor", legacy);
+        Assert::IsTrue(packages.at("/game/coast").map);
+        Assert::ExpectException<std::runtime_error>([&] { dh::parse_pak_listing(listing, "Harbor"); });
+        Assert::ExpectException<std::runtime_error>(
+            [&] { dh::parse_pak_listing(listing.substr(listing.find('\n') + 1), "Harbor", legacy); });
+        Assert::ExpectException<std::runtime_error>(
+            [&] { dh::parse_pak_listing(listing.substr(0, listing.rfind("LogPakFile")), "Harbor", legacy); });
+    }
+
     TEST_METHOD(UnqualifiedAndUnidentifiedInstallationsNeverAdvertiseStrict)
     {
         for (auto target : {dh::HostTarget::Windows, dh::HostTarget::Linux, dh::HostTarget::MacOS})

@@ -40,6 +40,45 @@ struct SelectedPackageBuild
     std::string_view startup_project;
     std::string_view cook_instigators = "-CookShowInstigators";
     NullRhiShaderModel boot_shader_model = NullRhiShaderModel::EngineDefault;
+    dh::PakListingFormat pak_listing = dh::PakListingFormat::QuotedMount;
+};
+
+constexpr BuildFingerprint ue53_files[] = {
+    {"Build/Build.version", "27e6ea4545cf8e892963a0487cf1cd62ce47deff5e62cd4ffa4dbe921fd92a70"},
+    {"Build/InstalledBuild.txt", "daa40c6002c6ba9c529a519ecc8c25b8762c3d0eaabedede0c691f811897a28c"},
+    {"Binaries/Win64/UnrealEditor.modules",
+     "1788ca4d63b00e14410f5bab92fce77b83b6249fda733d602c483fe3727b1ccc"},
+    {"Binaries/Win64/UnrealEditor-Cmd.exe",
+     "cc54a02507bd7ea202e0db9e2d34df7608a2c9d6a6a83ed98790f33e3f747dcb"},
+    {"Binaries/Win64/UnrealEditor-UnrealEd.dll",
+     "36dfb1581c982d2121704f669fdecb285f06cb92d99b23b8f8b9cba51e4bb8ae"},
+    {"Binaries/Win64/UnrealPak.exe", "0b9c7ddb8b30a8c286de268551129503575fc609bc2b8e60e15db2e86f4ae2b7"},
+    {"Binaries/DotNET/AutomationTool/AutomationTool.dll",
+     "7615379ab467e11f7256b88457b5c6bdc724a8adaafa2b899f37e25dbb5c4619"},
+    {"Binaries/DotNET/AutomationTool/AutomationScripts/Scripts/AutomationScripts.Automation.dll",
+     "27440566af617440d974e621c534f2c37c6ada28333e8a77ac49471ab1b1438b"},
+    {"Config/BaseEngine.ini", "12ee4052855f464b598edb4159fdbfda8b79beaf5011f8f036277d20064ed178"},
+    {"Binaries/ThirdParty/DotNet/6.0.302/windows/dotnet.exe",
+     "c2d358953b14c2364f414b5889fc4dca4f57a259ff9c13573517554bda0ddc2d"},
+};
+
+constexpr BuildFingerprint ue54_files[] = {
+    {"Build/Build.version", "50e44c92eff2ba7efdcce2877828662395e7d5f0344182421e43aac9870a063a"},
+    {"Build/InstalledBuild.txt", "fa0c454037ee1cd00daf0f95ed5f47b158dc046b327712c83860e65e88abc0b3"},
+    {"Binaries/Win64/UnrealEditor.modules",
+     "8a8ce4fbc6e652710428148058817206a3174c35d4f04db0c53b1d1c76c3ad21"},
+    {"Binaries/Win64/UnrealEditor-Cmd.exe",
+     "194fdf9ac024b6b28c7ce694cbc37dc237da8b703f1ca251d55eeeacb8c602df"},
+    {"Binaries/Win64/UnrealEditor-UnrealEd.dll",
+     "03246bddd102545ab3410116ee9587ad66f3a4870d9b6271cbc8508085046b90"},
+    {"Binaries/Win64/UnrealPak.exe", "235b6fcfd8739584cfc157a34c7560be2dd325165a4a92c603168f7d4b8b44a7"},
+    {"Binaries/DotNET/AutomationTool/AutomationTool.dll",
+     "e3732678b9ccc6bf6d84ee84d1607810e5abe7612d69434ad364fa32fc5c1ace"},
+    {"Binaries/DotNET/AutomationTool/AutomationScripts/Scripts/AutomationScripts.Automation.dll",
+     "5a7fb240eff98ea36d5f7a468e37737f2a98c3277bd8255c6a76c4846d4dfea2"},
+    {"Config/BaseEngine.ini", "d984a745d6844803645ed9e299c1b2393f0746265f220b1b659a815bc68e535d"},
+    {"Binaries/ThirdParty/DotNet/6.0.302/windows/dotnet.exe",
+     "6db87f879e2f308d3214618b6db903078c8a370e7e6d0ac110052d893c8ef804"},
 };
 
 constexpr BuildFingerprint ue55_files[] = {
@@ -145,6 +184,10 @@ constexpr BuildFingerprint ue59_preview2_files[] = {
 constexpr auto empty_startup_project = R"({"FileVersion":3,"DisableEnginePluginsByDefault":true})";
 
 constexpr SelectedPackageBuild qualified_builds[] = {
+    {"Epic Launcher Unreal 5.3.2 CL 29314046 / BuildId 27405482", ue53_files, empty_startup_project,
+     "-DPCVars=cook.displaymode=4", NullRhiShaderModel::EngineDefault, dh::PakListingFormat::LegacyMount},
+    {"Epic Launcher Unreal 5.4.4 CL 35576357 / BuildId 33043543", ue54_files, empty_startup_project,
+     "-DPCVars=cook.displaymode=4", NullRhiShaderModel::EngineDefault, dh::PakListingFormat::LegacyMount},
     // Avoid the Nanite teardown crash in the 5.5 NullRHI SM6 boot probe.
     {"Epic Launcher Unreal 5.5.4 CL 40574608 / BuildId 37670630", ue55_files, empty_startup_project,
      "-DPCVars=cook.displaymode=4", NullRhiShaderModel::SM5},
@@ -418,7 +461,7 @@ struct StageInventory
 };
 
 void inspect_stage(const dh::UnrealTools &tools, const fs::path &output, const fs::path &stage,
-                   std::string_view project, StageInventory &inventory)
+                   std::string_view project, dh::PakListingFormat format, StageInventory &inventory)
 {
     const auto pak_tool = tools.root / "Engine/Binaries/Win64/UnrealPak.exe";
     std::set<fs::path> paks;
@@ -457,8 +500,15 @@ void inspect_stage(const dh::UnrealTools &tools, const fs::path &output, const f
     {
         const auto name = "pak-" + std::to_string(index++);
         const auto listing = name + ".stdout.log";
-        invoke(output, name, pak_tool, {utf8(path), "-List"}, 120000);
-        const auto entries = dh::parse_pak_listing(read_evidence(output / listing), project);
+        std::vector<std::string> args{utf8(path), "-List"};
+        if (format == dh::PakListingFormat::LegacyMount)
+        {
+            args.insert(args.end(), {"-stdout", "-FullStdOutLogOutput", "-NoLogTimes",
+                                     "-abslog=" + utf8(output / (name + ".log"))});
+        }
+
+        invoke(output, name, pak_tool, args, 120000);
+        const auto entries = dh::parse_pak_listing(read_evidence(output / listing), project, format);
         for (const auto &[id, package] : entries)
         {
             if (!inventory.packages
@@ -675,7 +725,7 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
     const auto project_name = utf8(source.stem());
     try
     {
-        inspect_stage(tools, output, stage, project_name, inventory);
+        inspect_stage(tools, output, stage, project_name, build->pak_listing, inventory);
         std::set<std::string> ids;
         for (const auto &[id, evidence] : inventory.packages)
         {

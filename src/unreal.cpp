@@ -187,8 +187,10 @@ UnrealTools locate(const fs::path &root, HostTarget target)
     {
         for (auto &f : fs::recursive_directory_iterator(bundled))
         {
+            const auto runtime_directory = f.path().parent_path().filename();
+            const bool legacy_windows = target == HostTarget::Windows && runtime_directory == "windows";
             if (f.path().filename() == platform.runtime &&
-                f.path().parent_path().filename() == platform.rid && f.is_regular_file())
+                (runtime_directory == platform.rid || legacy_windows) && f.is_regular_file())
             {
                 if (!tools.dotnet.empty())
                 {

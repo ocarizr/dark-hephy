@@ -64,7 +64,7 @@ def launcher_release(
         build_id,
         f"Epic Launcher Unreal 5.{minor}.{patch} CL {cl} / BuildId {build_id}",
         msvc_family,
-        fixture_commandlet=minor < 8,
+        fixture_commandlet=5 <= minor < 8,
     )
 
 
@@ -135,6 +135,16 @@ def build_tool_preflight(build: LauncherBuild) -> None:
 @pytest.mark.parametrize(
     ("build", "destination"),
     [
+        pytest.param(
+            launcher_release(3, 2, 29314046, "27405482", "14.36.32532"),
+            "local",
+            id="5.3.2-local",
+        ),
+        pytest.param(
+            launcher_release(4, 4, 35576357, "33043543", "14.38.33130"),
+            "local",
+            id="5.4.4-local",
+        ),
         pytest.param(
             launcher_release(5, 4, 40574608, "37670630", "14.52.36815"),
             "local",
