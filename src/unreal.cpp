@@ -1,5 +1,7 @@
 #include "unreal.hpp"
 #include "paths.hpp"
+#include "unreal_detail.hpp"
+#include <algorithm>
 #include <charconv>
 #include <fstream>
 #include <stdexcept>
@@ -13,9 +15,10 @@ extern char **environ;
 #endif
 namespace fs = std::filesystem;
 
-namespace
+namespace dh::unreal_detail
 {
-int launch(const fs::path &exe, const std::vector<std::string> &args)
+int launch(const fs::path &exe, const std::vector<std::string> &args, const fs::path &log,
+           unsigned timeout_ms)
 {
 #ifdef _WIN32
     auto quote = [](const std::wstring &value) {
@@ -44,20 +47,58 @@ int launch(const fs::path &exe, const std::vector<std::string> &args)
 
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
+    HANDLE capture = INVALID_HANDLE_VALUE;
+    if (!log.empty())
+    {
+        SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+        capture = CreateFileW(log.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &attributes, CREATE_NEW,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (capture == INVALID_HANDLE_VALUE)
+        {
+            throw std::runtime_error("Could not create process log " + log.string());
+        }
+
+        startup.dwFlags = STARTF_USESTDHANDLES;
+        startup.hStdOutput = capture;
+        startup.hStdError = capture;
+        startup.hStdInput = nullptr;
+    }
+
+    const auto cwd = log.parent_path();
     PROCESS_INFORMATION process{};
-    if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup,
-                        &process))
+    const auto started = CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, !log.empty(), 0,
+                                        nullptr, log.empty() ? nullptr : cwd.c_str(), &startup, &process);
+    if (capture != INVALID_HANDLE_VALUE)
+    {
+        CloseHandle(capture);
+    }
+
+    if (!started)
     {
         throw std::runtime_error("Could not start " + exe.string());
     }
 
     CloseHandle(process.hThread);
-    WaitForSingleObject(process.hProcess, INFINITE);
+    const auto wait = WaitForSingleObject(process.hProcess, timeout_ms == 0 ? INFINITE : timeout_ms);
     DWORD code = 1;
-    GetExitCodeProcess(process.hProcess, &code);
+    if (wait == WAIT_OBJECT_0)
+    {
+        GetExitCodeProcess(process.hProcess, &code);
+    }
+    else
+    {
+        TerminateProcess(process.hProcess, 1);
+        WaitForSingleObject(process.hProcess, INFINITE);
+    }
+
     CloseHandle(process.hProcess);
     return code == 0 ? 0 : 1;
 #else
+    if (!log.empty() || timeout_ms != 0)
+    {
+        throw std::logic_error("Captured Unreal invocation is unavailable on this host");
+    }
+
     std::vector<std::string> strings{exe.string()};
     strings.insert(strings.end(), args.begin(), args.end());
     std::vector<char *> argv;
@@ -86,6 +127,15 @@ int launch(const fs::path &exe, const std::vector<std::string> &args)
 #endif
 }
 
+std::string utf8(const fs::path &path)
+{
+    auto s = path.u8string();
+    return {s.begin(), s.end()};
+}
+} // namespace dh::unreal_detail
+
+namespace
+{
 struct UnrealPlatform
 {
     const char *name;
@@ -109,20 +159,29 @@ UnrealPlatform unreal_platform(dh::HostTarget target)
     throw std::logic_error("Unknown Unreal host target");
 }
 
-std::string utf8(const fs::path &path)
-{
-    auto s = path.u8string();
-    return {s.begin(), s.end()};
-}
 } // namespace
 
 namespace dh
 {
+using unreal_detail::launch;
+using unreal_detail::utf8;
+
+#ifndef _WIN32
+EngineAdapter unreal_package_adapter(const fs::path &, HostTarget)
+{
+    return unreal_adapter;
+}
+
+void validate_unreal_package_output(const fs::path &, const fs::path &)
+{
+}
+#endif
+
 UnrealTools locate(const fs::path &root, HostTarget target)
 {
     const auto platform = unreal_platform(target);
     auto bin = root / "Engine/Binaries";
-    UnrealTools tools{bin / platform.editor, {}, bin / "DotNET/AutomationTool/AutomationTool.dll"};
+    UnrealTools tools{bin / platform.editor, {}, bin / "DotNET/AutomationTool/AutomationTool.dll", root};
     auto bundled = bin / "ThirdParty/DotNet";
     if (fs::is_directory(bundled))
     {
@@ -170,14 +229,26 @@ std::vector<std::string> package_arguments(const std::string &project, const std
 int execute(const UnrealTools &tools, const ResolvedStep &step, HostTarget target, const fs::path &project,
             const fs::path &output)
 {
-    if (step.package.strict.value_or(false))
+    if (!step.package.scenes.empty() || step.package.boot || step.package.strict.value_or(false))
     {
-        throw std::invalid_argument("Unreal strict packaging requires a qualified inventory verifier");
-    }
+        const auto adapter = unreal_package_adapter(tools.root, target);
+        const auto supports = [&](Capability capability) {
+            return std::find(adapter.capabilities.begin(), adapter.capabilities.end(), capability) !=
+                   adapter.capabilities.end();
+        };
+        if ((!step.package.scenes.empty() && !supports(Capability::PackageSceneSelection)) ||
+            (step.package.boot && !supports(Capability::PackageBootScene)) ||
+            (step.package.strict.value_or(false) && !supports(Capability::StrictPackage)))
+        {
+            throw std::invalid_argument(
+                "Unreal selected packaging requires a qualified installation and mode");
+        }
 
-    if (!step.package.scenes.empty() || step.package.boot)
-    {
-        throw std::invalid_argument("Unreal does not support explicit package scene selection");
+#ifdef _WIN32
+        return unreal_detail::package_selected(tools, step.package, project, output);
+#else
+        throw std::logic_error("Selected-scene packaging is unavailable on this host");
+#endif
     }
 
     const auto operation = step.operation;

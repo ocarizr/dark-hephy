@@ -23,7 +23,7 @@ For a starting file, copy [the Harbor example](../examples/project/Build.dh) int
 
 For package steps with options, JSON also includes a `package` object. `scenes` is an ordered array of objects with `name` and `asset_id` strings, `boot` is one object with the same keys, and `strict` is a boolean. Omitted fields are left out of JSON, and bare package steps retain their original shape. The plain preview continues to print one operation per line.
 
-`darkhephy check` validates all scene selections offline. `plan` binds and checks each step of the requested workflow against the provider's declared capabilities offline. Explicit scene selection requires `package_scene_selection`, an explicit boot scene requires `package_boot_scene`, and `strict = true` requires `strict_package`. The Unreal adapter currently supports project-default development packages. An unknown provider or missing capability produces a diagnostic on stderr and exits with status 2. `run` resolves the same plan before checking the installed engine and project or starting any operation.
+`darkhephy check` validates scene selections offline. Bare `plan` previews still work offline. Planning explicit scenes, an explicit boot map or strict verification checks the Unreal installation identified by `DARKHEPHY_ENGINE_ROOT`. For `run`, `--engine` takes precedence over that environment variable. The corresponding capabilities are `package_scene_selection`, `package_boot_scene` and `strict_package`. An unknown provider or missing capability produces a diagnostic on stderr and exits with status 2 before any operation starts. [Unreal package qualification matrix](unreal-package-qualification.md#build-matrix)
 
 ## First package
 
@@ -53,7 +53,7 @@ A local preflight includes dirty working files. Its report explicitly records a 
 
 ## Ship a narrow package
 
-The Harbor example binds `harbor` and `night` to Unreal maps. `darkhephy check` validates the two selections in `qa_scenes`. Today Unreal rejects that workflow at planning, and `qa_build` packages according to project settings. In the target strict packaging journey, the run emits the cooked inventory, including dependencies and engine startup assets. If another playable map is forced in by project packaging settings, strict mode fails before publication and names the unexpected map. The engineer can correct the project or explicitly include the map. A missing store credential, failed validation or incomplete upload leaves the package unpublished.
+The Harbor example binds `harbor` and `night` to Unreal maps. `darkhephy check` validates the two selections in `qa_scenes`, and `qa_build` packages according to project settings. On the qualified installation, a selected-scene run writes `inventory.json` under its package step directory. Read `missing`, `unexpected` and `errors` for discrepancies and evidence failures. With `strict = true`, any of these fails the step. With `strict = false`, extra packages are reported and the step checks the selected roots, their dependencies and any explicit boot request. [Inventory and retained evidence](unreal-package-qualification.md#native-cli)
 
 By default, running `package` writes only local products, and lighting leaves source assets untouched. The build server retains reports independently. A studio can opt into a protected source-write workflow to submit an already reviewed bake change set. This preserves a short path from “try this bake” to inspecting exactly which assets changed.
 

@@ -1,6 +1,7 @@
 #include "../src/unreal.hpp"
 #include <CppUnitTest.h>
 #include <algorithm>
+#include <sstream>
 #include <stdexcept>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -17,6 +18,101 @@ TEST_CLASS(UnrealTests)
                                 "-platform=Win64"})
         {
             Assert::IsTrue(std::find(args.begin(), args.end(), arg) != args.end());
+        }
+    }
+
+    TEST_METHOD(ComparesIndependentClosureAndReportsBothDiscrepancies)
+    {
+        dh::PackageGraph graph{{"/Game/Coast", {"/Game/Material"}},
+                               {"/Game/Material", {}},
+                               {"/Engine/Startup", {"/Engine/Tex"}},
+                               {"/Engine/Tex", {}}};
+        const auto expected = dh::expected_packages(graph, {{"/Game/Coast", "selected scene 'harbor'"}},
+                                                    {{"/Engine/Startup", "BaseEngine.ini"}});
+        const auto complete =
+            dh::compare_packages(expected, {"/game/coast", "/game/material", "/engine/tex"});
+        Assert::IsTrue(complete.verified());
+        const auto mismatch = dh::compare_packages(expected, {"/game/coast", "/engine/other"});
+        Assert::IsFalse(mismatch.verified());
+        Assert::IsTrue(mismatch.missing == std::set<std::string>{"/game/material"});
+        Assert::IsTrue(mismatch.unexpected == std::set<std::string>{"/engine/other"});
+        Assert::AreEqual("BaseEngine.ini", expected.at("/engine/startup").reason.c_str());
+    }
+
+    TEST_METHOD(RejectsIncompleteSourceEvidenceAndOrphanPakSidecars)
+    {
+        Assert::ExpectException<std::runtime_error>([] {
+            dh::expected_packages({{"/Game/Coast", {"/Game/Missing"}}}, {{"/Game/Coast", "selected"}}, {});
+        });
+        Assert::ExpectException<std::runtime_error>([] {
+            dh::parse_pak_listing("LogPakFile: Display: Listing x.pak with mount point \"../../../\"\n"
+                                  "LogPakFile: Display: \"Arbitrary/Content/Coast.uexp\" offset: 0\n"
+                                  "LogPakFile: Display: 1 files (0 bytes)\n",
+                                  "Arbitrary");
+        });
+        Assert::ExpectException<std::runtime_error>([] { dh::parse_pak_listing("", "Arbitrary"); });
+    }
+
+    TEST_METHOD(RequiresCompleteUncookedAssetRegistryEvidence)
+    {
+        std::istringstream input("--- begin cacheddependsnodes ---\n"
+                                 "\t/game/coast\n\t\thard\n\t\t\t/game/material\n"
+                                 "\t\t\t/script/engine\n\t\tsoft\n\t\t\t/engine/texture\n"
+                                 "\t/game/material\n\t\treferences\n\t\t\t/game/coast\n"
+                                 "\t/engine/texture\n--- end cacheddependsnodes : 3 entries ---\n");
+        const auto graph = dh::source_package_graph(input);
+        const auto expected = dh::expected_packages(graph, {{"/game/coast", "selected"}}, {});
+        Assert::AreEqual(size_t{3}, expected.size());
+        Assert::IsTrue(expected.at("/engine/texture").required);
+        std::istringstream truncated("--- begin cacheddependsnodes ---\n\t/game/coast\n");
+        Assert::ExpectException<std::runtime_error>([&] { dh::source_package_graph(truncated); });
+    }
+
+    TEST_METHOD(OnlyAdmitsDocumentedCookListRootsAndDependencyChains)
+    {
+        const auto expected = dh::cook_list_packages(
+            "LogCookList: Display: /Engine/Startup, Instigator: StartupPackage\n"
+            "LogCookList: Display: /Engine/Tex, Instigator: /Engine/Startup -> HardDependency\n"
+            "LogCookList: Display: /Game/Coast, Instigator: CommandLinePackage\n"
+            "LogCookList: Display: /Game/Injected, Instigator: AlwaysCookMap\n"
+            "LogCookList: Display: /Game/Extra, Instigator: /Game/Injected -> HardDependency\n"
+            "LogCookList: Display: /Engine/Injected, Instigator: AlwaysCookMap\n"
+            "LogInit: Display: Success - 0 error(s), 0 warning(s)\n",
+            {{"/game/coast", "selected"}});
+        Assert::AreEqual(size_t{3}, expected.size());
+        Assert::IsTrue(expected.at("/game/coast").required);
+        Assert::IsFalse(expected.at("/engine/tex").required);
+    }
+
+    TEST_METHOD(ChecksFirstWorldStartedForPlay)
+    {
+        constexpr auto coast = "LogWorld: Bringing World /Game/Coast.Coast up for play (max tick rate 0)";
+        Assert::IsTrue(dh::package_booted(coast, "/Game/Coast"));
+        Assert::IsFalse(dh::package_booted(
+            std::string("LogWorld: Bringing World /Game/Other.Other up for play\n") + coast, "/Game/Coast"));
+        Assert::IsFalse(
+            dh::package_booted("LogWorld: Bringing World /Game/Coast.Coast up for playing", "/Game/Coast"));
+    }
+
+    TEST_METHOD(ParsesPakEvidenceForTheActualProjectMount)
+    {
+        const auto entries = dh::parse_pak_listing(
+            "LogPakFile: Display: Listing x.pak with mount point \"../../../Arbitrary/Content/\"\n"
+            "LogPakFile: Display: \"Areas/Coast.umap\" offset: 0\n"
+            "LogPakFile: Display: \"Areas/Coast.uexp\" offset: 10\n"
+            "LogPakFile: Display: 2 files (10 bytes)\n",
+            "Arbitrary");
+        Assert::IsTrue(entries.contains("/game/areas/coast"));
+        Assert::IsTrue(entries.at("/game/areas/coast").map);
+    }
+
+    TEST_METHOD(UnqualifiedAndUnidentifiedInstallationsNeverAdvertiseStrict)
+    {
+        for (auto target : {dh::HostTarget::Windows, dh::HostTarget::Linux, dh::HostTarget::MacOS})
+        {
+            const auto adapter = dh::unreal_package_adapter("absent-unreal-fixture", target);
+            Assert::IsTrue(std::find(adapter.capabilities.begin(), adapter.capabilities.end(),
+                                     dh::Capability::StrictPackage) == adapter.capabilities.end());
         }
     }
 

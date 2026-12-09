@@ -375,6 +375,21 @@ struct InstalledUnreal
     dh::UnrealTools tools;
 };
 
+fs::path engine_root(const Options &o)
+{
+    if (!o.engine.empty())
+    {
+        return o.engine;
+    }
+
+    if (auto *path = std::getenv(engine_root_environment))
+    {
+        return dh::from_utf8(path);
+    }
+
+    return {};
+}
+
 InstalledUnreal locate_unreal(const Options &o, const dh::EngineResource &resource, dh::HostTarget target)
 {
     auto project = o.file.parent_path() / dh::from_utf8(resource.project);
@@ -383,15 +398,7 @@ InstalledUnreal locate_unreal(const Options &o, const dh::EngineResource &resour
         throw std::runtime_error("Missing Unreal project: " + project.string());
     }
 
-    auto engine = o.engine;
-    if (engine.empty())
-    {
-        if (auto *path = std::getenv(engine_root_environment))
-        {
-            engine = dh::from_utf8(path);
-        }
-    }
-
+    const auto engine = engine_root(o);
     if (engine.empty())
     {
         throw std::runtime_error("Set " + std::string(engine_root_environment) + " or pass " +
@@ -407,6 +414,12 @@ int run(const Options &o, const dh::ResolvedPlan &plan)
     auto id = std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
     auto out =
         fs::absolute(o.out.empty() ? o.file.parent_path() / state_directory / run_directory / id : o.out);
+    if (std::any_of(plan.steps().begin(), plan.steps().end(),
+                    [](const auto &step) { return !step.package.scenes.empty(); }))
+    {
+        dh::validate_unreal_package_output(installed.project, out);
+    }
+
     fs::create_directories(out.parent_path());
     if (!fs::create_directory(out))
     {
@@ -476,7 +489,20 @@ int dispatch(const Options &o)
         return 0;
     }
 
-    const auto plan = dh::plan(file, o.name, adapters, target);
+    auto adapter = dh::unreal_adapter;
+    const auto pipeline = file.pipelines.find(o.name);
+    if (file.engine.provider == dh::unreal_provider && pipeline != file.pipelines.end() &&
+        std::any_of(pipeline->second.begin(), pipeline->second.end(),
+                    [](const auto &step) { return step.package.scenes.has_value(); }))
+    {
+        const auto root = engine_root(o);
+        if (!root.empty())
+        {
+            adapter = dh::unreal_package_adapter(fs::absolute(root), target);
+        }
+    }
+
+    const auto plan = dh::plan(file, o.name, std::span(&adapter, 1), target);
     if (o.command == Command::Plan)
     {
         print_plan(plan, o.json);

@@ -5,6 +5,10 @@
     <ClInclude Include="../src/unreal.hpp" />
     <ClInclude Include="../src/paths.hpp" />
     <ClCompile Include="../src/unreal.cpp" />
+    <ClInclude Include="../src/unreal_detail.hpp" />
+    <ClInclude Include="../src/unreal_package.hpp" />
+    <ClCompile Include="../src/unreal_package.cpp" />
+    <ClCompile Include="../src/unreal_package_windows.cpp" />
 
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
