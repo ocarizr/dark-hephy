@@ -2,6 +2,13 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.1.9
+
+### Added
+
+- Select scenes and verify a staged boot map on the qualified Unreal 5.8.4 Launcher build for Win64 Development legacy Pak. Strict runs compare the Pak contents against the uncooked dependency closure and independently observed engine startup content. Each selected package records package provenance, discrepancies and staged-file SHA-256 digests.
+- The opt-in Unreal CLI qualification exercises clean packages, an injected map and repeated cooks. It records per-file digest changes even when the package inventory matches.
+
 ## 0.1.8
 
 ### Added

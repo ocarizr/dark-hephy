@@ -1,5 +1,5 @@
 #pragma once
-#include "workflow.hpp"
+#include "unreal_package.hpp"
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -8,7 +8,6 @@ namespace dh
 {
 inline constexpr auto unreal_provider = "unreal";
 inline constexpr auto unreal_project_extension = ".uproject";
-// Advertise StrictPackage only after the package inventory verifier is implemented and qualified.
 inline constexpr Capability unreal_capabilities[]{Capability::EditorBuild, Capability::AssetValidation,
                                                   Capability::AutomationTests,
                                                   Capability::DevelopmentPackage};
@@ -16,9 +15,12 @@ inline constexpr EngineAdapter unreal_adapter{unreal_provider, unreal_capabiliti
 
 struct UnrealTools
 {
-    std::filesystem::path editor, dotnet, automation;
+    std::filesystem::path editor, dotnet, automation, root;
 };
 
+EngineAdapter unreal_package_adapter(const std::filesystem::path &root, HostTarget target);
+void validate_unreal_package_output(const std::filesystem::path &project,
+                                    const std::filesystem::path &output);
 UnrealTools locate(const std::filesystem::path &root, HostTarget target);
 std::vector<std::string> package_arguments(const std::string &project, const std::string &archive,
                                            HostTarget target);

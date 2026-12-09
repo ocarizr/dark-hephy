@@ -1,20 +1,64 @@
 # Win64 Unreal package inventory qualification
 
-This fixture measures package contents and startup for milestone task 5. The experiment uses Win64 Development, legacy Pak storage, a clean cook for each case, and a NullRHI game launch. A pass applies to the exact build, distribution, target, and storage mode in the matrix.
+The qualification uses a Windows x64 host, Win64 Development, legacy Pak storage, a clean cook for each case and a NullRHI game launch. A pass applies to the exact engine build, distribution, host, target and storage mode. The original qualification fixture and observations remain below the native CLI reproduction.
 
 ## Build matrix
 
 | Engine target | Distribution and identity | SDK used | Mode | Strict result and evidence |
 | --- | --- | --- | --- | --- |
-| 5.5.4 CL 40574608 | Target Epic Launcher patch. The registered default path is absent. | Unobserved | Development Pak planned | **Untested.** Provision the exact Win64 build and run the procedure below into `out/ueq-55`. |
+| 5.5.4 CL 40574608 | Target Epic Launcher patch. The registered default path is absent. | Unobserved | Development Pak planned | **Untested.** Provision the exact Win64 build and run the original fixture procedure below into `out/ueq-55`. |
 | 5.6.1 CL 44394996 | Target Epic Launcher patch. The registered default path is absent. | Unobserved | Development Pak planned | **Untested.** Provision the exact Win64 build and run into `out/ueq-56`. |
 | 5.7.4 CL 51494982 | Target Epic Launcher patch. The registered default directory lacks `Engine/Build/Build.version`. | Unobserved | Development Pak planned | **Untested.** Repair or provision the exact Win64 build and run into `out/ueq-57`. |
-| 5.8.4 CL 58902052 | Epic Launcher, installed build, branch `++UE5+Release-5.8`, editor module BuildId `55116800`. | Windows SDK 10.0.26100.0, MSVC 14.50.35739 | Development Pak | **Failed.** See the paired observations below. |
-| 5.9.0 Preview 2 CL 60738873 | Epic Launcher, installed build, branch `++UE5+Release-5.9`, editor module BuildId `60738873`. | Windows SDK 10.0.26100.0, MSVC 14.50.35739 | Development Pak | **Failed.** See the paired observations below. |
+| 5.8.4 CL 58902052 | Epic Launcher, installed build, branch `++UE5+Release-5.8`, editor module BuildId `55116800`. | Windows SDK 10.0.26100.0, MSVC 14.50.35739 | Development Pak | **Passed through the native CLI.** Both clean controls verified the complete inventory. The contaminated control booted and failed strict verification on the injected map. The original fixture comparison failed. |
+| 5.9.0 Preview 2 CL 60738873 | Epic Launcher, installed build, branch `++UE5+Release-5.9`, editor module BuildId `60738873`. | Windows SDK 10.0.26100.0, MSVC 14.50.35739 | Development Pak | **Failed in the original fixture.** The native verifier remains unqualified for this build. |
 
 The host inventory on December 8, 2026 came from Epic Launcher engine records in `%ProgramData%/Epic/UnrealEngineLauncher/LauncherInstalled.dat` and matching engine `.item` manifests in `%ProgramData%/Epic/EpicGamesLauncher/Data/Manifests`, alongside `HKLM/SOFTWARE/EpicGames/Unreal Engine` and its 32-bit view, `HKCU/Software/Epic Games/Unreal Engine/Builds`, and the repo's configurable `DARKHEPHY_ENGINE_ROOT`. The current-user registered-build key and environment override supplied no additional installs on this host. Launcher records can be stale or refer to plugins. For 5.9, the engine manifest and local `Build.version` both identify CL 60738873, while one Launcher inventory record still advertises CL 60351404. Epic's Preview 2 announcement establishes the channel for CL 60738873. A final 5.9 build needs its own row. [Epic's Preview 2 announcement](https://forums.unrealengine.com/t/preview-2-unreal-engine-5-9-preview/2852840/42), [Epic guidance on installed-build discovery and the 5.5.4 record](https://forums.unrealengine.com/t/engine-association-issue/2651662/2), [5.6.1 release announcement](https://forums.unrealengine.com/t/5-6-1-hotfix-released/2639316), [5.7.4 release announcement](https://forums.unrealengine.com/t/5-7-4-hotfix-released/2705041).
 
-## Reproduce on a provisioned machine
+## Native CLI
+
+A selected-scene step runs from an invocation-local project copy with fresh cook and staging directories. For a project with native source, the adapter builds the editor target in the copy before collecting source evidence. It passes the selected `/Game` long package names to UAT, forces legacy Pak with `-skipiostore`, and passes `-SkipCookingEditorContent` explicitly. The 5.8.4 UAT log showed that the original fixture's project setting alone omitted the cooker flag. With the explicit flag, the cooker rejected the two example editor packages below. If a boot scene is supplied, the adapter changes `GameDefaultMap` in the copy and launches the staged executable with a fresh user directory and no map argument. The first world started for play must match the requested map.
+
+Before UAT runs, `-CookList -DumpAssetRegistry` records the project's uncooked hard and soft package edges. The verifier requires the complete transitive closure of the selected scenes, excluding native `/Script` packages. A separate `-CookList -CookShowInstigators` run on an empty project supplies optional engine-owned startup roots and their hard and soft dependency chains. Root reasons include native startup loads, startup soft object paths, and named default-map settings. `/Engine/Maps/Entry` is the installed `BaseEngine.ini` server default. The engine-only probe admits specific engine packages before any Pak inspection. World-partition generated assets, packages under unsupported plugin mounts, IoStore, loose packages and unreadable dependencies or listings can cause verification to fail. This format currently accepts Pak package mounts for `/Game` and `/Engine`.
+
+From an Unreal project with a selected-scene workflow, use the qualified installation.
+
+```powershell
+$env:DARKHEPHY_ENGINE_ROOT = 'C:\Program Files\Epic Games\UE_5.8'
+darkhephy plan qa_scenes --json
+darkhephy run qa_scenes --out out/scene-check
+```
+
+The Win64 Launcher capability check requires the fingerprints of the qualified build identity, editor, cooker module, AutomationTool, UnrealPak and base configuration. Absolute paths are supplied locally. The fingerprints distinguish preview, source and other installed builds. A bare package still uses the normal project-default path.
+
+The package step's `inventory.json` lists the normalized expected package IDs, their evidence and required status, the observed archive entry and listing for each package, and a SHA-256 for each staged file. `stage` is the root for the file paths. It also records whether the explicit boot request verified, any missing or unexpected package IDs, and evidence errors. The step retains the source registry pages, engine startup list, UAT, Pak and boot logs, and the invocation arguments and exit statuses. Strict discrepancies leave the stage and report available for inspection.
+
+### Opt-in CLI reproduction
+
+Build the native executable and install the Python test dependencies. Use an existing, short output root so UAT has room for generated subdirectories.
+
+```powershell
+$env:DARKHEPHY_BINARY = (Resolve-Path out/windows-x64/Release/darkhephy.exe).Path
+$env:DARKHEPHY_QUALIFY_UE58 = 'C:\Program Files\Epic Games\UE_5.8'
+$env:DARKHEPHY_QUALIFICATION_OUT = (Resolve-Path out).Path
+python -m pytest -s python/tests/test_unreal_package_cli.py
+```
+
+The test uses the original fixture generator with a renamed project and logical aliases. Its source project defaults to the second map. It checks the native CLI's selected-map boot, independently compares the required closure with the fixture's uncooked graph, and confirms that both clean cooks ship identical package IDs with no discrepancies. The non-strict case checks selection and boot independently with both fixture scenes. The contaminated run must still boot successfully and fail strict verification on exactly the unrelated map. Its intentional failure is evidence of contamination detection.
+
+### Native CLI observations
+
+| 5.8.4 control | Observed package IDs | Missing | Unexpected | Boot |
+| --- | ---: | ---: | --- | --- |
+| Strict clean | 136 | 0 | None | Requested |
+| Strict clean repeat | 136 | 0 | None | Requested |
+| Non-strict with both scenes | 137 | 0 | None | Requested |
+| Strict with injected cook root | 137 | 0 | `/game/maps/contamination/unrelated` | Requested |
+
+The clean runs staged 41 files each. The package IDs matched. Three Win64 manifests, the game executable, its PDB and the Pak had different SHA-256 digests. In one clean pair, the Pak changed from `7294abf7656dfc9a4e18945d0b0995c4f7971c1711b3c33d918b4e6c02d155cc` to `dcd0e31730e664eaba52efc2e76f7f6f68c395bfc674b984dee1087bebccea1a`. The qualification test records the affected paths and both hashes in `repeat-differences.json`. Package verification and byte reproducibility are independent observations.
+
+5.9 Preview 2 was rejected by the native CLI capability check before any output directory or cook was started. The original fixture remains the only inventory evidence for that build.
+
+## Original fixture reproduction
 
 Use PowerShell at the repository root with Python 3.12+, the pinned engine's Win64 components, and a Visual Studio C++ toolchain and Windows SDK recognized by that build's UBT. Install the exact build through an authorized Epic distribution or obtain a licensed, already provisioned builder for that build. For a source distribution, record the source revision and distribution separately. Verify the root against `Engine/Build/Build.version`, `Engine/Binaries/Win64/UnrealEditor.modules`, and the executable/tool paths recorded by the run. Some Launcher patches use a compatible module BuildId that differs from the release changelist.
 
@@ -34,7 +78,7 @@ For an untested row, substitute its engine root, exact CL, and output path. Use 
 
 Retain the raw logs, argument and exit receipts, generated project configuration, source graph, and inventory JSON with the staged artifacts outside Git. The `uat.stdout.log` records UBT's selected SDK and compiler. Replay commands using `*.argv.json` and its working directory. The editor command additionally uses `DARKHEPHY_UE_SOURCE` for the absolute source-graph destination and `DARKHEPHY_UE_BASE_ENGINE` for the installed base configuration. For independently checking the Pak format or map collection on a newly provisioned build, consult that installation's `Engine/Source/Developer/PakFileUtilities/Private/PakFileUtilities.cpp` and `Engine/Source/Editor/UnrealEd/Private/CookOnTheFlyServer.cpp` when available, and confirm the raw Pak listing against both known fixture maps.
 
-## Paired observations
+## Original paired observations
 
 Both installed builds produced the following project package observations. The two source maps independently reference the shared material in `source-registry.json`. Neither graph branch rooted at the requested map reaches the unrelated map or the second map.
 
