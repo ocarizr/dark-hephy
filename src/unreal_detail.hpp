@@ -9,6 +9,7 @@ int launch(const std::filesystem::path &exe, const std::vector<std::string> &arg
            const std::filesystem::path &log = {}, unsigned timeout_ms = 0);
 #ifdef _WIN32
 int package_selected(const UnrealTools &tools, const ResolvedPackageOptions &options,
-                     const std::filesystem::path &source, const std::filesystem::path &output);
+                     const std::filesystem::path &source, const std::filesystem::path &output,
+                     std::optional<artifacts::VerifiedProduct> *verified);
 #endif
 } // namespace dh::unreal_detail

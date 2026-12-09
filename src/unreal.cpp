@@ -227,8 +227,13 @@ std::vector<std::string> package_arguments(const std::string &project, const std
 }
 
 int execute(const UnrealTools &tools, const ResolvedStep &step, HostTarget target, const fs::path &project,
-            const fs::path &output)
+            const fs::path &output, std::optional<artifacts::VerifiedProduct> *verified)
 {
+    if (verified)
+    {
+        verified->reset();
+    }
+
     if (!step.package.scenes.empty() || step.package.boot || step.package.strict.value_or(false))
     {
         const auto adapter = unreal_package_adapter(tools.root, target);
@@ -245,7 +250,7 @@ int execute(const UnrealTools &tools, const ResolvedStep &step, HostTarget targe
         }
 
 #ifdef _WIN32
-        return unreal_detail::package_selected(tools, step.package, project, output);
+        return unreal_detail::package_selected(tools, step.package, project, output, verified);
 #else
         throw std::logic_error("Selected-scene packaging is unavailable on this host");
 #endif

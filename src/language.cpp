@@ -20,6 +20,17 @@ enum class PackageField
     Strict,
 };
 
+enum class StoreField
+{
+    Provider,
+    Path,
+};
+
+enum class PublishField
+{
+    To,
+};
+
 template <typename Field> struct FieldSpec
 {
     Field field;
@@ -31,10 +42,15 @@ constexpr FieldSpec<EngineField> engine_fields[]{{EngineField::Project, "project
 constexpr FieldSpec<PackageField> package_fields[]{
     {PackageField::Scenes, "scenes"}, {PackageField::Boot, "boot"}, {PackageField::Strict, "strict"}};
 
+constexpr FieldSpec<StoreField> store_fields[]{{StoreField::Provider, "provider"},
+                                               {StoreField::Path, "path"}};
+constexpr FieldSpec<PublishField> publish_fields[]{{PublishField::To, "to"}};
+
 class Reader
 {
   public:
-    explicit Reader(std::string_view text) : input(text), offset(text.starts_with("\xef\xbb\xbf") ? 3 : 0)
+    explicit Reader(std::string_view text, bool comments = true)
+        : input(text), offset(text.starts_with("\xef\xbb\xbf") ? 3 : 0), allow_comments(comments)
     {
     }
 
@@ -49,6 +65,17 @@ class Reader
             if (declaration == "engine" && result.engine.project.empty())
             {
                 result.engine = engine();
+            }
+            else if (declaration == "store")
+            {
+                const auto start = location();
+                auto name = word();
+                if (result.stores.contains(name))
+                {
+                    fail("duplicate store: " + name, start);
+                }
+
+                result.stores.emplace(std::move(name), store());
             }
             else if (declaration == "pipeline")
             {
@@ -76,6 +103,10 @@ class Reader
                     {
                         step.package = package();
                     }
+                    else if (step.operation == Operation::Publish)
+                    {
+                        step.publish_to = publish();
+                    }
 
                     steps.push_back(std::move(step));
                 }
@@ -101,9 +132,118 @@ class Reader
         return result;
     }
 
+    PublicationProfile profile()
+    {
+        PublicationProfile result;
+        const auto fields = json_object([&](const std::string &key) {
+            if (key == "schema")
+            {
+                expect("1");
+            }
+            else if (key == "effects")
+            {
+                expect("[");
+                if (!remaining().starts_with("]"))
+                {
+                    do
+                    {
+                        if (!result.effects.insert(quoted()).second)
+                        {
+                            fail("duplicate profile effect");
+                        }
+                    } while (consume_comma());
+                }
+
+                expect("]");
+            }
+            else if (key == "stores")
+            {
+                json_object([&](const std::string &name) {
+                    std::string root;
+                    json_object([&](const std::string &field) {
+                        if (field != "allowedRoot")
+                        {
+                            fail("unknown profile store field: " + field);
+                        }
+
+                        root = quoted();
+                    });
+                    if (root.empty())
+                    {
+                        fail("profile store requires an allowedRoot");
+                    }
+
+                    result.allowed_roots.emplace(name, std::move(root));
+                });
+            }
+            else if (key == "source")
+            {
+                quoted();
+            }
+            else if (key == "engines")
+            {
+                json_object([&](const std::string &) {
+                    json_object([&](const std::string &field) {
+                        if (field != "root")
+                        {
+                            fail("unknown profile engine field: " + field);
+                        }
+
+                        quoted();
+                    });
+                });
+            }
+            else
+            {
+                fail("unknown profile field: " + key);
+            }
+        });
+        if (!fields.contains("schema") || !remaining().empty())
+        {
+            fail("expected a complete schema 1 operator profile");
+        }
+
+        return result;
+    }
+
   private:
     std::string_view input;
     size_t offset;
+    bool allow_comments;
+
+    bool consume_comma()
+    {
+        if (!remaining().starts_with(","))
+        {
+            return false;
+        }
+
+        expect(",");
+        return true;
+    }
+
+    template <typename ReadValue> std::set<std::string> json_object(ReadValue read)
+    {
+        std::set<std::string> fields;
+        expect("{");
+        if (!remaining().starts_with("}"))
+        {
+            do
+            {
+                const auto key = quoted();
+                if (!fields.insert(key).second)
+                {
+                    fail("duplicate profile field: " + key);
+                }
+
+                expect(":");
+                read(key);
+            } while (consume_comma());
+        }
+
+        expect("}");
+        return fields;
+    }
 
     SourceLocation location()
     {
@@ -189,6 +329,49 @@ class Reader
         return result;
     }
 
+    StoreResource store()
+    {
+        StoreResource result{};
+        expect("{");
+        std::set<StoreField> seen;
+        while (!remaining().starts_with("}"))
+        {
+            const auto field = read_field(store_fields, seen);
+            auto value = scene_string();
+            if (value.value.empty())
+            {
+                fail("expected a nonempty store field", value.source);
+            }
+
+            if (field == StoreField::Provider)
+            {
+                result.provider = std::move(value);
+            }
+            else
+            {
+                result.path = std::move(value);
+            }
+        }
+
+        if (!seen.contains(StoreField::Provider) || !seen.contains(StoreField::Path))
+        {
+            fail("store requires provider and path");
+        }
+
+        expect("}");
+        return result;
+    }
+
+    Located<std::string> publish()
+    {
+        expect("{");
+        std::set<PublishField> seen;
+        read_field(publish_fields, seen);
+        auto to = scene_string();
+        expect("}");
+        return to;
+    }
+
     PackageOptions package()
     {
         PackageOptions result;
@@ -248,7 +431,7 @@ class Reader
     {
         while (offset < input.size())
         {
-            if (input[offset] == '#')
+            if (allow_comments && input[offset] == '#')
             {
                 while (offset < input.size() && input[offset] != '\n')
                 {
@@ -345,6 +528,11 @@ class Reader
 
 namespace dh
 {
+PublicationProfile parse_publication_profile(std::string_view text)
+{
+    return syntax::Reader(text, false).profile();
+}
+
 Definition parse(std::string_view text)
 {
     return syntax::Reader(text).read();

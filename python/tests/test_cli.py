@@ -383,3 +383,103 @@ def test_explicit_relative_paths_with_spaces(tmp_path, run):
         code=3,
         stderr=f"Output directory already exists: {output}\n",
     )
+
+
+@pytest.mark.parametrize(
+    ("pipeline", "stores", "code"),
+    [
+        (
+            'package { scenes = ["harbor"] strict = true } validate publish { to = "qa" }',
+            'store qa { provider = "directory" path = "artifacts/qa" }',
+            0,
+        ),
+        (
+            'publish { to = "qa" }',
+            'store qa { provider = "directory" path = "artifacts/qa" }',
+            2,
+        ),
+        (
+            'package { scenes = ["harbor"] strict = true } package publish { to = "qa" }',
+            'store qa { provider = "directory" path = "artifacts/qa" }',
+            2,
+        ),
+        (
+            'package { scenes = ["harbor"] strict = true } publish { to = "unknown" }',
+            'store qa { provider = "directory" path = "artifacts/qa" }',
+            2,
+        ),
+        ("validate", 'store qa { provider = "remote" path = "artifacts/qa" }', 2),
+    ],
+)
+def test_directory_publication_binding_is_offline(
+    tmp_path, run, pipeline, stores, code
+):
+    (tmp_path / "Build.dh").write_text(
+        f"format 1\npipeline drop {{ {pipeline} }}\n{SCENE_ENGINE}{stores}\n",
+        encoding="utf-8",
+    )
+    run("check", code=code)
+    assert not (tmp_path / "artifacts").exists()
+
+
+@pytest.mark.parametrize(
+    "store_path",
+    ["../escaped", "inside/../escaped", "inside/CON", "inside/ads:stream"],
+)
+def test_artifact_store_rejects_unsafe_paths_before_effects(tmp_path, run, store_path):
+    (tmp_path / "Build.dh").write_text(
+        f"format 1\n{SCENE_ENGINE}"
+        f'store qa {{ provider = "directory" path = "{store_path}" }}\n'
+        'pipeline drop { package { scenes = ["harbor"] strict = true } publish { to = "qa" } }\n',
+        encoding="utf-8",
+    )
+    run("check", code=2)
+    run("run", "drop", "--out", "results", code=2)
+    assert not (tmp_path / "results").exists()
+    assert not (tmp_path / "inside").exists()
+
+
+def test_operator_profile_must_grant_publication_to_the_named_store(
+    tmp_path, run, monkeypatch
+):
+    allowed = tmp_path.resolve() / "allowed"
+    allowed.mkdir()
+    definition = tmp_path / "Build.dh"
+    definition.write_text(
+        f"format 1\n{SCENE_ENGINE}"
+        f'store qa {{ path = "{allowed.as_posix()}/new" provider = "directory" }}\n',
+        encoding="utf-8",
+    )
+    profile = tmp_path / "profile.json"
+    monkeypatch.setenv("DARKHEPHY_PROFILE", str(profile))
+    for effects, stores, code in [
+        (["read"], {"qa": {"allowedRoot": allowed.as_posix()}}, 2),
+        (["publish"], {"other": {"allowedRoot": allowed.as_posix()}}, 2),
+        (["publish"], {"qa": {"allowedRoot": allowed.as_posix()}}, 0),
+    ]:
+        profile.write_text(
+            json.dumps({"schema": 1, "effects": effects, "stores": stores}),
+            encoding="utf-8",
+        )
+        run("check", code=code)
+        assert not (allowed / "new").exists()
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32", reason="Checks Windows junction containment"
+)
+def test_store_rejects_directory_junction(tmp_path, run):
+    outside = tmp_path / "actual"
+    outside.mkdir()
+    subprocess.run(
+        ["cmd", "/c", "mklink", "/J", "linked", str(outside)],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+    )
+    (tmp_path / "Build.dh").write_text(
+        f'format 1\n{SCENE_ENGINE}store qa {{ provider = "directory" path = "linked/qa" }}\n',
+        encoding="utf-8",
+    )
+    run("check", code=2)
+    assert not (outside / "qa").exists()

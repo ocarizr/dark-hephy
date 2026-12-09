@@ -14,6 +14,7 @@ enum class Operation
     Validate,
     Test,
     Package,
+    Publish,
 };
 
 struct OperationSpec
@@ -27,8 +28,10 @@ inline constexpr OperationSpec build_editor_operation{Operation::BuildEditor, "b
 inline constexpr OperationSpec validate_operation{Operation::Validate, "validate", true};
 inline constexpr OperationSpec test_operation{Operation::Test, "test", true};
 inline constexpr OperationSpec package_operation{Operation::Package, "package", true};
+inline constexpr OperationSpec publish_operation{Operation::Publish, "publish", true};
+inline constexpr std::string_view directory_provider = "directory";
 inline constexpr OperationSpec operations[]{build_editor_operation, validate_operation, test_operation,
-                                            package_operation};
+                                            package_operation, publish_operation};
 
 inline constexpr std::string_view preflight_workflow = "preflight";
 inline constexpr std::string_view validate_workflow = validate_operation.spelling;
@@ -75,6 +78,7 @@ struct Step
 {
     Operation operation;
     PackageOptions package{};
+    std::optional<Located<std::string>> publish_to{};
     bool operator==(const Step &) const = default;
 };
 
@@ -85,9 +89,16 @@ struct EngineResource
     std::map<std::string, Located<std::string>, std::less<>> scenes{};
 };
 
+struct StoreResource
+{
+    Located<std::string> provider;
+    Located<std::string> path;
+};
+
 struct Definition
 {
     EngineResource engine;
     std::map<std::string, std::vector<Step>, std::less<>> pipelines;
+    std::map<std::string, StoreResource, std::less<>> stores{};
 };
 } // namespace dh

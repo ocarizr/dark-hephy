@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.1.10
+
+### Added
+
+- Publish strictly verified Unreal development packages to a directory artifact store. Preview the destination and package dependency with `plan`, and use an operator profile to authorize a mounted QA destination. Drops include a content-keyed receipt with byte counts and SHA-256 digests.
+
 ## 0.1.9
 
 ### Added

@@ -1,0 +1,48 @@
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <string>
+#include <string_view>
+
+namespace dh::artifacts
+{
+inline constexpr std::string_view receipt_filename = "receipt.json";
+inline constexpr std::string_view payload_directory = "files";
+
+struct FileEvidence
+{
+    std::uint64_t bytes;
+    std::string sha256;
+    bool operator==(const FileEvidence &) const = default;
+};
+
+struct VerifiedProduct
+{
+    std::string type;
+    std::filesystem::path stage;
+    std::map<std::string, FileEvidence, std::less<>> files;
+};
+
+struct ProductKey
+{
+    std::string digest;
+    bool operator==(const ProductKey &) const = default;
+};
+
+struct Receipt
+{
+    ProductKey key;
+    std::filesystem::path directory;
+};
+
+std::string json_string(std::string_view value);
+std::filesystem::path resolve_destination(const std::filesystem::path &base,
+                                          const std::filesystem::path &root, std::string_view configured);
+bool contains_path(const std::filesystem::path &root, const std::filesystem::path &candidate);
+FileEvidence measure(const std::filesystem::path &file);
+Receipt put_verified(const std::filesystem::path &destination, std::string_view store,
+                     const VerifiedProduct &product, const std::function<void()> &checkpoint = {});
+} // namespace dh::artifacts

@@ -1,4 +1,5 @@
 #pragma once
+#include "artifacts.hpp"
 #include "unreal_package.hpp"
 #include <filesystem>
 #include <string>
@@ -25,5 +26,6 @@ UnrealTools locate(const std::filesystem::path &root, HostTarget target);
 std::vector<std::string> package_arguments(const std::string &project, const std::string &archive,
                                            HostTarget target);
 int execute(const UnrealTools &tools, const ResolvedStep &step, HostTarget target,
-            const std::filesystem::path &project, const std::filesystem::path &output);
+            const std::filesystem::path &project, const std::filesystem::path &output,
+            std::optional<artifacts::VerifiedProduct> *verified = nullptr);
 } // namespace dh

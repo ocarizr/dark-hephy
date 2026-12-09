@@ -11,7 +11,7 @@ msbuild DarkHephy.sln /m /p:Configuration=Release /p:Platform=x64
 .\out\windows-x64\Release\darkhephy.exe --version
 ```
 
-For Linux or macOS, check out the same revision on the target host. Install a .NET SDK with MSBuild for the **build machine**, plus a native C++20 compiler and SDK. On macOS install the Xcode command-line tools and select the active SDK. Both builds link the language, workflow, and Unreal static libraries. A .NET runtime is unnecessary for running the resulting C++ binary.
+For Linux or macOS, check out the same revision on the target host. Install a .NET SDK with MSBuild for the **build machine**, plus a native C++20 compiler and SDK. On macOS install the Xcode command-line tools and select the active SDK. Both builds link the language, workflow, Unreal and artifact store static libraries. A .NET runtime is unnecessary for running the resulting C++ binary.
 
 ```sh
 dotnet msbuild build/native.proj -p:Configuration=Release
@@ -25,7 +25,7 @@ The Unix driver invokes `clang++` on its host (Apple Clang on macOS) and accepts
 
 ## Development checks
 
-Start a behavior change with a failing test in the domain that owns it. Use the CLI contract test when the behavior crosses domains. Make the smallest implementation pass, refactor, then run the native MSTest suites and the pytest CLI contracts again. The parser binds operation spellings, the workflow library resolves ordered steps against an adapter's declared capabilities, and the Unreal adapter owns tool discovery, native invocations and evidence. The CLI composes those libraries and passes the resolved plan to execution.
+Start a behavior change with a failing test in the domain that owns it. Use the CLI contract test when the behavior crosses domains. Make the smallest implementation pass, refactor, then run the native MSTest suites and the pytest CLI contracts again. The parser binds operation spellings, the workflow library resolves ordered steps against an adapter's declared capabilities, the Unreal adapter owns tool discovery, native invocations and evidence, and the artifact store owns verified publication. The CLI composes those libraries and passes the resolved plan to execution.
 
 In Developer PowerShell for VS 2026:
 

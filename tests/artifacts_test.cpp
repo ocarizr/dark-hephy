@@ -1,0 +1,223 @@
+#include "../src/artifacts.hpp"
+#include <CppUnitTest.h>
+#include <atomic>
+#include <chrono>
+#include <fstream>
+#include <future>
+#include <stdexcept>
+
+namespace fs = std::filesystem;
+namespace artifact = dh::artifacts;
+using namespace Microsoft::VisualStudio::CppUnitTestFramework;
+
+namespace tests
+{
+namespace
+{
+void write(const fs::path &path, std::string_view bytes)
+{
+    std::ofstream output(path, std::ios::binary);
+    output << bytes;
+    output.close();
+    if (!output)
+    {
+        throw std::runtime_error("Cannot write test fixture");
+    }
+}
+
+struct Fixture
+{
+    fs::path root;
+    fs::path stage;
+    fs::path store;
+    artifact::VerifiedProduct product;
+
+    Fixture()
+    {
+        static std::atomic<unsigned> next;
+        root =
+            fs::temp_directory_path() /
+            ("dh-artifacts-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+             "-" + std::to_string(++next));
+        stage = root / "stage";
+        store = root / "store";
+        fs::create_directories(stage / "game");
+        const auto file = stage / "game/artifact.pak";
+        write(file, "abc");
+        product = {"test-game", stage, {{"game/artifact.pak", artifact::measure(file)}}};
+    }
+
+    ~Fixture()
+    {
+        std::error_code ignored;
+        fs::remove_all(root, ignored);
+    }
+};
+
+size_t complete_drops(const fs::path &store)
+{
+    size_t drops = 0;
+    for (const auto &entry : fs::directory_iterator(store))
+    {
+        if (fs::is_regular_file(entry.path() / artifact::receipt_filename))
+        {
+            ++drops;
+        }
+    }
+
+    return drops;
+}
+} // namespace
+
+TEST_CLASS(ArtifactStoreTests)
+{
+  public:
+    TEST_METHOD(CommitsBytesAndReplaysTheSameReceipt)
+    {
+        Fixture fixture;
+        const auto &file = fixture.product.files.begin()->second;
+        Assert::AreEqual("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                         file.sha256.c_str());
+        Assert::IsTrue(file.bytes == 3);
+        const auto first = artifact::put_verified(fixture.store, "qa", fixture.product);
+        const auto second = artifact::put_verified(fixture.store, "qa", fixture.product);
+        Assert::IsTrue(first.key == second.key && first.directory == second.directory);
+        Assert::IsTrue(artifact::measure(first.directory / "files/game/artifact.pak") == file);
+        Assert::AreEqual(size_t{1}, complete_drops(fixture.store));
+
+        const auto different_namespace = artifact::put_verified(fixture.store, "release", fixture.product);
+        Assert::IsTrue(first.key != different_namespace.key);
+    }
+
+    TEST_METHOD(RejectsMissingExtraAndTamperedSourceBytes)
+    {
+        Fixture fixture;
+        const auto file = fixture.stage / "game/artifact.pak";
+        const auto publish = [&] { artifact::put_verified(fixture.store, "qa", fixture.product); };
+        write(file, "xyz");
+        Assert::ExpectException<std::runtime_error>(publish);
+        fs::remove(file);
+        Assert::ExpectException<std::runtime_error>(publish);
+        write(file, "abc");
+        write(fixture.stage / "extra.pak", "extra");
+        Assert::ExpectException<std::runtime_error>(publish);
+        Assert::AreEqual(size_t{0}, complete_drops(fixture.store));
+    }
+
+    TEST_METHOD(FailsClosedOnCommittedReceiptOrPayloadConflict)
+    {
+        Fixture fixture;
+        auto receipt = artifact::put_verified(fixture.store, "qa", fixture.product);
+        write(receipt.directory / "files/game/artifact.pak", "xyz");
+        const auto publish = [&] { artifact::put_verified(fixture.store, "qa", fixture.product); };
+        Assert::ExpectException<std::runtime_error>(publish);
+        Assert::AreEqual("3608bca1e44ea6c4d268eb6db02260269892c0b42b86bbf1e77a6fa16c3c9282",
+                         artifact::measure(receipt.directory / "files/game/artifact.pak").sha256.c_str());
+        write(receipt.directory / "files/game/artifact.pak", "abc");
+        write(receipt.directory / artifact::receipt_filename, "{}");
+        Assert::ExpectException<std::runtime_error>(publish);
+    }
+
+    TEST_METHOD(InterruptionMidCopyLeavesOnlyUncommittedStateAndRetryRecovers)
+    {
+        Fixture fixture;
+        const auto file = fixture.stage / "game/artifact.pak";
+        write(file, std::string(3 * 1024 * 1024, 'x'));
+        fixture.product.files.begin()->second = artifact::measure(file);
+        const auto control = artifact::put_verified(fixture.root / "control", "qa", fixture.product);
+        unsigned calls = 0;
+        Assert::ExpectException<std::runtime_error>([&] {
+            artifact::put_verified(fixture.store, "qa", fixture.product, [&] {
+                if (++calls == 2)
+                {
+                    Assert::AreEqual(size_t{0}, complete_drops(fixture.store));
+                    throw std::runtime_error("Test cancellation during copy");
+                }
+            });
+        });
+        Assert::AreEqual(size_t{0}, complete_drops(fixture.store));
+
+        const auto abandoned = fixture.store / ".darkhephy-staging-v1" / control.key.digest;
+        fs::create_directories(abandoned / "files/game");
+        write(abandoned / "files/game/artifact.pak", "partial");
+        write(abandoned / artifact::receipt_filename, "uncommitted");
+        const auto different_key = fixture.store / ".darkhephy-staging-v1" / std::string(64, 'a');
+        fs::create_directory(different_key);
+        const auto recovered = artifact::put_verified(fixture.store, "qa", fixture.product);
+        Assert::IsFalse(fs::exists(abandoned));
+        Assert::IsFalse(fs::exists(different_key));
+        Assert::IsTrue(recovered.key == control.key);
+        Assert::AreEqual(size_t{1}, complete_drops(fixture.store));
+    }
+
+    TEST_METHOD(ConcurrentPublishersConvergeOnOneCommit)
+    {
+        Fixture fixture;
+        std::promise<void> copying;
+        std::promise<void> resume;
+        auto proceed = resume.get_future();
+        auto first = std::async(std::launch::async, [&] {
+            bool paused = false;
+            return artifact::put_verified(fixture.store, "qa", fixture.product, [&] {
+                if (!paused)
+                {
+                    paused = true;
+                    copying.set_value();
+                    proceed.wait();
+                }
+            });
+        });
+        if (copying.get_future().wait_for(std::chrono::seconds(10)) != std::future_status::ready)
+        {
+            resume.set_value();
+            first.get();
+            Assert::Fail(L"Publisher did not reach the copy checkpoint");
+        }
+
+        auto second = std::async(
+            std::launch::async, [&] { return artifact::put_verified(fixture.store, "qa", fixture.product); });
+        const auto second_status = second.wait_for(std::chrono::milliseconds(200));
+        resume.set_value();
+        Assert::IsTrue(second_status == std::future_status::timeout);
+        Assert::IsTrue(first.get().key == second.get().key);
+        Assert::AreEqual(size_t{1}, complete_drops(fixture.store));
+    }
+
+    TEST_METHOD(RejectsHardLinkedSourceAndUnownedStaging)
+    {
+        Fixture fixture;
+        const auto link = fixture.root / "link.pak";
+        fs::create_hard_link(fixture.stage / "game/artifact.pak", link);
+        const auto publish = [&] { artifact::put_verified(fixture.store, "qa", fixture.product); };
+        Assert::ExpectException<std::invalid_argument>(publish);
+        Assert::AreEqual(size_t{0}, complete_drops(fixture.store));
+
+        fs::remove(link);
+        const auto reserved = fixture.root / "another-store/.darkhephy-staging-v1";
+        fs::create_directories(reserved);
+        write(reserved / "existing", "keep");
+        Assert::ExpectException<std::runtime_error>(
+            [&] { artifact::put_verified(reserved.parent_path(), "qa", fixture.product); });
+        Assert::IsTrue(fs::is_regular_file(reserved / "existing"));
+    }
+
+    TEST_METHOD(RejectsEscapesAndUnsafeOrCollidingManifestPathsBeforeCreatingStore)
+    {
+        Fixture fixture;
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { artifact::resolve_destination(fixture.root, fixture.root, "../outside"); });
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { artifact::resolve_destination(fixture.root, fixture.stage, "store"); });
+        Assert::IsTrue(artifact::resolve_destination(fixture.root, fixture.root, "store") == fixture.store);
+        for (const auto *name : {"../escape", "C:/escape", "game\\file", "game//file", "game/CON.txt",
+                                 "game/artifact.pak:ads", "game/Artifact.pak", "Game/extra.pak", "game"})
+        {
+            auto unsafe = fixture.product;
+            unsafe.files.emplace(name, fixture.product.files.begin()->second);
+            Assert::ExpectException<std::invalid_argument>(
+                [&] { artifact::put_verified(fixture.store, "qa", unsafe); });
+            Assert::IsFalse(fs::exists(fixture.store));
+        }
+    }
+};
+} // namespace tests

@@ -45,7 +45,7 @@ struct EngineAdapter
 };
 
 const EngineAdapter &resolve_adapter(std::span<const EngineAdapter> adapters, std::string_view provider);
-void validate_package_selections(const Definition &file);
+void validate_bindings(const Definition &file);
 
 struct ResolvedScene
 {
@@ -63,11 +63,20 @@ struct ResolvedPackageOptions
     bool operator==(const ResolvedPackageOptions &) const = default;
 };
 
+struct PublishEffect
+{
+    std::string store;
+    std::string path;
+    size_t package_step; // One-based, as in the run evidence.
+    bool operator==(const PublishEffect &) const = default;
+};
+
 struct ResolvedStep
 {
     Operation operation;
     std::vector<Capability> required_capabilities;
     ResolvedPackageOptions package{};
+    std::optional<PublishEffect> publish{};
     bool operator==(const ResolvedStep &) const = default;
 };
 

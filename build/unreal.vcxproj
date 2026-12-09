@@ -9,7 +9,7 @@
     <ClInclude Include="../src/unreal_package.hpp" />
     <ClCompile Include="../src/unreal_package.cpp" />
     <ClCompile Include="../src/unreal_package_windows.cpp" />
-
+    <ProjectReference Include="artifacts.vcxproj"><Project>{670D0A84-F70C-4538-8279-7BE71EB83207}</Project></ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>
