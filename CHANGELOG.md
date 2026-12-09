@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.1.13
+
+### Added
+
+- Extend opt-in Windows QA store qualification with an interrupted copy, orphan recovery and separate publisher processes contending for the same drop. The mounted cases require an operator-authorized remote destination.
+
 ## 0.1.12
 
 ### Added
