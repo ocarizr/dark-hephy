@@ -136,6 +136,11 @@ def build_tool_preflight(build: LauncherBuild) -> None:
     ("build", "destination"),
     [
         pytest.param(
+            launcher_release(5, 4, 40574608, "37670630", "14.52.36815"),
+            "local",
+            id="5.5.4-local",
+        ),
+        pytest.param(
             launcher_release(6, 1, 44394996, "43139311", "14.52.36815"),
             "local",
             id="5.6.1-local",
@@ -397,14 +402,19 @@ def test_win64_scene_inventory_through_cli(build: LauncherBuild, destination: st
         ), toolchains
 
         assert inventory["boot_verified"]
+        assert read_json(step / "boot.exit.json")["status"] == 0
         argv = read_json(step / "boot.argv.json")["argv"]
         assert all(arg.startswith("-") for arg in argv[1:])
+        assert ("-sm5" in argv[1:]) == (build.version[1] == 5)
         assert all(
             not arg.startswith(("-map", "-ini:")) and "/Game/" not in arg
             for arg in argv[1:]
         )
         boot_log = (step / "boot.game.log").read_text(encoding="utf-8-sig")
         assert world_started(boot_log, REQUESTED)
+        if build.version[1] == 5:
+            assert "PCD3D_SM5" in boot_log
+
         assert "/Game/" not in next(
             line for line in boot_log.splitlines() if "LogInit: Command Line:" in line
         )

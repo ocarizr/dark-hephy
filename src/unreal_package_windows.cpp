@@ -27,12 +27,38 @@ struct BuildFingerprint
     std::string_view path, sha256;
 };
 
+enum class NullRhiShaderModel
+{
+    EngineDefault,
+    SM5,
+};
+
 struct SelectedPackageBuild
 {
     std::string_view label;
     std::span<const BuildFingerprint> fingerprints;
     std::string_view startup_project;
     std::string_view cook_instigators = "-CookShowInstigators";
+    NullRhiShaderModel boot_shader_model = NullRhiShaderModel::EngineDefault;
+};
+
+constexpr BuildFingerprint ue55_files[] = {
+    {"Build/Build.version", "3b9d87bf932467ab273bf5ece34804dcc8b0a2732347fe45a98e77b8907b89a5"},
+    {"Build/InstalledBuild.txt", "548ac784cbfc17c6ca5ffdcac91d685f8ec76805eb1087d1aef1e772abb0e7c7"},
+    {"Binaries/Win64/UnrealEditor.modules",
+     "cf1f9837a71f56e62ebab3640a1b779064487eae5508989a7fe7b15408fa453f"},
+    {"Binaries/Win64/UnrealEditor-Cmd.exe",
+     "a372484dac4e2fce2aced9e551b99248c1bc54aa3c70c0748ac89f356e22d22c"},
+    {"Binaries/Win64/UnrealEditor-UnrealEd.dll",
+     "2525079674788a6f08194f227fa8a6e93ed19391d89ed77efa67657f3daa6715"},
+    {"Binaries/Win64/UnrealPak.exe", "ccf4d7f90ce9c162cf0fa5392a37d50d2c357d2ce22692c3bd2085c65deec914"},
+    {"Binaries/DotNET/AutomationTool/AutomationTool.dll",
+     "be57e0f8c65c91d4d058bc1fb215012d5bfe4dd6cde8c58fc800d5c5d850bab1"},
+    {"Binaries/DotNET/AutomationTool/AutomationScripts/Scripts/AutomationScripts.Automation.dll",
+     "dfd6b2c67b81b610a8975ef330c3124ce6cd5b1c335b4c7f77eed9731009abb7"},
+    {"Config/BaseEngine.ini", "f807bacaf78d4abc98cd9036f492d4874594158426c87f119a069ac8a926f30e"},
+    {"Binaries/ThirdParty/DotNet/8.0.300/win-x64/dotnet.exe",
+     "dcdeee631cca6bb258668122cfc0749b936373f17a7a529f1c63564529edfc65"},
 };
 
 constexpr BuildFingerprint ue56_files[] = {
@@ -119,6 +145,9 @@ constexpr BuildFingerprint ue59_preview2_files[] = {
 constexpr auto empty_startup_project = R"({"FileVersion":3,"DisableEnginePluginsByDefault":true})";
 
 constexpr SelectedPackageBuild qualified_builds[] = {
+    // Avoid the Nanite teardown crash in the 5.5 NullRHI SM6 boot probe.
+    {"Epic Launcher Unreal 5.5.4 CL 40574608 / BuildId 37670630", ue55_files, empty_startup_project,
+     "-DPCVars=cook.displaymode=4", NullRhiShaderModel::SM5},
     {"Epic Launcher Unreal 5.6.1 CL 44394996 / BuildId 43139311", ue56_files, empty_startup_project,
      "-DPCVars=cook.displaymode=4"},
     {"Epic Launcher Unreal 5.7.4 CL 51494982 / BuildId 47537391", ue57_files, empty_startup_project,
@@ -679,10 +708,21 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
             const auto log = output / "boot.game.log";
             const auto user_dir = output / "boot-user";
             create_fresh_directory(user_dir);
-            invoke(output, "boot", game,
-                   {"-nullrhi", "-nosound", "-NoSplash", "-unattended", "-stdout", "-FullStdOutLogOutput",
-                    "-abslog=" + utf8(log), "-UserDir=" + utf8(user_dir), "-seconds=5"},
-                   120000);
+            std::vector<std::string> boot_args{"-nullrhi",
+                                               "-nosound",
+                                               "-NoSplash",
+                                               "-unattended",
+                                               "-stdout",
+                                               "-FullStdOutLogOutput",
+                                               "-abslog=" + utf8(log),
+                                               "-UserDir=" + utf8(user_dir),
+                                               "-seconds=5"};
+            if (build->boot_shader_model == NullRhiShaderModel::SM5)
+            {
+                boot_args.emplace_back("-sm5");
+            }
+
+            invoke(output, "boot", game, boot_args, 120000);
             booted = dh::package_booted(read_evidence(log), options.boot->asset_id);
             if (!*booted)
             {
