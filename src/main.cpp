@@ -1,3 +1,4 @@
+#include "cli_publication.hpp"
 #include "language.hpp"
 #include "paths.hpp"
 #include "unreal.hpp"
@@ -11,7 +12,6 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
-#include <iterator>
 #include <set>
 #include <sstream>
 #include <utility>
@@ -45,7 +45,6 @@ enum class Option
 constexpr auto executable_name = "darkhephy";
 constexpr auto default_definition = "Build.dh";
 constexpr auto engine_root_environment = "DARKHEPHY_ENGINE_ROOT";
-constexpr auto state_directory = ".darkhephy";
 constexpr auto run_directory = "runs";
 constexpr auto step_directory_prefix = "step-";
 constexpr dh::EngineAdapter adapters[]{dh::unreal_adapter};
@@ -329,80 +328,7 @@ void print_package_options(const dh::ResolvedPackageOptions &options)
     std::cout << '}';
 }
 
-using Destinations = std::map<std::string, fs::path, std::less<>>;
 constexpr auto profile_environment = "DARKHEPHY_PROFILE";
-
-Destinations publication_destinations(const Options &o, const dh::Definition &file)
-{
-    const auto base = o.file.parent_path().lexically_normal();
-    std::optional<dh::PublicationProfile> profile;
-    if (const auto *name = std::getenv(profile_environment))
-    {
-        const auto path = dh::from_utf8(name);
-        if (!path.is_absolute())
-        {
-            throw std::invalid_argument("DARKHEPHY_PROFILE must be an absolute file path");
-        }
-
-        std::ifstream stream(path, std::ios::binary);
-        if (!stream)
-        {
-            throw std::invalid_argument("Cannot open the operator publication profile");
-        }
-
-        const std::string source{std::istreambuf_iterator<char>(stream), {}};
-        profile = dh::parse_publication_profile(source);
-        const auto workflow = file.pipelines.find(o.name);
-        if (o.command == Command::Run && workflow != file.pipelines.end() &&
-            std::ranges::any_of(workflow->second,
-                                [](const auto &step) { return step.publish_to.has_value(); }) &&
-            (!profile->effects.contains("read") || !profile->effects.contains("write_scratch")))
-        {
-            throw std::invalid_argument(
-                "Publishing workflows require read and write_scratch in the operator profile");
-        }
-    }
-
-    Destinations result;
-    for (const auto &[name, store] : file.stores)
-    {
-        auto root = base;
-        if (profile)
-        {
-            const auto allowed = profile->allowed_roots.find(name);
-            if (!profile->effects.contains("publish") || allowed == profile->allowed_roots.end())
-            {
-                throw std::invalid_argument("Operator profile denies publication to store: " + name);
-            }
-
-            root = dh::from_utf8(allowed->second);
-            if (!root.is_absolute())
-            {
-                throw std::invalid_argument("The allowedRoot must be absolute for store: " + name);
-            }
-        }
-
-        auto path = dh::artifacts::resolve_destination(base, root, store.path.value);
-        if (dh::artifacts::contains_path(path, base) || dh::artifacts::contains_path(base / ".git", path) ||
-            dh::artifacts::contains_path(base / state_directory, path))
-        {
-            throw std::invalid_argument("Artifact store overlaps the definition or reserved state: " + name);
-        }
-
-        for (const auto &[other, destination] : result)
-        {
-            if (dh::artifacts::contains_path(destination, path) ||
-                dh::artifacts::contains_path(path, destination))
-            {
-                throw std::invalid_argument("Overlapping artifact stores: " + other + " and " + name);
-            }
-        }
-
-        result.emplace(name, std::move(path));
-    }
-
-    return result;
-}
 
 std::string path_utf8(const fs::path &path)
 {
@@ -605,10 +531,15 @@ int dispatch(const Options &o)
     source << stream.rdbuf();
     const auto file = dh::parse(source.str());
     dh::validate_bindings(file);
-    const auto destinations = file.stores.empty() ? Destinations{} : publication_destinations(o, file);
+    const auto base = o.file.parent_path().lexically_normal();
     constexpr auto target = dh::current_host_target();
     if (o.command == Command::Check || o.command == Command::Doctor)
     {
+        if (o.command == Command::Check)
+        {
+            publication_destinations(base, file, std::getenv(profile_environment));
+        }
+
         dh::resolve_adapter(adapters, file.engine.provider);
         if (o.command == Command::Check)
         {
@@ -638,6 +569,8 @@ int dispatch(const Options &o)
     }
 
     const auto plan = dh::plan(file, o.name, std::span(&adapter, 1), target);
+    const auto destinations = publication_destinations(base, file, std::getenv(profile_environment), &plan,
+                                                       o.command == Command::Run);
     if (o.command == Command::Plan)
     {
         print_plan(plan, destinations, o.json);
