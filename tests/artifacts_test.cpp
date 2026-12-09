@@ -208,7 +208,9 @@ TEST_CLASS(ArtifactStoreTests)
             [&] { artifact::resolve_destination(fixture.root, fixture.root, "../outside"); });
         Assert::ExpectException<std::invalid_argument>(
             [&] { artifact::resolve_destination(fixture.root, fixture.stage, "store"); });
-        Assert::IsTrue(artifact::resolve_destination(fixture.root, fixture.root, "store") == fixture.store);
+        const auto canonical_store = fs::canonical(fixture.root) / fixture.store.filename();
+        Assert::IsTrue(artifact::resolve_destination(fixture.root, fixture.root, "store") == canonical_store,
+                       L"Resolve the existing parent canonically and preserve the new store name.");
         for (const auto *name : {"../escape", "C:/escape", "game\\file", "game//file", "game/CON.txt",
                                  "game/artifact.pak:ads", "game/Artifact.pak", "Game/extra.pak", "game"})
         {
