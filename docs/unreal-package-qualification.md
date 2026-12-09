@@ -16,6 +16,20 @@ The qualification uses a Windows x64 host, Win64 Development, legacy Pak storage
 
 Launcher manifests and on-disk build metadata identified seven installations on D:. Some Launcher and registry records still pointed to their former C: locations. The engine manifests and on-disk changelists agree for the moved installs. The 5.9 engine manifest, version file and editor log identify CL 60738873, so the Preview 2 evidence applies to that exact build. [Epic's Preview 2 announcement](https://forums.unrealengine.com/t/preview-2-unreal-engine-5-9-preview/2852840/42).
 
+
+## Build tool prerequisites
+
+| Engine awaiting qualification | Visual Studio 2022 individual component | UBT compiler family to select |
+| --- | --- | --- |
+| 5.3.2 CL 29314046 | `Microsoft.VisualStudio.Component.VC.14.36.17.6.x86.x64` | `14.36.32532` |
+| 5.4.4 CL 35576357 | `Microsoft.VisualStudio.Component.VC.14.38.17.8.x86.x64` | `14.38.33130` |
+
+Install both MSVC v143 x64/x86 components side by side and keep the existing Windows SDK 10.0.26100.0. These are the first preferred families in the installed builds' UBT configuration. Microsoft marks the 14.36 component out of support. [Visual Studio component IDs](https://learn.microsoft.com/en-us/visualstudio/install/workload-component-id-vs-community?view=vs-2022).
+
+When qualifying an additional build, resolve the exact engine identity and check the matching compiler, linker, runtime libraries and SDK before generating fixtures. Pin the compiler and SDK in the disposable project. Run a build-only UBT smoke check for the Win64 Development game target before the first cook, and confirm the selected compiler and SDK in its log. Installation and compiler discovery alone leave runtime qualification pending.
+
+UE 5.5.4 already built and staged successfully with MSVC 14.52.36815 and Windows SDK 10.0.26100.0. Replay the retained `boot.argv.json` against the staged executable with a fresh user directory. The game started the requested world and logged shutdown, but the process stayed alive until the deadline. Capture the blocked thread while the process is still alive, resolve the shutdown hang, and rerun the complete strict CLI controls with the same engine build. Require a zero process exit and the requested world, alongside the inventory, contamination and local publication checks.
+
 ## Native CLI
 
 A selected-scene step runs from an invocation-local project copy with fresh cook and staging directories. For a project with native source, the adapter builds the editor target in the copy before collecting source evidence. It passes the selected `/Game` long package names to UAT, forces legacy Pak with `-skipiostore`, and passes `-SkipCookingEditorContent` explicitly. The 5.8.4 UAT log showed that the original fixture's project setting alone omitted the cooker flag. With the explicit flag, the cooker rejected the two example editor packages below. If a boot scene is supplied, the adapter changes `GameDefaultMap` in the copy and launches the staged executable with a fresh user directory and no map argument. The first world started for play must match the requested map.
