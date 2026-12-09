@@ -121,7 +121,8 @@ pipeline both {
         set_profile(R"("read","write_scratch","publish")", false);
         const auto destinations = resolve(&selected);
         Assert::AreEqual(size_t{1}, destinations.size());
-        Assert::IsTrue(destinations.at("qa") == (fixture.root / "drops/qa").make_preferred());
+        const auto expected = fs::canonical(fixture.root) / "drops" / "qa";
+        Assert::AreEqual(expected.c_str(), destinations.at("qa").c_str());
         Assert::IsTrue(resolve(&selected, true) == destinations);
         Assert::ExpectException<std::invalid_argument>([&] { resolve(&both, true); });
 
