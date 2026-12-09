@@ -236,23 +236,10 @@ int execute(const UnrealTools &tools, const ResolvedStep &step, HostTarget targe
 
     if (!step.package.scenes.empty() || step.package.boot || step.package.strict.value_or(false))
     {
-        const auto adapter = unreal_package_adapter(tools.root, target);
-        const auto supports = [&](Capability capability) {
-            return std::find(adapter.capabilities.begin(), adapter.capabilities.end(), capability) !=
-                   adapter.capabilities.end();
-        };
-        if ((!step.package.scenes.empty() && !supports(Capability::PackageSceneSelection)) ||
-            (step.package.boot && !supports(Capability::PackageBootScene)) ||
-            (step.package.strict.value_or(false) && !supports(Capability::StrictPackage)))
-        {
-            throw std::invalid_argument(
-                "Unreal selected packaging requires a qualified installation and mode");
-        }
-
 #ifdef _WIN32
-        return unreal_detail::package_selected(tools, step.package, project, output, verified);
+        return unreal_detail::package_selected(tools.root, target, step.package, project, output, verified);
 #else
-        throw std::logic_error("Selected-scene packaging is unavailable on this host");
+        throw std::invalid_argument("Unreal selected packaging requires a qualified installation and mode");
 #endif
     }
 

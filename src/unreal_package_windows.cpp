@@ -3,10 +3,10 @@
 #ifdef _WIN32
 #include "paths.hpp"
 #include <algorithm>
-#include <array>
 #include <cwctype>
 #include <fstream>
 #include <iomanip>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <windows.h>
@@ -22,9 +22,19 @@ using dh::unreal_detail::utf8;
 constexpr const char *project_inputs[]{"Config",    "Content", "Source",       "Plugins",  "Build",
                                        "Platforms", "Shaders", "Localization", "Binaries", "Restricted"};
 
-constexpr std::string_view qualified_unreal_build =
-    "Epic Launcher Unreal 5.8.4 CL 58902052 / BuildId 55116800";
-constexpr std::pair<std::string_view, std::string_view> qualified_files[] = {
+struct BuildFingerprint
+{
+    std::string_view path, sha256;
+};
+
+struct SelectedPackageBuild
+{
+    std::string_view label;
+    std::span<const BuildFingerprint> fingerprints;
+    std::string_view startup_project;
+};
+
+constexpr BuildFingerprint ue58_files[] = {
     {"Build/Build.version", "80a6af0f427f373b43a1c373082acf2b3de07305d215a67c27f18272e6dff24f"},
     {"Build/InstalledBuild.txt", "2510df0682bbf178ebe0ab81da5f36b2d2bfdc19d8cd562466de649669e70393"},
     {"Binaries/Win64/UnrealEditor.modules",
@@ -40,6 +50,70 @@ constexpr std::pair<std::string_view, std::string_view> qualified_files[] = {
      "9fa2254f686132d65d30dcfdca8991885b45d6f37f6cef4dd5f8618bd9902705"},
     {"Config/BaseEngine.ini", "6ca4023652e67d6e2cda2a33bf1373f9fca45c738228654ea37c227d2438258c"},
 };
+constexpr BuildFingerprint ue59_preview2_files[] = {
+    {"Build/Build.version", "0ab42f15715d94b4953a167ec21dbe99d6e07b39133d7b7a33a3613bbab65aea"},
+    {"Build/InstalledBuild.txt", "09d4639f6caf23345877d7d36016ad256e1c5ced484d4eccf2ba0446d365c1b8"},
+    {"Binaries/Win64/UnrealEditor.modules",
+     "cc245c79be22b26ce2594cab75aa8f38770b98e8fe52e17ae7fcb71fdd5d12b6"},
+    {"Binaries/Win64/UnrealEditor-Cmd.exe",
+     "af34d636b6a0cbcb91d0f826b56d28c51b3b6e9ebe6ed18546df52bc40fee511"},
+    {"Binaries/Win64/UnrealEditor-UnrealEd.dll",
+     "d024c51b26f570bba52769d7de566efc3a49230788f98b079e28823599e168eb"},
+    {"Binaries/Win64/UnrealPak.exe", "d1aff7a75d4680758315abff758472012621073694b01da4e17e48a994796400"},
+    {"Binaries/DotNET/AutomationTool/AutomationTool.dll",
+     "2a1fba673a9f2a09e086530813e4246d97b5a91159ac13dbbace90f7d61a8ea7"},
+    {"Binaries/DotNET/AutomationTool/AutomationScripts/Scripts/net10.0/AutomationScripts.Automation.dll",
+     "b7d4d95f9c45d8a66466aac5f6783124d593302c20a9f4737bebc53146a2957a"},
+    {"Config/BaseEngine.ini", "ffb9505b9dc54e385b3801955fa365ec05f43b82c50d036b1abb08c1b1ceff1a"},
+    {"Plugins/FX/Cascade/Cascade.uplugin",
+     "66a64a95685992556d005b0fa67e4acd3d7a3db2526bfdde824eac4b7b272361"},
+    {"Plugins/FX/Cascade/Binaries/Win64/UnrealEditor.modules",
+     "a4ed689375e18ec918e1a4aee3fc1bda0b116546818668035400843ce41c95c0"},
+    {"Plugins/FX/Cascade/Binaries/Win64/UnrealEditor-CascadeEditor.dll",
+     "c327bc9d203e91e735d1d01e8a57cc7a0df7a3cc2b9361146770675747e3fbad"},
+    {"Plugins/FX/Cascade/Binaries/Win64/UnrealEditor-CascadeRuntime.dll",
+     "ff7f8457603d0aded88e96ee70537ee00202f027cc59350cea0f2e2e0751202b"},
+    {"Plugins/FX/Cascade/Binaries/Win64/UnrealEditor-CascadeVertexFactories.dll",
+     "1e2c13a12d8bbd88b9be7f4e5deb4641cc1a4bbc5d83fc915f4d1ee594843fc1"},
+};
+
+constexpr SelectedPackageBuild qualified_builds[] = {
+    {"Epic Launcher Unreal 5.8.4 CL 58902052 / BuildId 55116800", ue58_files,
+     R"({"FileVersion":3,"DisableEnginePluginsByDefault":true})"},
+    // The Preview 2 renderer imports GPU particle settings from Cascade.
+    {"Epic Launcher Unreal 5.9.0 Preview 2 CL 60738873 / BuildId 60738873", ue59_preview2_files,
+     R"({"FileVersion":3,"DisableEnginePluginsByDefault":true,"Plugins":[{"Name":"Cascade","Enabled":true}]})"},
+};
+
+const SelectedPackageBuild *selected_package_build(const fs::path &root, dh::HostTarget target)
+{
+#if defined(_M_X64)
+    if (!root.empty() && target == dh::HostTarget::Windows)
+    {
+        for (const auto &build : qualified_builds)
+        {
+            try
+            {
+                if (std::ranges::all_of(build.fingerprints, [&](const auto &file) {
+                        return dh::artifacts::measure(root / "Engine" / file.path).sha256 == file.sha256;
+                    }))
+                {
+                    return &build;
+                }
+            }
+            catch (const std::runtime_error &)
+            {
+                // An unreadable fingerprint cannot identify this build.
+            }
+        }
+    }
+#else
+    (void)root;
+    (void)target;
+#endif
+
+    return nullptr;
+}
 
 void write_evidence(const fs::path &path, std::string_view content)
 {
@@ -323,14 +397,14 @@ void inspect_stage(const dh::UnrealTools &tools, const fs::path &output, const f
     }
 }
 
-void write_inventory(const fs::path &output, const dh::ExpectedPackages &expected,
-                     const StageInventory &inventory, const dh::PackageComparison &comparison,
-                     std::string_view status, std::optional<bool> booted,
-                     const std::vector<std::string> &errors)
+void write_inventory(const fs::path &output, const SelectedPackageBuild &build,
+                     const dh::ExpectedPackages &expected, const StageInventory &inventory,
+                     const dh::PackageComparison &comparison, std::string_view status,
+                     std::optional<bool> booted, const std::vector<std::string> &errors)
 {
     std::ostringstream report;
     report << "{\n\"schema\":1,\n\"status\":" << json_string(status)
-           << ",\n\"engine\":" << json_string(qualified_unreal_build)
+           << ",\n\"engine\":" << json_string(build.label)
            << ",\n\"mode\":\"Windows x64 / Win64 Development legacy Pak\",\n\"boot_verified\":"
            << (booted ? (*booted ? "true" : "false") : "null") << ",\n\"files\":{";
     std::string_view separator;
@@ -390,33 +464,23 @@ namespace dh
 {
 EngineAdapter unreal_package_adapter(const fs::path &root, HostTarget target)
 {
-#if defined(_M_X64)
-    if (!root.empty() && target == HostTarget::Windows)
+    if (selected_package_build(root, target))
     {
         try
         {
-            if (std::all_of(std::begin(qualified_files), std::end(qualified_files), [&](const auto &file) {
-                    return artifacts::measure(root / "Engine" / file.first).sha256 == file.second;
-                }))
-            {
-                locate(root, target);
-                static constexpr Capability capabilities[]{
-                    Capability::EditorBuild,           Capability::AssetValidation,
-                    Capability::AutomationTests,       Capability::DevelopmentPackage,
-                    Capability::PackageSceneSelection, Capability::PackageBootScene,
-                    Capability::StrictPackage};
-                return {unreal_provider, capabilities};
-            }
+            locate(root, target);
+            static constexpr Capability capabilities[]{
+                Capability::EditorBuild,           Capability::AssetValidation,
+                Capability::AutomationTests,       Capability::DevelopmentPackage,
+                Capability::PackageSceneSelection, Capability::PackageBootScene,
+                Capability::StrictPackage};
+            return {unreal_provider, capabilities};
         }
         catch (const std::runtime_error &)
         {
-            // Missing or unreadable identity evidence leaves the base capabilities available.
+            // Missing or unreadable tools leave the base capabilities available.
         }
     }
-#else
-    (void)root;
-    (void)target;
-#endif
 
     return unreal_adapter;
 }
@@ -447,10 +511,17 @@ void validate_unreal_package_output(const fs::path &project, const fs::path &out
 
 namespace dh::unreal_detail
 {
-int package_selected(const dh::UnrealTools &tools, const dh::ResolvedPackageOptions &options,
+int package_selected(const fs::path &engine_root, HostTarget target, const ResolvedPackageOptions &options,
                      const fs::path &source, const fs::path &output,
                      std::optional<dh::artifacts::VerifiedProduct> *verified)
 {
+    const auto *build = selected_package_build(engine_root, target);
+    if (!build)
+    {
+        throw std::invalid_argument("Unreal selected packaging requires a qualified installation and mode");
+    }
+
+    const auto tools = locate(engine_root, target);
     dh::validate_unreal_package_output(source, output);
     create_fresh_directory(output);
     dh::ExpectedPackages expected;
@@ -500,7 +571,7 @@ int package_selected(const dh::UnrealTools &tools, const dh::ResolvedPackageOpti
         require_supported_dependencies(source_graph, expected);
         const auto baseline = output / "engine-startup/EngineStartup.uproject";
         create_fresh_directory(baseline.parent_path());
-        write_evidence(baseline, "{\"FileVersion\":3,\"DisableEnginePluginsByDefault\":true}\n");
+        write_evidence(baseline, build->startup_project);
         const auto startup_list =
             list_cook(tools, baseline, output, "engine-startup", "/Engine/Maps/Entry", false);
         for (auto &[id, evidence] : dh::cook_list_packages(
@@ -522,7 +593,7 @@ int package_selected(const dh::UnrealTools &tools, const dh::ResolvedPackageOpti
     catch (const std::exception &e)
     {
         errors.emplace_back(e.what());
-        write_inventory(output, expected, inventory, comparison, "failed", booted, errors);
+        write_inventory(output, *build, expected, inventory, comparison, "failed", booted, errors);
         return 1;
     }
 
@@ -579,7 +650,7 @@ int package_selected(const dh::UnrealTools &tools, const dh::ResolvedPackageOpti
     }
 
     const bool ok = errors.empty() && comparison.missing.empty() && (!strict || comparison.verified());
-    write_inventory(output, expected, inventory, comparison,
+    write_inventory(output, *build, expected, inventory, comparison,
                     ok ? (strict ? "verified" : "selection-checked") : "failed", booted, errors);
     if (ok && strict && verified)
     {

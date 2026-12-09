@@ -9,6 +9,7 @@ from pathlib import Path, PureWindowsPath
 import subprocess
 import sys
 import tempfile
+from typing import NamedTuple
 
 import pytest
 
@@ -41,15 +42,43 @@ def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-@pytest.mark.parametrize("destination", ["local", "mounted"])
-def test_win64_584_scene_inventory_through_cli(destination):
+class LauncherBuild(NamedTuple):
+    variable: str
+    version: tuple[int, int, int, int]
+    build_id: str
+    label: str
+
+
+UE58 = LauncherBuild(
+    "DARKHEPHY_QUALIFY_UE58",
+    (5, 8, 4, 58902052),
+    "55116800",
+    "Epic Launcher Unreal 5.8.4 CL 58902052 / BuildId 55116800",
+)
+UE59 = LauncherBuild(
+    "DARKHEPHY_QUALIFY_UE59_PREVIEW2",
+    (5, 9, 0, 60738873),
+    "60738873",
+    "Epic Launcher Unreal 5.9.0 Preview 2 CL 60738873 / BuildId 60738873",
+)
+
+
+@pytest.mark.parametrize(
+    ("build", "destination"),
+    [
+        pytest.param(UE58, "local", id="5.8.4-local"),
+        pytest.param(UE58, "mounted", id="5.8.4-mounted"),
+        pytest.param(UE59, "local", id="5.9.0-preview2-local"),
+    ],
+)
+def test_win64_scene_inventory_through_cli(build: LauncherBuild, destination: str):
     share = os.environ.get("DARKHEPHY_QA_TEST_SHARE")
     if destination == "mounted" and not share:
         pytest.skip("Set DARKHEPHY_QA_TEST_SHARE to an authorized mounted QA test root")
 
-    engine_root = os.environ.get("DARKHEPHY_QUALIFY_UE58")
+    engine_root = os.environ.get(build.variable)
     if sys.platform != "win32" or not engine_root:
-        pytest.skip("Set DARKHEPHY_QUALIFY_UE58 to the qualified Launcher install")
+        pytest.skip(f"Set {build.variable} to the exact Launcher install")
 
     engine = Path(engine_root).resolve(strict=True)
     version = read_json(engine / "Engine/Build/Build.version")
@@ -58,10 +87,23 @@ def test_win64_584_scene_inventory_through_cli(destination):
         version["MinorVersion"],
         version["PatchVersion"],
         version["Changelist"],
-    ) == (5, 8, 4, 58902052)
+    ) == build.version
+    assert version["IsLicenseeVersion"] == 0
+    modules = read_json(engine / "Engine/Binaries/Win64/UnrealEditor.modules")
+    assert modules["BuildId"] == build.build_id
+    assert (engine / "Engine/Build/InstalledBuild.txt").is_file()
     root = Path(os.environ["DARKHEPHY_QUALIFICATION_OUT"]).resolve(strict=True)
     work = Path(tempfile.mkdtemp(prefix="cli-", dir=root))
     print(f"Unreal qualification evidence at {work}", flush=True)
+    write_json(
+        work / "engine.json",
+        {
+            "root": str(engine),
+            "label": build.label,
+            "version": version,
+            "build_id": build.build_id,
+        },
+    )
     binary = Path(os.environ["DARKHEPHY_BINARY"]).resolve(strict=True)
     original = project(work / "fixture", engine)
     descriptor = original.with_name("Shore.uproject")
@@ -95,7 +137,18 @@ def test_win64_584_scene_inventory_through_cli(destination):
         },
     )
     registry = read_json(source_graph)
+    generation_log = (work / "generate.log").read_text(encoding="utf-8-sig")
+    release = ".".join(str(part) for part in build.version[:3])
+    assert (
+        f"LogInit: Engine Version: {release}-{build.version[3]}+{version['BranchName']}"
+        in generation_log
+    )
+    for map_id in (REQUESTED, SECOND):
+        assert SHARED in registry["graph"][map_id]
+
     required = set(expected_packages({**registry, "startup": {}}))
+    assert SHARED.lower() in required
+    assert not {SECOND.lower(), UNRELATED.lower()} & required
     profile_env = {}
     if destination == "mounted":
         share_path = Path(share)
@@ -134,9 +187,18 @@ def test_win64_584_scene_inventory_through_cli(destination):
         encoding="utf-8",
     )
 
+    cli_receipts = work / "cli"
+    cli_receipts.mkdir()
+
     def cli(*args):
-        return subprocess.run(
-            [binary, *args],
+        receipt = cli_receipts / f"{len(list(cli_receipts.glob('*.argv.json'))):02}"
+        argv = [str(binary), *(str(arg) for arg in args)]
+        write_json(
+            receipt.with_suffix(".argv.json"),
+            {"argv": argv, "cwd": str(work), "engine_root": str(engine), **profile_env},
+        )
+        result = subprocess.run(
+            argv,
             cwd=work,
             env={
                 **{k: v for k, v in os.environ.items() if k != "DARKHEPHY_PROFILE"},
@@ -147,6 +209,9 @@ def test_win64_584_scene_inventory_through_cli(destination):
             text=True,
             timeout=1800,
         )
+
+        write_json(receipt.with_suffix(".exit.json"), {"status": result.returncode})
+        return result
 
     plan = cli("plan", "exact", "--json")
     assert plan.returncode == 0, plan.stderr
@@ -203,7 +268,10 @@ def test_win64_584_scene_inventory_through_cli(destination):
             native.stdout + native.stderr, encoding="utf-8"
         )
         step = work / name / "step-1"
+        assert (step / "inventory.json").is_file(), native.stdout + native.stderr
         inventory = read_json(step / "inventory.json")
+        assert inventory["engine"] == build.label
+        assert inventory["mode"] == "Windows x64 / Win64 Development legacy Pak"
         assert source_digests(descriptor.parent) == before
         assert (native.returncode, inventory["status"]) == (status, result), inventory
         assert inventory["errors"] == []
@@ -213,6 +281,21 @@ def test_win64_584_scene_inventory_through_cli(destination):
         assert required_ids == {
             key for key, value in inventory["expected"].items() if value["required"]
         }
+        for command in ("source-cook-list", "engine-startup"):
+            receipt = read_json(step / f"{command}.argv.json")
+            assert (
+                Path(receipt["argv"][0])
+                == engine / "Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
+            )
+            assert "-CookList" in receipt["argv"]
+            assert read_json(step / f"{command}.exit.json")["status"] == 0
+
+        for id_, evidence in inventory["expected"].items():
+            if not evidence["required"]:
+                assert id_.startswith("/engine/")
+                assert evidence["evidence"] == "engine-startup.stdout.log"
+                assert evidence["reason"]
+
         assert inventory["boot_verified"]
         argv = read_json(step / "boot.argv.json")["argv"]
         assert all(arg.startswith("-") for arg in argv[1:])
@@ -289,6 +372,10 @@ def test_win64_584_scene_inventory_through_cli(destination):
     contaminated = package_case("contaminated", "exact", 1, "failed")
     assert contaminated["unexpected"] == [UNRELATED.lower()]
     assert UNRELATED.lower() not in contaminated["expected"]
+    assert (
+        positive["observed"].keys() | {UNRELATED.lower()}
+        == contaminated["observed"].keys()
+    )
 
     assert source_digests(drop) == before_failure
     assert "publish ->" not in (work / "contaminated.cli.log").read_text(
