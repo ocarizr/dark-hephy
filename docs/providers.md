@@ -26,7 +26,7 @@ Publication computes the key from the store namespace, product type and manifest
 
 ### Directory QA drops
 
-The producer is strict selected-scene packaging for Win64 Development legacy Pak on the qualified Epic Launcher builds, Unreal 5.8.4 CL 58902052 and Unreal 5.9.0 Preview 2 CL 60738873. The producer hands the staged file paths, byte counts and SHA-256 digests directly to the publish step after inventory verification and any requested boot verification pass. Publish copies the verified stage without running Unreal again.
+The producer is strict selected-scene packaging for Win64 Development legacy Pak on the exact builds listed in the Unreal qualification matrix. The producer hands the staged file paths, byte counts and SHA-256 digests directly to the publish step after inventory verification and any requested boot verification pass. Publish copies the verified stage without running Unreal again.
 
 With no profile, a relative directory store resolves beneath the directory that contains `Build.dh`. To switch destinations, keep the pipeline and store name and change the store's `path`. For a mounted QA destination, the operator provides an existing allowed directory, grants `publish` to the job and binds the store name to that root in `DARKHEPHY_PROFILE`. Use forward slashes in the definition, for example `Q:/Harbor/QA` with the mapped drive available to the worker's service account. The supported profile fields for publication are `schema`, `effects` and `stores.<name>.allowedRoot`. The broader engine and source settings shown below describe the host profile design.
 

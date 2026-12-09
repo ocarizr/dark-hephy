@@ -4,6 +4,7 @@ import ctypes
 import hashlib
 import json
 import os
+import re
 import shutil
 from pathlib import Path, PureWindowsPath
 import subprocess
@@ -42,30 +43,108 @@ def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+WINDOWS_SDK = "10.0.26100.0"
+
+
 class LauncherBuild(NamedTuple):
     variable: str
     version: tuple[int, int, int, int]
     build_id: str
     label: str
+    msvc_family: str
+    fixture_commandlet: bool = False
 
 
-UE58 = LauncherBuild(
-    "DARKHEPHY_QUALIFY_UE58",
-    (5, 8, 4, 58902052),
-    "55116800",
-    "Epic Launcher Unreal 5.8.4 CL 58902052 / BuildId 55116800",
-)
+def launcher_release(
+    minor: int, patch: int, cl: int, build_id: str, msvc_family: str
+) -> LauncherBuild:
+    return LauncherBuild(
+        f"DARKHEPHY_QUALIFY_UE5{minor}",
+        (5, minor, patch, cl),
+        build_id,
+        f"Epic Launcher Unreal 5.{minor}.{patch} CL {cl} / BuildId {build_id}",
+        msvc_family,
+        fixture_commandlet=minor < 8,
+    )
+
+
+UE58 = launcher_release(8, 4, 58902052, "55116800", "14.50.35717")
 UE59 = LauncherBuild(
     "DARKHEPHY_QUALIFY_UE59_PREVIEW2",
     (5, 9, 0, 60738873),
     "60738873",
     "Epic Launcher Unreal 5.9.0 Preview 2 CL 60738873 / BuildId 60738873",
+    "14.50.35717",
 )
+
+
+def build_tool_preflight(build: LauncherBuild) -> None:
+    import winreg
+
+    vswhere = (
+        Path(os.environ["ProgramFiles(x86)"])
+        / "Microsoft Visual Studio/Installer/vswhere.exe"
+    )
+    assert vswhere.is_file(), (
+        "Visual Studio Installer discovery tool (vswhere.exe) is required"
+    )
+    installs = subprocess.check_output(
+        [
+            str(vswhere),
+            "-all",
+            "-prerelease",
+            "-products",
+            "*",
+            "-property",
+            "installationPath",
+        ],
+        encoding="utf-8",
+        timeout=30,
+    ).splitlines()
+    toolsets = [
+        Path(install) / "VC/Tools/MSVC" / build.msvc_family
+        for install in installs
+        if install
+    ]
+    assert any(
+        (toolset / "bin/Hostx64/x64/cl.exe").is_file()
+        and (toolset / "bin/Hostx64/x64/link.exe").is_file()
+        and (toolset / "lib/x64/libcmt.lib").is_file()
+        for toolset in toolsets
+    ), f"{build.label} requires the tested MSVC x64 toolset family {build.msvc_family}"
+
+    with winreg.OpenKey(
+        winreg.HKEY_LOCAL_MACHINE,
+        r"SOFTWARE\Microsoft\Windows Kits\Installed Roots",
+        0,
+        winreg.KEY_READ | winreg.KEY_WOW64_32KEY,
+    ) as key:
+        sdk_root = Path(winreg.QueryValueEx(key, "KitsRoot10")[0])
+
+    sdk_files = (
+        f"Include/{WINDOWS_SDK}/um/Windows.h",
+        f"Lib/{WINDOWS_SDK}/um/x64/Kernel32.Lib",
+        f"Lib/{WINDOWS_SDK}/ucrt/x64/libucrt.lib",
+        f"bin/{WINDOWS_SDK}/x64/rc.exe",
+    )
+    assert all((sdk_root / tool).is_file() for tool in sdk_files), (
+        f"{build.label} requires the complete Windows x64 SDK {WINDOWS_SDK}"
+    )
 
 
 @pytest.mark.parametrize(
     ("build", "destination"),
     [
+        pytest.param(
+            launcher_release(6, 1, 44394996, "43139311", "14.52.36815"),
+            "local",
+            id="5.6.1-local",
+        ),
+        pytest.param(
+            launcher_release(7, 4, 51494982, "47537391", "14.44.35207"),
+            "local",
+            id="5.7.4-local",
+        ),
         pytest.param(UE58, "local", id="5.8.4-local"),
         pytest.param(UE58, "mounted", id="5.8.4-mounted"),
         pytest.param(UE59, "local", id="5.9.0-preview2-local"),
@@ -92,6 +171,7 @@ def test_win64_scene_inventory_through_cli(build: LauncherBuild, destination: st
     modules = read_json(engine / "Engine/Binaries/Win64/UnrealEditor.modules")
     assert modules["BuildId"] == build.build_id
     assert (engine / "Engine/Build/InstalledBuild.txt").is_file()
+    build_tool_preflight(build)
     root = Path(os.environ["DARKHEPHY_QUALIFICATION_OUT"]).resolve(strict=True)
     work = Path(tempfile.mkdtemp(prefix="cli-", dir=root))
     print(f"Unreal qualification evidence at {work}", flush=True)
@@ -109,20 +189,30 @@ def test_win64_scene_inventory_through_cli(build: LauncherBuild, destination: st
     descriptor = original.with_name("Shore.uproject")
     original.rename(descriptor)
     startup_config = descriptor.parent / "Config/DefaultEngine.ini"
+    config = startup_config.read_text(encoding="utf-8").replace(
+        f"GameDefaultMap={REQUESTED}", f"GameDefaultMap={SECOND}"
+    )
     startup_config.write_text(
-        startup_config.read_text(encoding="utf-8").replace(
-            f"GameDefaultMap={REQUESTED}", f"GameDefaultMap={SECOND}"
+        config.replace(
+            "DefaultGraphicsRHI=DefaultGraphicsRHI_DX11",
+            f"DefaultGraphicsRHI=DefaultGraphicsRHI_DX11\n"
+            f"CompilerVersion={build.msvc_family}\nWindowsSDKVersion={WINDOWS_SDK}",
         ),
         encoding="utf-8",
     )
     source_graph = work / "fixture-registry.json"
+    script = Path(__file__).resolve().parents[1] / "unreal_package_fixture.py"
+    script_args = [f"-ExecutePythonScript={script}"]
+    if build.fixture_commandlet:
+        script_args = ["-run=pythonscript", f"-script={script}", "-nop4"]
+
     invoke(
         work,
         "generate",
         [
             engine / "Engine/Binaries/Win64/UnrealEditor-Cmd.exe",
             descriptor,
-            f"-ExecutePythonScript={Path(__file__).resolve().parents[1] / 'unreal_package_fixture.py'}",
+            *script_args,
             "-unattended",
             "-nullrhi",
             "-nosplash",
@@ -295,6 +385,16 @@ def test_win64_scene_inventory_through_cli(build: LauncherBuild, destination: st
                 assert id_.startswith("/engine/")
                 assert evidence["evidence"] == "engine-startup.stdout.log"
                 assert evidence["reason"]
+
+        uat_log = (step / "uat.stdout.log").read_text(encoding="utf-8-sig")
+        toolchains = re.findall(
+            r"Using Visual Studio .*? toolchain \((.*?)\) and Windows ([0-9.]+) SDK",
+            uat_log,
+        )
+        assert toolchains and all(
+            PureWindowsPath(path).name == build.msvc_family and sdk == WINDOWS_SDK
+            for path, sdk in toolchains
+        ), toolchains
 
         assert inventory["boot_verified"]
         argv = read_json(step / "boot.argv.json")["argv"]

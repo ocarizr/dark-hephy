@@ -226,14 +226,23 @@ ExpectedPackages cook_list_packages(std::string_view log, const PackageReasons &
         }
 
         graph.try_emplace(id);
-        constexpr std::string_view arrow = " -> ";
-        const auto parent_end = reason.rfind(arrow);
-        if (reason.starts_with('/') && parent_end != reason.npos)
+        constexpr std::string_view hard = "HardDependency: ";
+        constexpr std::string_view soft = "SoftDependency: ";
+        if (reason.starts_with(hard) || reason.starts_with(soft))
         {
-            const auto kind = reason.substr(parent_end + arrow.size());
-            if (kind == "HardDependency" || kind == "SoftDependency")
+            graph[package_id(reason.substr(reason.find(": ") + 2))].push_back(id);
+        }
+        else
+        {
+            constexpr std::string_view arrow = " -> ";
+            const auto parent_end = reason.rfind(arrow);
+            if (reason.starts_with('/') && parent_end != reason.npos)
             {
-                graph[package_id(reason.substr(0, parent_end))].push_back(id);
+                const auto kind = reason.substr(parent_end + arrow.size());
+                if (kind == "HardDependency" || kind == "SoftDependency")
+                {
+                    graph[package_id(reason.substr(0, parent_end))].push_back(id);
+                }
             }
         }
 

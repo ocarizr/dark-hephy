@@ -32,6 +32,45 @@ struct SelectedPackageBuild
     std::string_view label;
     std::span<const BuildFingerprint> fingerprints;
     std::string_view startup_project;
+    std::string_view cook_instigators = "-CookShowInstigators";
+};
+
+constexpr BuildFingerprint ue56_files[] = {
+    {"Build/Build.version", "b6a16a262d0136d1812f134ebd83e81138546dcc705f5f088a96702c970d24a0"},
+    {"Build/InstalledBuild.txt", "c6ce44517dbd2efaf82d6e71b627ede2ec6aa56ed0ad5925497a97dd774795e8"},
+    {"Binaries/Win64/UnrealEditor.modules",
+     "ad4b676d492a4b4775b91bd86cf7f0ce0a599f5e95a466434831890f75379a5d"},
+    {"Binaries/Win64/UnrealEditor-Cmd.exe",
+     "d74d195246b64ea169353c4d3e49cfbdc9a5178a8550ba93c0999cdf06209a16"},
+    {"Binaries/Win64/UnrealEditor-UnrealEd.dll",
+     "1c15460080c35c3d076991d2b4037ddcacb2fbaaaaa8f29f8cba27a225e64acd"},
+    {"Binaries/Win64/UnrealPak.exe", "3353d4796e7b4bec217da6e086b597bd83624379c2b1fa4696625716eaa4aa97"},
+    {"Binaries/DotNET/AutomationTool/AutomationTool.dll",
+     "29eea719ddbfeede85d08112aa101f401aa0acd6a9b9c84f92d38b919b37bf5f"},
+    {"Binaries/DotNET/AutomationTool/AutomationScripts/Scripts/AutomationScripts.Automation.dll",
+     "752ea20287ba3e11a56531861b7ae140c8de0c890c3774d26acff943e8664cac"},
+    {"Config/BaseEngine.ini", "14530df59b8b1105e4fd6bd5bc9e72ffd410b2b3df54982687f78e6f476c9cfe"},
+    {"Binaries/ThirdParty/DotNet/8.0.300/win-x64/dotnet.exe",
+     "6fc9640a2d24a2b5d6be71c1858abe3b4fd74a8bacb25519bcfab28609a9c275"},
+};
+
+constexpr BuildFingerprint ue57_files[] = {
+    {"Build/Build.version", "f4acff8af146d5d02f7618a4e988724d70f3b720c70e68d090bb90a240ae51f6"},
+    {"Build/InstalledBuild.txt", "54c76dab44960cadb4719b2b0e59a32ff3a768ac199663b4de40a0c75dce781d"},
+    {"Binaries/Win64/UnrealEditor.modules",
+     "8a651e8d046577c7d09b395f391db9f75db72be4c8e0d68f5c13b2ee0f751c99"},
+    {"Binaries/Win64/UnrealEditor-Cmd.exe",
+     "ecce9996191f7f7e69b3d104eecdd0e678ae69176fdccd79828c3e75a0654d6d"},
+    {"Binaries/Win64/UnrealEditor-UnrealEd.dll",
+     "6fe6361240d9d3e37ade3d64827e90788bfa439c15b1b662d32b442a52273aae"},
+    {"Binaries/Win64/UnrealPak.exe", "d705fdc68af7887a5dc8d9581f7fd23cbfbf6fc7dcd9cdaa01420782c0b4fac5"},
+    {"Binaries/DotNET/AutomationTool/AutomationTool.dll",
+     "617e7764756bf1d9e287d135dd962db0816b9eaae7a5c1cc882147c5b31d3a08"},
+    {"Binaries/DotNET/AutomationTool/AutomationScripts/Scripts/AutomationScripts.Automation.dll",
+     "4e270ff1bf5f51153aca628409cb01570222433cc9a1841bfdc56296809d0706"},
+    {"Config/BaseEngine.ini", "fb99075eb7fe45dad715ab5bfb8e5877bd2510a1df4cda60166ae927e4ee726c"},
+    {"Binaries/ThirdParty/DotNet/8.0.412/win-x64/dotnet.exe",
+     "ccaf277bee406427fd8d1dfc5d106b6762e21aacc4fec3273308190a2d2533da"},
 };
 
 constexpr BuildFingerprint ue58_files[] = {
@@ -77,9 +116,14 @@ constexpr BuildFingerprint ue59_preview2_files[] = {
      "1e2c13a12d8bbd88b9be7f4e5deb4641cc1a4bbc5d83fc915f4d1ee594843fc1"},
 };
 
+constexpr auto empty_startup_project = R"({"FileVersion":3,"DisableEnginePluginsByDefault":true})";
+
 constexpr SelectedPackageBuild qualified_builds[] = {
-    {"Epic Launcher Unreal 5.8.4 CL 58902052 / BuildId 55116800", ue58_files,
-     R"({"FileVersion":3,"DisableEnginePluginsByDefault":true})"},
+    {"Epic Launcher Unreal 5.6.1 CL 44394996 / BuildId 43139311", ue56_files, empty_startup_project,
+     "-DPCVars=cook.displaymode=4"},
+    {"Epic Launcher Unreal 5.7.4 CL 51494982 / BuildId 47537391", ue57_files, empty_startup_project,
+     "-DPCVars=cook.displaymode=4"},
+    {"Epic Launcher Unreal 5.8.4 CL 58902052 / BuildId 55116800", ue58_files, empty_startup_project},
     // The Preview 2 renderer imports GPU particle settings from Cascade.
     {"Epic Launcher Unreal 5.9.0 Preview 2 CL 60738873 / BuildId 60738873", ue59_preview2_files,
      R"({"FileVersion":3,"DisableEnginePluginsByDefault":true,"Plugins":[{"Name":"Cascade","Enabled":true}]})"},
@@ -256,12 +300,13 @@ void prepare_package_project(const fs::path &source, const fs::path &project,
 }
 
 std::string list_cook(const dh::UnrealTools &tools, const fs::path &project, const fs::path &output,
-                      const std::string &name, const std::string &maps, bool dump_graph)
+                      const std::string &name, const std::string &maps, bool dump_graph,
+                      std::string_view cook_instigators)
 {
     std::vector<std::string> args{utf8(project),
                                   "-run=Cook",
                                   "-CookList",
-                                  "-CookShowInstigators",
+                                  std::string(cook_instigators),
                                   "-Map=" + maps,
                                   "-TargetPlatform=Windows",
                                   "-SkipEditorContent",
@@ -563,7 +608,8 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
                         "-unattended", "-nop4"});
         }
 
-        const auto project_list = list_cook(tools, project, output, "source-cook-list", maps, true);
+        const auto project_list =
+            list_cook(tools, project, output, "source-cook-list", maps, true, build->cook_instigators);
         const auto roots = dh::selected_package_roots(options);
         dh::cook_list_packages(project_list, roots);
         const auto source_graph = read_source_graph(project);
@@ -572,8 +618,8 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
         const auto baseline = output / "engine-startup/EngineStartup.uproject";
         create_fresh_directory(baseline.parent_path());
         write_evidence(baseline, build->startup_project);
-        const auto startup_list =
-            list_cook(tools, baseline, output, "engine-startup", "/Engine/Maps/Entry", false);
+        const auto startup_list = list_cook(tools, baseline, output, "engine-startup", "/Engine/Maps/Entry",
+                                            false, build->cook_instigators);
         for (auto &[id, evidence] : dh::cook_list_packages(
                  startup_list, {{"/engine/maps/entry", "Installed BaseEngine.ini ServerDefaultMap"}}))
         {
