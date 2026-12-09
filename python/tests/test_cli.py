@@ -385,6 +385,36 @@ def test_explicit_relative_paths_with_spaces(tmp_path, run):
     )
 
 
+def test_nonpublishing_commands_need_no_store_grant(tmp_path, run, monkeypatch):
+    (tmp_path / "Build.dh").write_text(
+        'format 1\nengine unreal { project = "Absent.uproject" }\n'
+        'store qa { provider = "directory" path = "artifacts/qa" }\n',
+        encoding="utf-8",
+    )
+    profile = tmp_path / "profile.json"
+    profile.write_text(
+        json.dumps({"schema": 1, "effects": ["read", "write_scratch"], "stores": {}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("DARKHEPHY_PROFILE", str(profile))
+
+    assert run("plan", "preflight", stderr="") == "build_editor\nvalidate\ntest\n"
+    preview = json.loads(run("plan", "preflight", "--json", stderr=""))
+    assert preview["workflow"] == "preflight"
+    assert [step["operation"] for step in preview["steps"]] == [
+        "build_editor",
+        "validate",
+        "test",
+    ]
+    assert all("publish" not in step for step in preview["steps"])
+    missing_project = f"Missing Unreal project: {tmp_path / 'Absent.uproject'}\n"
+    run("run", "preflight", "--out", "results", code=3, stderr=missing_project)
+    run("doctor", code=3, stderr=missing_project)
+    run("check", code=2, stderr="Operator profile denies publication to store: qa\n")
+    assert not (tmp_path / "results").exists()
+    assert not (tmp_path / "artifacts").exists()
+
+
 @pytest.mark.parametrize(
     ("pipeline", "stores", "code"),
     [
@@ -419,6 +449,7 @@ def test_directory_publication_binding_is_offline(
         encoding="utf-8",
     )
     run("check", code=code)
+    run("plan", "preflight", code=code)
     assert not (tmp_path / "artifacts").exists()
 
 
@@ -434,6 +465,7 @@ def test_artifact_store_rejects_unsafe_paths_before_effects(tmp_path, run, store
         encoding="utf-8",
     )
     run("check", code=2)
+    run("plan", "preflight")
     run("run", "drop", "--out", "results", code=2)
     assert not (tmp_path / "results").exists()
     assert not (tmp_path / "inside").exists()

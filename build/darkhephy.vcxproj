@@ -3,6 +3,7 @@
   <Import Project="native-common.props" />
   <ItemGroup>
     <ClInclude Include="../src/version.hpp" />
+    <ClInclude Include="../src/cli_publication.hpp" />
     <ClInclude Include="../src/paths.hpp" />
     <ClCompile Include="../src/main.cpp" />
     <ProjectReference Include="language.vcxproj"><Project>{670D0A84-F70C-4538-8279-7BE71EB83201}</Project></ProjectReference>

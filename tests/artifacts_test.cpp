@@ -1,4 +1,5 @@
 #include "../src/artifacts.hpp"
+#include "../src/cli_publication.hpp"
 #include <CppUnitTest.h>
 #include <atomic>
 #include <chrono>
@@ -72,6 +73,69 @@ size_t complete_drops(const fs::path &store)
 TEST_CLASS(ArtifactStoreTests)
 {
   public:
+    TEST_METHOD(ResolvesOnlyStoresReferencedByTheSelectedWorkflow)
+    {
+        Fixture fixture;
+        const auto file = dh::parse(R"(format 1
+engine studio { project = "Game" scenes = { harbor = "/Game/Maps/Harbor" } }
+store qa { provider = "directory" path = "drops/qa" }
+store mirror { provider = "directory" path = "drops/qa/mirror" }
+pipeline drop {
+    package { scenes = ["harbor"] strict = true }
+    publish { to = "qa" }
+    publish { to = "qa" }
+}
+pipeline both {
+    package { scenes = ["harbor"] strict = true }
+    publish { to = "qa" }
+    publish { to = "mirror" }
+}
+)");
+        constexpr dh::Capability capabilities[]{dh::Capability::DevelopmentPackage,
+                                                dh::Capability::PackageSceneSelection,
+                                                dh::Capability::StrictPackage};
+        const dh::EngineAdapter adapters[]{{"studio", capabilities}};
+        const auto selected = dh::plan(file, "drop", adapters, dh::HostTarget::Windows);
+        const auto both = dh::plan(file, "both", adapters, dh::HostTarget::Windows);
+        const auto profile = fixture.root / "profile.json";
+        const auto path_bytes = profile.generic_u8string();
+        const std::string profile_path(path_bytes.begin(), path_bytes.end());
+        const auto root_bytes = fixture.root.generic_u8string();
+        const auto grant =
+            "{\"allowedRoot\":" + artifact::json_string(std::string(root_bytes.begin(), root_bytes.end())) +
+            "}";
+        const auto set_profile = [&](std::string_view effects, bool include_mirror) {
+            auto stores = "\"qa\":" + grant;
+            if (include_mirror)
+            {
+                stores += ",\"mirror\":" + grant;
+            }
+
+            write(profile,
+                  "{\"schema\":1,\"effects\":[" + std::string(effects) + "],\"stores\":{" + stores + "}}");
+        };
+        const auto resolve = [&](const dh::ResolvedPlan *plan, bool running = false) {
+            return dh::cli::publication_destinations(fixture.root, file, profile_path.c_str(), plan, running);
+        };
+
+        set_profile(R"("read","write_scratch","publish")", false);
+        const auto destinations = resolve(&selected);
+        Assert::AreEqual(size_t{1}, destinations.size());
+        Assert::IsTrue(destinations.at("qa") == (fixture.root / "drops/qa").make_preferred());
+        Assert::IsTrue(resolve(&selected, true) == destinations);
+        Assert::ExpectException<std::invalid_argument>([&] { resolve(&both, true); });
+
+        set_profile(R"("read","publish")", false);
+        Assert::IsTrue(resolve(&selected) == destinations);
+        Assert::ExpectException<std::invalid_argument>([&] { resolve(&selected, true); });
+
+        set_profile(R"("read","write_scratch","publish")", true);
+        Assert::IsTrue(resolve(&selected) == destinations);
+        Assert::ExpectException<std::invalid_argument>([&] { resolve(&both); });
+        Assert::ExpectException<std::invalid_argument>([&] { resolve(nullptr); });
+        Assert::IsFalse(fs::exists(fixture.root / "drops"));
+    }
+
     TEST_METHOD(CommitsBytesAndReplaysTheSameReceipt)
     {
         Fixture fixture;

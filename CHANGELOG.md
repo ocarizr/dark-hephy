@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.1.11
+
+### Fixed
+
+- `plan` and `run` authorize and resolve only the artifact stores referenced by the selected workflow. `doctor` can inspect the Unreal project and tools without publication grants.
+
 ## 0.1.10
 
 ### Added
