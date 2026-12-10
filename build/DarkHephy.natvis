@@ -146,4 +146,20 @@
     <DisplayString>{recipe} overrides undeclared {id}</DisplayString>
     <Expand><Item Name="Recipe">recipe</Item><Item Name="Requirement">id</Item></Expand>
   </Type>
+  <Type Name="dh::build::BuildOptions">
+    <Expand>
+      <Item Name="Role">role</Item>
+      <Item Name="Configuration">configuration</Item>
+      <Item Name="Target Platform">platform</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::build::BuildSpecification">
+    <DisplayString>{operation} {role} {configuration} for {platform}</DisplayString>
+    <Expand>
+      <Item Name="Operation">operation</Item>
+      <Item Name="Role">role</Item>
+      <Item Name="Configuration">configuration</Item>
+      <Item Name="Target Platform">platform</Item>
+    </Expand>
+  </Type>
 </AutoVisualizer>

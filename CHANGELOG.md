@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.2.1
+
+### Added
+
+- Add a standalone C++ Build domain that resolves the role, configuration and native desktop target for build and package requests. Defaults are Game, Development and the supplied host platform. The resolver rejects cross-platform requests, Editor packaging and Editor Test or Shipping builds. The existing CLI does not expose the new specification yet.
+
 ## 0.2.0
 
 ### Added
