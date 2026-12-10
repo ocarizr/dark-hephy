@@ -1,4 +1,5 @@
 #include "language.hpp"
+#include "paths.hpp"
 #include <algorithm>
 #include <cctype>
 #include <set>
@@ -229,9 +230,10 @@ class Reader
             }
 
             json_object([&](const std::string &name) {
+                using namespace provisioning;
                 std::optional<environment::Version> version;
-                std::string root;
-                json_object([&](const std::string &field) {
+                std::string source_root, provider, payload, sha256;
+                const auto fields = json_object([&](const std::string &field) {
                     if (field == "version")
                     {
                         version = environment::parse_version(quoted());
@@ -242,20 +244,65 @@ class Reader
                     }
                     else if (field == "sourceRoot")
                     {
-                        root = quoted();
+                        source_root = quoted();
+                    }
+                    else if (field == "provider")
+                    {
+                        provider = quoted();
+                    }
+                    else if (field == "payload")
+                    {
+                        payload = quoted();
+                    }
+                    else if (field == "sha256")
+                    {
+                        sha256 = quoted();
                     }
                     else
                     {
                         fail("unknown profile preparation field: " + field);
                     }
                 });
-                if (!version || root.empty())
+                if (!version)
                 {
-                    fail("preparation grant requires version and sourceRoot");
+                    fail("preparation grant requires a version");
                 }
 
-                profile.preparation.emplace(environment::RequirementId{kind, name},
-                                            StagedDependencyGrant{*version, std::move(root)});
+                const environment::RequirementId id{kind, name};
+                if (fields.contains("sourceRoot"))
+                {
+                    if (fields.size() != 2 || source_root.empty())
+                    {
+                        fail("a staged grant requires only version and sourceRoot");
+                    }
+
+                    profile.preparation.emplace(id, Grant{*version, StagedDirectory{from_utf8(source_root)}});
+                }
+                else
+                {
+                    constexpr auto sha256_digits = 64;
+                    constexpr std::string_view lower_hex = "0123456789abcdef";
+                    if (payload.empty() || sha256.size() != sha256_digits ||
+                        sha256.find_first_not_of(lower_hex) != std::string::npos)
+                    {
+                        fail("a provider grant requires a payload and a lowercase SHA-256 pin");
+                    }
+
+                    if (provider == "archive")
+                    {
+                        profile.preparation.emplace(
+                            id, Grant{*version, ManagedArchive{from_utf8(payload), sha256}});
+                    }
+                    else if (provider == "installer")
+                    {
+                        profile.preparation.emplace(
+                            id, Grant{*version, UnattendedInstaller{from_utf8(payload), sha256}});
+                    }
+                    else
+                    {
+                        fail("unknown preparation provider: " + provider);
+                    }
+                }
             });
         });
     }

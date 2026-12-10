@@ -142,10 +142,11 @@ pipeline setup_studio { environment = "studio" setup }
         };
 
         size_t preparation_requests = 0;
-        const auto prepare = [&](const dh::DependencyInspection &dependency) -> dh::Preparation {
+        const auto prepare = [&](const dh::DependencyInspection &dependency) -> dh::provisioning::Preview {
             Assert::IsTrue(dependency.id.name == "missing");
             ++preparation_requests;
-            return dh::StagedActivation{dependency.id, version, "stage", "active"};
+            return dh::provisioning::Action{
+                dependency.id, version, "stage", "active", dh::provisioning::Provider::StagedDirectory, {}};
         };
 
         const auto blocked =

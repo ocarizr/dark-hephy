@@ -24,6 +24,14 @@ Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "environment", "build\enviro
 EndProject
 Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "environment_test", "build\environment_test.vcxproj", "{670D0A84-F70C-4538-8279-7BE71EB83210}"
 EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "provisioning", "build\provisioning.vcxproj", "{670D0A84-F70C-4538-8279-7BE71EB83211}"
+EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "provisioning_test", "build\provisioning_test.vcxproj", "{670D0A84-F70C-4538-8279-7BE71EB83212}"
+EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "provisioning_fixture", "build\provisioning_fixture.vcxproj", "{670D0A84-F70C-4538-8279-7BE71EB83213}"
+EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "provisioning_worker_fixture", "build\provisioning_worker_fixture.vcxproj", "{670D0A84-F70C-4538-8279-7BE71EB83214}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -74,5 +82,21 @@ Global
 		{670D0A84-F70C-4538-8279-7BE71EB83210}.Debug|x64.Build.0 = Debug|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83210}.Release|x64.ActiveCfg = Release|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83210}.Release|x64.Build.0 = Release|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83211}.Debug|x64.ActiveCfg = Debug|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83211}.Debug|x64.Build.0 = Debug|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83211}.Release|x64.ActiveCfg = Release|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83211}.Release|x64.Build.0 = Release|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83212}.Debug|x64.ActiveCfg = Debug|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83212}.Debug|x64.Build.0 = Debug|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83212}.Release|x64.ActiveCfg = Release|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83212}.Release|x64.Build.0 = Release|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83213}.Debug|x64.ActiveCfg = Debug|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83213}.Debug|x64.Build.0 = Debug|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83213}.Release|x64.ActiveCfg = Release|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83213}.Release|x64.Build.0 = Release|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83214}.Debug|x64.ActiveCfg = Debug|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83214}.Debug|x64.Build.0 = Debug|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83214}.Release|x64.ActiveCfg = Release|x64
+		{670D0A84-F70C-4538-8279-7BE71EB83214}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 EndGlobal

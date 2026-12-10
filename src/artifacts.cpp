@@ -353,9 +353,10 @@ class Sha256
     Sha256(const Sha256 &) = delete;
     Sha256 &operator=(const Sha256 &) = delete;
 
-    void add(std::span<unsigned char> bytes)
+    void add(std::span<const unsigned char> bytes)
     {
-        if (BCryptHashData(handle, bytes.data(), static_cast<ULONG>(bytes.size()), 0) != 0)
+        if (BCryptHashData(handle, const_cast<unsigned char *>(bytes.data()),
+                           static_cast<ULONG>(bytes.size()), 0) != 0)
         {
             throw std::runtime_error("Cannot hash artifact data");
         }
@@ -792,12 +793,38 @@ fs::path resolve_destination(const fs::path &base, const fs::path &root, std::st
     return resolved;
 }
 
-FileEvidence measure(const fs::path &file)
+void validate_path_component(std::string_view component)
+{
+    require_component(component);
+}
+
+#ifdef _WIN32
+std::string sha256(std::string_view contents)
+{
+    if (contents.size() > std::numeric_limits<ULONG>::max())
+    {
+        throw std::invalid_argument("SHA-256 input exceeds the supported size");
+    }
+
+    Sha256 hash;
+    hash.add({reinterpret_cast<const unsigned char *>(contents.data()), contents.size()});
+    return hash.finish();
+}
+
+FileEvidence copy_verified_file(const fs::path &source, const fs::path &target,
+                                const std::function<void()> &checkpoint)
+{
+    return stream_file(source, target, checkpoint);
+}
+#endif
+
+FileEvidence measure(const fs::path &file, const std::function<void()> &checkpoint)
 {
 #ifdef _WIN32
-    return stream_file(fs::absolute(file), {}, {});
+    return stream_file(fs::absolute(file), {}, checkpoint);
 #else
     (void)file;
+    (void)checkpoint;
     throw std::runtime_error("Verified package evidence is unavailable on this host");
 #endif
 }
@@ -813,9 +840,7 @@ Receipt put_verified(const fs::path &destination, std::string_view store, const 
         throw std::invalid_argument("Artifact manifest exceeds the supported size");
     }
 
-    Sha256 hash;
-    hash.add({reinterpret_cast<unsigned char *>(contents.data()), contents.size()});
-    const ProductKey key{hash.finish()};
+    const ProductKey key{sha256(contents)};
     const auto receipt = "{\"key\":" + json_string(key.digest) + ",\"manifest\":" + contents + "}\n";
     const auto root = fs::absolute(destination);
     check_directories(root, false);

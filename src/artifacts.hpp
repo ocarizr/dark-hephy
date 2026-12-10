@@ -42,7 +42,13 @@ std::string json_string(std::string_view value);
 std::filesystem::path resolve_destination(const std::filesystem::path &base,
                                           const std::filesystem::path &root, std::string_view configured);
 bool contains_path(const std::filesystem::path &root, const std::filesystem::path &candidate);
-FileEvidence measure(const std::filesystem::path &file);
+void validate_path_component(std::string_view component);
+#ifdef _WIN32
+std::string sha256(std::string_view contents);
+FileEvidence copy_verified_file(const std::filesystem::path &source, const std::filesystem::path &target,
+                                const std::function<void()> &checkpoint);
+#endif
+FileEvidence measure(const std::filesystem::path &file, const std::function<void()> &checkpoint = {});
 Receipt put_verified(const std::filesystem::path &destination, std::string_view store,
                      const VerifiedProduct &product, const std::function<void()> &checkpoint = {});
 } // namespace dh::artifacts

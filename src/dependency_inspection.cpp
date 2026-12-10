@@ -14,7 +14,9 @@ bool executable_file(const std::filesystem::path &path)
 {
 #ifdef _WIN32
     DWORD type{};
-    return GetBinaryTypeW(path.c_str(), &type) && (type == SCS_32BIT_BINARY || type == SCS_64BIT_BINARY);
+    return (GetBinaryTypeW(std::filesystem::path(path).make_preferred().c_str(), &type) &&
+            (type == SCS_32BIT_BINARY || type == SCS_64BIT_BINARY)) ||
+           windows_executable(path).has_value();
 #else
     using std::filesystem::perms;
     constexpr auto execute = perms::owner_exec | perms::group_exec | perms::others_exec;
@@ -22,6 +24,46 @@ bool executable_file(const std::filesystem::path &path)
 #endif
 }
 } // namespace
+
+#ifdef _WIN32
+std::optional<WindowsExecutable> windows_executable(const std::filesystem::path &path)
+{
+    std::ifstream executable(path, std::ios::binary);
+    IMAGE_DOS_HEADER dos{};
+    DWORD signature{};
+    IMAGE_FILE_HEADER file{};
+    WORD format{};
+    if (!executable.read(reinterpret_cast<char *>(&dos), sizeof dos) || dos.e_magic != IMAGE_DOS_SIGNATURE ||
+        dos.e_lfanew < static_cast<LONG>(sizeof dos))
+    {
+        return {};
+    }
+
+    executable.seekg(dos.e_lfanew);
+    if (!executable.read(reinterpret_cast<char *>(&signature), sizeof signature) ||
+        !executable.read(reinterpret_cast<char *>(&file), sizeof file) ||
+        !executable.read(reinterpret_cast<char *>(&format), sizeof format) ||
+        signature != IMAGE_NT_SIGNATURE || !(file.Characteristics & IMAGE_FILE_EXECUTABLE_IMAGE) ||
+        (file.Characteristics & IMAGE_FILE_DLL) || !file.NumberOfSections)
+    {
+        return {};
+    }
+
+    if (file.Machine == IMAGE_FILE_MACHINE_AMD64 && format == IMAGE_NT_OPTIONAL_HDR64_MAGIC &&
+        file.SizeOfOptionalHeader >= sizeof(IMAGE_OPTIONAL_HEADER64))
+    {
+        return WindowsExecutable::X64;
+    }
+
+    if (file.Machine == IMAGE_FILE_MACHINE_I386 && format == IMAGE_NT_OPTIONAL_HDR32_MAGIC &&
+        file.SizeOfOptionalHeader >= sizeof(IMAGE_OPTIONAL_HEADER32))
+    {
+        return WindowsExecutable::X86;
+    }
+
+    return {};
+}
+#endif
 
 std::filesystem::path worker_dependency_root()
 {
@@ -43,7 +85,6 @@ environment::Observation observe_custom_requirement(const std::filesystem::path 
                                                     const environment::RequirementId &id)
 {
     using environment::ObservationState;
-    namespace fs = std::filesystem;
     if (!root.is_absolute())
     {
         return {ObservationState::undetectable,
@@ -52,11 +93,18 @@ environment::Observation observe_custom_requirement(const std::filesystem::path 
                     " to an absolute worker dependency directory"};
     }
 
-    const auto installation = dependency_installation(root, id);
+    return observe_custom_installation(dependency_installation(root, id), id.kind);
+}
+
+environment::Observation observe_custom_installation(const std::filesystem::path &installation,
+                                                     environment::RequirementKind kind)
+{
+    using environment::ObservationState;
+    namespace fs = std::filesystem;
     const auto manifest = installation / "version.txt";
     try
     {
-        const bool is_tool = id.kind == environment::RequirementKind::tool;
+        const bool is_tool = kind == environment::RequirementKind::tool;
 #if defined(_WIN32)
         constexpr auto executable = "bin/tool.exe";
 #else

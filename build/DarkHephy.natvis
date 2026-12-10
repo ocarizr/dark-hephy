@@ -34,9 +34,9 @@
     <DisplayString>{dependency.id} ({disposition})</DisplayString>
     <Expand><Item Name="Inspection">dependency.inspection</Item><Item Name="From Engine">dependency.from_engine</Item><Item Name="Reason">reason</Item></Expand>
   </Type>
-  <Type Name="dh::StagedActivation">
-    <DisplayString>{id} {version}</DisplayString>
-    <Expand><Item Name="Staged Source">source</Item><Item Name="Destination">destination</Item></Expand>
+  <Type Name="dh::provisioning::Action">
+    <DisplayString>{id} {version} ({provider})</DisplayString>
+    <Expand><Item Name="Source">source</Item><Item Name="Payload Identity">identity</Item><Item Name="Destination">destination</Item></Expand>
   </Type>
   <Type Name="dh::HostProfile">
     <Expand><Item Name="Effects">effects</Item><Item Name="Allowed Store Roots">allowed_roots</Item><Item Name="Preparation Grants">preparation</Item></Expand>

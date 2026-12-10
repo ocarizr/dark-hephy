@@ -1,0 +1,16 @@
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup Label="Globals"><ProjectGuid>{670D0A84-F70C-4538-8279-7BE71EB83211}</ProjectGuid><NativeKind>StaticLibrary</NativeKind></PropertyGroup>
+  <Import Project="native-common.props" />
+  <ItemGroup>
+    <ClInclude Include="../src/provisioning.hpp" />
+    <ClInclude Include="../src/provisioning_types.hpp" />
+    <ClInclude Include="../src/provisioning_detail.hpp" />
+    <ClCompile Include="../src/provisioning.cpp" />
+    <ClCompile Include="../src/provisioning_windows.cpp" />
+    <ClCompile Include="../src/provisioning_archive_windows.cpp" />
+    <ClCompile Include="../src/provisioning_installer_windows.cpp" />
+    <ProjectReference Include="environment.vcxproj"><Project>{670D0A84-F70C-4538-8279-7BE71EB83209}</Project></ProjectReference>
+    <ProjectReference Include="artifacts.vcxproj"><Project>{670D0A84-F70C-4538-8279-7BE71EB83207}</Project></ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>
