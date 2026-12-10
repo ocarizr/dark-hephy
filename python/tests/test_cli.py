@@ -368,7 +368,8 @@ def test_build_requests_check_offline_and_keep_unrelated_workflows(
         'pipeline typed { build build {} build { role = "editor" }\n'
         '  build { role = "client" configuration = "debuggame" }\n'
         f'  build {{ role = "game" configuration = "debug" platform = "{platform}" }}\n'
-        '  package { configuration = "shipping" }\n'
+        '  build { role = "program" target = "HarborTool" }\n'
+        '  package { target = "HarborAlternate" configuration = "shipping" }\n'
         '  package { role = "server" configuration = "development" }\n'
         '  package { role = "client" configuration = "test" } }\n'
         "pipeline build { package {} validate }\n",
@@ -395,6 +396,25 @@ def test_build_requests_check_offline_and_keep_unrelated_workflows(
             'build { role = "game" role = "server" }',
             'role = "server"',
             "duplicate field: role",
+        ),
+        ('build { target = "" }', '""', "invalid build target name"),
+        ('build { target = "3Tool" }', '"3Tool"', "invalid build target name"),
+        ('build { target = "-option" }', '"-option"', "invalid build target name"),
+        (
+            'package { target = "../Marina" }',
+            '"../Marina"',
+            "invalid build target name",
+        ),
+        ("package { target = Marina }", "Marina", "expected a string"),
+        (
+            'package { target = "Marina" target = "Other" }',
+            'target = "Other"',
+            "duplicate field: target",
+        ),
+        (
+            'package { role = "program" }',
+            '"program"',
+            "program role cannot be packaged",
         ),
         ('build { scenes = ["harbor"] }', "scenes", "unknown field: scenes"),
         ('validate { role = "editor" }', "{ role", "expected"),
@@ -614,8 +634,31 @@ def test_variant_diagnostics_are_shared_and_read_only(
         ),
         (Variant.MISSING, 'build { role = "server" }', [], "target unsupported"),
         (Variant.AMBIGUOUS, "build", [], "target ambiguous"),
+        (Variant.AMBIGUOUS, "package", [], "target ambiguous"),
+        (
+            Variant.AMBIGUOUS,
+            'package { configuration = "development" }',
+            [],
+            "target ambiguous",
+        ),
         (Variant.INVALID, 'build { role = "server" }', [], "target unknown"),
-        (Variant.PROGRAM, 'build { role = "program" }', [], "program"),
+        (
+            Variant.AMBIGUOUS,
+            'build { target = "HarborAlternate" } package { role = "game" target = "HarborGame" }',
+            ["HarborAlternate", "HarborGame"],
+            None,
+        ),
+        (
+            Variant.PROGRAM,
+            'build { role = "program" target = "HarborTool" }',
+            ["HarborTool"],
+            None,
+        ),
+        (Variant.PROGRAM, 'build { role = "program" }', ["HarborTool"], None),
+        (Variant.PROGRAM, 'package { role = "program" }', [], "cannot be packaged"),
+        (Variant.NATIVE, 'build { target = "HarborGameEditor" }', [], "role"),
+        (Variant.NAMED, 'build { target = "marina" }', [], "target unsupported"),
+        (Variant.INVALID, 'build { target = "HarborGame" }', [], "target unknown"),
     ],
 )
 def test_qualification_targets_use_production_discovery(
@@ -644,11 +687,101 @@ def test_qualification_targets_use_production_discovery(
             )
             assert result.returncode == 2
             assert diagnostic in result.stderr.lower()
+            if diagnostic == "target ambiguous":
+                assert "HarborGame" in result.stderr
+                assert "HarborAlternate" in result.stderr
+
             assert not result.stdout
     else:
+        engine_platform = {"win32": "windows", "linux": "linux", "darwin": "macos"}[
+            sys.platform
+        ]
         for command in ("plan", "doctor"):
             report = json.loads(run(command, "qa", "--json", stderr=""))
             assert [step["build"]["target"] for step in report["steps"]] == expected
+            console = run(command, "qa", stderr="")
+            for name in expected:
+                assert f"for {engine_platform} -> {name}" in console
+
+    assert before == {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*")}
+
+
+@pytest.mark.parametrize(
+    "failure",
+    ["installed", "unknown", "dotnet", "duplicate", "configuration", "platform"],
+)
+def test_named_program_blocks_unqualified_requests_before_setup(
+    tmp_path, run, build_variant_fixture, failure
+):
+    engine, platform, write, _, _, (_, _, dotnet) = build_variant_fixture
+    descriptor = materialize(tmp_path / "program", Variant.PROGRAM)
+    rule = descriptor.parent / "Source/HarborTool.Target.cs"
+    original = rule.read_text(encoding="utf-8")
+    if failure == "installed":
+        write(engine / "Engine/Build/InstalledBuild.txt")
+        native, architecture = {
+            "windows": ("Win64", "x64"),
+            "linux": ("Linux", "x64"),
+            "macos": ("Mac", "arm64"),
+        }[platform]
+        write(
+            engine / "Engine/Config/BaseEngine.ini",
+            "[InstalledPlatforms]\nHasInstalledPlatformInfo=true\n"
+            f'+InstalledPlatformConfigurations=(PlatformName="{native}",'
+            'Configuration="Development",PlatformType="Program",'
+            f'Architecture="{architecture}",ProjectType="Code")\n',
+        )
+        expected = "requires a source-built engine"
+    elif failure == "unknown":
+        (
+            engine / "Engine/Source/Programs/UnrealBuildTool/UnrealBuildTool.csproj"
+        ).unlink()
+        expected = "target unknown"
+    elif failure == "dotnet":
+        dotnet.unlink()
+        expected = "requires UnrealBuildTool and one bundled .NET host"
+    elif failure == "duplicate":
+        write(rule.parent / "duplicate/HarborTool.Target.cs", original)
+        expected = "target ambiguous"
+    elif failure == "configuration":
+        write(
+            rule,
+            original.replace(
+                "public class",
+                "[SupportedConfigurations(UnrealTargetConfiguration.Shipping)]\npublic class",
+            ),
+        )
+        expected = "excludes this configuration or platform"
+    else:
+        foreign = "Linux" if platform == "windows" else "Win64"
+        write(
+            rule,
+            original.replace(
+                "UnrealPlatformClass.Desktop", f"UnrealTargetPlatform.{foreign}"
+            ),
+        )
+        expected = "excludes this configuration or platform"
+
+    write(
+        tmp_path / "Build.dh",
+        'format 1 engine unreal { project = "program/HarborTool.uproject" } '
+        'environment inspection {} pipeline qa { environment = "inspection" setup '
+        'build { role = "program" target = "HarborTool" } }',
+    )
+    before = {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*")}
+    assert run("check") == "Definition valid\n"
+    binary = Path(os.environ["DARKHEPHY_BINARY"]).resolve(strict=True)
+    for args in (
+        ("plan", "qa"),
+        ("doctor", "qa", "--json"),
+        ("run", "qa", "--out", "blocked"),
+    ):
+        result = subprocess.run(
+            [binary, *args], cwd=tmp_path, capture_output=True, text=True, timeout=15
+        )
+        assert result.returncode == 2
+        assert expected in result.stderr
+        assert not result.stdout
 
     assert before == {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*")}
 
@@ -681,6 +814,89 @@ def runtime_build_fixture(build_variant_fixture, monkeypatch):
     monkeypatch.setenv("BUILD_FIXTURE_PLATFORM", native)
     monkeypatch.delenv("BUILD_FIXTURE_MODE", raising=False)
     return build_variant_fixture
+
+
+@pytest.mark.parametrize(
+    ("mode", "code", "outcome"),
+    [
+        ("", 0, "succeeded"),
+        ("engine-launch", 0, "succeeded"),
+        ("wrong-role", 3, "evidence_unavailable"),
+        ("wrong-name", 3, "evidence_unavailable"),
+        ("wrong-launch", 3, "evidence_unavailable"),
+    ],
+)
+def test_program_build_uses_ubt_and_launch_receipt(
+    tmp_path, run, runtime_build_fixture, monkeypatch, mode, code, outcome
+):
+    engine, _, write, _, _, (editor, automation, _) = runtime_build_fixture
+    editor.unlink()
+    automation.unlink()
+    materialize(tmp_path / "program", Variant.PROGRAM)
+    write(
+        tmp_path / "Build.dh",
+        'format 1 engine unreal { project = "program/HarborTool.uproject" } '
+        'environment inspection {} pipeline qa { environment = "inspection" setup '
+        'build { role = "program" target = "HarborTool" } }',
+    )
+    monkeypatch.setenv("BUILD_FIXTURE_MODE", mode)
+    plan = json.loads(run("doctor", "qa", "--json"))
+    assert plan["steps"][1]["build"]["target"] == "HarborTool"
+    run("run", "qa", "--out", "compiled", code=code)
+    step = tmp_path / "compiled/step-2"
+    report = json.loads((step / "build-result.json").read_text())
+    assert (
+        report["identity"]["role"],
+        report["identity"]["target"],
+        report["outcome"],
+    ) == (
+        "program",
+        "HarborTool",
+        outcome,
+    )
+    assert Path(report["command"][1]).name == "UnrealBuildTool.dll"
+    assert report["command"][2:5] == [
+        "HarborTool",
+        os.environ["BUILD_FIXTURE_PLATFORM"],
+        "Development",
+    ]
+    if code == 0:
+        receipt = json.loads((step / report["receipt"]).read_text())
+        assert receipt["TargetType"] == "Program"
+        binary = Path(report["binaries"][0]["path"])
+        assert binary.read_bytes() == b"HarborTool"
+        assert binary.is_relative_to(
+            engine if mode == "engine-launch" else tmp_path / "program"
+        )
+    else:
+        assert "receipt" not in report
+
+
+@pytest.mark.parametrize("mode", ["", "wrong-target"])
+def test_named_packages_verify_each_target_receipt(
+    tmp_path, run, runtime_build_fixture, monkeypatch, mode
+):
+    _, _, _, target, define, _ = runtime_build_fixture
+    target("HarborAlternate", "Game")
+    define('package { target = "Marina" } package { target = "HarborAlternate" }')
+    monkeypatch.setenv("PACKAGE_FIXTURE_MODE", mode)
+    run("run", "qa", "--out", "named", code=1 if mode else 0)
+    for index, target_name in enumerate(("Marina", "HarborAlternate"), start=1):
+        step = tmp_path / "named" / f"step-{index}"
+        report = json.loads((step / "package-result.json").read_text())
+        assert report["identity"]["target"] == target_name
+        assert f"-target={target_name}" in report["command"]
+        if mode:
+            assert report["outcome"] == "evidence_unavailable"
+            assert "does not match the qualified target" in report["reason"]
+            assert not (step.parent / "step-2").exists()
+            break
+
+        assert report["outcome"] == "succeeded"
+        assert (
+            json.loads(Path(report["source_receipt"]).read_text())["TargetName"]
+            == target_name
+        )
 
 
 def test_standalone_builds_use_exact_targets_and_report_repeat_outputs(

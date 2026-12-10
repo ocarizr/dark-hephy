@@ -19,6 +19,7 @@ enum class BuildStepField
     Role,
     Configuration,
     Platform,
+    Target,
     Scenes,
     Boot,
     Strict,
@@ -59,10 +60,12 @@ constexpr FieldSpec<EngineField> engine_fields[]{{EngineField::Project, "project
                                                  {EngineField::Scenes, "scenes"}};
 constexpr FieldSpec<BuildStepField> build_fields[]{
     {BuildStepField::Role, "role"},         {BuildStepField::Configuration, "configuration"},
-    {BuildStepField::Platform, "platform"}, {BuildStepField::Scenes, "scenes"},
-    {BuildStepField::Boot, "boot"},         {BuildStepField::Strict, "strict"}};
+    {BuildStepField::Platform, "platform"}, {BuildStepField::Target, "target"},
+    {BuildStepField::Scenes, "scenes"},     {BuildStepField::Boot, "boot"},
+    {BuildStepField::Strict, "strict"}};
 constexpr build::BuildRole build_roles[]{build::BuildRole::Game, build::BuildRole::Editor,
-                                         build::BuildRole::Client, build::BuildRole::Server};
+                                         build::BuildRole::Client, build::BuildRole::Server,
+                                         build::BuildRole::Program};
 constexpr build::BuildConfiguration build_configurations[]{
     build::BuildConfiguration::Debug, build::BuildConfiguration::DebugGame,
     build::BuildConfiguration::Development, build::BuildConfiguration::Test,
@@ -659,6 +662,16 @@ class Reader
             case BuildStepField::Platform:
                 step.build.platform = build_value(build_platforms, build::platform_name, "platform");
                 break;
+            case BuildStepField::Target: {
+                auto target = scene_string();
+                if (!build::valid_target_name(target.value))
+                {
+                    fail("invalid build target name: expected an ASCII identifier", target.source);
+                }
+
+                step.build.target = std::move(target);
+                break;
+            }
             case BuildStepField::Scenes: {
                 expect("[");
                 std::vector<SceneReference> scenes;

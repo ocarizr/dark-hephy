@@ -18,6 +18,7 @@ constexpr auto roles = std::to_array<std::pair<std::string_view, BuildRole>>({
     {"Editor", BuildRole::Editor},
     {"Client", BuildRole::Client},
     {"Server", BuildRole::Server},
+    {"Program", BuildRole::Program},
 });
 constexpr auto configurations = std::to_array<std::pair<std::string_view, BuildConfiguration>>({
     {"Debug", BuildConfiguration::Debug},
@@ -169,21 +170,22 @@ class Tokens
         return result;
     }
 
-    void module()
+    std::string_view module()
     {
         if (!current.starts_with('"') || unquoted(current).empty())
         {
             throw std::runtime_error("Uninterpreted module name in target rules");
         }
 
+        const auto result = unquoted(current);
         advance();
+        return result;
     }
 };
 
 TargetRules read_rules(std::string_view text, std::string_view target)
 {
-    if (target.empty() || letters.find(target.front()) == letters.npos ||
-        target.find_first_not_of(word) != target.npos)
+    if (!valid_target_name(target))
     {
         throw std::runtime_error("Uninterpreted target name");
     }
@@ -228,6 +230,17 @@ TargetRules read_rules(std::string_view text, std::string_view target)
             }
             else if (attribute == "SupportedPlatforms")
             {
+                if (tokens.take("UnrealPlatformClass"))
+                {
+                    tokens.expect({".", "Desktop"});
+                    for (const auto &[name, platform] : platforms)
+                    {
+                        result.platforms.insert(platform);
+                    }
+
+                    continue;
+                }
+
                 tokens.expect({"UnrealTargetPlatform", "."});
                 const auto value = named(tokens.identifier(), platforms);
                 if (!value)
@@ -254,6 +267,7 @@ TargetRules read_rules(std::string_view text, std::string_view target)
 
     bool found_type = false;
     bool found_build_environment = false;
+    std::set<std::string_view> program_members;
     while (!tokens.take("}"))
     {
         const auto member = tokens.identifier();
@@ -286,7 +300,7 @@ TargetRules read_rules(std::string_view text, std::string_view target)
             tokens.expect({"TargetType", "."});
             const auto type = tokens.identifier();
             result.role = role(type);
-            found_type = result.role.has_value() || type == "Program";
+            found_type = result.role.has_value();
         }
         else if (member == "DefaultBuildSettings")
         {
@@ -310,6 +324,36 @@ TargetRules read_rules(std::string_view text, std::string_view target)
             tokens.expect({"EngineIncludeOrderVersion", "."});
             tokens.identifier();
         }
+        else if (program_members.insert(member).second)
+        {
+            if (member == "LaunchModuleName")
+            {
+                const auto module = tokens.module();
+                if (!valid_target_name(module))
+                {
+                    throw std::runtime_error("Uninterpreted Program launch module");
+                }
+
+                result.launch_module = module;
+            }
+            else if (member == "LinkType")
+            {
+                tokens.expect({"TargetLinkType", ".", "Monolithic"});
+            }
+            else if (member == "bCompileAgainstEngine" || member == "bCompileAgainstCoreUObject" ||
+                     member == "bCompileAgainstApplicationCore" ||
+                     member == "bIsBuildingConsoleApplication" || member == "bOutputToEngineBinaries")
+            {
+                if (!tokens.take("true"))
+                {
+                    tokens.expect({"false"});
+                }
+            }
+            else
+            {
+                throw std::runtime_error("Program target rules require evaluation");
+            }
+        }
         else
         {
             throw std::runtime_error("Target rules require evaluation");
@@ -319,7 +363,8 @@ TargetRules read_rules(std::string_view text, std::string_view target)
     }
 
     tokens.expect({"}"});
-    if (!found_type || !tokens.current.empty())
+    if (!found_type || !tokens.current.empty() ||
+        (!program_members.empty() && result.role != BuildRole::Program))
     {
         throw std::runtime_error("No unique literal TargetType in target rules");
     }

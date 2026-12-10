@@ -227,6 +227,23 @@ TEST_CLASS(UnrealTargetTests)
         Assert::IsTrue(ambiguous.eligibility == UnrealTargetEligibility::Ambiguous);
         Assert::IsTrue(ambiguous.diagnostic.find("AnotherGame") != std::string::npos);
         Assert::IsTrue(ambiguous.diagnostic.find("Marina") != std::string::npos);
+        auto named = game;
+        named.target = "Marina";
+        const auto selected = fixture.discover().qualify(named);
+        Assert::IsTrue(selected.eligibility == UnrealTargetEligibility::Eligible);
+        Assert::IsTrue(selected.target && selected.target->name == *named.target);
+        named.target = "marina";
+        Assert::IsTrue(fixture.discover().qualify(named).eligibility == UnrealTargetEligibility::Unsupported);
+        named.target = "Marina";
+        fixture.write("Project/Source/Alternate/marina.Target.cs", R"(using UnrealBuildTool;
+public class marinaTarget : TargetRules
+{
+    public marinaTarget(TargetInfo Target) : base(Target)
+    {
+        Type = TargetType.Client;
+    }
+})");
+        Assert::IsTrue(fixture.discover().qualify(named).eligibility == UnrealTargetEligibility::Ambiguous);
 
         fixture.write("Project/Source/HarborServer.Target.cs", R"(using UnrealBuildTool;
 public class HarborServerTarget : TargetRules
@@ -274,8 +291,10 @@ public class HarborServerTarget : TargetRules
             "+InstalledPlatformConfigurations=(PlatformName=\"Win64\",Configuration=\"Development\","
             "PlatformType=\"Client\",Architecture=\"x64\",ProjectType=\"Code\","
             "RequiredFile=\"Engine\\Binaries\\Win64\\Client.target\")\n");
-        const auto client = request(BuildRole::Client, BuildConfiguration::Development);
-        const auto game = request(BuildRole::Game, BuildConfiguration::Development);
+        auto client = request(BuildRole::Client, BuildConfiguration::Development);
+        client.target = "Relay";
+        auto game = request(BuildRole::Game, BuildConfiguration::Development);
+        game.target = "Marina";
         auto discovered = fixture.discover();
         const auto missing = discovered.qualify(client);
         Assert::IsTrue(missing.eligibility == UnrealTargetEligibility::Unsupported);
@@ -297,8 +316,8 @@ public class HarborServerTarget : TargetRules
         fixture.target("Marina", "Game");
         fixture.target("Workshop", "Editor", "[SupportedPlatforms(UnrealTargetPlatform.Linux)]");
         const auto build = request(BuildRole::Game, BuildConfiguration::Development);
-        const auto package =
-            request(BuildRole::Game, BuildConfiguration::Development, BuildOperation::Package);
+        auto package = request(BuildRole::Game, BuildConfiguration::Development, BuildOperation::Package);
+        package.target = "Marina";
         auto discovered = fixture.discover();
         Assert::IsTrue(discovered.qualify(build).eligibility == UnrealTargetEligibility::Eligible);
         const auto cannot_package = discovered.qualify(package);

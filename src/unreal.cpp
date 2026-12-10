@@ -347,6 +347,17 @@ UnrealTools locate(const fs::path &root, HostTarget host)
     return {std::move(editor), std::move(dotnet.front()), std::move(automation), root};
 }
 
+UnrealTools locate_program_tools(const fs::path &root, HostTarget host)
+{
+    auto dotnet = unreal_detail::bundled_dotnet_hosts(root, host);
+    if (dotnet.size() != 1 || !fs::is_regular_file(unreal_detail::build_tool_path(root)))
+    {
+        throw std::runtime_error("Program compilation requires UnrealBuildTool and one bundled .NET host");
+    }
+
+    return {{}, std::move(dotnet.front()), {}, root};
+}
+
 namespace
 {
 constexpr auto package_report_filename = "package-result.json";
@@ -397,10 +408,86 @@ bool has_package_files(const fs::path &directory)
     return false;
 }
 
+fs::path named_package_receipt(const UnrealTools &tools, const ResolvedBuild &variant, HostTarget host,
+                               const fs::path &project, const fs::path &stage, const fs::path &archive,
+                               bool stock_target)
+{
+    namespace metadata = unreal_target_metadata;
+    const auto &spec = variant.specification;
+    const auto platform = unreal_detail::build_platform_name(host);
+    auto stem = *variant.target;
+    if (spec.configuration != build::BuildConfiguration::Development)
+    {
+        stem += "-" + std::string(platform) + "-" +
+                std::string(metadata::configuration_label(spec.configuration));
+    }
+
+    const auto binaries = fs::path("Binaries") / platform;
+    const auto filename = stem + ".target";
+    const auto project_receipt = project.parent_path() / binaries / filename;
+    const auto receipt_root =
+        stock_target && !fs::is_regular_file(project_receipt) ? tools.root / "Engine" : project.parent_path();
+    const auto receipt = receipt_root / binaries / filename;
+    if (!artifacts::contains_path(fs::canonical(receipt_root), fs::canonical(receipt)))
+    {
+        throw std::runtime_error("The package receipt is outside its project or engine directory");
+    }
+
+    const auto text = metadata::read(receipt);
+    const auto fields = metadata::json_fields(text);
+    const auto field = [&](std::string_view key) { return metadata::json_string(fields, key).value_or(""); };
+    const auto identity = variant.identity(unreal_provider);
+    const auto architecture = field("Architecture");
+    const auto receipt_project = field("Project");
+    if (field("TargetName") != *variant.target || metadata::role(field("TargetType")) != spec.role ||
+        metadata::configuration(field("Configuration")) != spec.configuration ||
+        field("Platform") != platform ||
+        (!architecture.empty() && architecture != build::architecture_name(identity.architecture)) ||
+        (receipt_project.empty()
+             ? !stock_target
+             : !fs::equivalent(receipt.parent_path() / from_utf8(receipt_project), project)))
+    {
+        throw std::runtime_error("The package receipt does not match the qualified target");
+    }
+
+    constexpr std::string_view project_dir = "$(ProjectDir)/";
+    constexpr std::string_view engine_dir = "$(EngineDir)/";
+    const auto launch = field("Launch");
+    const auto folder = launch.starts_with(project_dir) ? project.stem() : fs::path("Engine");
+    const auto marker = launch.starts_with(project_dir) ? project_dir : engine_dir;
+    const auto launch_path =
+        launch.starts_with(marker) ? from_utf8(launch.substr(marker.size())) : fs::path{};
+    if (launch_path.empty() || launch_path.has_root_path() || launch_path != launch_path.lexically_normal() ||
+        !artifacts::contains_path(binaries, launch_path))
+    {
+        throw std::runtime_error("The package receipt does not identify a native launch product");
+    }
+
+    const auto relative = (folder / launch_path).generic_u8string();
+    const auto suffix = u8"/" + relative;
+    const auto has_launch = [&](const fs::path &root) {
+        const auto canonical = fs::canonical(root);
+        return std::ranges::any_of(fs::recursive_directory_iterator(root), [&](const auto &entry) {
+            const auto path = entry.path().lexically_relative(root).generic_u8string();
+            return (path == relative || path.ends_with(suffix)) && entry.is_regular_file() &&
+                   artifacts::contains_path(canonical, fs::canonical(entry.path())) && entry.file_size() != 0;
+        });
+    };
+    if (!has_launch(stage) || !has_launch(archive))
+    {
+        throw std::runtime_error("The staged and archived launch products do not match the package receipt");
+    }
+
+    return receipt;
+}
+
 int package_variant(const UnrealTools &tools, const ResolvedBuild &variant, HostTarget host,
                     const fs::path &project, const fs::path &output, const UnrealProcessContext &process)
 {
     using artifacts::json_string;
+    const bool stock_target =
+        variant.specification.target &&
+        discover_unreal_targets(tools.root, project, host).project_kind == UnrealProjectKind::ContentOnly;
     const auto stage = output / package_stage_directory;
     const auto archive = output / package_archive_directory;
     auto args = unreal_detail::package_variant_arguments(variant, host, project, stage, archive);
@@ -419,6 +506,8 @@ int package_variant(const UnrealTools &tools, const ResolvedBuild &variant, Host
     fs::create_directory(logs);
     std::optional<int> exit_code;
     std::string_view outcome = "error";
+    fs::path receipt;
+    std::string evidence_error;
     const auto report = [&] {
         std::ofstream file(output / package_report_filename, std::ios::binary);
         file.exceptions(std::ios::badbit | std::ios::failbit);
@@ -435,6 +524,16 @@ int package_variant(const UnrealTools &tools, const ResolvedBuild &variant, Host
         if (exit_code)
         {
             file << ",\"exit_code\":" << *exit_code;
+        }
+
+        if (!receipt.empty())
+        {
+            file << ",\"source_receipt\":" << json_string(utf8(receipt));
+        }
+
+        if (!evidence_error.empty())
+        {
+            file << ",\"reason\":" << json_string(evidence_error);
         }
 
         file << ",\"command\":[" << json_string(utf8(tools.dotnet));
@@ -456,7 +555,24 @@ int package_variant(const UnrealTools &tools, const ResolvedBuild &variant, Host
             throw std::runtime_error("Run cancelled");
         }
 
-        complete = *exit_code == 0 && has_package_files(stage) && has_package_files(archive);
+        if (*exit_code == 0 && variant.specification.target)
+        {
+            try
+            {
+                receipt = named_package_receipt(tools, variant, host, project, stage, archive, stock_target);
+            }
+            catch (const std::runtime_error &error)
+            {
+                evidence_error = error.what();
+            }
+
+            complete = !receipt.empty();
+        }
+        else
+        {
+            complete = *exit_code == 0 && has_package_files(stage) && has_package_files(archive);
+        }
+
         outcome = complete ? "succeeded" : *exit_code == 0 ? "evidence_unavailable" : "failed";
     }
     catch (...)
@@ -518,7 +634,8 @@ std::vector<std::string> unreal_detail::package_variant_arguments(const Resolved
     using namespace build;
     const auto &spec = variant.specification;
     if (spec.operation != BuildOperation::Package ||
-        resolve(spec.operation, {spec.role, spec.configuration, spec.platform}, host) != spec)
+        resolve(spec.operation, {spec.role, spec.configuration, spec.platform, spec.target}, host) != spec ||
+        (spec.target && spec.target != variant.target))
     {
         throw std::logic_error("Expected a native Unreal package specification");
     }

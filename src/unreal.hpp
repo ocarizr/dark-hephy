@@ -34,6 +34,7 @@ EngineAdapter unreal_package_adapter(const std::filesystem::path &root, HostTarg
 void validate_unreal_package_output(const std::filesystem::path &project,
                                     const std::filesystem::path &output);
 UnrealTools locate(const std::filesystem::path &root, HostTarget target);
+UnrealTools locate_program_tools(const std::filesystem::path &root, HostTarget target);
 std::vector<std::string> package_arguments(const std::string &project, const std::string &archive,
                                            HostTarget target);
 int execute(const UnrealTools &tools, const ResolvedStep &step, HostTarget target,

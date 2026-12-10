@@ -19,7 +19,7 @@ from unreal_package_evidence import (
     invoke,
     write_json,
 )
-from unreal_qualification_fixture import generate_maps, materialize
+from unreal_qualification_fixture import Variant, generate_maps, materialize
 
 
 def configured_path(name, description):
@@ -169,6 +169,52 @@ def test_harbor_game_on_launcher():
         assert {REQUESTED.lower(), SHARED.lower()} <= inventory["observed"].keys()
         assert {SECOND.lower(), UNRELATED.lower()}.isdisjoint(inventory["observed"])
         assert bool(inventory.get("boot_verified")) == (configuration != "Shipping")
+
+
+def test_named_harbor_target_on_launcher():
+    engine, work = qualification_paths("DARKHEPHY_QUALIFY_HARBOR_LAUNCHER")
+    descriptor = materialize(work / "p", Variant.AMBIGUOUS, engine=engine)
+    (work / "Build.dh").write_text(
+        f'format 1 engine unreal {{ project = "p/{descriptor.name}" '
+        f'scenes = {{ quay = "{REQUESTED}" }} }}\n'
+        'pipeline compile { build { target = "HarborAlternate" } build { role = "editor" } }\n'
+        'pipeline qa { package { target = "HarborAlternate" scenes = ["quay"] strict = true } }\n'
+        'pipeline archive { package { target = "HarborAlternate" } }\n',
+        encoding="utf-8",
+    )
+    run_cli(engine, work, "compile", "run", "compile", "--out", "b")
+    build = read_json(work / "b/step-1/build-result.json")
+    assert (build["target"], build["outcome"]) == ("HarborAlternate", "succeeded")
+    receipt = read_json(work / "b/step-1" / build["receipt"])
+    assert receipt["TargetName"] == "HarborAlternate"
+    assert any(
+        Path(item["path"]).name == "HarborAlternate.exe" for item in build["binaries"]
+    )
+
+    generate_maps(descriptor, engine, work / "m")
+    run_cli(engine, work, "package", "run", "qa", "--out", "q")
+    step = work / "q/step-1"
+    args = read_json(step / "uat.argv.json")["argv"]
+    assert "-target=HarborAlternate" in args
+    inventory = read_json(step / "inventory.json")
+    assert (inventory["status"], inventory["identity"]["target"]) == (
+        "verified",
+        "HarborAlternate",
+    )
+    executable = Path("Windows/HarborGame/Binaries/Win64/HarborAlternate.exe")
+    assert inventory["files"][str(executable)] == digest(step / "stage" / executable)
+
+    run_cli(engine, work, "archive", "run", "archive", "--out", "r")
+    step = work / "r/step-1"
+    archived = read_json(step / "package-result.json")
+    assert (archived["outcome"], archived["identity"]["target"]) == (
+        "succeeded",
+        "HarborAlternate",
+    )
+    assert (
+        read_json(Path(archived["source_receipt"]))["TargetName"] == "HarborAlternate"
+    )
+    assert (step / "archive" / executable).stat().st_size > 0
 
 
 @pytest.mark.parametrize(

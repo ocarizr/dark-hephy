@@ -177,36 +177,47 @@ BuildEvidence collect_evidence(const fs::path &manifest, const ResolvedBuild &bu
     const auto products = manifest_products(manifest);
     const auto platform = build_platform_name(host);
     const auto directory = project.parent_path() / "Binaries" / platform;
-    const auto receipt = std::ranges::find_if(products, [&](const auto &path) {
-        return path.extension() == ".target" && path.parent_path() == directory;
-    });
-    if (receipt == products.end() ||
-        std::ranges::any_of(std::next(receipt), products.end(), [&](const auto &path) {
-            return path.extension() == ".target" && path.parent_path() == directory;
-        }))
+    const auto engine_directory = engine / "Engine";
+    const auto engine_binaries = engine_directory / "Binaries" / platform;
+    const bool program = build.specification.role == build::BuildRole::Program;
+    const auto is_receipt = [&](const auto &path) {
+        return path.extension() == ".target" &&
+               (path.parent_path() == directory || (program && path.parent_path() == engine_binaries));
+    };
+    const auto receipt = std::ranges::find_if(products, is_receipt);
+    if (receipt == products.end() || std::ranges::any_of(std::next(receipt), products.end(), is_receipt))
     {
-        throw std::runtime_error("Expected one project target receipt in the Unreal build manifest");
+        throw std::runtime_error("Expected one target receipt in the Unreal build manifest");
     }
 
-    if (fs::canonical(*receipt).parent_path() != fs::canonical(directory))
+    const auto receipt_root = receipt->parent_path() == directory ? project.parent_path() : engine_directory;
+    const auto canonical_receipt = fs::canonical(*receipt);
+    if (canonical_receipt.parent_path() != fs::canonical(receipt->parent_path()) ||
+        !artifacts::contains_path(fs::canonical(receipt_root), canonical_receipt))
     {
-        throw std::runtime_error("The Unreal build receipt is outside the project binaries directory");
+        throw std::runtime_error("The Unreal build receipt is outside its binaries directory");
     }
 
     const auto text = metadata::read(*receipt);
     const auto fields = metadata::json_fields(text);
     const auto name = field(fields, "TargetName");
+    const auto architecture = field(fields, "Architecture");
     const auto receipt_project = receipt->parent_path() / from_utf8(field(fields, "Project"));
     if (name.empty() || (build.target && name != *build.target) ||
         metadata::role(field(fields, "TargetType")) != build.specification.role ||
         metadata::configuration(field(fields, "Configuration")) != build.specification.configuration ||
-        field(fields, "Platform") != platform || !fs::equivalent(receipt_project, project))
+        field(fields, "Platform") != platform ||
+        (!architecture.empty() && architecture != build::architecture_name(build::native_architecture(
+                                                      build.specification.platform))) ||
+        !fs::equivalent(receipt_project, project))
     {
         throw std::runtime_error("The Unreal build receipt does not match the requested project or variant");
     }
 
     const auto project_root = fs::canonical(project.parent_path());
     BuildEvidence evidence{std::string(name), *receipt, {}, {}};
+    const auto launch_path = field(fields, "Launch");
+    bool program_launch_verified = false;
     const auto entries = fields.find("BuildProducts");
     if (entries != fields.end())
     {
@@ -214,17 +225,20 @@ BuildEvidence collect_evidence(const fs::path &manifest, const ResolvedBuild &bu
         {
             const auto type = field(product, "Type");
             const auto path = field(product, "Path");
+            const bool engine_program_launch = program && type == "Executable" && path == launch_path &&
+                                               path.starts_with(engine_directory_marker);
             if ((type != "Executable" && type != "DynamicLibrary" && type != "StaticLibrary") ||
-                !path.starts_with(project_directory_marker))
+                (!path.starts_with(project_directory_marker) && !engine_program_launch))
             {
                 continue;
             }
 
-            const auto candidate =
-                (project.parent_path() / from_utf8(path.substr(project_directory_marker.size())))
-                    .lexically_normal();
+            const auto &base = engine_program_launch ? engine_directory : project.parent_path();
+            const auto marker = engine_program_launch ? engine_directory_marker : project_directory_marker;
+            const auto candidate = (base / from_utf8(path.substr(marker.size()))).lexically_normal();
+            const auto root = engine_program_launch ? fs::canonical(engine_directory) : project_root;
             if (!products.contains(candidate) || !fs::is_regular_file(candidate) ||
-                !artifacts::contains_path(project_root, fs::canonical(candidate)))
+                !artifacts::contains_path(root, fs::canonical(candidate)))
             {
                 throw std::runtime_error("Missing or invalid Unreal binary product: " + utf8(candidate));
             }
@@ -236,13 +250,20 @@ BuildEvidence collect_evidence(const fs::path &manifest, const ResolvedBuild &bu
             }
 
             evidence.binaries.push_back({candidate, size});
+            if (program && type == "Executable" && path == launch_path)
+            {
+                program_launch_verified = true;
+            }
         }
     }
 
-    const auto launch_path = field(fields, "Launch");
+    if (program && !program_launch_verified)
+    {
+        throw std::runtime_error("The Program receipt does not identify a verified launch executable");
+    }
+
     if (launch_path.starts_with(engine_directory_marker))
     {
-        const auto engine_directory = engine / "Engine";
         const auto candidate =
             (engine_directory / from_utf8(launch_path.substr(engine_directory_marker.size())))
                 .lexically_normal();
@@ -340,7 +361,9 @@ std::vector<std::string> build_arguments(const UnrealTools &tools, const Resolve
 {
     const auto &spec = build.specification;
     if (spec.operation != build::BuildOperation::Build ||
-        build::resolve(spec.operation, {spec.role, spec.configuration, spec.platform}, host) != spec)
+        build::resolve(spec.operation, {spec.role, spec.configuration, spec.platform, spec.target}, host) !=
+            spec ||
+        (spec.target && spec.target != build.target))
     {
         throw std::logic_error("Expected a native Unreal build specification");
     }

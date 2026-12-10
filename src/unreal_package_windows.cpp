@@ -577,7 +577,8 @@ StagedGame staged_game(const fs::path &stage, const fs::path &project, const dh:
 // UAT keeps target receipts with the build outputs. Correlate them with executables
 // recorded in the strict stage inventory, ignoring receipts for unstaged binaries.
 std::optional<std::string> staged_target(const fs::path &engine, const fs::path &project,
-                                         const dh::build::Identity &identity, const StageInventory &inventory)
+                                         const dh::build::Identity &identity, const StageInventory &inventory,
+                                         bool named)
 {
     namespace metadata = dh::unreal_target_metadata;
     const auto project_binaries = project.parent_path() / staged_binaries_directory;
@@ -632,6 +633,21 @@ std::optional<std::string> staged_target(const fs::path &engine, const fs::path 
             return metadata::json_string(fields, key).value_or("");
         };
         const auto architecture = field("Architecture");
+        if (named)
+        {
+            const bool engine_launch = parent == engine_stage;
+            const auto launch_marker = engine_launch ? "$(EngineDir)/" : "$(ProjectDir)/";
+            const auto launch = std::string(launch_marker) + "Binaries/Win64/" + utf8(executable.filename());
+            const auto receipt_project = field("Project");
+            if (field("Launch") != launch ||
+                (receipt_project.empty()
+                     ? !engine_launch
+                     : !fs::equivalent(receipt.parent_path() / dh::from_utf8(receipt_project), project)))
+            {
+                continue;
+            }
+        }
+
         if (field("TargetName") == target && field("Platform") == "Win64" &&
             metadata::role(field("TargetType")) == identity.role &&
             metadata::configuration(field("Configuration")) == identity.configuration &&
@@ -929,7 +945,35 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
         errors.emplace_back(e.what());
     }
 
-    if (options.boot)
+    if (errors.empty())
+    {
+        const bool require_target_evidence =
+            variant.specification.target || (strict && verified && identity.target);
+        try
+        {
+            const auto observed = staged_target(engine_root, project, identity, inventory,
+                                                variant.specification.target.has_value());
+            if (require_target_evidence && observed != identity.target)
+            {
+                errors.emplace_back(
+                    "Staged executable and target receipt do not match the qualified package identity");
+            }
+
+            if (observed && !variant.specification.target)
+            {
+                identity.target = observed;
+            }
+        }
+        catch (const std::exception &error)
+        {
+            if (require_target_evidence)
+            {
+                errors.emplace_back(error.what());
+            }
+        }
+    }
+
+    if (options.boot && (!variant.specification.target || errors.empty()))
     {
         try
         {
@@ -976,37 +1020,13 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
         }
     }
 
-    if (errors.empty())
-    {
-        try
-        {
-            const auto observed = staged_target(engine_root, project, identity, inventory);
-            if (strict && verified && identity.target && observed != identity.target)
-            {
-                errors.emplace_back(
-                    "Staged executable and target receipt do not match the qualified package identity");
-            }
-
-            if (observed)
-            {
-                identity.target = observed;
-            }
-        }
-        catch (const std::exception &error)
-        {
-            if (strict && verified && identity.target)
-            {
-                errors.emplace_back(error.what());
-            }
-        }
-    }
-
     const bool ok = errors.empty() && comparison.missing.empty() && (!strict || comparison.verified());
     write_inventory(output, *build, identity, boot_executable, expected, inventory, comparison,
                     ok ? (strict ? "verified" : "selection-checked") : "failed", booted, errors);
     if (ok && strict && verified)
     {
-        const auto legacy = identity.configuration == dh::build::BuildConfiguration::Development
+        const auto legacy = !variant.specification.target &&
+                                    identity.configuration == dh::build::BuildConfiguration::Development
                                 ? std::optional<std::string>(legacy_product_type)
                                 : std::nullopt;
         verified->emplace(dh::artifacts::VerifiedProduct{

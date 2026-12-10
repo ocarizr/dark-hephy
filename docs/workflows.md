@@ -25,7 +25,7 @@ darkhephy doctor build --json
 darkhephy run build
 ~~~
 
-To compile a specific role or configuration, put a build step in a pipeline. Each step qualifies and invokes the exact discovered target with its native platform and configuration. A bare build uses Game Development.
+To compile a specific role, target or configuration, put a build step in a pipeline. Each step qualifies and invokes the exact discovered target with its native platform and configuration. A bare build uses Game Development.
 
 ~~~text
 pipeline debug_game {
@@ -35,11 +35,20 @@ pipeline debug_game {
 pipeline compile_editor {
   build { role = "editor" }
 }
+
+environment provisioned {}
+
+pipeline tools {
+  environment = "provisioned"
+  build { role = "program" target = "HarborTool" }
+}
 ~~~
+
+Select a standalone custom environment for a source-built engine and declare any provisioned toolchain and SDK dependencies there. A Program-only workflow uses the engine's UBT assembly and bundled .NET host. Unreal must already have native platform support and the dependencies needed by the project. Program packaging is invalid.
 
 `run` verifies the selected environment before invoking the build. A workflow with an unsupported or ambiguous target stops before setup and engine execution. A build can precede a legacy package in the same workflow. The package still performs its own existing build and cook.
 
-Each attempted build step writes `step-N/build-result.json` with the project, engine root, variant, command and outcome. It records the child exit code when available. A successful standalone build links to its UBT manifest and a retained copy of the matching project target receipt. `binaries` lists nonempty project executable and library products confirmed by both documents. `engine_launch` identifies a verified engine executable, such as the stock executable used by a content-only build. Unreal writes products in their normal project locations. On an up-to-date build, UBT supplies a new manifest for the requested variant and the result lists the verified existing binaries. Preflight keeps its default Editor selection through AutomationTool, then validates and runs smoke tests. Its build report records the command outcome even on an installation that supplies no usable manifest.
+Each attempted build step writes `step-N/build-result.json` with the project, engine root, variant, command and outcome. It records the child exit code when available. A successful standalone build links to its UBT manifest and a retained copy of the matching project target receipt. `binaries` lists nonempty project executable and library products confirmed by both documents. `engine_launch` identifies a verified engine executable, such as the stock executable used by a content-only build. A Program receipt must identify a nonempty launch executable of type `Executable` listed in the UBT manifest. The receipt and executable may reside in the project or engine binaries directories. Unreal writes products in its normal binaries directories. On an up-to-date build, UBT supplies a new manifest for the requested variant and the result lists the verified existing binaries. Preflight keeps its default Editor selection through AutomationTool, then validates and runs smoke tests. Its build report records the command outcome even on an installation that supplies no usable manifest.
 
 On Epic Launcher UE 5.8.4 (CL 58902052, BuildId 55116800), a disposable HarborGame C++ project produced `HarborGame.exe` for Game Development, `HarborGame-Win64-DebugGame.exe` for Game DebugGame and `UnrealEditor-HarborGame.dll` for Editor Development. A repeat Game Development build confirmed the existing executable. Client and Server command mapping has deterministic test coverage. The audited Launcher builds lack both roles. [Target discovery matrix](unreal-target-discovery.md#windows-x64-observation)
 
@@ -55,11 +64,11 @@ pipeline desktop_packages {
 }
 ~~~
 
-Game, Client and Server support Development, Shipping and DebugGame when target discovery qualifies the exact variant. Use `role = "client"` or `role = "server"` when the project and engine provide that role. Editor packaging is invalid. The supplied platform must be native. Named `plan` and `doctor` show the target selected for each step. `run` verifies the environment before engine execution.
+Game, Client and Server support Development, Shipping and DebugGame when target discovery qualifies the exact variant. Use `role = "client"` or `role = "server"` when the project and engine provide that role. Editor and Program packaging are invalid. Supply `target = "Name"` to disambiguate a role. The name is case-sensitive and the supplied platform must be native. Named `plan` and `doctor` show the target selected for each step. `run` verifies the environment before engine execution.
 
-An explicit ordinary package archives under `step-N/archive` and retains `step-N/stage`. Its `package-result.json` records the selected target, role, configuration, platform, command, outcome and available exit code. The step also keeps the AutomationTool console and internal logs. A bare package retains its original Game Development behavior and archive layout.
+An explicit ordinary package archives under `step-N/archive` and retains `step-N/stage`. Its `package-result.json` records the selected target, role, configuration, platform, command, outcome and available exit code. A package with an explicit target name also checks that its matching receipt identifies a launch product present in both the stage and archive. The step keeps the AutomationTool console and internal logs. A bare package retains its original Game Development behavior and archive layout.
 
-Selected-scene packages use the qualified Win64 Launcher legacy Pak path for the Game role. Development, Shipping and DebugGame can check the selected maps and strict inventory. Development and DebugGame can also verify boot. Shipping boot is rejected in planning because verification requires runtime log evidence. Each publish uses its nearest preceding strict package. All three configurations can publish from that path. [Qualification results](unreal-package-qualification.md#configurable-win64-packaging)
+Selected-scene packages use the qualified Win64 Launcher legacy Pak path for the Game role. Development, Shipping and DebugGame can check the selected maps and strict inventory. Development and DebugGame can also verify boot. Shipping boot is rejected in planning because verification requires runtime log evidence. Each publish uses its nearest preceding strict package. All three configurations can publish from that path. Explicit names require a matching staged executable and receipt. Each verified named target has its own artifact identity. [Qualification results](unreal-package-qualification.md#configurable-win64-packaging)
 
 ## Inspect workflow dependencies
 
