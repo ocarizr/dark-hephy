@@ -15,6 +15,34 @@ If discovery finds several projects, select one with `darkhephy init --project H
 
 The built-in `package` builds, cooks and archives a Development game for the host desktop using project settings. The CLI prints the archive path. The built-in `preflight` builds the editor, runs Data Validation and runs the Unreal Smoke filter. Use `run validate` or `run test` for the individual operations. The test step retains the Unreal log and native JSON report.
 
+## Compile an Unreal target
+
+From the game checkout, use the built-in workflow to compile Game Development for the native host. An existing pipeline named `build` takes precedence.
+
+~~~powershell
+darkhephy plan build --json
+darkhephy doctor build --json
+darkhephy run build
+~~~
+
+To compile a specific role or configuration, put a build step in a pipeline. Each step qualifies and invokes the exact discovered target with its native platform and configuration. A bare build uses Game Development.
+
+~~~text
+pipeline debug_game {
+  build { configuration = "debuggame" }
+}
+
+pipeline compile_editor {
+  build { role = "editor" }
+}
+~~~
+
+`run` verifies the selected environment before invoking the build. A workflow with an unsupported or ambiguous target, or an explicit package variant, stops before setup and engine execution. A build can precede a legacy package in the same workflow. The package still performs its own existing build and cook.
+
+Each attempted build step writes `step-N/build-result.json` with the project, engine root, variant, command and outcome. It records the child exit code when available. A successful standalone build links to its UBT manifest and a retained copy of the matching project target receipt. `binaries` lists nonempty project executable and library products confirmed by both documents. `engine_launch` identifies a verified engine executable, such as the stock executable used by a content-only build. Unreal writes products in their normal project locations. On an up-to-date build, UBT supplies a new manifest for the requested variant and the result lists the verified existing binaries. Preflight keeps its default Editor selection through AutomationTool, then validates and runs smoke tests. Its build report records the command outcome even on an installation that supplies no usable manifest.
+
+On Epic Launcher UE 5.8.4 (CL 58902052, BuildId 55116800), a disposable HarborGame C++ project produced `HarborGame.exe` for Game Development, `HarborGame-Win64-DebugGame.exe` for Game DebugGame and `UnrealEditor-HarborGame.dll` for Editor Development. A repeat Game Development build confirmed the existing executable. Client and Server command mapping has deterministic test coverage. The audited Launcher builds lack both roles. [Target discovery matrix](unreal-target-discovery.md#windows-x64-observation)
+
 ## Inspect workflow dependencies
 
 Give doctor a built-in workflow or pipeline name to inspect the environment it selects.
@@ -144,9 +172,9 @@ Pass `--file PATH` to `check`, `doctor`, `plan` or `run` to use a definition oth
 | Command | What it does |
 | --- | --- |
 | `darkhephy check` | Validates the whole definition, scene and publish bindings, and authorization and paths for every declared store. It needs no installed engine or game assets. Paths may require filesystem access. |
-| `darkhephy plan NAME` | Resolves the named workflow, capabilities and available environment evidence without executing steps. Bare previews work without Unreal. Explicit build requests and selected-scene packages use the engine supplied by `--engine UE_ROOT` or `DARKHEPHY_ENGINE_ROOT`. Planning checks destination policy and prints the path for each selected publish step. |
+| `darkhephy plan NAME` | Resolves the named workflow, capabilities and available environment evidence without executing steps. Legacy bare package and preflight previews work without Unreal. Build requests, explicit package variants and selected-scene packages use the engine supplied by `--engine UE_ROOT` or `DARKHEPHY_ENGINE_ROOT`. Planning checks destination policy and prints the path for each selected publish step. |
 | `darkhephy doctor NAME` | Inspects the named workflow's build requests and dependencies. Add `--json` for the ordered steps and requirement states. |
-| `darkhephy run NAME` | Resolves the same workflow, locates the project and engine tools, and executes the steps in order. It stops at the first failure. Explicit build and package variants are available for inspection only. |
+| `darkhephy run NAME` | Resolves the same workflow, locates the project and engine tools, and executes the steps in order. It stops at the first failure. Qualified builds execute here. Explicit package variants are available for inspection only. |
 
 `darkhephy plan NAME --json` prints a single object with `workflow`, `engine_provider`, `host_target` and ordered `steps`. Each step has `operation` and `required_capabilities`. A package step includes `package` when it has options. Its `scenes` array and `boot` object use `name` and `asset_id` strings. Its `strict` field is a boolean. Omitted fields stay absent. Publish steps include a `publish` object with the write effect, directory provider, store name, resolved path and one-based `package_step`. The `host_target` field describes the host. If the workflow uses explicit build syntax, build and package steps include a `build` object with `role`, `configuration` and `platform`. The object includes `target` for each qualified request. Named doctor uses the same step and dependency fields. Resolved publication paths and setup preparation previews are available in `plan`.
 

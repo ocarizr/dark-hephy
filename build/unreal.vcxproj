@@ -5,6 +5,7 @@
     <ClInclude Include="../src/unreal.hpp" />
     <ClInclude Include="../src/paths.hpp" />
     <ClCompile Include="../src/unreal.cpp" />
+    <ClCompile Include="../src/unreal_build.cpp" />
     <ClInclude Include="../src/unreal_targets.hpp" />
     <ClInclude Include="../src/unreal_target_metadata.hpp" />
     <ClCompile Include="../src/unreal_targets.cpp" />

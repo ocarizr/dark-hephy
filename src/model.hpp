@@ -42,12 +42,13 @@ inline constexpr OperationSpec operations[]{build_editor_operation, build_operat
 inline constexpr std::string_view engine_default_environment = "engine.default";
 
 inline constexpr std::string_view preflight_workflow = "preflight";
+inline constexpr std::string_view build_workflow = build_operation.spelling;
 inline constexpr std::string_view validate_workflow = validate_operation.spelling;
 inline constexpr std::string_view test_workflow = test_operation.spelling;
 inline constexpr std::string_view package_workflow = package_operation.spelling;
 inline constexpr std::string_view reserved_lightbake_workflow = "lightbake";
 inline constexpr std::string_view builtin_workflows[]{preflight_workflow, validate_workflow, test_workflow,
-                                                      package_workflow};
+                                                      package_workflow, build_workflow};
 
 struct SourceLocation
 {

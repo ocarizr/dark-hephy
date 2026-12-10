@@ -13,7 +13,7 @@
   <ItemGroup>
     <Domain Include="language;workflow;unreal;unreal_environment;unreal_package;provisioning;artifacts;dependency_inspection;environment;build" />
     <!-- Target discovery calls back into the adapter for tool paths. Archive them together. -->
-    <UnrealSource Include="unreal_targets;unreal_target_metadata" />
+    <UnrealSource Include="unreal_build;unreal_targets;unreal_target_metadata" />
     <Source Include="@(Domain);@(UnrealSource)" />
   </ItemGroup>
   <Target Name="Build">

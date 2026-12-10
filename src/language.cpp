@@ -124,7 +124,8 @@ class Reader
             else if (declaration == "pipeline")
             {
                 auto name = word();
-                if (std::ranges::find(builtin_workflows, name) != std::end(builtin_workflows) ||
+                if ((name != build_workflow &&
+                     std::ranges::find(builtin_workflows, name) != std::end(builtin_workflows)) ||
                     name == reserved_lightbake_workflow || result.pipelines.contains(name))
                 {
                     fail("duplicate or reserved workflow name");

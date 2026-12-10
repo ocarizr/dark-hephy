@@ -40,6 +40,14 @@
   <Type Name="dh::EnvironmentInspection">
     <Expand><Item Name="Requirements">requirements</Item><Item Name="Unresolved Recipe">unresolved_recipe</Item></Expand>
   </Type>
+  <Type Name="dh::unreal_detail::`anonymous namespace'::BuildReport">
+    <DisplayString>{outcome} (exit {exit_code})</DisplayString>
+    <Expand><Item Name="Arguments">arguments</Item><Item Name="Exit Code">exit_code</Item><Item Name="Evidence">evidence</Item><Item Name="Reason">error</Item></Expand>
+  </Type>
+  <Type Name="dh::unreal_detail::`anonymous namespace'::BuildEvidence">
+    <DisplayString>{target}</DisplayString>
+    <Expand><Item Name="Receipt">receipt</Item><Item Name="Project Binaries">binaries</Item><Item Name="Engine Executable">engine_launch</Item></Expand>
+  </Type>
   <Type Name="dh::UnrealProcessContext">
     <Expand><Item Name="Child Environment">environment</Item></Expand>
   </Type>

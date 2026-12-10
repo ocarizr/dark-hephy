@@ -652,7 +652,7 @@ UnrealTargetCapability inspect_variant(const BuildSpecification &spec, HostTarge
             return target;
         }
 
-        if ((project.kind == UnrealProjectKind::Native ||
+        if ((spec.operation == BuildOperation::Build || project.kind == UnrealProjectKind::Native ||
              engine.distribution == UnrealBuildDistribution::SourceBuilt) &&
             !engine.build_blocker.empty())
         {

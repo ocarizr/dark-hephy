@@ -327,7 +327,7 @@ TargetRules read_rules(std::string_view text, std::string_view target)
     return result;
 }
 
-// Only top-level fields are exposed. Composite values are validated and skipped in place.
+// Field views refer to the input. Nested values can be read separately.
 class JsonReader
 {
     std::string_view text_;
@@ -552,6 +552,29 @@ class JsonReader
 
         return result;
     }
+
+    std::vector<Fields> objects()
+    {
+        expect('[');
+        std::vector<Fields> result;
+        if (!take(']'))
+        {
+            do
+            {
+                object(0, &result.emplace_back());
+            } while (take(','));
+
+            expect(']');
+        }
+
+        peek();
+        if (offset_ != text_.size())
+        {
+            invalid();
+        }
+
+        return result;
+    }
 };
 
 constexpr auto installed_section = "[InstalledPlatforms]"sv;
@@ -758,6 +781,11 @@ bool has_installed_override(std::string_view ini)
 Fields json_fields(std::string_view text)
 {
     return JsonReader(text).fields();
+}
+
+std::vector<Fields> json_objects(std::string_view text)
+{
+    return JsonReader(text).objects();
 }
 
 std::optional<std::string_view> json_string(const Fields &fields, std::string_view key)
