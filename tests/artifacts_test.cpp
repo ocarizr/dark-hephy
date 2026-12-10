@@ -1,11 +1,14 @@
 #include "../src/artifacts.hpp"
 #include "../src/cli_publication.hpp"
 #include <CppUnitTest.h>
+#include <Windows.h>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <fstream>
 #include <future>
 #include <stdexcept>
+#include <thread>
 
 namespace fs = std::filesystem;
 namespace artifact = dh::artifacts;
@@ -54,6 +57,15 @@ struct Fixture
         fs::remove_all(root, ignored);
     }
 };
+
+fs::path environment_path(const wchar_t *name)
+{
+    std::wstring value(32768, L'\0');
+    const auto length = GetEnvironmentVariableW(name, value.data(), static_cast<DWORD>(value.size()));
+    Assert::IsTrue(length < value.size(), L"Qualification environment path is too long");
+    value.resize(length);
+    return fs::path(value);
+}
 
 size_t complete_drops(const fs::path &store)
 {
@@ -246,6 +258,81 @@ pipeline both {
         Assert::IsTrue(second_status == std::future_status::timeout);
         Assert::IsTrue(first.get().key == second.get().key);
         Assert::AreEqual(size_t{1}, complete_drops(fixture.store));
+    }
+
+    TEST_METHOD(QualificationPublisherWorker)
+    {
+        const fs::path control = environment_path(L"DARKHEPHY_TEST_PUBLISH_WORKER");
+        if (control.empty())
+        {
+            Logger::WriteMessage(L"Run this worker through the Python directory store qualification.");
+            return;
+        }
+
+        Assert::IsTrue(control.is_absolute() && fs::is_directory(control));
+        const auto mode = control.filename();
+        Assert::IsTrue(mode == L"interrupt" || mode == L"retry" || mode == L"contender");
+        const auto root = environment_path(L"DARKHEPHY_TEST_PUBLISH_ROOT");
+        const auto store = artifact::resolve_destination(root, root, "qa");
+        const auto stage = control.parent_path() / "stage";
+        const artifact::VerifiedProduct product{
+            "qualification-game", stage, {{"artifact.pak", artifact::measure(stage / "artifact.pak")}}};
+        write(control / "pid", std::to_string(GetCurrentProcessId()));
+        unsigned calls = 0;
+        const auto receipt = artifact::put_verified(store, "qa", product, [&] {
+            ++calls;
+            if (mode == L"contender")
+            {
+                if (fs::is_directory(control / "release"))
+                {
+                    throw std::runtime_error("Qualification observer stopped the contender");
+                }
+
+                if (calls == 2)
+                {
+                    fs::create_directory(control / "ready");
+                }
+
+                return;
+            }
+
+            bool pause = mode == L"interrupt" && calls == 2;
+            if (mode == L"retry")
+            {
+                for (const auto &entry : fs::directory_iterator(store / ".darkhephy-staging-v1"))
+                {
+                    if (entry.is_directory() &&
+                        fs::is_regular_file(entry.path() / artifact::receipt_filename))
+                    {
+                        pause = true;
+                    }
+                }
+            }
+
+            if (!pause)
+            {
+                return;
+            }
+
+            fs::create_directory(control / "ready");
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(90);
+            while (!fs::is_directory(control / "release"))
+            {
+                if (std::chrono::steady_clock::now() >= deadline)
+                {
+                    throw std::runtime_error("Timed out waiting for the qualification observer");
+                }
+
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+
+            if (mode == L"interrupt")
+            {
+                // Exit only this disposable test host without unwinding the publish call.
+                std::_Exit(81);
+            }
+        });
+        write(control / "key", receipt.key.digest);
     }
 
     TEST_METHOD(RejectsHardLinkedSourceAndUnownedStaging)

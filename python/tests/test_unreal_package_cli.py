@@ -1,5 +1,6 @@
 """Opt-in qualification of the installed Unreal build through the native CLI."""
 
+from contextlib import ExitStack
 import ctypes
 import hashlib
 import json
@@ -10,6 +11,7 @@ from pathlib import Path, PureWindowsPath
 import subprocess
 import sys
 import tempfile
+import time
 from typing import NamedTuple
 
 import pytest
@@ -27,20 +29,196 @@ from unreal_package_evidence import (
 )
 
 
-def source_digests(directory):
-    digests = {}
-    for path in directory.rglob("*"):
-        if path.is_file():
-            with path.open("rb") as stream:
-                digests[path.relative_to(directory).as_posix()] = hashlib.file_digest(
-                    stream, "sha256"
-                ).hexdigest()
+def sha256(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
-    return digests
+
+def source_digests(directory):
+    return {
+        path.relative_to(directory).as_posix(): sha256(path)
+        for path in directory.rglob("*")
+        if path.is_file()
+    }
 
 
 def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def qualification_share():
+    value = os.environ.get("DARKHEPHY_QA_TEST_SHARE")
+    if sys.platform != "win32" or not value:
+        pytest.skip("Set DARKHEPHY_QA_TEST_SHARE to an authorized mounted QA test root")
+
+    share = Path(value)
+    assert share.is_absolute() and share.is_dir(), (
+        "Use an existing absolute QA test root"
+    )
+    get_drive_type = ctypes.windll.kernel32.GetDriveTypeW
+    get_drive_type.argtypes = [ctypes.c_wchar_p]
+    get_drive_type.restype = ctypes.c_uint
+    assert (
+        get_drive_type(share.anchor)
+        == get_drive_type(share.resolve(strict=True).anchor)
+        == 4
+    ), "DARKHEPHY_QA_TEST_SHARE must be a mapped remote drive or UNC share"
+    return share
+
+
+def committed_drop(store, staged_digests, product_type):
+    (drop,) = [path for path in store.iterdir() if (path / "receipt.json").is_file()]
+    receipt = read_json(drop / "receipt.json")
+    manifest = receipt["manifest"]
+    key = hashlib.sha256(
+        json.dumps(manifest, separators=(",", ":"), ensure_ascii=False).encode()
+    ).hexdigest()
+    assert receipt == {"key": key, "manifest": manifest}
+    assert drop.name == key
+    assert manifest["schema"] == 1
+    assert manifest["type"] == product_type
+    assert manifest["store"] == "qa"
+    entries = manifest["files"]
+    files = {entry["path"]: entry for entry in entries}
+    assert [entry["path"] for entry in entries] == sorted(files)
+    assert {name: entry["sha256"] for name, entry in files.items()} == staged_digests
+    assert source_digests(drop / "files") == staged_digests
+    assert all(
+        (drop / "files" / name).stat().st_size == entry["bytes"]
+        for name, entry in files.items()
+    )
+    return drop
+
+
+@pytest.mark.parametrize("destination", ["local", "mounted"])
+def test_directory_store_interruption_and_competing_publishers(destination):
+    share = qualification_share() if destination == "mounted" else None
+    runner = os.environ.get("DARKHEPHY_QUALIFY_VSTEST")
+    if sys.platform != "win32" or not runner:
+        pytest.skip("Set DARKHEPHY_QUALIFY_VSTEST to the native MSTest console")
+
+    binary = Path(os.environ["DARKHEPHY_BINARY"]).resolve(strict=True)
+    suite = binary.with_name("artifacts_test.dll").resolve(strict=True)
+    scratch = Path(os.environ["DARKHEPHY_QUALIFICATION_OUT"]).resolve(strict=True)
+    work = Path(tempfile.mkdtemp(prefix="provider-", dir=scratch))
+    target = (
+        Path(tempfile.mkdtemp(prefix="darkhephy-qa-", dir=share)) if share else work
+    )
+    store = target / "qa"
+    print(f"QA provider evidence at {work}, store at {store}", flush=True)
+    file = work / "stage" / "artifact.pak"
+    file.parent.mkdir()
+    chunk = 1024 * 1024
+    file.write_bytes(b"x" * (3 * chunk))
+    staged = source_digests(file.parent)
+    staging = store / ".darkhephy-staging-v1"
+
+    def start(role, stack):
+        control = work / role
+        control.mkdir()
+        log = stack.enter_context((control / "mstest.log").open("wb"))
+        process = subprocess.Popen(
+            [
+                runner,
+                str(suite),
+                "/Tests:QualificationPublisherWorker",
+                "/Platform:x64",
+                f"/ResultsDirectory:{control}",
+            ],
+            env={
+                **os.environ,
+                "DARKHEPHY_TEST_PUBLISH_WORKER": str(control),
+                "DARKHEPHY_TEST_PUBLISH_ROOT": str(target),
+            },
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
+        stack.callback(stop, control, process)
+        return control, process
+
+    def stop(control, process):
+        # Let the worker leave its checkpoint even if a parent assertion fails.
+        (control / "release").mkdir(exist_ok=True)
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=10)
+
+    def wait_for_checkpoint(control, process):
+        deadline = time.monotonic() + 60
+        while not (control / "ready").is_dir():
+            assert process.poll() is None, (control / "mstest.log").read_text(
+                encoding="utf-8", errors="replace"
+            )
+            assert time.monotonic() < deadline, (
+                f"No checkpoint reached in {control.name}"
+            )
+            time.sleep(0.05)
+
+    def private_copy():
+        assert all(path.name.startswith(".") for path in store.iterdir())
+        (private,) = [
+            directory for directory in staging.iterdir() if directory.is_dir()
+        ]
+        return private
+
+    def incomplete_copy():
+        partial = private_copy()
+        assert (partial / "files" / file.name).stat().st_size == chunk
+        assert not (partial / "receipt.json").exists()
+        return partial
+
+    with ExitStack() as stack:
+        interrupted, process = start("interrupt", stack)
+        wait_for_checkpoint(interrupted, process)
+        orphan = private_copy()
+        (interrupted / "release").mkdir()
+        interrupted_status = process.wait(timeout=60)
+        assert interrupted_status != 0
+        assert not (interrupted / "key").exists()
+        assert incomplete_copy() == orphan
+        (orphan / "interrupted.marker").touch()
+
+        retry, publisher = start("retry", stack)
+        wait_for_checkpoint(retry, publisher)
+        assert private_copy() == orphan
+        assert not (orphan / "interrupted.marker").exists()
+        prepared = committed_drop(staging, staged, "qualification-game")
+        prepared_digests = source_digests(prepared)
+        contender, competitor = start("contender", stack)
+        wait_for_checkpoint(contender, competitor)
+        assert private_copy() == prepared
+        assert source_digests(prepared) == prepared_digests
+        assert competitor.poll() is None
+
+        (retry / "release").mkdir()
+        for control, process in ((retry, publisher), (contender, competitor)):
+            assert process.wait(timeout=60) == 0, (control / "mstest.log").read_text(
+                encoding="utf-8", errors="replace"
+            )
+
+    drop = committed_drop(store, staged, "qualification-game")
+    assert drop.name == orphan.name
+    assert source_digests(drop) == prepared_digests
+    assert not orphan.exists()
+    assert [path.name for path in staging.iterdir()] == [".owner-v1"]
+    workers = [interrupted, retry, contender]
+    process_ids = [int((worker / "pid").read_text()) for worker in workers]
+    assert len(set(process_ids)) == len(workers)
+    assert all((worker / "key").read_text() == drop.name for worker in workers[1:])
+    write_json(
+        work / "provider-result.json",
+        {
+            "destination": destination,
+            "client_hosts": 1,
+            "worker_process_ids": process_ids,
+            "partial_bytes": chunk,
+            "interrupted_runner_status": interrupted_status,
+            "committed_key": drop.name,
+            "receipt_sha256": sha256(drop / "receipt.json"),
+        },
+    )
 
 
 WINDOWS_SDK = "10.0.26100.0"
@@ -166,9 +344,7 @@ def build_tool_preflight(build: LauncherBuild) -> None:
     ],
 )
 def test_win64_scene_inventory_through_cli(build: LauncherBuild, destination: str):
-    share = os.environ.get("DARKHEPHY_QA_TEST_SHARE")
-    if destination == "mounted" and not share:
-        pytest.skip("Set DARKHEPHY_QA_TEST_SHARE to an authorized mounted QA test root")
+    share = qualification_share() if destination == "mounted" else None
 
     engine_root = os.environ.get(build.variable)
     if sys.platform != "win32" or not engine_root:
@@ -256,13 +432,7 @@ def test_win64_scene_inventory_through_cli(build: LauncherBuild, destination: st
     assert not {SECOND.lower(), UNRELATED.lower()} & required
     profile_env = {}
     if destination == "mounted":
-        share_path = Path(share)
-        assert share_path.is_absolute() and share_path.is_dir()
-        assert ctypes.windll.kernel32.GetDriveTypeW(share_path.anchor) == 4, (
-            "DARKHEPHY_QA_TEST_SHARE must be a mounted remote drive or UNC share",
-            share_path,
-        )
-        allowed = Path(tempfile.mkdtemp(prefix="darkhephy-qa-", dir=share_path))
+        allowed = Path(tempfile.mkdtemp(prefix="darkhephy-qa-", dir=share))
         drop = allowed / "qa"
         profile = work / "operator-profile.json"
         write_json(
@@ -326,23 +496,22 @@ def test_win64_scene_inventory_through_cli(build: LauncherBuild, destination: st
         "strict": True,
     }
 
-    assert (
-        json.loads(plan.stdout)["steps"][1:]
-        == [
-            {
-                "operation": "publish",
-                "required_capabilities": [],
-                "publish": {
-                    "effect": "write",
-                    "provider": "directory",
-                    "to": "qa",
-                    "path": drop.as_posix(),
-                    "package_step": 1,
-                },
-            }
-        ]
-        * 2
-    )
+    publish_steps = json.loads(plan.stdout)["steps"][1:]
+    assert len(publish_steps) == 2
+    for step in publish_steps:
+        planned_path = Path(step["publish"].pop("path"))
+        assert planned_path.resolve() == drop.resolve()
+        assert step == {
+            "operation": "publish",
+            "required_capabilities": [],
+            "publish": {
+                "effect": "write",
+                "provider": "directory",
+                "to": "qa",
+                "package_step": 1,
+            },
+        }
+
     assert "publish package step 1 -> qa" in cli("plan", "exact").stdout
     edges = cli("plan", "edges", "--json")
     assert edges.returncode == 0, edges.stderr
@@ -430,11 +599,7 @@ def test_win64_scene_inventory_through_cli(build: LauncherBuild, destination: st
         )
         assert (SECOND.lower() in inventory["observed"]) == include_second
         pak = inventory["observed"][REQUESTED.lower()]["archive"]
-        with (step / "stage" / pak).open("rb") as stream:
-            assert (
-                hashlib.file_digest(stream, "sha256").hexdigest()
-                == inventory["files"][pak]
-            )
+        assert sha256(step / "stage" / pak) == inventory["files"][pak]
 
         assert SHARED.lower() in inventory["observed"]
         return inventory
@@ -442,25 +607,12 @@ def test_win64_scene_inventory_through_cli(build: LauncherBuild, destination: st
     positive = package_case("positive", "exact", 0, "verified")
     assert positive["unexpected"] == []
     assert UNRELATED.lower() not in positive["observed"]
-    (drop_dir,) = [path for path in drop.iterdir() if (path / "receipt.json").is_file()]
-    receipt = read_json(drop_dir / "receipt.json")
-    manifest = receipt["manifest"]
-    key = hashlib.sha256(
-        json.dumps(manifest, separators=(",", ":"), ensure_ascii=False).encode()
-    ).hexdigest()
-    assert receipt["key"] == drop_dir.name == key
-    assert manifest["type"] == "unreal-win64-development-legacy-pak"
-    assert manifest["store"] == "qa"
-    files = {entry["path"]: entry for entry in manifest["files"]}
     staged_digests = {
         PureWindowsPath(name).as_posix(): digest
         for name, digest in positive["files"].items()
     }
-    assert {name: entry["sha256"] for name, entry in files.items()} == staged_digests
-    assert source_digests(drop_dir / "files") == staged_digests
-    assert all(
-        (drop_dir / "files" / name).stat().st_size == entry["bytes"]
-        for name, entry in files.items()
+    drop_dir = committed_drop(
+        drop, staged_digests, "unreal-win64-development-legacy-pak"
     )
     log = (work / "positive.cli.log").read_text(encoding="utf-8")
     receipts = [line for line in log.splitlines() if line.startswith("publish -> ")]
@@ -500,4 +652,15 @@ def test_win64_scene_inventory_through_cli(build: LauncherBuild, destination: st
     assert source_digests(drop) == before_failure
     assert "publish ->" not in (work / "contaminated.cli.log").read_text(
         encoding="utf-8"
+    )
+    write_json(
+        work / "qa-result.json",
+        {
+            "destination": destination,
+            "key": drop_dir.name,
+            "receipt_sha256": sha256(drop_dir / "receipt.json"),
+            "files": len(staged_digests),
+            "repeat_publication": True,
+            "rejected_packages": contaminated["unexpected"],
+        },
     )
