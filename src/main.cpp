@@ -607,15 +607,9 @@ int doctor_workflow(const Options &o, const Definition &file)
     {
         const auto is_unreal = std::ranges::any_of(
             requirement.sources, [&](const auto &source) { return source.recipe == engine_default; });
-        const auto observe = [&] {
-            if (is_unreal)
-            {
-                return observe_unreal_requirement(engine, id, requirement.versions);
-            }
-
-            return observe_custom_requirement(worker_dependency_root(), id);
-        };
-        const auto result = environment::inspect(requirement.versions, observe());
+        auto observation = is_unreal ? observe_unreal_requirement(engine, id, requirement.versions)
+                                     : observe_custom_requirement(worker_dependency_root(), id);
+        const auto result = environment::inspect(requirement.versions, std::move(observation));
         satisfied &= result.state == environment::InspectionState::satisfied;
         std::cout << environment::state_name(result.state) << ' ' << environment::kind_name(id.kind) << ' '
                   << id.name << " (required " << environment::version_text(result.required);
