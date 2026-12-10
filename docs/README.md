@@ -1,6 +1,6 @@
 # Dark Hephy design v1.0
 
-**Baseline · 7 December 2026.** This specification defines the first product release. The [current MVP](../README.md) implements local Unreal preflight and packaging. In these documents, “ships” and “must” describe release requirements. Passing the [release gates](acceptance.md) is what qualifies an implementation as v1.0.
+**Baseline · 7 December 2026.** This specification defines the first product release. The [current MVP](../README.md) implements local Unreal preflight and packaging, qualified Win64 selected-scene verification, and directory-store publication. See the [current workflow guide](workflows.md) for commands and requirements. In these documents, “ships” and “must” describe release requirements. Passing the [release gates](acceptance.md) is what qualifies an implementation as v1.0.
 
 A team with an existing Unreal project writes one file and chooses a workflow. On a provisioned machine this is the entire description needed for a development package.
 
@@ -17,7 +17,7 @@ The engine resource supplies the project, resolves the installed editor and impl
 
 | If you are… | Start here | Decision it covers |
 | --- | --- | --- |
-| Onboarding a game | [Workflows](workflows.md) | First package, preflight, tests, lighting and QA publication |
+| Onboarding a game | [Workflows](workflows.md) | Current first package, preflight, tests and QA publication |
 | Writing a build definition | [Language](language.md) | File grammar, resources, operations, defaults and errors |
 | Building the CLI or scheduler | [Runtime](runtime.md) | Resolution, plan identity, execution, cancellation and result formats |
 | Implementing an engine | [Engine contract](engines.md) | Portable guarantees, capability negotiation and the UE5 adapter |

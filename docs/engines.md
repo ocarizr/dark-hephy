@@ -2,6 +2,8 @@
 
 An engine resource owns the meaning of a project descriptor, asset identifiers, build roles and test selectors. The core sees typed operations, evidence and products. A core pipeline can move between projects by replacing its engine block when both engines can meet every requested contract.
 
+The adapter and operation tables describe the v1 design. See the [current workflow guide](workflows.md) for shipped Unreal operations.
+
 ## Adapter interface
 
 | Call | Input | Result and invariant |

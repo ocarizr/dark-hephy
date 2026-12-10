@@ -34,12 +34,12 @@ A selected-scene step runs from an invocation-local project copy with fresh cook
 
 Before UAT runs, `-CookList -DumpAssetRegistry` records the project's uncooked hard and soft package edges. The verifier requires the complete transitive closure of the selected scenes, excluding native `/Script` packages. A separate `-CookList -CookShowInstigators` run on an empty project supplies optional engine-owned startup roots and their hard and soft dependency chains. Root reasons include native startup loads, startup soft object paths, and named default-map settings. `/Engine/Maps/Entry` is the installed `BaseEngine.ini` server default. The engine-only probe admits specific engine packages before any Pak inspection. In UE 5.3 through 5.7, `-DPCVars=cook.displaymode=4` enables instigator logging. These builds write dependency reasons as `HardDependency: /Parent` or `SoftDependency: /Parent`. The newer cookers emit the parent before the dependency type. Both formats supply the same package-edge evidence. The 5.9 Preview 2 probe enables the installed Cascade plugin. Its renderer settings import the GPU simulation texture-size variables registered by Cascade, and the commandlet exits with errors when those variables are missing. World-partition generated assets, packages under unsupported plugin mounts, IoStore, loose packages and unreadable dependencies or listings can cause verification to fail. This format currently accepts Pak package mounts for `/Game` and `/Engine`.
 
-From an Unreal project with a selected-scene workflow, set `$engineRoot` to a qualified installation directory containing `Engine/Build/Build.version`.
+From an Unreal project using the [Harbor QA workflow](workflows.md#publish-a-verified-qa-package), set `$engineRoot` to a qualified installation directory containing `Engine/Build/Build.version`.
 
 ```powershell
 $env:DARKHEPHY_ENGINE_ROOT = (Resolve-Path $engineRoot).Path
-darkhephy plan qa_scenes --json
-darkhephy run qa_scenes --out out/scene-check
+darkhephy plan qa_drop --json
+darkhephy run qa_drop --out out/scene-check
 ```
 
 The Win64 Launcher capability check requires the fingerprints of the qualified build identity, editor, cooker module, AutomationTool, UnrealPak and base configuration. It checks files relative to the supplied engine root, so moving an installation preserves its identity. The Preview 2 fingerprints also cover the Cascade descriptor and its editor modules. A report identifies the matched installation, including its Preview channel where applicable. A bare package still uses the normal project-default path.
