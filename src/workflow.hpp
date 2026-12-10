@@ -1,4 +1,5 @@
 #pragma once
+#include "host_target.hpp"
 #include "model.hpp"
 #include "provisioning_types.hpp"
 #include <functional>
@@ -16,24 +17,6 @@ enum class Capability
     PackageBootScene,
     StrictPackage,
 };
-
-enum class HostTarget
-{
-    Windows,
-    Linux,
-    MacOS,
-};
-
-constexpr HostTarget current_host_target()
-{
-#if defined(_WIN32)
-    return HostTarget::Windows;
-#elif defined(__APPLE__)
-    return HostTarget::MacOS;
-#else
-    return HostTarget::Linux;
-#endif
-}
 
 std::string_view operation_name(Operation operation);
 std::string_view capability_name(Capability capability);

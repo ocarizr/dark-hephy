@@ -1,0 +1,116 @@
+#include "build.hpp"
+#include <stdexcept>
+#include <string>
+
+namespace dh::build
+{
+namespace
+{
+constexpr auto default_role = BuildRole::Game;
+constexpr auto default_configuration = BuildConfiguration::Development;
+
+TargetPlatform native_platform(HostTarget host)
+{
+    switch (host)
+    {
+    case HostTarget::Windows:
+        return TargetPlatform::Windows;
+    case HostTarget::Linux:
+        return TargetPlatform::Linux;
+    case HostTarget::MacOS:
+        return TargetPlatform::MacOS;
+    }
+
+    throw std::invalid_argument("Unknown build host");
+}
+} // namespace
+
+std::string_view role_name(BuildRole role)
+{
+    switch (role)
+    {
+    case BuildRole::Game:
+        return "game";
+    case BuildRole::Editor:
+        return "editor";
+    case BuildRole::Client:
+        return "client";
+    case BuildRole::Server:
+        return "server";
+    }
+
+    throw std::invalid_argument("Unknown build role");
+}
+
+std::string_view configuration_name(BuildConfiguration configuration)
+{
+    switch (configuration)
+    {
+    case BuildConfiguration::Debug:
+        return "debug";
+    case BuildConfiguration::DebugGame:
+        return "debuggame";
+    case BuildConfiguration::Development:
+        return "development";
+    case BuildConfiguration::Test:
+        return "test";
+    case BuildConfiguration::Shipping:
+        return "shipping";
+    }
+
+    throw std::invalid_argument("Unknown build configuration");
+}
+
+std::string_view platform_name(TargetPlatform platform)
+{
+    switch (platform)
+    {
+    case TargetPlatform::Windows:
+        return "windows";
+    case TargetPlatform::Linux:
+        return "linux";
+    case TargetPlatform::MacOS:
+        return "macos";
+    }
+
+    throw std::invalid_argument("Unknown build target platform");
+}
+
+BuildSpecification resolve(BuildOperation operation, const BuildOptions &options, HostTarget host)
+{
+    if (operation != BuildOperation::Build && operation != BuildOperation::Package)
+    {
+        throw std::invalid_argument("Unknown build operation");
+    }
+
+    const auto role = options.role.value_or(default_role);
+    const auto configuration = options.configuration.value_or(default_configuration);
+    const auto host_platform = native_platform(host);
+    const auto platform = options.platform.value_or(host_platform);
+    const auto role_label = role_name(role);
+    const auto configuration_label = configuration_name(configuration);
+
+    if (platform != host_platform)
+    {
+        throw std::invalid_argument("Target '" + std::string(platform_name(platform)) +
+                                    "' requires a native host (supplied host is '" +
+                                    std::string(platform_name(host_platform)) + "')");
+    }
+
+    if (role == BuildRole::Editor)
+    {
+        if (operation == BuildOperation::Package)
+        {
+            throw std::invalid_argument("The " + std::string(role_label) + " role cannot be packaged");
+        }
+
+        if (configuration == BuildConfiguration::Test || configuration == BuildConfiguration::Shipping)
+        {
+            throw std::invalid_argument("The " + std::string(role_label) + " role does not support " +
+                                        std::string(configuration_label) + " configuration");
+        }
+    }
+
+    return {operation, role, configuration, platform};
+}
+} // namespace dh::build
