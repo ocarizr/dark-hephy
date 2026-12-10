@@ -1,0 +1,415 @@
+#include "../src/unreal_environment.hpp"
+#include "../src/unreal_targets.hpp"
+#include <CppUnitTest.h>
+#include <array>
+#include <chrono>
+#include <cstdlib>
+#include <fstream>
+#include <map>
+
+using namespace Microsoft::VisualStudio::CppUnitTestFramework;
+
+namespace tests
+{
+namespace
+{
+namespace fs = std::filesystem;
+using namespace dh::build;
+using dh::UnrealTargetEligibility;
+
+constexpr auto windows = dh::HostTarget::Windows;
+constexpr auto engine = "EngineRoot";
+constexpr auto project = "Project/Harbor.uproject";
+constexpr auto base_ini = "EngineRoot/Engine/Config/BaseEngine.ini";
+constexpr auto installed_marker = "EngineRoot/Engine/Build/InstalledBuild.txt";
+constexpr auto ubt = "EngineRoot/Engine/Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.dll";
+
+struct TargetFixture
+{
+    fs::path root =
+        fs::temp_directory_path() /
+        ("dh-unreal-targets-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+
+    TargetFixture()
+    {
+        write("EngineRoot/Engine/Build/Build.version", R"({"MajorVersion":5,"Changelist":123})");
+        write(project, R"({"FileVersion":3,"Modules":[{"Name":"Harbor","Type":"Runtime"}]})");
+        write(ubt, "ubt");
+        write("EngineRoot/Engine/Binaries/DotNET/AutomationTool/AutomationTool.dll", "uat");
+        write("EngineRoot/Engine/Binaries/ThirdParty/DotNet/8.0.300/win-x64/dotnet.exe", "dotnet");
+        write("EngineRoot/Engine/Binaries/Win64/UnrealEditor-Cmd.exe", "editor");
+    }
+
+    ~TargetFixture()
+    {
+        std::error_code ignored;
+        fs::remove_all(root, ignored);
+    }
+
+    void write(std::string_view path, std::string_view content) const
+    {
+        const auto file = root / path;
+        fs::create_directories(file.parent_path());
+        std::ofstream(file, std::ios::binary) << content;
+    }
+
+    void target(std::string_view name, std::string_view type, std::string_view attributes = {},
+                std::string_view extra = {}) const
+    {
+        const std::string n(name);
+        write("Project/Source/" + n + ".Target.cs",
+              "using UnrealBuildTool;\n" + std::string(attributes) + "\npublic class " + n +
+                  "Target : TargetRules { public " + n +
+                  "Target(TargetInfo Target) : base(Target) { /* Type = TargetType.Server; */ Type = "
+                  "TargetType." +
+                  std::string(type) + "; ExtraModuleNames.Add(\"Harbor\"); " + std::string(extra) + " } }");
+    }
+
+    void installed(std::string_view rows) const
+    {
+        write(installed_marker, "");
+        write(base_ini, "[InstalledPlatforms]\nHasInstalledPlatformInfo=true\n" + std::string(rows));
+    }
+
+    void source_built() const
+    {
+        write("EngineRoot/Engine/Source/Programs/UnrealBuildTool/UnrealBuildTool.csproj", "<Project/>");
+        write("EngineRoot/Engine/Source/Programs/UnrealBuildTool/Platform/Windows/UEBuildWindows.cs",
+              "platform registration");
+    }
+
+    dh::UnrealTargetDiscovery discover() const
+    {
+        return dh::discover_unreal_targets(root / engine, root / project, windows);
+    }
+
+    auto snapshot() const
+    {
+        std::map<fs::path, std::string> files;
+        for (const auto &entry : fs::recursive_directory_iterator(root))
+        {
+            std::string content;
+            if (entry.is_regular_file())
+            {
+                std::ifstream input(entry.path(), std::ios::binary);
+                content.assign(std::istreambuf_iterator<char>(input), {});
+            }
+
+            files.emplace(entry.path().lexically_relative(root), content);
+        }
+
+        return files;
+    }
+};
+
+BuildSpecification request(BuildRole role, BuildConfiguration config,
+                           BuildOperation operation = BuildOperation::Build)
+{
+    return {operation, role, config, TargetPlatform::Windows};
+}
+
+constexpr auto game_development =
+    "+InstalledPlatformConfigurations=(PlatformName=\"Win64\",Configuration=\"Development\","
+    "PlatformType=\"Game\",Architecture=\"x64\",ProjectType=\"Any\")\n";
+} // namespace
+
+TEST_CLASS(UnrealTargetTests)
+{
+  public:
+    TEST_METHOD(UsesDeclaredRolesAndCustomNamesWithSourceBuiltEngine)
+    {
+        TargetFixture fixture;
+        fixture.source_built();
+        fixture.target("HarborClient", "Editor");
+        fixture.target("Marina", "Game");
+        fixture.target("Breakwater", "Client");
+        fixture.target("Lighthouse", "Server",
+                       "[SupportedConfigurations(UnrealTargetConfiguration.Development, "
+                       "UnrealTargetConfiguration.Shipping)]");
+        const auto before = fixture.snapshot();
+        const auto discovered = fixture.discover();
+        Assert::IsTrue(discovered.distribution == dh::UnrealBuildDistribution::SourceBuilt);
+        Assert::IsTrue(discovered.project_kind == dh::UnrealProjectKind::Native);
+        Assert::AreEqual(size_t{4}, discovered.targets.size());
+        const auto server = discovered.qualify(
+            request(BuildRole::Server, BuildConfiguration::Shipping, BuildOperation::Package));
+        Assert::IsTrue(server.eligibility == UnrealTargetEligibility::Eligible);
+        Assert::IsTrue(server.target.has_value());
+        Assert::AreEqual("Lighthouse", server.target->name.c_str());
+        const auto editor = discovered.qualify(request(BuildRole::Editor, BuildConfiguration::Debug));
+        Assert::IsTrue(editor.eligibility == UnrealTargetEligibility::Eligible);
+        Assert::IsTrue(editor.target.has_value());
+        Assert::AreEqual("HarborClient", editor.target->name.c_str());
+        const auto client = discovered.qualify(request(BuildRole::Client, BuildConfiguration::Test));
+        Assert::IsTrue(client.eligibility == UnrealTargetEligibility::Eligible);
+        Assert::IsTrue(client.target.has_value());
+        Assert::AreEqual("Breakwater", client.target->name.c_str());
+        const auto restricted = discovered.qualify(request(BuildRole::Server, BuildConfiguration::DebugGame));
+        Assert::IsTrue(restricted.eligibility == UnrealTargetEligibility::Unsupported);
+        Assert::IsTrue(restricted.diagnostic.find("server debuggame") != std::string::npos);
+        Assert::IsTrue(restricted.diagnostic.find("Lighthouse") != std::string::npos);
+        Assert::IsTrue(restricted.diagnostic.find("server shipping") != std::string::npos);
+        Assert::IsTrue(fixture.snapshot() == before);
+    }
+
+    TEST_METHOD(InstalledMatrixRestrictsRequestsEvenWithProjectRules)
+    {
+        TargetFixture fixture;
+        fixture.installed(game_development);
+        fixture.target("Marina", "Game");
+        fixture.target("Lighthouse", "Server");
+        const auto discovered = fixture.discover();
+        Assert::IsTrue(discovered.distribution == dh::UnrealBuildDistribution::Installed);
+        const auto available = discovered.qualify(request(BuildRole::Game, BuildConfiguration::Development));
+        Assert::IsTrue(available.eligibility == UnrealTargetEligibility::Eligible);
+        const auto restricted =
+            discovered.qualify(request(BuildRole::Server, BuildConfiguration::Development));
+        Assert::IsTrue(restricted.eligibility == UnrealTargetEligibility::Unsupported);
+        Assert::IsTrue(restricted.diagnostic.find("installed") != std::string::npos);
+        const auto unsupported = discovered.qualify(request(BuildRole::Game, BuildConfiguration::Test));
+        Assert::IsTrue(unsupported.eligibility == UnrealTargetEligibility::Unsupported);
+        Assert::IsTrue(!unsupported.target.has_value());
+    }
+
+    TEST_METHOD(ContentOnlyUsesVerifiedStockReceipt)
+    {
+        TargetFixture fixture;
+        fixture.write(project, R"({"FileVersion":3,"Modules":[]})");
+        fixture.installed(game_development);
+        constexpr auto receipt = "EngineRoot/Engine/Binaries/Win64/UnrealGame.target";
+        fixture.write(receipt, R"({"TargetName":"UnrealGame","TargetType":"Game","Platform":"Win64",
+"Architecture":"x64","Version":{"Changelist":123},"Configuration":"Shipping","Launch":"$(EngineDir)/Binaries/Win64/UnrealGame.exe"})");
+        fixture.write("EngineRoot/Engine/Binaries/Win64/UnrealGame.exe", "game");
+        const auto build_request = request(BuildRole::Game, BuildConfiguration::Development);
+        auto discovered = fixture.discover();
+        Assert::IsTrue(discovered.project_kind == dh::UnrealProjectKind::ContentOnly);
+        Assert::IsTrue(discovered.qualify(build_request).eligibility == UnrealTargetEligibility::Unknown);
+
+        fixture.write(receipt, R"({"TargetName":"UnrealGame","TargetType":"Game","Platform":"Win64",
+"Architecture":"x64","Version":{"Changelist":123},"Configuration":"Development","Launch":"$(EngineDir)/Binaries/Win64/UnrealGame.exe"})");
+        const auto before = fixture.snapshot();
+        discovered = fixture.discover();
+        Assert::AreEqual(size_t{1}, discovered.targets.size());
+        const auto qualified = discovered.qualify(build_request);
+        Assert::IsTrue(qualified.eligibility == UnrealTargetEligibility::Eligible);
+        Assert::IsTrue(qualified.target.has_value());
+        Assert::AreEqual("UnrealGame", qualified.target->name.c_str());
+        Assert::IsTrue(fixture.snapshot() == before);
+
+        fixture.write(receipt, R"({"TargetName":"UnrealGame","TargetType":"Game","Platform":"Win64",
+"Architecture":"x64","Version":{"Changelist":456},"Configuration":"Development",
+"Launch":"$(EngineDir)/Binaries/Win64/UnrealGame.exe"})");
+        Assert::IsTrue(fixture.discover().qualify(build_request).eligibility ==
+                       UnrealTargetEligibility::Unknown);
+        fixture.write(project, R"({"FileVersion":3,"Plugins":[{"Name":"NativePlugin","Enabled":true}]})");
+        const auto hybrid = fixture.discover().qualify(build_request);
+        Assert::IsTrue(hybrid.eligibility == UnrealTargetEligibility::Unknown);
+        Assert::IsTrue(hybrid.diagnostic.find("temporary native target") != std::string::npos);
+    }
+
+    TEST_METHOD(DistinguishesMissingAmbiguousAndUninterpretedTargetRules)
+    {
+        TargetFixture fixture;
+        fixture.source_built();
+        fixture.target("Marina", "Game");
+        const auto server = request(BuildRole::Server, BuildConfiguration::Development);
+        const auto game = request(BuildRole::Game, BuildConfiguration::Development);
+        Assert::IsTrue(fixture.discover().qualify(server).eligibility ==
+                       UnrealTargetEligibility::Unsupported);
+        fixture.target("AnotherGame", "Game");
+        const auto ambiguous = fixture.discover().qualify(game);
+        Assert::IsTrue(ambiguous.eligibility == UnrealTargetEligibility::Ambiguous);
+        Assert::IsTrue(ambiguous.diagnostic.find("AnotherGame") != std::string::npos);
+        Assert::IsTrue(ambiguous.diagnostic.find("Marina") != std::string::npos);
+
+        fixture.write("Project/Source/HarborServer.Target.cs", R"(using UnrealBuildTool;
+public class HarborServerTarget : TargetRules
+{
+    public HarborServerTarget(TargetInfo Target) : base(Target)
+    {
+        Type = TargetType.Server;
+        if (UseClient(Target)) { Type = TargetType.Client; }
+    }
+})");
+        const auto unknown = fixture.discover().qualify(server);
+        Assert::IsTrue(unknown.eligibility == UnrealTargetEligibility::Unknown);
+        Assert::IsTrue(unknown.diagnostic.find("HarborServer.Target.cs") != std::string::npos);
+    }
+
+    TEST_METHOD(ReusesPortableRulesAndRequiresInstallationEvidence)
+    {
+        TargetFixture fixture;
+        fixture.target("Marina", "Game");
+        const auto discovered = fixture.discover();
+        Assert::IsTrue(discovered.distribution == dh::UnrealBuildDistribution::Unknown);
+        Assert::IsTrue(
+            discovered.qualify(request(BuildRole::Game, BuildConfiguration::Development)).eligibility ==
+            UnrealTargetEligibility::Unknown);
+        const auto package_editor = discovered.qualify(
+            request(BuildRole::Editor, BuildConfiguration::Development, BuildOperation::Package));
+        Assert::IsTrue(package_editor.eligibility == UnrealTargetEligibility::Unsupported);
+        Assert::IsTrue(package_editor.diagnostic.find("cannot be packaged") != std::string::npos);
+        auto cross = request(BuildRole::Game, BuildConfiguration::Development);
+        cross.platform = TargetPlatform::Linux;
+        Assert::IsTrue(discovered.qualify(cross).diagnostic.find("requires a native host") !=
+                       std::string::npos);
+    }
+
+    TEST_METHOD(ChecksNativeArchitectureProjectTypeAndRequiredInstalledFile)
+    {
+        TargetFixture fixture;
+        fixture.target("Marina", "Game");
+        fixture.target("Relay", "Client");
+        fixture.installed(
+            "+InstalledPlatformConfigurations=(PlatformName=\"Win64\",Configuration=\"Development\","
+            "PlatformType=\"Client\",Architecture=\"arm64\")\n"
+            "+InstalledPlatformConfigurations=(PlatformName=\"Win64\",Configuration=\"Development\","
+            "PlatformType=\"Game\",Architecture=\"x64\",ProjectType=\"Content\")\n"
+            "+InstalledPlatformConfigurations=(PlatformName=\"Win64\",Configuration=\"Development\","
+            "PlatformType=\"Client\",Architecture=\"x64\",ProjectType=\"Code\","
+            "RequiredFile=\"Engine\\Binaries\\Win64\\Client.target\")\n");
+        const auto client = request(BuildRole::Client, BuildConfiguration::Development);
+        const auto game = request(BuildRole::Game, BuildConfiguration::Development);
+        auto discovered = fixture.discover();
+        const auto missing = discovered.qualify(client);
+        Assert::IsTrue(missing.eligibility == UnrealTargetEligibility::Unsupported);
+        Assert::IsTrue(missing.diagnostic.find("Client.target") != std::string::npos);
+        Assert::IsTrue(discovered.qualify(game).eligibility == UnrealTargetEligibility::Unsupported);
+        fixture.write("EngineRoot/Engine/Binaries/Win64/Client.target", "required installed file");
+        discovered = fixture.discover();
+        Assert::IsTrue(discovered.qualify(client).eligibility == UnrealTargetEligibility::Eligible);
+        fixture.target("Relay", "Client", {}, "BuildEnvironment = TargetBuildEnvironment.Unique;");
+        const auto unique = fixture.discover().qualify(client);
+        Assert::IsTrue(unique.eligibility == UnrealTargetEligibility::Unsupported);
+        Assert::IsTrue(unique.diagnostic.find("unique build environment") != std::string::npos);
+    }
+
+    TEST_METHOD(PackageRequiresDevelopmentEditorAndPreservesBuildEligibility)
+    {
+        TargetFixture fixture;
+        fixture.source_built();
+        fixture.target("Marina", "Game");
+        fixture.target("Workshop", "Editor", "[SupportedPlatforms(UnrealTargetPlatform.Linux)]");
+        const auto build = request(BuildRole::Game, BuildConfiguration::Development);
+        const auto package =
+            request(BuildRole::Game, BuildConfiguration::Development, BuildOperation::Package);
+        auto discovered = fixture.discover();
+        Assert::IsTrue(discovered.qualify(build).eligibility == UnrealTargetEligibility::Eligible);
+        const auto cannot_package = discovered.qualify(package);
+        Assert::IsTrue(cannot_package.eligibility == UnrealTargetEligibility::Unsupported);
+        Assert::IsTrue(cannot_package.diagnostic.find("Workshop excludes") != std::string::npos);
+        fixture.target("Workshop", "Editor", "[SupportedPlatforms(UnrealTargetPlatform.Win64)]");
+        discovered = fixture.discover();
+        Assert::IsTrue(discovered.qualify(package).eligibility == UnrealTargetEligibility::Eligible);
+        fs::remove(fixture.root / "EngineRoot/Engine/Binaries/DotNET/AutomationTool/AutomationTool.dll");
+        Assert::IsTrue(fixture.discover().qualify(package).eligibility == UnrealTargetEligibility::Unknown);
+    }
+
+    TEST_METHOD(MissingOrOverriddenMatrixAndMalformedProjectStayUnknown)
+    {
+        TargetFixture fixture;
+        fixture.target("Marina", "Game");
+        fixture.write(installed_marker, "");
+        const auto game = request(BuildRole::Game, BuildConfiguration::Development);
+        auto discovered = fixture.discover();
+        Assert::IsTrue(discovered.distribution == dh::UnrealBuildDistribution::Installed);
+        Assert::IsTrue(discovered.qualify(game).eligibility == UnrealTargetEligibility::Unknown);
+        fixture.installed(game_development);
+        fixture.write("EngineRoot/Engine/Config/Windows/WindowsEngine.ini",
+                      "[InstalledPlatforms]\n!InstalledPlatformConfigurations=ClearArray\n");
+        Assert::IsTrue(fixture.discover().qualify(game).eligibility == UnrealTargetEligibility::Unknown);
+        fs::remove(fixture.root / "EngineRoot/Engine/Config/Windows/WindowsEngine.ini");
+        fixture.write(project, R"({"FileVersion":3,"Modules":[],"Modules":[]})");
+        discovered = fixture.discover();
+        Assert::IsTrue(discovered.project_kind == dh::UnrealProjectKind::Unknown);
+        Assert::IsTrue(discovered.qualify(game).eligibility == UnrealTargetEligibility::Unknown);
+    }
+
+    TEST_METHOD(ReadsExactAud02InstallationsWhenRequested)
+    {
+        const auto root = _wgetenv(L"DARKHEPHY_QUALIFY_TARGETS_ROOT");
+        if (!root || !*root)
+        {
+            Logger::WriteMessage(L"Set DARKHEPHY_QUALIFY_TARGETS_ROOT to exercise the seven AUD-02 installs");
+            return;
+        }
+
+        using Build = dh::QualifiedUnrealBuild;
+        constexpr std::array installs{
+            std::pair{"UE_5.3", Build::ue53},          std::pair{"UE_5.4", Build::ue54},
+            std::pair{"UE_5.5", Build::ue55},          std::pair{"UE_5.6", Build::ue56},
+            std::pair{"UE_5.7", Build::ue57},          std::pair{"UE_5.8", Build::ue58},
+            std::pair{"UE_5.9", Build::ue59_preview2},
+        };
+        constexpr std::array matrix_roles{BuildRole::Game, BuildRole::Editor, BuildRole::Client,
+                                          BuildRole::Server};
+        constexpr std::array matrix_configs{BuildConfiguration::Debug, BuildConfiguration::DebugGame,
+                                            BuildConfiguration::Development, BuildConfiguration::Test,
+                                            BuildConfiguration::Shipping};
+
+        TargetFixture native;
+        native.target("Marina", "Game");
+        native.target("Workshop", "Editor");
+        native.target("Breakwater", "Client");
+        native.target("Lighthouse", "Server");
+        native.write("Project/Source/Harbor/Harbor.Build.cs", R"(using UnrealBuildTool;
+public class Harbor : ModuleRules
+{
+    public Harbor(ReadOnlyTargetRules Target) : base(Target)
+    {
+        PublicDependencyModuleNames.Add("Core");
+    }
+})");
+        TargetFixture content;
+        content.write(project, R"({"FileVersion":3,"Category":"","Description":""})");
+        const auto native_before = native.snapshot();
+        const auto content_before = content.snapshot();
+
+        for (const auto &[folder, build] : installs)
+        {
+            const auto install = fs::path(root) / folder / folder;
+            const auto qualified = dh::qualified_unreal_identity(build);
+            Assert::IsTrue(dh::identify_unreal_environment(install) == qualified, install.c_str());
+            const auto native_targets = dh::discover_unreal_targets(install, native.root / project, windows);
+            const auto content_targets =
+                dh::discover_unreal_targets(install, content.root / project, windows);
+            Assert::IsTrue(native_targets.distribution == dh::UnrealBuildDistribution::Installed,
+                           install.c_str());
+            Assert::IsTrue(content_targets.distribution == dh::UnrealBuildDistribution::Installed,
+                           install.c_str());
+            for (const auto role : matrix_roles)
+            {
+                for (const auto config : matrix_configs)
+                {
+                    for (const auto operation : {BuildOperation::Build, BuildOperation::Package})
+                    {
+                        const bool game =
+                            role == BuildRole::Game && (config == BuildConfiguration::DebugGame ||
+                                                        config == BuildConfiguration::Development ||
+                                                        config == BuildConfiguration::Shipping);
+                        const bool editor = role == BuildRole::Editor && operation == BuildOperation::Build &&
+                                            (config == BuildConfiguration::DebugGame ||
+                                             config == BuildConfiguration::Development);
+                        const auto expected = (game || editor) ? UnrealTargetEligibility::Eligible
+                                                               : UnrealTargetEligibility::Unsupported;
+                        const auto spec = request(role, config, operation);
+                        for (const auto *discovery : {&native_targets, &content_targets})
+                        {
+                            const auto actual = discovery->qualify(spec);
+                            const auto details =
+                                install.wstring() + L" - " +
+                                std::wstring(actual.diagnostic.begin(), actual.diagnostic.end());
+                            Assert::IsTrue(actual.eligibility == expected, details.c_str());
+                        }
+                    }
+                }
+            }
+
+            Logger::WriteMessage((install.wstring() + L" metadata matrix verified").c_str());
+        }
+
+        Assert::IsTrue(native.snapshot() == native_before);
+        Assert::IsTrue(content.snapshot() == content_before);
+    }
+};
+} // namespace tests

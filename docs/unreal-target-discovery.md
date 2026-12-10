@@ -1,0 +1,43 @@
+# Unreal target discovery
+
+`discover_unreal_targets(engine_root, project, host)` reads the project and engine once and reports the discovered targets and a matrix of exact build and package variants. Use `qualify(BuildSpecification)` to get the decision for a request. An eligible result carries the selected target name, declared role and rules or receipt path. A blocked result identifies the requested variant and gives the eligible alternatives for the same operation. Target names and configurations stay exact.
+
+| Result | Meaning |
+| --- | --- |
+| Eligible | The project and engine evidence cover the exact variant. |
+| Unsupported | A portable rule, a known project rule or the installed matrix excludes the variant. A missing payload explicitly required by the installed matrix also blocks the request. |
+| Ambiguous | More than one known target declares the requested role, or the chosen name has conflicting definitions. |
+| Unknown | The required metadata is missing, unreadable, inconsistent or requires evaluating Unreal rules. |
+
+For a native project, discovery reads the descriptor and `Source` rules. It checks the association between the file name and its named `TargetRules` class and uses the constructor's literal `TargetType`. It handles standard generated constructor forms, literal platform and configuration attributes, and explicit Shared or Unique build environments. Conditional rules, custom base classes, project extension roots and generated rules can require additional evidence. A role with multiple project targets requires an explicit binding, which this interface does not accept. An installed build cannot use a target that requires a Unique build environment.
+
+For a content-only project, discovery looks for Unreal's stock Game, Editor, Client and Server targets. A stock receipt must identify the target, role, platform, architecture, configuration and engine changelist, and point to an existing launch product. Projects with plugin or crypto settings that may require a temporary native target are inconclusive. Source-built engines are identified by the built UBT assembly and accompanying source project without the installed-build marker. Native source-built eligibility also checks the UBT registration source for the requested platform. Installed builds use the role, configuration, architecture and project type in `InstalledPlatformConfigurations`, together with any required payload path. Uninterpreted installed platform overrides leave the matrix unknown.
+
+The native desktop profiles are Win64 x64, Linux x64 and Mac arm64. Packaging additionally checks for a Development Editor for cooking and the installed editor command, AutomationTool and bundled .NET paths. Discovery opens no engine process, compiles no rules and writes no project or engine files. Module and plugin compatibility, SDK selection, compilation, cooking, staging and boot remain separate checks. The format 1 CLI continues to check declarations offline and retains its named doctor, plan and run guards for the new step syntax.
+
+## Windows x64 observation
+
+The opt-in native test verified the exact AUD-02 identity and evaluated 40 build and package requests per project on each engine. The native fixture declares four distinct role targets. The content-only fixture uses engine stock targets. Both fixtures produced the same eligibility matrix on all seven installs.
+
+| Epic Launcher engine | Changelist | Editor BuildId |
+| --- | ---: | ---: |
+| 5.3.2 | 29314046 | 27405482 |
+| 5.4.4 | 35576357 | 33043543 |
+| 5.5.4 | 40574608 | 37670630 |
+| 5.6.1 | 44394996 | 43139311 |
+| 5.7.4 | 51494982 | 47537391 |
+| 5.8.4 | 58902052 | 55116800 |
+| 5.9.0 Preview 2 | 60738873 | 60738873 |
+
+All seven have `InstalledBuild.txt` and five relevant Win64 x64 rows in `Engine/Config/BaseEngine.ini`. The Game rows list DebugGame, Development and Shipping. The Editor rows list DebugGame and Development. The five matching `UnrealGame` and `UnrealEditor` receipts identify the requested configuration and point to existing executables. The DebugGame Game matrix row uses the Development receipt as its required installed-engine payload. The content-only check separately verified the DebugGame receipt and executable.
+
+Game was eligible for build and package in those three configurations. Editor was eligible for build in the two listed configurations. Editor packaging was rejected by portable validation. Game Debug and Test, Editor Debug, and every Client and Server combination were unsupported. The matrix supplies no Win64 x64 Client or Server entries on these builds. Explicit Client and Server rules in the native fixture did not change the result. Real Client and Server qualification needs a different engine distribution with those variants, and a native project that declares those roles or a content-only fixture backed by matching stock targets. Only synthetic fixtures exercised the source-built path. Linux and macOS engines were unavailable for this qualification. [AUD-02 package execution evidence](unreal-package-qualification.md#relocated-install-results)
+
+## Reproduce the metadata check
+
+Build the MSBuild Release solution and run the opt-in test. Set the root to the common directory containing the installs in `UE_5.x/UE_5.x` folders, as on the AUD-02 host. The test checks the exact identity of each installation. Standard tests use deterministic fixtures and require no Unreal installation.
+
+```powershell
+$env:DARKHEPHY_QUALIFY_TARGETS_ROOT = 'D:/EpicGames/UE'
+vstest.console.exe out/windows-x64/Release/unreal_test.dll /Settings:build/tests.runsettings /TestCaseFilter:FullyQualifiedName~ReadsExactAud02InstallationsWhenRequested
+```

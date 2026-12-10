@@ -1,6 +1,7 @@
 #pragma once
 #include "artifacts.hpp"
 #include "unreal_package.hpp"
+#include "unreal_targets.hpp"
 #include <filesystem>
 #include <functional>
 #include <map>
