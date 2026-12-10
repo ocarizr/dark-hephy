@@ -1,0 +1,802 @@
+#include "unreal_targets.hpp"
+#include "paths.hpp"
+#include "unreal.hpp"
+#include "unreal_target_metadata.hpp"
+#include <algorithm>
+#include <array>
+#include <ranges>
+#include <stdexcept>
+
+namespace dh
+{
+namespace
+{
+namespace fs = std::filesystem;
+namespace metadata = unreal_target_metadata;
+using namespace build;
+using enum UnrealTargetEligibility;
+using namespace std::string_view_literals;
+
+constexpr auto target_suffix = ".Target.cs"sv;
+constexpr auto build_version = "Engine/Build/Build.version";
+constexpr auto installed_marker = "Engine/Build/InstalledBuild.txt";
+constexpr auto installed_ini = "Engine/Config/BaseEngine.ini";
+constexpr auto ubt_assembly = "Engine/Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.dll";
+constexpr auto ubt_source = "Engine/Source/Programs/UnrealBuildTool";
+constexpr auto source_project = "UnrealBuildTool.csproj";
+constexpr auto package_editor_configuration = BuildConfiguration::Development;
+
+constexpr std::array build_operations{BuildOperation::Build, BuildOperation::Package};
+constexpr std::array configurations{BuildConfiguration::Debug, BuildConfiguration::DebugGame,
+                                    BuildConfiguration::Development, BuildConfiguration::Test,
+                                    BuildConfiguration::Shipping};
+constexpr std::array stock_targets{
+    std::pair{BuildRole::Game, "UnrealGame"sv},
+    std::pair{BuildRole::Editor, "UnrealEditor"sv},
+    std::pair{BuildRole::Client, "UnrealClient"sv},
+    std::pair{BuildRole::Server, "UnrealServer"sv},
+};
+
+struct NativePlatform
+{
+    std::string_view name;
+    std::string_view architecture;
+    std::string_view config_directory;
+    std::string_view ubt_registration;
+};
+
+NativePlatform native_platform(HostTarget host)
+{
+    switch (host)
+    {
+    case HostTarget::Windows:
+        return {"Win64", "x64", "Windows", "Platform/Windows/UEBuildWindows.cs"};
+    case HostTarget::Linux:
+        return {"Linux", "x64", "Linux", "Platform/Linux/UEBuildLinux.cs"};
+    case HostTarget::MacOS:
+        return {"Mac", "arm64", "Mac", "Platform/Mac/UEBuildMac.cs"};
+    }
+
+    throw std::invalid_argument("Unknown Unreal host");
+}
+
+struct NativeTarget
+{
+    std::string name;
+    fs::path evidence;
+    metadata::TargetRules rules;
+};
+
+struct ProjectEvidence
+{
+    UnrealProjectKind kind = UnrealProjectKind::Unknown;
+    std::vector<NativeTarget> native_targets;
+    std::vector<std::string> unresolved_rules;
+    std::string blocker;
+};
+
+struct EngineEvidence
+{
+    UnrealBuildDistribution distribution = UnrealBuildDistribution::Unknown;
+    std::vector<metadata::InstalledVariant> installed_variants;
+    std::string blocker;
+    std::string changelist;
+    std::string build_blocker;
+    std::string package_blocker;
+};
+
+std::string lower_ascii(std::string text)
+{
+    for (auto &ch : text)
+    {
+        if (ch >= 'A' && ch <= 'Z')
+        {
+            ch = static_cast<char>(ch - 'A' + 'a');
+        }
+    }
+
+    return text;
+}
+
+bool empty_array(std::string_view value)
+{
+    return value.size() >= 2 && value.starts_with('[') && value.ends_with(']') &&
+           value.substr(1, value.size() - 2).find_first_not_of(" \r\n\t") == value.npos;
+}
+
+bool populated(const metadata::Fields &descriptor, std::string_view key)
+{
+    const auto field = descriptor.find(key);
+    if (field == descriptor.end())
+    {
+        return false;
+    }
+
+    if (!field->second.starts_with('['))
+    {
+        throw std::runtime_error("Expected an array for project field " + std::string(key));
+    }
+
+    return !empty_array(field->second);
+}
+
+void scan_source(const fs::path &directory, ProjectEvidence &evidence)
+{
+    if (!fs::exists(directory))
+    {
+        return;
+    }
+
+    if (fs::is_symlink(directory))
+    {
+        evidence.unresolved_rules.push_back(path_utf8(directory));
+        return;
+    }
+
+    bool search_children = true;
+    std::vector<fs::path> children;
+    for (const auto &entry : fs::directory_iterator(directory))
+    {
+        if (entry.is_symlink())
+        {
+            evidence.unresolved_rules.push_back(path_utf8(entry.path()));
+            continue;
+        }
+
+        if (entry.is_directory())
+        {
+            children.push_back(entry.path());
+            continue;
+        }
+
+        if (!entry.is_regular_file())
+        {
+            continue;
+        }
+
+        const auto name = path_utf8(entry.path().filename());
+        const auto folded = lower_ascii(name);
+        if (folded.ends_with(".automation.csproj") || folded.ends_with(".ubtplugin.csproj") ||
+            folded.ends_with(".uplugin") || folded == ".ubtignore")
+        {
+            evidence.unresolved_rules.push_back(path_utf8(entry.path()));
+            search_children = false;
+        }
+
+        if (folded.ends_with(".build.cs"))
+        {
+            // UBT reads target files beside module rules and stops its rules search below them.
+            search_children = false;
+        }
+
+        if (folded.ends_with(".cpp") || folded.ends_with(".h") || folded.ends_with(".build.cs"))
+        {
+            evidence.kind = UnrealProjectKind::Native;
+        }
+
+        if (!folded.ends_with(".target.cs"))
+        {
+            continue;
+        }
+
+        evidence.kind = UnrealProjectKind::Native;
+        const auto target = name.substr(0, name.size() - target_suffix.size());
+        try
+        {
+            const auto rules = metadata::target_rules(metadata::read(entry.path()), target);
+            if (!rules)
+            {
+                evidence.unresolved_rules.push_back(path_utf8(entry.path()));
+            }
+            else
+            {
+                evidence.native_targets.push_back({target, entry.path(), *rules});
+            }
+        }
+        catch (const std::runtime_error &)
+        {
+            evidence.unresolved_rules.push_back(path_utf8(entry.path()));
+        }
+    }
+
+    if (search_children)
+    {
+        for (const auto &child : children)
+        {
+            scan_source(child, evidence);
+        }
+    }
+}
+
+ProjectEvidence inspect_project(const fs::path &project)
+{
+    ProjectEvidence evidence;
+    try
+    {
+        if (project.extension() != unreal_project_extension || !fs::is_regular_file(project))
+        {
+            throw std::runtime_error("Supply an existing .uproject descriptor");
+        }
+
+        const auto text = metadata::read(project);
+        const auto descriptor = metadata::json_fields(text);
+        auto version = descriptor.find("FileVersion");
+        if (version == descriptor.end())
+        {
+            version = descriptor.find("ProjectFileVersion");
+        }
+
+        constexpr std::array descriptor_versions{"1"sv, "2"sv, "3"sv};
+        if (version == descriptor.end() ||
+            std::ranges::find(descriptor_versions, version->second) == descriptor_versions.end())
+        {
+            throw std::runtime_error("Unrecognized .uproject FileVersion");
+        }
+
+        evidence.kind =
+            populated(descriptor, "Modules") ? UnrealProjectKind::Native : UnrealProjectKind::ContentOnly;
+        const auto directory = project.parent_path();
+        scan_source(directory / "Source", evidence);
+        for (const auto extension : {"Platforms", "Restricted"})
+        {
+            const auto folder = directory / extension;
+            if (fs::is_directory(folder) && !fs::is_empty(folder))
+            {
+                evidence.unresolved_rules.push_back(path_utf8(folder));
+            }
+        }
+
+        if (populated(descriptor, "AdditionalRootDirectories") ||
+            populated(descriptor, "AdditionalPluginDirectories"))
+        {
+            evidence.blocker = "Resolve the project descriptor's additional roots before selecting a target";
+        }
+        else if (fs::exists(directory / "Intermediate/Source"))
+        {
+            evidence.blocker =
+                "Check the generated rules in Intermediate/Source before selecting a project target";
+        }
+        else if (evidence.kind == UnrealProjectKind::ContentOnly &&
+                 (populated(descriptor, "Plugins") || fs::exists(directory / "Plugins") ||
+                  (descriptor.contains("DisableEnginePluginsByDefault") &&
+                   descriptor.at("DisableEnginePluginsByDefault") != "false") ||
+                  fs::exists(directory / "Config/DefaultCrypto.ini")))
+        {
+            evidence.blocker = "Check project plugin or crypto settings for a temporary native target";
+        }
+    }
+    catch (const std::runtime_error &error)
+    {
+        evidence.blocker = "Inspect " + path_utf8(project) + ": " + error.what();
+    }
+
+    std::ranges::sort(evidence.native_targets, {}, [](const auto &target) { return target.evidence; });
+    std::ranges::sort(evidence.unresolved_rules);
+    return evidence;
+}
+
+void check_installed_overrides(const fs::path &root, const NativePlatform &platform)
+{
+    const auto relative = fs::path(platform.config_directory);
+    const auto filename = relative.string() + "Engine.ini";
+    const std::array overrides{
+        root / "Engine/Config/DefaultEngine.ini",
+        root / "Engine/Config" / relative / ("Base" + filename),
+        root / "Engine/Config" / relative / filename,
+        root / "Engine/Platforms" / relative / "Config" / ("Base" + filename),
+        root / "Engine/Platforms" / relative / "Config" / filename,
+    };
+    for (const auto &path : overrides)
+    {
+        if (fs::is_regular_file(path) && metadata::has_installed_override(metadata::read(path)))
+        {
+            throw std::runtime_error("Resolve the installed platform override in " + path_utf8(path));
+        }
+    }
+}
+
+EngineEvidence inspect_engine(const fs::path &root, HostTarget host, const NativePlatform &platform)
+{
+    EngineEvidence evidence;
+    try
+    {
+        const auto version = metadata::read(root / build_version);
+        const auto fields = metadata::json_fields(version);
+        if (!fields.contains("MajorVersion") || fields.at("MajorVersion") != "5")
+        {
+            throw std::runtime_error(
+                "Supply an Unreal 5 engine root with a valid Engine/Build/Build.version");
+        }
+
+        const auto cl = fields.find("Changelist");
+        if (cl == fields.end() || cl->second.find_first_not_of("0123456789") != cl->second.npos)
+        {
+            throw std::runtime_error("Unreal Build.version does not declare a valid changelist");
+        }
+
+        evidence.changelist = cl->second;
+        if (fs::exists(root / installed_marker))
+        {
+            if (!fs::is_regular_file(root / installed_marker))
+            {
+                throw std::runtime_error("Invalid engine InstalledBuild.txt marker");
+            }
+
+            evidence.distribution = UnrealBuildDistribution::Installed;
+            check_installed_overrides(root, platform);
+            evidence.installed_variants =
+                metadata::installed_variants(metadata::read(root / installed_ini), platform.name);
+        }
+        else if (fs::is_regular_file(root / ubt_source / source_project) &&
+                 fs::is_regular_file(root / ubt_assembly))
+        {
+            evidence.distribution = UnrealBuildDistribution::SourceBuilt;
+            if (!fs::is_regular_file(root / ubt_source / platform.ubt_registration))
+            {
+                evidence.blocker = "Find the native UBT platform registration in the source-built engine";
+            }
+        }
+        else
+        {
+            evidence.blocker =
+                "Supply an installed build with InstalledBuild.txt or a source-built engine with UBT";
+        }
+
+        if (!fs::is_regular_file(root / ubt_assembly))
+        {
+            evidence.build_blocker = std::string("Find ") + ubt_assembly + " in the selected engine";
+        }
+    }
+    catch (const std::runtime_error &error)
+    {
+        evidence.blocker = "Inspect Unreal engine metadata in " + path_utf8(root) + ": " + error.what();
+    }
+
+    try
+    {
+        locate(root, host);
+    }
+    catch (const std::runtime_error &error)
+    {
+        evidence.package_blocker =
+            "Verify UnrealEditor-Cmd, AutomationTool and bundled .NET for packaging: " +
+            std::string(error.what());
+    }
+
+    return evidence;
+}
+
+fs::path relative_evidence_path(std::string_view value)
+{
+    std::string path(value);
+    std::ranges::replace(path, '\\', '/');
+    const auto relative = from_utf8(path);
+    if (relative.empty() || relative.has_root_path() || path.find(':') != path.npos ||
+        std::ranges::find(relative, fs::path("..")) != relative.end())
+    {
+        throw std::runtime_error("Invalid engine-relative evidence path");
+    }
+
+    return relative;
+}
+
+UnrealTargetCapability result(const BuildSpecification &spec, UnrealTargetEligibility status,
+                              std::string reason, std::optional<UnrealDiscoveredTarget> target = {})
+{
+    return {spec, status, std::move(target), std::move(reason)};
+}
+
+std::string join(const std::vector<std::string> &items)
+{
+    std::string result;
+    for (const auto &item : items)
+    {
+        if (!result.empty())
+        {
+            result += ", ";
+        }
+
+        result += item;
+    }
+
+    return result;
+}
+
+UnrealTargetCapability check_installed(const BuildSpecification &spec, const EngineEvidence &engine,
+                                       const fs::path &root, const NativePlatform &platform,
+                                       UnrealProjectKind project)
+{
+    const auto type =
+        project == UnrealProjectKind::Native ? metadata::ProjectType::Code : metadata::ProjectType::Content;
+    std::vector<std::string> missing;
+    bool unknown_architecture = false;
+    for (const auto &row : engine.installed_variants)
+    {
+        if (row.role != spec.role || row.configuration != spec.configuration ||
+            (row.project != metadata::ProjectType::Any && row.project != type &&
+             project != UnrealProjectKind::Unknown))
+        {
+            continue;
+        }
+
+        if (row.architecture.empty())
+        {
+            unknown_architecture = true;
+        }
+
+        if (row.architecture != platform.architecture)
+        {
+            continue;
+        }
+
+        if (row.required_file.empty() ||
+            fs::is_regular_file(root / relative_evidence_path(row.required_file)))
+        {
+            return result(spec, Eligible, "InstalledPlatformConfigurations declares the variant");
+        }
+
+        missing.push_back(row.required_file);
+    }
+
+    if (unknown_architecture)
+    {
+        return result(spec, Unknown,
+                      "InstalledPlatformConfigurations does not identify the required architecture");
+    }
+
+    if (!missing.empty())
+    {
+        return result(spec, Unsupported, "Restore the required installed platform payload: " + join(missing));
+    }
+
+    return result(spec, Unsupported,
+                  "The installed engine matrix omits this role, configuration, architecture "
+                  "or project type. Select an engine distribution that includes the variant");
+}
+
+UnrealTargetCapability select_native(const BuildSpecification &spec, const ProjectEvidence &project,
+                                     UnrealBuildDistribution distribution)
+{
+    std::vector<std::string> declared;
+    for (const auto &candidate : project.native_targets)
+    {
+        if (candidate.rules.role == spec.role)
+        {
+            declared.push_back(candidate.name);
+        }
+    }
+
+    if (declared.size() > 1)
+    {
+        return result(spec, Ambiguous,
+                      "Multiple project targets declare this role: " + join(declared) +
+                          ". Make the role unique or supply an explicit target binding");
+    }
+
+    if (!project.unresolved_rules.empty())
+    {
+        return result(spec, Unknown,
+                      "Read-only inspection could not determine all target roles. Verify: " +
+                          join(project.unresolved_rules));
+    }
+
+    if (declared.empty())
+    {
+        return result(spec, Unsupported, "Declare a project TargetRules class with the requested TargetType");
+    }
+
+    const auto &name = declared.front();
+    const auto duplicates = std::ranges::count_if(project.native_targets, [&](const auto &candidate) {
+        return lower_ascii(candidate.name) == lower_ascii(name);
+    });
+    if (duplicates > 1)
+    {
+        return result(spec, Ambiguous, "The project target name has conflicting definitions: " + name);
+    }
+
+    const auto target = std::ranges::find_if(
+        project.native_targets, [&](const auto &candidate) { return candidate.rules.role == spec.role; });
+    const auto &rules = target->rules;
+    if (distribution == UnrealBuildDistribution::Installed && rules.requires_unique_environment)
+    {
+        return result(spec, Unsupported,
+                      name + " requires a unique build environment. Use a source-built engine");
+    }
+
+    if ((!rules.configurations.empty() && !rules.configurations.contains(spec.configuration)) ||
+        (!rules.platforms.empty() && !rules.platforms.contains(spec.platform)))
+    {
+        return result(spec, Unsupported,
+                      name + " excludes this configuration or platform in " + path_utf8(target->evidence));
+    }
+
+    return result(spec, Eligible, "Literal project TargetRules and engine metadata cover the variant",
+                  UnrealDiscoveredTarget{target->name, spec.role, target->evidence});
+}
+
+std::optional<UnrealDiscoveredTarget> stock_receipt(const fs::path &root, const NativePlatform &platform,
+                                                    std::string_view name, BuildRole role,
+                                                    BuildConfiguration config, std::string_view changelist)
+{
+    const auto directory = root / "Engine/Binaries" / platform.name;
+    std::string stem(name);
+    if (config != BuildConfiguration::Development)
+    {
+        stem += "-" + std::string(platform.name) + "-" + std::string(metadata::configuration_label(config));
+    }
+
+    const auto receipt = directory / (stem + ".target");
+    if (!fs::is_regular_file(receipt))
+    {
+        return std::nullopt;
+    }
+
+    const auto text = metadata::read(receipt);
+    const auto fields = metadata::json_fields(text);
+    const auto version = fields.find("Version");
+    if (version == fields.end())
+    {
+        return std::nullopt;
+    }
+
+    const auto version_fields = metadata::json_fields(version->second);
+    if (!version_fields.contains("Changelist") || version_fields.at("Changelist") != changelist)
+    {
+        return std::nullopt;
+    }
+
+    const auto field = [&](std::string_view key) { return metadata::json_string(fields, key).value_or(""); };
+    constexpr auto engine_dir = "$(EngineDir)/"sv;
+    const auto launch = field("Launch");
+    if (field("TargetName") != name || metadata::role(field("TargetType")) != role ||
+        field("Platform") != platform.name || field("Architecture") != platform.architecture ||
+        metadata::configuration(field("Configuration")) != config || !launch.starts_with(engine_dir) ||
+        !fs::is_regular_file(root / "Engine" / relative_evidence_path(launch.substr(engine_dir.size()))))
+    {
+        return std::nullopt;
+    }
+
+    return UnrealDiscoveredTarget{std::string(name), role, receipt};
+}
+
+using StockTargets = std::map<std::pair<BuildRole, BuildConfiguration>, UnrealDiscoveredTarget>;
+
+StockTargets inspect_stock(const fs::path &root, const NativePlatform &platform, std::string_view changelist)
+{
+    StockTargets stock;
+    for (const auto &[role, name] : stock_targets)
+    {
+        for (const auto config : configurations)
+        {
+            try
+            {
+                if (auto target = stock_receipt(root, platform, name, role, config, changelist))
+                {
+                    stock.emplace(std::pair{role, config}, std::move(*target));
+                }
+            }
+            catch (const std::runtime_error &)
+            {
+                // Missing, unreadable and uninterpretable receipts cannot establish stock targets.
+            }
+        }
+    }
+
+    return stock;
+}
+
+UnrealTargetCapability select_project_target(const BuildSpecification &spec, const ProjectEvidence &project,
+                                             const StockTargets &stock, std::string_view stock_name,
+                                             UnrealBuildDistribution distribution)
+{
+    if (!project.blocker.empty())
+    {
+        return result(spec, Unknown, project.blocker);
+    }
+
+    if (project.kind == UnrealProjectKind::Native)
+    {
+        return select_native(spec, project, distribution);
+    }
+
+    if (!project.unresolved_rules.empty())
+    {
+        return result(spec, Unknown, "Inspect unresolved source: " + join(project.unresolved_rules));
+    }
+
+    const auto target = stock.find({spec.role, spec.configuration});
+    if (target == stock.end())
+    {
+        return result(spec, Unknown,
+                      "Find an exact " + std::string(stock_name) +
+                          " engine receipt and launch product for this variant");
+    }
+
+    return result(spec, Eligible, "Stock target receipt and launch product cover the variant",
+                  target->second);
+}
+
+UnrealTargetCapability inspect_variant(const BuildSpecification &spec, HostTarget host,
+                                       const EngineEvidence &engine, const fs::path &root,
+                                       const NativePlatform &platform, const ProjectEvidence &project,
+                                       const StockTargets &stock, std::string_view stock_name)
+{
+    try
+    {
+        resolve(spec.operation, {spec.role, spec.configuration, spec.platform}, host);
+    }
+    catch (const std::invalid_argument &error)
+    {
+        return result(spec, Unsupported, error.what());
+    }
+
+    try
+    {
+        if (!engine.blocker.empty())
+        {
+            return result(spec, Unknown, engine.blocker);
+        }
+
+        if (engine.distribution == UnrealBuildDistribution::Installed)
+        {
+            const auto available = check_installed(spec, engine, root, platform, project.kind);
+            if (available.eligibility != Eligible)
+            {
+                return available;
+            }
+        }
+
+        auto target = select_project_target(spec, project, stock, stock_name, engine.distribution);
+        if (target.eligibility != Eligible)
+        {
+            return target;
+        }
+
+        if ((project.kind == UnrealProjectKind::Native ||
+             engine.distribution == UnrealBuildDistribution::SourceBuilt) &&
+            !engine.build_blocker.empty())
+        {
+            return result(spec, Unknown, engine.build_blocker);
+        }
+
+        if (spec.operation == BuildOperation::Package)
+        {
+            const BuildSpecification editor{BuildOperation::Build, BuildRole::Editor,
+                                            package_editor_configuration, spec.platform};
+            if (engine.distribution == UnrealBuildDistribution::Installed)
+            {
+                const auto available = check_installed(editor, engine, root, platform, project.kind);
+                if (available.eligibility != Eligible)
+                {
+                    return result(spec, available.eligibility,
+                                  "Packaging requires a Development Editor for cooking. " +
+                                      available.diagnostic);
+                }
+            }
+
+            if (project.kind == UnrealProjectKind::Native &&
+                std::ranges::none_of(project.native_targets, [](const auto &candidate) {
+                    return candidate.rules.role == BuildRole::Editor;
+                }))
+            {
+                return result(spec, Unknown,
+                              "Verify a Development Editor for cooking or declare a project Editor target");
+            }
+
+            const auto editor_target =
+                select_project_target(editor, project, stock, "UnrealEditor", engine.distribution);
+            if (editor_target.eligibility != Eligible)
+            {
+                return result(spec, editor_target.eligibility,
+                              "Packaging requires a Development Editor for cooking. " +
+                                  editor_target.diagnostic);
+            }
+
+            if (!engine.package_blocker.empty())
+            {
+                return result(spec, Unknown, engine.package_blocker);
+            }
+        }
+
+        return target;
+    }
+    catch (const std::runtime_error &error)
+    {
+        return result(spec, Unknown, error.what());
+    }
+}
+
+std::string describe(const BuildSpecification &spec)
+{
+    const auto operation = spec.operation == BuildOperation::Package ? "package " : "build ";
+    return operation + std::string(role_name(spec.role)) + " " +
+           std::string(configuration_name(spec.configuration)) + " for " +
+           std::string(platform_name(spec.platform));
+}
+} // namespace
+
+UnrealTargetDiscovery discover_unreal_targets(const fs::path &engine_root, const fs::path &project,
+                                              HostTarget host)
+{
+    const auto platform = native_platform(host);
+    const auto target_platform = resolve(BuildOperation::Build, {}, host).platform;
+    const auto engine = inspect_engine(engine_root, host, platform);
+    const auto project_evidence = inspect_project(project);
+    UnrealTargetDiscovery discovery{host, engine.distribution, project_evidence.kind, {}, {}};
+    for (const auto &target : project_evidence.native_targets)
+    {
+        if (target.rules.role)
+        {
+            discovery.targets.push_back({target.name, *target.rules.role, target.evidence});
+        }
+    }
+
+    const auto stock = project_evidence.kind == UnrealProjectKind::ContentOnly && !engine.changelist.empty()
+                           ? inspect_stock(engine_root, platform, engine.changelist)
+                           : StockTargets{};
+    for (const auto &[key, target] : stock)
+    {
+        if (std::ranges::none_of(discovery.targets,
+                                 [&](const auto &known) { return known.name == target.name; }))
+        {
+            discovery.targets.push_back(target);
+        }
+    }
+
+    for (const auto operation : build_operations)
+    {
+        for (const auto &[role, stock_name] : stock_targets)
+        {
+            for (const auto configuration : configurations)
+            {
+                const BuildSpecification spec{operation, role, configuration, target_platform};
+                discovery.capabilities.push_back(inspect_variant(spec, host, engine, engine_root, platform,
+                                                                 project_evidence, stock, stock_name));
+            }
+        }
+    }
+
+    return discovery;
+}
+
+UnrealTargetCapability UnrealTargetDiscovery::qualify(const BuildSpecification &request) const
+{
+    auto capability = result(request, Unknown, "The requested variant has no discovery evidence");
+    std::string requested = "Unreal build specification";
+    try
+    {
+        requested = describe(request);
+        resolve(request.operation, {request.role, request.configuration, request.platform}, host);
+        const auto found = std::ranges::find(capabilities, request, &UnrealTargetCapability::specification);
+        if (found != capabilities.end())
+        {
+            capability = *found;
+        }
+    }
+    catch (const std::invalid_argument &error)
+    {
+        capability = result(request, Unsupported, error.what());
+    }
+
+    if (capability.eligibility != Eligible)
+    {
+        std::vector<std::string> alternatives;
+        for (const auto &candidate : capabilities)
+        {
+            if (candidate.specification.operation == request.operation && candidate.eligibility == Eligible &&
+                candidate.target)
+            {
+                alternatives.push_back(describe(candidate.specification) + " (" + candidate.target->name +
+                                       ")");
+            }
+        }
+
+        const auto available = alternatives.empty() ? "No eligible alternatives confirmed."
+                                                    : "Eligible alternatives: " + join(alternatives) + ".";
+        capability.diagnostic = requested + ": " + capability.diagnostic +
+                                (capability.diagnostic.ends_with('.') ? " " : ". ") + available;
+    }
+
+    return capability;
+}
+} // namespace dh

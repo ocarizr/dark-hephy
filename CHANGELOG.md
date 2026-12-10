@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.2.3
+
+### Added
+
+- Add read-only Unreal target discovery for native and content-only projects. The adapter qualifies exact build and package variants, reports evidence and blockers, and identifies ambiguous target roles. The seven AUD-02 Launcher builds were checked on Win64 x64. Client and Server require a distribution with those variants.
+
 ## 0.2.2
 
 ### Added

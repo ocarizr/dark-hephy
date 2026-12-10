@@ -165,4 +165,22 @@
       <Item Name="Target Platform">platform</Item>
     </Expand>
   </Type>
+  <Type Name="dh::UnrealTargetDiscovery">
+    <DisplayString>{project_kind} on {distribution}, host {host}</DisplayString>
+    <Expand>
+      <Item Name="Targets">targets</Item>
+      <Item Name="Capabilities">capabilities</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::UnrealTargetCapability">
+    <DisplayString>{specification} ({eligibility})</DisplayString>
+    <Expand>
+      <Item Name="Target">target</Item>
+      <Item Name="Diagnostic">diagnostic</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::UnrealDiscoveredTarget">
+    <DisplayString>{name} ({role})</DisplayString>
+    <Expand><Item Name="Evidence">evidence</Item></Expand>
+  </Type>
 </AutoVisualizer>

@@ -87,9 +87,9 @@ A named pipeline can contain bare `build` and `package` steps or give either ste
 | `configuration` | `debug`, `debuggame`, `development`, `test`, `shipping` | `development` |
 | `platform` | `windows`, `linux`, `macos` | The desktop platform running Dark Hephy |
 
-`darkhephy check` applies these rules offline. An explicit platform must match the host running the check. The Editor role cannot be packaged, and Editor builds cannot use Test or Shipping. A package block can also include scene selection, boot and strict verification fields.
+`darkhephy check` applies these rules offline. An explicit platform must match the host running the check. The Editor role cannot be packaged, and Editor builds cannot use Test or Shipping. See the [Unreal adapter discovery matrix](unreal-target-discovery.md) for project and distribution checks. A package block can also include scene selection, boot and strict verification fields.
 
-In 0.2.2, named `doctor`, `plan` and `run` reject workflows containing any `build` step or a `package` step with any of these three fields, including explicit defaults. They reject the workflow before inspecting dependencies, preparing the worker or launching a child process. Built-in preflight still uses its existing Editor build. Packages using the existing scene, boot and strict options retain the Development workflow. `build` remains available as a user pipeline name.
+Named `doctor`, `plan` and `run` reject workflows containing any `build` step or a `package` step with any of these three fields, including explicit defaults. They reject the workflow before inspecting dependencies, preparing the worker or launching a child process. Built-in preflight still uses its existing Editor build. Packages using the existing scene, boot and strict options retain the Development workflow. `build` remains available as a user pipeline name.
 
 ### Package scene selection in the current CLI
 
