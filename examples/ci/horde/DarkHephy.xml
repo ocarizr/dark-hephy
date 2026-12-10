@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <BuildGraph xmlns="http://www.epicgames.com/BuildGraph">
-  <Agent Name="Preflight Agent" Type="DarkHephyWin">
-    <Node Name="DarkHephyPreflight">
+  <Agent Name="Validation Agent" Type="DarkHephyWin">
+    <Node Name="DarkHephyStudioValidate">
       <Spawn Exe="$(RootDir)/Build/Tools/darkhephy.exe"
              WorkingDir="$(RootDir)"
-             Arguments="run preflight --out reports"
+             Arguments="run studio_validate --out reports/run"
              ErrorLevel="1" />
     </Node>
   </Agent>

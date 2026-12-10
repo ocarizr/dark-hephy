@@ -55,7 +55,7 @@ $env:DARKHEPHY_DEPENDENCY_ROOT = 'D:/WorkerDeps'
 darkhephy doctor validate_studio --file 'Build.dh'
 ~~~
 
-Place one numeric version in each `version.txt`, such as 3.2.0. The tool entry must be a readable executable and the SDK include directory must be nonempty. The operator records the version of the installed payload. Doctor trusts that metadata, reads the selected entries directly and never searches PATH or invokes a dependency to discover its version. Requirements inherited from the built-in recipe use Unreal's probes, including when a custom environment adds a constraint to one of them.
+Place the operator-verified version in each `version.txt`. Use `3.2` for the example compiler and `2.4` for `studio_sdk`. The tool entry must be a readable executable and the SDK include directory must be nonempty. The operator records the version of the installed payload. Doctor trusts that metadata, reads the selected entries directly and never searches PATH or invokes a dependency to discover its version. Requirements inherited from the built-in recipe use Unreal's probes, including when a custom environment adds a constraint to one of them.
 
 Each row gives the state, required constraint, detected version when available and the evidence or action to take. Satisfied means the observed files and metadata meet the requirement. Missing means expected payload is absent. Incompatible means the known version falls outside the constraint. Undetectable means the location or evidence cannot establish the requirement. Exit status 0 means all requirements are satisfied, 2 means invalid arguments or selected workflow or recipe declarations, and 3 means some requirements could not be satisfied or the host or installation could not be inspected. The inspection reads files and host metadata without running the workflow, probing artifact stores, installing dependencies or writing results.
 
@@ -87,7 +87,17 @@ Planning checks metadata, directory state and configured payloads without writin
 
 ## Run with a selected environment
 
-Run the example pipeline with `darkhephy run prepare_studio`. A run uses the planner's ordered actions. It checks environment blockers, engine capabilities, applicable store permissions, and output paths before preparation. A setup-only pipeline can prepare custom tools and SDKs without an installed engine or project file.
+Run the example pipeline with `darkhephy run prepare_studio --out reports/setup`. To prepare and then validate assets in one invocation, use the [CI example definition](../examples/ci/Build.dh) on a qualified Windows x64 worker.
+
+~~~powershell
+darkhephy plan studio_setup --json
+darkhephy run studio_setup --out reports/first
+darkhephy run studio_validate --out reports/reuse
+~~~
+
+Use a grant for the example SDK `studio_sdk` at version `2.4`. The first run prepares the SDK if missing. The second verifies the installed SDK before validation without a setup step. See the [CI worker recipe](ci.md) for the dependency layout and service environment.
+
+A run uses the planner's ordered actions. It checks environment blockers, engine capabilities, applicable store permissions, and output paths before preparation. A setup-only pipeline can prepare custom tools and SDKs without an installed engine or project file.
 
 A pipeline without setup verifies its selected dependencies and can use workers prepared outside Dark Hephy. It fails on missing, incompatible or unreadable dependencies. Setup can fill in missing custom dependencies with matching operator grants and reuses compatible installations. Existing incomplete or incompatible installations require manual correction. Preparation writes are available on Windows x64 with a local fixed NTFS root. Linux and macOS can run with externally prepared custom dependencies. A pipeline that inherits `engine.default` and has engine work also needs a qualified engine and the installed prerequisites for its operations. Engine acquisition stays with the operator. Pipelines using the implicit or explicit engine default without setup retain their legacy runtime behavior.
 

@@ -1,9 +1,9 @@
 {
-  "id": "darkhephy-preflight",
-  "name": "Dark Hephy Preflight",
+  "id": "darkhephy-studio-validate",
+  "name": "Dark Hephy Studio Validation",
   "initialAgentType": "DarkHephyWin",
   "arguments": [
     "-Script=Build/Graph/DarkHephy.xml",
-    "-Target=DarkHephyPreflight"
+    "-Target=DarkHephyStudioValidate"
   ]
 }

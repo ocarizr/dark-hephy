@@ -2,6 +2,17 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.2.0
+
+### Added
+
+- Define reusable build environments with exact custom tool and SDK pins. Qualified Unreal recipes inspect installed prerequisites for the selected workflow. Use named `doctor` and text or JSON `plan` to inspect readiness and preview preparation without changing the worker.
+- Run against an externally prepared worker or opt into first-step `setup` to prepare missing custom dependencies under operator grants. The runtime verifies dependencies before engine work, exposes selected custom paths to children and records preparation and verification outcomes.
+
+### Changed
+
+- Document the environment workflow, release policy and Windows examples for Jenkins, Horde, TeamCity and CircleCI. The seven exact Epic Launcher builds passed host inspection and real asset validation. Windows x64 local NTFS is required for Dark Hephy provisioning. The operator supplies Unreal and its installed prerequisites. CI commands were exercised locally.
+
 ## 0.1.21
 
 ### Added

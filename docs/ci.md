@@ -1,27 +1,41 @@
 # CI reference jobs
 
-These five sample jobs target the v1 design and require adaptation for the current CLI. Put a pinned Dark Hephy bundle on each game agent, provision Unreal and its compiler and SDK, hydrate the game sources and allocate a clean per-job checkout. Set `DARKHEPHY_ENGINE_ROOT` to the installed engine.
+The Jenkins, Horde, TeamCity and CircleCI examples run `studio_validate` from the [example build definition](../examples/ci/Build.dh) on Windows x64. Copy it to the game checkout as `Build.dh` and update the project path and SDK pin. The job validates assets using a qualified installed Unreal editor and a custom SDK already prepared by the worker operator.
 
-The current CLI accepts the shared preflight invocation with a fresh output path.
+Install the pinned Dark Hephy release on the agent and put the CLI on PATH, or use the explicit bundle path in the Horde example. Configure `DARKHEPHY_ENGINE_ROOT` and `DARKHEPHY_DEPENDENCY_ROOT` in the agent service environment. Populate `sdk/id-studio_sdk/version.txt` with `2.4` and put the SDK headers under `sdk/id-studio_sdk/include/`. Use a fresh game checkout and a new run output path for each execution. Keep the dependency root and operator policy outside game-controlled paths.
 
-```sh
-darkhephy run preflight --out reports
-```
+Verify the agent under its service account before enabling the job.
 
-Collect console output and the run step directories on success and failure while preserving the CLI exit status. The current smoke step retains the Unreal log and native JSON. The v1 samples expect JUnit and the designed run report layout. Remove or adapt their JUnit collectors and any report-path assumptions for current runs. Test the adapted configuration and retention on the CI service that will run it.
+~~~powershell
+darkhephy doctor studio_validate
+darkhephy plan studio_validate --json
+darkhephy run studio_validate --out reports/run
+~~~
 
-| Host and reference file | Installation in the game repository | Agent contract and results |
-| --- | --- | --- |
-| [Jenkinsfile](../examples/ci/jenkins/Jenkinsfile) | Save as `Jenkinsfile` and create a Pipeline from SCM or multibranch job. | Apply label `darkhephy-ue5-linux` to disposable Linux agents. Declarative checkout supplies the workspace. Install the JUnit publisher. The `always` block collects XML and archives the evidence. |
-| [Horde BuildGraph](../examples/ci/horde/DarkHephy.xml) and [job template](../examples/ci/horde/template.json) | Put XML at `Build/Graph/DarkHephy.xml` under the synced root. Add the template object to the stream's `templates` array and expose it on a dashboard tab. | Map `DarkHephyWin` to the studio's Windows pool/workspace. Provision the bundle entry point at `Build/Tools/darkhephy.exe` under that root. The single node invokes the CLI and fails for a nonzero exit. |
-| [TeamCity settings](../examples/ci/teamcity/settings.kts) | Place in `.teamcity/settings.kts`, enable Kotlin versioned settings from the game VCS root and use the DSL version supported by the server. | Define agent parameter `darkhephy.engine=ue5-linux`. The job checks out its settings root, imports JUnit through XML Report Processing and retains `reports/**`. |
-| [CircleCI configuration](../examples/ci/circleci/config.yml) | Save as `.circleci/config.yml`. Replace `studio/ue5-linux` with a registered machine-runner resource class. | Self-hosted Linux machine runner with the UE installation available to its service account. The test and artifact collection steps use paths relative to the checkout. |
-| [GitLab CI](../examples/ci/gitlab/gitlab-ci.yml) | Save as `.gitlab-ci.yml`. | Register a Linux runner tagged `darkhephy-ue5-linux`. The job uploads JUnit and the report directory even when the script fails. |
+Use `studio_setup` in place of `studio_validate` if this agent should prepare a missing SDK during the job. Point `DARKHEPHY_PROFILE` at an operator-owned profile with an [exact-version preparation grant](providers.md#environment-preparation-grants) for `studio_sdk`. For a staged grant, populate the same SDK layout under the grant's `sourceRoot`. Preview `studio_setup` first and confirm the proposed action and destination. Subsequent runs reuse the inspected SDK. The worker operator still supplies Unreal and its prerequisites. A staged grant for this job uses the following profile.
 
-Horde owns the checkout, agent lease and graph lifecycle. The graph deliberately has one execution node so that the CLI retains the same step ordering locally. Horde streams the step log. The supplied minimal graph leaves report files in the workspace; a studio that needs retention must register its artifact type and collect `reports` in its agent finalization procedure, including on failure. A successful-node upload alone misses failed preflights. Use a fresh workspace or job-specific reports path when reusing a warm Perforce client. A shelf job must record the applied base and shelf before invoking the CLI. [Horde jobs and agent types](https://dev.epicgames.com/documentation/en-us/unreal-engine/horde-build-automation-for-unreal-engine) · [BuildGraph task reference](https://dev.epicgames.com/documentation/unreal-engine/buildgraph-script-tasks-reference-for-unreal-engine)
+~~~json
+{
+  "schema": 1,
+  "prepare": {
+    "sdk": {
+      "studio_sdk": { "version": "2.4", "sourceRoot": "D:/WorkerStaging" }
+    }
+  }
+}
+~~~
+
+| Host and file | Installation and result retention |
+| --- | --- |
+| [Jenkinsfile](../examples/ci/jenkins/Jenkinsfile) | Save as `Jenkinsfile` and create a Pipeline from SCM or multibranch job. Assign the `darkhephy-ue5-win64` label and enable the PowerShell Pipeline step. Use a disposable workspace. The `always` block archives reports after success or failure. |
+| [Horde BuildGraph](../examples/ci/horde/DarkHephy.xml) and [job template](../examples/ci/horde/template.json) | Put the XML at `Build/Graph/DarkHephy.xml` under the synced root and the executable at `Build/Tools/darkhephy.exe`. Add the template to the stream and map `DarkHephyWin` to a Windows pool. Horde streams the execution log. Collect `reports` in the agent finalizer for retention after success or failure. |
+| [TeamCity settings](../examples/ci/teamcity/settings.kts) | Put the file in `.teamcity/settings.kts` and enable Kotlin versioned settings with the installed server's DSL version. Set the Windows agent parameter `darkhephy.engine=ue5-win64`. The command-line step runs in the clean checkout and TeamCity collects `reports/**`. Enable artifact publication for failed builds in the build configuration. |
+| [CircleCI configuration](../examples/ci/circleci/config.yml) | Save as `.circleci/config.yml` and replace `studio/ue5-win64` with a self-hosted Windows machine-runner resource class. The PowerShell step returns the CLI exit code and the artifact step collects `reports`. |
+
+Retain the console output and `reports/run/environment.json` when present. A rejection before the CLI claims the output directory appears only in console output. The current smoke-test workflow retains native Unreal JSON and its log in the step directory. The [GitLab design example](../examples/ci/gitlab/gitlab-ci.yml) still targets the planned v1 report contract.
+
+The shared Windows CLI invocation is exercised by the [environment qualification](environment-qualification.md). Agent registration, plugin versions, credential bindings, scheduling and artifact retention need validation on each CI service. Hydrate LFS assets before invoking Dark Hephy and supply secrets through CI-managed bindings. [Jenkins Pipeline steps](https://www.jenkins.io/doc/pipeline/steps/workflow-durable-task-step/) · [BuildGraph tasks](https://dev.epicgames.com/documentation/unreal-engine/buildgraph-script-tasks-reference-for-unreal-engine) · [TeamCity Kotlin DSL](https://www.jetbrains.com/help/teamcity/kotlin-dsl.html) · [CircleCI configuration](https://circleci.com/docs/reference/configuration-reference/)
 
 ## Packaging and publication
 
-For a local Development build, use `darkhephy run package --out reports` and retain the package step output. For a verified Harbor QA drop, select `qa_drop` on a qualified Win64 worker with the store and grants described in the [QA workflow](workflows.md#publish-a-verified-qa-package). Retain the package inventory and console output, which identifies the receipt on successful publication. CI report retention is independent of store publication.
-
-The sample jobs assume SCM access is already configured through the host and that the checkout contains real LFS assets. Provision LFS hydration before the CLI command if the host checkout leaves pointers. Keep secrets in CI-managed bindings. Scheduling, pull-request triggers, shelf triggers, retention duration and credential grants are studio settings. [Jenkins test and artifact steps](https://www.jenkins.io/doc/pipeline/tour/tests-and-artifacts/) · [TeamCity Kotlin DSL](https://www.jetbrains.com/help/teamcity/kotlin-dsl.html) · [CircleCI configuration reference](https://circleci.com/docs/reference/configuration-reference/) · [GitLab job artifacts](https://docs.gitlab.com/ci/jobs/job_artifacts/)
+Use `darkhephy run package --out reports/run` for a project-default Development build. To publish a verified Harbor QA drop, select `qa_drop` on a qualified Win64 worker and configure the store and grants in the [QA workflow guide](workflows.md#publish-a-verified-qa-package). Retain the package inventory and console output, which identifies the receipt on successful publication. CI report retention is independent of store publication.
