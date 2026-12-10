@@ -262,37 +262,98 @@ void validate_unreal_package_output(const fs::path &, const fs::path &)
 }
 #endif
 
-UnrealTools locate(const fs::path &root, HostTarget target)
+fs::path unreal_detail::editor_command_path(const fs::path &root, HostTarget host)
 {
-    const auto platform = unreal_platform(target);
-    auto bin = root / "Engine/Binaries";
-    UnrealTools tools{bin / platform.editor, {}, bin / "DotNET/AutomationTool/AutomationTool.dll", root};
-    auto bundled = bin / "ThirdParty/DotNet";
+    return root / "Engine/Binaries" / unreal_platform(host).editor;
+}
+
+fs::path unreal_detail::automation_tool_path(const fs::path &root)
+{
+    return root / "Engine/Binaries/DotNET/AutomationTool/AutomationTool.dll";
+}
+
+std::vector<fs::path> unreal_detail::bundled_dotnet_hosts(const fs::path &root, HostTarget host)
+{
+    const auto platform = unreal_platform(host);
+    const auto bundled = root / "Engine/Binaries/ThirdParty/DotNet";
+    std::vector<fs::path> hosts;
     if (fs::is_directory(bundled))
     {
-        for (auto &f : fs::recursive_directory_iterator(bundled))
+        for (const auto &file : fs::recursive_directory_iterator(bundled))
         {
-            const auto runtime_directory = f.path().parent_path().filename();
-            const bool legacy_windows = target == HostTarget::Windows && runtime_directory == "windows";
-            if (f.path().filename() == platform.runtime &&
-                (runtime_directory == platform.rid || legacy_windows) && f.is_regular_file())
+            const auto directory = file.path().parent_path().filename();
+            const bool legacy_windows = host == HostTarget::Windows && directory == "windows";
+            if (file.path().filename() == platform.runtime && (directory == platform.rid || legacy_windows) &&
+                file.is_regular_file())
             {
-                if (!tools.dotnet.empty())
-                {
-                    throw std::runtime_error("Ambiguous bundled .NET runtime");
-                }
-
-                tools.dotnet = f.path();
+                hosts.push_back(file.path());
             }
         }
     }
 
-    if (!fs::is_regular_file(tools.editor) || !fs::is_regular_file(tools.automation) || tools.dotnet.empty())
+    return hosts;
+}
+
+UnrealTools locate(const fs::path &root, HostTarget host)
+{
+    auto editor = unreal_detail::editor_command_path(root, host);
+    auto automation = unreal_detail::automation_tool_path(root);
+    auto dotnet = unreal_detail::bundled_dotnet_hosts(root, host);
+    if (dotnet.size() > 1)
+    {
+        throw std::runtime_error("Ambiguous bundled .NET runtime");
+    }
+
+    if (!fs::is_regular_file(editor) || !fs::is_regular_file(automation) || dotnet.empty())
     {
         throw std::runtime_error("Incomplete Unreal installation: " + root.string());
     }
 
-    return tools;
+    return {std::move(editor), std::move(dotnet.front()), std::move(automation), root};
+}
+
+QualifyBuildTarget unreal_build_target_resolver(fs::path root, fs::path project, HostTarget host)
+{
+    return [root = std::move(root), project = std::move(project), host,
+            discovery = std::optional<UnrealTargetDiscovery>{}](
+               const build::BuildSpecification &spec, const ResolvedPackageOptions &package) mutable {
+        using namespace build;
+        if ((!package.scenes.empty() || package.boot || package.strict.value_or(false)) &&
+            (spec.role != BuildRole::Game || spec.configuration != BuildConfiguration::Development))
+        {
+            throw std::invalid_argument(
+                "Unreal selected-scene, boot and strict packaging require the Game Development variant");
+        }
+
+        if (!discovery)
+        {
+            discovery = discover_unreal_targets(root, project, host);
+        }
+
+        const auto decision = discovery->qualify(spec);
+        if (decision.eligibility == UnrealTargetEligibility::Eligible)
+        {
+            return decision.target.value().name;
+        }
+
+        std::string_view status = "unknown";
+        if (decision.eligibility == UnrealTargetEligibility::Unsupported)
+        {
+            status = "unsupported";
+        }
+        else if (decision.eligibility == UnrealTargetEligibility::Ambiguous)
+        {
+            status = "ambiguous";
+        }
+
+        throw std::invalid_argument("Unreal target " + std::string(status) + ": " + decision.diagnostic);
+    };
+}
+
+std::string reject_unreal_variant_execution(const build::BuildSpecification &, const ResolvedPackageOptions &)
+{
+    throw std::invalid_argument("Execution of explicit build and package variants is not implemented. Use "
+                                "plan or doctor to inspect eligibility.");
 }
 
 std::vector<std::string> package_arguments(const std::string &project, const std::string &archive,

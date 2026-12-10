@@ -177,28 +177,32 @@ Observation engine_file(const fs::path &path)
             version ? utf8(path) : "Version resource unavailable at " + utf8(path)};
 }
 
-Observation bundled_dotnet(const fs::path &root)
+Observation bundled_dotnet(const fs::path &root, UnrealDotnetScope scope)
 {
-    std::vector<fs::path> hosts;
-    for (const auto &bundle : directories(root))
-    {
-        for (const auto *rid : {"win-x64", "windows"})
-        {
-            if (const auto host = bundle / rid / "dotnet.exe"; readable_file(host))
-            {
-                hosts.push_back(host);
-            }
-        }
-    }
+    const auto hosts = unreal_detail::bundled_dotnet_hosts(root, HostTarget::Windows);
 
     if (hosts.empty())
     {
-        return {ObservationState::missing, {}, "Restore bundled x64 .NET under " + utf8(root)};
+        return {ObservationState::missing,
+                {},
+                "Restore bundled x64 .NET under " + utf8(root / "Engine/Binaries/ThirdParty/DotNet")};
     }
 
     if (hosts.size() != 1)
     {
-        return {ObservationState::undetectable, {}, "Multiple bundled x64 .NET hosts under " + utf8(root)};
+        return {ObservationState::undetectable,
+                {},
+                "Multiple bundled x64 .NET hosts under " + utf8(root / "Engine/Binaries/ThirdParty/DotNet")};
+    }
+
+    if (scope == UnrealDotnetScope::Host)
+    {
+        return engine_file(hosts.front());
+    }
+
+    if (!readable_file(hosts.front()))
+    {
+        return {ObservationState::missing, {}, "Restore " + utf8(hosts.front())};
     }
 
     const auto sdk = hosts.front().parent_path() / "sdk";
@@ -319,7 +323,8 @@ UnrealEnvironmentPlatform current_unreal_environment_platform()
 
 environment::Observation observe_unreal_requirement(const fs::path &root,
                                                     const environment::RequirementId &id,
-                                                    const environment::VersionConstraint &required)
+                                                    const environment::VersionConstraint &required,
+                                                    UnrealDotnetScope dotnet_scope)
 {
     try
     {
@@ -328,12 +333,12 @@ environment::Observation observe_unreal_requirement(const fs::path &root,
         {
             if (id.name == unreal_editor)
             {
-                return engine_file(binaries / "Win64/UnrealEditor-Cmd.exe");
+                return engine_file(unreal_detail::editor_command_path(root, HostTarget::Windows));
             }
 
             if (id.name == unreal_automation_tool)
             {
-                return engine_file(binaries / "DotNET/AutomationTool/AutomationTool.dll");
+                return engine_file(unreal_detail::automation_tool_path(root));
             }
 
             if (id.name == unreal_pak)
@@ -343,7 +348,7 @@ environment::Observation observe_unreal_requirement(const fs::path &root,
 
             if (id.name == unreal_dotnet)
             {
-                return bundled_dotnet(binaries / "ThirdParty/DotNet");
+                return bundled_dotnet(root, dotnet_scope);
             }
 
             if (id.name == msvc)

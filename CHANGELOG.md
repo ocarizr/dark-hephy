@@ -2,6 +2,16 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.2.4
+
+### Added
+
+- Inspect exact Unreal build and package variants with `plan NAME` and `doctor NAME`. Text and JSON report each resolved role, configuration, native target platform and discovered target. Unreal reports unsupported, ambiguous and unknown requests before dependency planning. Execution of explicit variants is deferred.
+
+### Fixed
+
+- Check the editor, AutomationTool and bundled .NET for validation and automation-test readiness. Compiler and SDK requirements apply to builds and packages. UnrealPak applies to packages.
+
 ## 0.2.3
 
 ### Added

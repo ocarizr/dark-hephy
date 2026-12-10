@@ -154,9 +154,31 @@ TEST_CLASS(UnrealTests)
             [] { dh::locate("absent-unreal-fixture", dh::current_host_target()); });
     }
 
+    TEST_METHOD(RejectsStrictSelectionForExactShippingVariant)
+    {
+        using namespace dh::build;
+        const auto host = dh::current_host_target();
+        const auto qualify = dh::unreal_build_target_resolver({}, {}, host);
+        dh::ResolvedPackageOptions options;
+        options.scenes.push_back({"harbor", "/Game/Harbor", {}});
+        options.boot = options.scenes.front();
+        options.strict = true;
+        const auto spec = resolve(BuildOperation::Package, {{}, BuildConfiguration::Shipping}, host);
+        try
+        {
+            qualify(spec, options);
+            Assert::Fail(L"Expected selected packaging to reject the Shipping variant");
+        }
+        catch (const std::invalid_argument &error)
+        {
+            Assert::IsTrue(std::string_view(error.what()).find("require the Game Development variant") !=
+                           std::string_view::npos);
+        }
+    }
+
     TEST_METHOD(RejectsSelectionBeforeUsingAnyEngineTools)
     {
-        dh::ResolvedStep step{dh::Operation::Package, {dh::Capability::DevelopmentPackage}};
+        dh::ResolvedStep step{dh::Operation::Package, {dh::Capability::Packaging}};
         step.package.scenes.push_back({"harbor", "/Game/Harbor", {}});
         Assert::ExpectException<std::invalid_argument>(
             [&] { dh::execute({}, step, dh::current_host_target(), {}, {}); });

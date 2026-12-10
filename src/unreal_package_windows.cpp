@@ -640,10 +640,9 @@ EngineAdapter unreal_package_adapter(const fs::path &root, HostTarget target)
         {
             locate(root, target);
             static constexpr Capability capabilities[]{
-                Capability::EditorBuild,           Capability::AssetValidation,
-                Capability::AutomationTests,       Capability::DevelopmentPackage,
-                Capability::PackageSceneSelection, Capability::PackageBootScene,
-                Capability::StrictPackage};
+                Capability::EditorBuild,      Capability::AssetValidation, Capability::AutomationTests,
+                Capability::Compilation,      Capability::Packaging,       Capability::PackageSceneSelection,
+                Capability::PackageBootScene, Capability::StrictPackage};
             return {unreal_provider, capabilities};
         }
         catch (const std::runtime_error &)

@@ -103,9 +103,8 @@ pipeline both {
     publish { to = "mirror" }
 }
 )");
-        constexpr dh::Capability capabilities[]{dh::Capability::DevelopmentPackage,
-                                                dh::Capability::PackageSceneSelection,
-                                                dh::Capability::StrictPackage};
+        constexpr dh::Capability capabilities[]{
+            dh::Capability::Packaging, dh::Capability::PackageSceneSelection, dh::Capability::StrictPackage};
         const dh::EngineAdapter adapters[]{{"studio", capabilities}};
         const auto selected = dh::plan(file, "drop", adapters, dh::HostTarget::Windows);
         const auto both = dh::plan(file, "both", adapters, dh::HostTarget::Windows);

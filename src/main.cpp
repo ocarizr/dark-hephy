@@ -105,8 +105,8 @@ constexpr CommandSpec help_command{Command::Help, "--help", WorkflowArgument::No
 constexpr CommandSpec command_specs[]{
     {Command::Init, "init", WorkflowArgument::None, {Option::Project}},
     {Command::Check, "check", WorkflowArgument::None, {}},
-    {Command::Doctor, "doctor", WorkflowArgument::Optional, {Option::Engine}},
-    {Command::Plan, "plan", WorkflowArgument::Required, {Option::Json}},
+    {Command::Doctor, "doctor", WorkflowArgument::Optional, {Option::Engine, Option::Json}},
+    {Command::Plan, "plan", WorkflowArgument::Required, {Option::Engine, Option::Json}},
     {Command::Run, "run", WorkflowArgument::Required, {Option::Engine, Option::Out}},
     help_command,
     {Command::Version, "--version", WorkflowArgument::None, {}},
@@ -245,6 +245,11 @@ Options options(int argc, char **argv)
         {
             o.*(option->destination) = dh::from_utf8(argv[i++]);
         }
+    }
+
+    if (o.command == Command::Doctor && o.name.empty() && o.json)
+    {
+        throw std::invalid_argument("Expected workflow name for doctor --json");
     }
 
     o.file = fs::absolute(o.file);
@@ -487,14 +492,59 @@ void print_setup(const EnvironmentPlan &plan, bool json)
     std::cout << "]}";
 }
 
+bool has_qualified_build(std::span<const ResolvedStep> steps)
+{
+    return std::ranges::any_of(steps, [](const auto &step) { return step.build && step.build->target; });
+}
+
+void print_build(const ResolvedBuild &resolved, bool json)
+{
+    const auto &spec = resolved.specification;
+    const auto role = build::role_name(spec.role);
+    const auto configuration = build::configuration_name(spec.configuration);
+    const auto platform = build::platform_name(spec.platform);
+    if (json)
+    {
+        using artifacts::json_string;
+        std::cout << ",\"build\":{\"role\":" << json_string(role)
+                  << ",\"configuration\":" << json_string(configuration)
+                  << ",\"platform\":" << json_string(platform);
+        if (resolved.target)
+        {
+            std::cout << ",\"target\":" << json_string(*resolved.target);
+        }
+
+        std::cout << '}';
+    }
+    else
+    {
+        std::cout << ' ' << role << ' ' << configuration << " for " << platform;
+        if (resolved.target)
+        {
+            std::cout << " -> " << *resolved.target;
+        }
+    }
+}
+
 void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, bool json)
 {
+    const bool show_build_specs = has_qualified_build(plan.steps());
     if (!json)
     {
         print_environment(plan.environment(), false);
+        if (show_build_specs)
+        {
+            std::cout << "host " << host_target_name(plan.host()) << '\n';
+        }
+
         for (const auto &step : plan.steps())
         {
             std::cout << dh::operation_name(step.operation);
+            if (show_build_specs && step.build)
+            {
+                print_build(*step.build, false);
+            }
+
             if (step.publish)
             {
                 const auto &effect = *step.publish;
@@ -514,7 +564,7 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
 
     std::cout << "{\"workflow\":" << std::quoted(plan.workflow())
               << ",\"engine_provider\":" << std::quoted(plan.engine().provider)
-              << ",\"host_target\":" << std::quoted(dh::host_target_name(plan.target()));
+              << ",\"host_target\":" << std::quoted(dh::host_target_name(plan.host()));
     print_environment(plan.environment(), true);
     std::cout << ",\"steps\":[";
     std::string_view separator;
@@ -525,11 +575,20 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
         std::string_view capability_separator;
         for (const auto capability : step.required_capabilities)
         {
-            std::cout << capability_separator << std::quoted(dh::capability_name(capability));
+            // Retain the format 1 wire label for the project-default package.
+            const auto name = capability == Capability::Packaging && step.build && !step.build->target
+                                  ? "development_package"
+                                  : dh::capability_name(capability);
+            std::cout << capability_separator << std::quoted(name);
             capability_separator = ",";
         }
 
         std::cout << ']';
+        if (show_build_specs && step.build)
+        {
+            print_build(*step.build, true);
+        }
+
         if (!step.package.scenes.empty() || step.package.boot || step.package.strict)
         {
             print_package_options(step.package);
@@ -539,9 +598,13 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
         {
             const auto &effect = *step.publish;
             std::cout << ",\"publish\":{\"effect\":\"write\",\"provider\":\"directory\",\"to\":"
-                      << dh::artifacts::json_string(effect.store)
-                      << ",\"path\":" << dh::artifacts::json_string(path_utf8(destinations.at(effect.store)))
-                      << ",\"package_step\":" << effect.package_step << '}';
+                      << dh::artifacts::json_string(effect.store);
+            if (const auto destination = destinations.find(effect.store); destination != destinations.end())
+            {
+                std::cout << ",\"path\":" << dh::artifacts::json_string(path_utf8(destination->second));
+            }
+
+            std::cout << ",\"package_step\":" << effect.package_step << '}';
         }
 
         if (step.operation == Operation::Setup)
@@ -577,22 +640,32 @@ fs::path engine_root(const Options &o)
     return {};
 }
 
-InstalledUnreal locate_unreal(const Options &o, const dh::EngineResource &resource, dh::HostTarget target)
+fs::path require_engine_root(const Options &o)
 {
-    auto project = o.file.parent_path() / dh::from_utf8(resource.project);
+    const auto engine = engine_root(o);
+    if (engine.empty())
+    {
+        throw std::runtime_error("Set " + std::string(engine_root_environment) + " or pass " +
+                                 option_usage(engine_option));
+    }
+
+    return fs::absolute(engine);
+}
+
+fs::path unreal_project(const Options &o, const EngineResource &resource)
+{
+    return o.file.parent_path() / dh::from_utf8(resource.project);
+}
+
+InstalledUnreal locate_unreal(const Options &o, const dh::EngineResource &resource, dh::HostTarget host)
+{
+    auto project = unreal_project(o, resource);
     if (project.extension() != dh::unreal_project_extension || !fs::is_regular_file(project))
     {
         throw std::runtime_error("Missing Unreal project: " + project.string());
     }
 
-    const auto engine = engine_root(o);
-    if (engine.empty())
-    {
-        throw std::runtime_error("Set " + std::string(engine_root_environment) + " or pass " +
-                                 std::string(engine_option.spelling) + " PATH");
-    }
-
-    return {std::move(project), dh::locate(fs::absolute(engine), target)};
+    return {std::move(project), dh::locate(require_engine_root(o), host)};
 }
 
 const environment::ResolvedEnvironment &require_resolved(const environment::Resolution &resolution)
@@ -646,34 +719,16 @@ EnvironmentInspection inspect_workflow_environment(const Options &o, const Defin
     catalog.pop_back();
 
     EnvironmentInspection evidence;
+    auto dotnet_scope = UnrealDotnetScope::Host;
     fs::path engine;
     if (!selected.capabilities.empty() && uses_engine_environment(catalog, selected.recipe))
     {
         try
         {
-            const auto platform = current_unreal_environment_platform();
-            if (platform != UnrealEnvironmentPlatform::Win64)
-            {
-                throw std::runtime_error(
-                    "Unreal engine.default requires a Windows x64 host and Win64 target");
-            }
-
-            engine = engine_root(o);
-            if (engine.empty())
-            {
-                auto message = "Set " + std::string(engine_root_environment);
-                if (!preview)
-                {
-                    message += " or pass " + option_usage(engine_option);
-                }
-
-                throw std::runtime_error(message);
-            }
-
-            engine = fs::absolute(engine);
-            resolution = resolve_unreal_environment(identify_unreal_environment(engine), platform, platform,
-                                                    selected.capabilities, catalog, selected.recipe)
-                             .requirements;
+            engine = require_engine_root(o);
+            auto unreal = resolve_unreal_environment(engine, selected, catalog);
+            dotnet_scope = unreal.dotnet_scope;
+            resolution = std::move(unreal.requirements);
         }
         catch (const std::exception &error)
         {
@@ -691,8 +746,9 @@ EnvironmentInspection inspect_workflow_environment(const Options &o, const Defin
     {
         const auto from_engine = std::ranges::any_of(
             requirement.sources, [&](const auto &source) { return source.recipe == engine_default; });
-        auto observation = from_engine ? observe_unreal_requirement(engine, id, requirement.versions)
-                                       : observe_custom_requirement(root, id);
+        auto observation = from_engine
+                               ? observe_unreal_requirement(engine, id, requirement.versions, dotnet_scope)
+                               : observe_custom_requirement(root, id);
         evidence.requirements.push_back(
             {id, environment::inspect(requirement.versions, std::move(observation)), from_engine});
     }
@@ -718,22 +774,49 @@ provisioning::Preview find_preparation(const DependencyInspection &dependency,
 
 constexpr auto unsatisfied_dependencies = 3;
 
-int doctor_workflow(const Options &o, const Definition &file)
+bool environment_unready(const EnvironmentPlan &environment)
 {
-    const auto selected = workflow_environment(file, o.name);
-    resolve_adapter(adapters, file.engine.provider);
-    const auto evidence = inspect_workflow_environment(o, file, selected, false);
-    if (evidence.requirements.empty())
+    return environment.status == EnvironmentPlanStatus::Blocked ||
+           environment.status == EnvironmentPlanStatus::Unknown;
+}
+
+int doctor_workflow(const ResolvedPlan &plan, bool json)
+{
+    const auto &environment = plan.environment();
+    const auto status = environment_unready(environment) ? unsatisfied_dependencies : 0;
+    if (json)
     {
-        std::cout << "No dependency requirements\n";
-        return 0;
+        print_plan(plan, {}, true);
+        return status;
     }
 
-    bool satisfied = true;
-    for (const auto &dependency : evidence.requirements)
+    if (has_qualified_build(plan.steps()))
     {
+        std::cout << "host " << host_target_name(plan.host()) << '\n';
+        for (const auto &step : plan.steps())
+        {
+            if (step.build)
+            {
+                std::cout << operation_name(step.operation);
+                print_build(*step.build, false);
+                std::cout << '\n';
+            }
+        }
+    }
+
+    if (!environment.reason.empty())
+    {
+        std::cout << environment.reason << '\n';
+    }
+    else if (environment.requirements.empty())
+    {
+        std::cout << "No dependency requirements\n";
+    }
+
+    for (const auto &entry : environment.requirements)
+    {
+        const auto &dependency = entry.dependency;
         const auto state = dependency.inspection.state;
-        satisfied &= state == environment::InspectionState::satisfied;
         print_dependency(dependency);
         if (!dependency.from_engine && state == environment::InspectionState::incompatible)
         {
@@ -743,7 +826,7 @@ int doctor_workflow(const Options &o, const Definition &file)
         std::cout << '\n';
     }
 
-    return satisfied ? 0 : unsatisfied_dependencies;
+    return status;
 }
 
 #ifdef _WIN32
@@ -1020,8 +1103,7 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
         const OperatorProfile &operator_profile)
 {
     const auto &environment = plan.environment();
-    if (environment.status == EnvironmentPlanStatus::Blocked ||
-        environment.status == EnvironmentPlanStatus::Unknown)
+    if (environment_unready(environment))
     {
         print_environment(environment, false);
         std::cerr << "The workflow environment is not ready for execution\n";
@@ -1041,7 +1123,7 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
     if (std::ranges::any_of(plan.steps(),
                             [](const auto &step) { return !step.required_capabilities.empty(); }))
     {
-        installed = locate_unreal(o, plan.engine(), plan.target());
+        installed = locate_unreal(o, plan.engine(), plan.host());
     }
 
     const auto id = std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
@@ -1130,7 +1212,7 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
         const auto requested = publication_products.find(index);
         auto *verified = requested == publication_products.end() ? nullptr : &requested->second;
         std::cout << name << " -> " << product << std::endl;
-        if (dh::execute(engine.tools, step, plan.target(), engine.project, product, verified, process) != 0)
+        if (dh::execute(engine.tools, step, plan.host(), engine.project, product, verified, process) != 0)
         {
             stop_if_cancelled();
             std::cerr << name << " failed\n";
@@ -1146,13 +1228,12 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
             stop_if_cancelled();
             prepare_environment(selected_plan, operator_profile, report);
             stop_if_cancelled();
-            const auto selected = workflow_environment(file, plan.workflow());
-            report.verification = inspect_workflow_environment(o, file, selected, true);
+            report.verification = inspect_workflow_environment(o, file, plan.environment_selection(), true);
             activate_environment(selected_plan, report.verification, process);
             if (installed)
             {
-                revalidate_capabilities(plan, workflow_adapter(o, file, plan.target()));
-                installed = locate_unreal(o, plan.engine(), plan.target());
+                revalidate_capabilities(plan, workflow_adapter(o, file, plan.host()));
+                installed = locate_unreal(o, plan.engine(), plan.host());
             }
 
             stop_if_cancelled();
@@ -1200,17 +1281,13 @@ int dispatch(const Options &o)
     std::ostringstream source;
     source << stream.rdbuf();
     const auto file = dh::parse(source.str());
-    if (o.command == Command::Doctor && !o.name.empty())
-    {
-        return doctor_workflow(o, file);
-    }
-
-    dh::validate_bindings(file);
+    const bool named_doctor = o.command == Command::Doctor && !o.name.empty();
     OperatorProfile operator_profile(std::getenv(profile_environment));
     const auto base = o.file.parent_path().lexically_normal();
-    constexpr auto target = dh::current_host_target();
-    if (o.command == Command::Check || o.command == Command::Doctor)
+    constexpr auto host = dh::current_host_target();
+    if (o.command == Command::Check || (o.command == Command::Doctor && !named_doctor))
     {
+        dh::validate_bindings(file, host);
         if (o.command == Command::Check)
         {
             publication_destinations(base, file, operator_profile);
@@ -1223,7 +1300,7 @@ int dispatch(const Options &o)
         }
         else
         {
-            const auto [project, tools] = locate_unreal(o, file.engine, target);
+            const auto [project, tools] = locate_unreal(o, file.engine, host);
             std::cout << "Project " << project << "\nEditor " << tools.editor << "\nUAT " << tools.automation
                       << '\n';
         }
@@ -1231,16 +1308,32 @@ int dispatch(const Options &o)
         return 0;
     }
 
-    dh::require_supported_workflow(file, o.name);
-    if (o.command == Command::Run)
-    {
-        watch_cancellation();
-    }
+    const auto adapter = workflow_adapter(o, file, host);
+    QualifyBuildTarget discovery;
+    const auto qualify = [&](const build::BuildSpecification &spec, const ResolvedPackageOptions &package) {
+        if (o.command == Command::Run)
+        {
+            return reject_unreal_variant_execution(spec, package);
+        }
 
-    const auto adapter = workflow_adapter(o, file, target);
+        if (!discovery)
+        {
+            discovery =
+                unreal_build_target_resolver(require_engine_root(o), unreal_project(o, file.engine), host);
+        }
+
+        return discovery(spec, package);
+    };
     const InspectEnvironment inspect =
         [&](const WorkflowEnvironment &selected) -> std::optional<EnvironmentInspection> {
-        const auto legacy = !selected.setup && selected.recipe == engine_default_environment;
+        const bool qualified_build = has_qualified_build(selected.steps);
+        if (named_doctor)
+        {
+            return inspect_workflow_environment(o, file, selected, o.json || qualified_build);
+        }
+
+        const bool legacy =
+            !qualified_build && !selected.setup && selected.recipe == engine_default_environment;
         if (legacy && (o.command == Command::Run || engine_root(o).empty()))
         {
             return std::nullopt;
@@ -1255,21 +1348,33 @@ int dispatch(const Options &o)
         return evidence;
     };
 
-    const auto plan = dh::plan(file, o.name, std::span(&adapter, 1), target, inspect,
-                               [&](const DependencyInspection &dependency) {
-                                   return find_preparation(dependency, operator_profile);
-                               });
+    PlanningOptions planning{.inspect = inspect, .qualify_build = qualify};
+    if (named_doctor)
+    {
+        planning.scope = PlanningScope::Workflow;
+    }
+    else
+    {
+        planning.find_preparation = [&](const DependencyInspection &dependency) {
+            return find_preparation(dependency, operator_profile);
+        };
+    }
+
+    const auto plan = dh::plan(file, o.name, std::span(&adapter, 1), host, planning);
+    if (named_doctor)
+    {
+        return doctor_workflow(plan, o.json);
+    }
+
     const auto destinations =
         publication_destinations(base, file, operator_profile, &plan, o.command == Command::Run);
     if (o.command == Command::Plan)
     {
         print_plan(plan, destinations, o.json);
-        const auto status = plan.environment().status;
-        return status == EnvironmentPlanStatus::Blocked || status == EnvironmentPlanStatus::Unknown
-                   ? unsatisfied_dependencies
-                   : 0;
+        return environment_unready(plan.environment()) ? unsatisfied_dependencies : 0;
     }
 
+    watch_cancellation();
     return run(o, file, plan, destinations, operator_profile);
 }
 } // namespace dh::cli

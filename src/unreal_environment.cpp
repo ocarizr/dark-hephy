@@ -12,7 +12,7 @@ using environment::RequirementKind;
 using environment::Version;
 using environment::VersionConstraint;
 
-constexpr unsigned recipe_version = 1;
+constexpr unsigned recipe_version = 2;
 constexpr auto launcher = UnrealDistribution::EpicLauncher;
 constexpr auto win64 = UnrealEnvironmentPlatform::Win64;
 
@@ -115,50 +115,63 @@ std::string describe(const UnrealBuildIdentity &build)
     return label + " CL " + std::to_string(build.changelist) + " / BuildId " + std::string(build_id);
 }
 
-Recipe default_recipe(const QualifiedBuild &build, std::span<const Capability> capabilities)
+enum class ToolScope
 {
-    bool needs_editor = false;
-    bool needs_toolchain = false;
-    bool needs_package = false;
-    for (auto capability : capabilities)
+    None,
+    Launch,
+    Build,
+    Package,
+};
+
+ToolScope tool_scope(std::span<const Capability> capabilities)
+{
+    auto scope = ToolScope::None;
+    for (const auto capability : capabilities)
     {
         switch (capability)
         {
         case Capability::AssetValidation:
         case Capability::AutomationTests:
-            needs_editor = true;
+            scope = std::max(scope, ToolScope::Launch);
             break;
         case Capability::EditorBuild:
-            needs_toolchain = true;
+        case Capability::Compilation:
+            scope = std::max(scope, ToolScope::Build);
             break;
-        case Capability::DevelopmentPackage:
+        case Capability::Packaging:
         case Capability::PackageSceneSelection:
         case Capability::PackageBootScene:
         case Capability::StrictPackage:
-            needs_package = true;
-            break;
+            return ToolScope::Package;
         }
     }
 
-    Recipe result{{std::string(engine_default_environment)}, {}, {}, {}, {}};
-    if (needs_editor || needs_package)
-    {
-        result.requirements.push_back({{RequirementKind::tool, unreal_editor}, {}});
-    }
+    return scope;
+}
 
-    if (needs_toolchain || needs_package)
+Recipe default_recipe(const QualifiedBuild &build, ToolScope scope)
+{
+    const bool needs_toolchain = scope == ToolScope::Build || scope == ToolScope::Package;
+    Recipe result{{std::string(engine_default_environment)}, {}, {}, {}, {}};
+    if (scope != ToolScope::None)
     {
-        const auto dotnet =
-            build.dotnet_bundle ? VersionConstraint::exact(*build.dotnet_bundle) : VersionConstraint{};
+        const auto dotnet = needs_toolchain && build.dotnet_bundle
+                                ? VersionConstraint::exact(*build.dotnet_bundle)
+                                : VersionConstraint{};
+        result.requirements.push_back({{RequirementKind::tool, unreal_editor}, {}});
         result.requirements.push_back({{RequirementKind::tool, unreal_automation_tool}, {}});
         result.requirements.push_back({{RequirementKind::tool, unreal_dotnet}, dotnet});
+    }
+
+    if (needs_toolchain)
+    {
         result.requirements.push_back(
             {{RequirementKind::tool, msvc}, VersionConstraint::exact(build.msvc_family)});
         result.requirements.push_back(
             {{RequirementKind::sdk, windows_sdk}, VersionConstraint::exact(qualified_windows_sdk)});
     }
 
-    if (needs_package)
+    if (scope == ToolScope::Package)
     {
         result.requirements.push_back({{RequirementKind::tool, unreal_pak}, {}});
     }
@@ -215,7 +228,7 @@ UnrealBuildIdentity identify_unreal_environment(const std::filesystem::path &)
 
 environment::Observation observe_unreal_requirement(const std::filesystem::path &,
                                                     const environment::RequirementId &,
-                                                    const environment::VersionConstraint &)
+                                                    const environment::VersionConstraint &, UnrealDotnetScope)
 {
     return {environment::ObservationState::undetectable, {}, "Use a Windows x64 host"};
 }
@@ -245,8 +258,45 @@ UnrealEnvironmentResolution resolve_unreal_environment(const UnrealBuildIdentity
     }
 
     std::vector<Recipe> catalog(custom.begin(), custom.end());
-    catalog.push_back(default_recipe(*qualified, capabilities));
+    const auto scope = tool_scope(capabilities);
+    catalog.push_back(default_recipe(*qualified, scope));
     const RecipeId root{std::string(selected)};
-    return {recipe_version, environment::resolve(catalog, std::span(&root, 1))};
+    const auto dotnet = scope == ToolScope::Build || scope == ToolScope::Package ? UnrealDotnetScope::Sdk
+                                                                                 : UnrealDotnetScope::Host;
+    return {recipe_version, environment::resolve(catalog, std::span(&root, 1)), dotnet};
+}
+
+UnrealEnvironmentResolution resolve_unreal_environment(const std::filesystem::path &root,
+                                                       const WorkflowEnvironment &workflow,
+                                                       std::span<const environment::Recipe> custom)
+{
+    const auto host = current_unreal_environment_platform();
+    if (host != win64)
+    {
+        throw std::runtime_error("Unreal engine.default requires a Windows x64 host and Win64 target");
+    }
+
+    // Portable planning currently guarantees a native target for every build and package step.
+    const auto build_step =
+        std::ranges::find_if(workflow.steps, [](const auto &step) { return step.build.has_value(); });
+    const auto platform = build_step == workflow.steps.end()
+                              ? build::resolve(build::BuildOperation::Build, {}, workflow.host).platform
+                              : build_step->build->specification.platform;
+    auto target = UnrealEnvironmentPlatform::Unknown;
+    switch (platform)
+    {
+    case build::TargetPlatform::Windows:
+        target = win64;
+        break;
+    case build::TargetPlatform::Linux:
+        target = UnrealEnvironmentPlatform::Linux;
+        break;
+    case build::TargetPlatform::MacOS:
+        target = UnrealEnvironmentPlatform::MacOS;
+        break;
+    }
+
+    return resolve_unreal_environment(identify_unreal_environment(root), host, target, workflow.capabilities,
+                                      custom, workflow.recipe);
 }
 } // namespace dh

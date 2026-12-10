@@ -12,7 +12,8 @@ enum class Capability
     EditorBuild,
     AssetValidation,
     AutomationTests,
-    DevelopmentPackage,
+    Compilation,
+    Packaging,
     PackageSceneSelection,
     PackageBootScene,
     StrictPackage,
@@ -32,16 +33,7 @@ const EngineAdapter &resolve_adapter(std::span<const EngineAdapter> adapters, st
 // Converts custom declarations, preserving symbolic engine.default parents for adapter resolution.
 std::vector<environment::Recipe> environment_recipes(const Definition &file);
 
-struct WorkflowEnvironment
-{
-    std::string_view recipe;
-    std::vector<Capability> capabilities;
-    bool setup = false;
-};
-
-WorkflowEnvironment workflow_environment(const Definition &file, std::string_view workflow);
 void validate_bindings(const Definition &file, HostTarget host = current_host_target());
-void require_supported_workflow(const Definition &file, std::string_view workflow);
 
 struct ResolvedScene
 {
@@ -67,13 +59,30 @@ struct PublishEffect
     bool operator==(const PublishEffect &) const = default;
 };
 
+struct ResolvedBuild
+{
+    build::BuildSpecification specification;
+    std::optional<std::string> target{};
+    bool operator==(const ResolvedBuild &) const = default;
+};
+
 struct ResolvedStep
 {
     Operation operation;
     std::vector<Capability> required_capabilities;
     ResolvedPackageOptions package{};
     std::optional<PublishEffect> publish{};
+    std::optional<ResolvedBuild> build{};
     bool operator==(const ResolvedStep &) const = default;
+};
+
+struct WorkflowEnvironment
+{
+    std::string_view recipe;
+    std::vector<Capability> capabilities;
+    bool setup;
+    HostTarget host;
+    std::span<const ResolvedStep> steps;
 };
 
 enum class EnvironmentPlanStatus
@@ -109,6 +118,22 @@ struct EnvironmentInspection
 
 using InspectEnvironment = std::function<std::optional<EnvironmentInspection>(const WorkflowEnvironment &)>;
 using FindPreparation = std::function<provisioning::Preview(const DependencyInspection &)>;
+using QualifyBuildTarget =
+    std::function<std::string(const build::BuildSpecification &, const ResolvedPackageOptions &)>;
+
+enum class PlanningScope
+{
+    Definition,
+    Workflow,
+};
+
+struct PlanningOptions
+{
+    InspectEnvironment inspect{};
+    FindPreparation find_preparation{};
+    QualifyBuildTarget qualify_build{};
+    PlanningScope scope = PlanningScope::Definition;
+};
 
 struct PlannedDependency
 {
@@ -134,25 +159,25 @@ class ResolvedPlan
   public:
     const std::string &workflow() const;
     const EngineResource &engine() const;
-    HostTarget target() const;
+    HostTarget host() const;
     const std::vector<ResolvedStep> &steps() const;
     const EnvironmentPlan &environment() const;
+    WorkflowEnvironment environment_selection() const;
 
   private:
-    ResolvedPlan(std::string_view workflow, const EngineResource &engine, HostTarget target);
+    ResolvedPlan(std::string_view workflow, const EngineResource &engine, HostTarget host);
     friend ResolvedPlan plan(const Definition &, std::string_view, std::span<const EngineAdapter>, HostTarget,
-                             const InspectEnvironment &, const FindPreparation &);
+                             const PlanningOptions &);
 
     std::string workflow_name;
     EngineResource engine_resource;
-    HostTarget host_target;
+    HostTarget build_host;
     std::vector<ResolvedStep> resolved_steps;
     EnvironmentPlan environment_plan{};
 };
 
 ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const EngineAdapter> adapters,
-                  HostTarget target, const InspectEnvironment &inspect = {},
-                  const FindPreparation &find_preparation = {});
+                  HostTarget host, const PlanningOptions &options = {});
 using VerifyEnvironment = std::function<void(const EnvironmentPlan &)>;
 int execute_plan(const ResolvedPlan &plan, const std::function<int(const ResolvedStep &, size_t)> &perform,
                  const VerifyEnvironment &verify = {});

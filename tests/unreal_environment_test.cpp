@@ -1,4 +1,5 @@
 #include "../src/language.hpp"
+#include "../src/unreal.hpp"
 #include "../src/unreal_environment.hpp"
 #include <CppUnitTest.h>
 #include <chrono>
@@ -31,6 +32,27 @@ const RequirementId editor{RequirementKind::tool, "unreal_editor"};
 const RequirementId automation_tool{RequirementKind::tool, "unreal_automation_tool"};
 const RequirementId dotnet{RequirementKind::tool, "unreal_dotnet"};
 const RequirementId pak{RequirementKind::tool, "unreal_pak"};
+namespace fs = std::filesystem;
+
+struct ProbeFixture
+{
+    fs::path root = fs::temp_directory_path() /
+                    ("darkhephy-unreal-probe-" +
+                     std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+
+    ~ProbeFixture()
+    {
+        std::error_code error;
+        fs::remove_all(root, error);
+    }
+
+    void write(const fs::path &path) const
+    {
+        fs::create_directories(path.parent_path());
+        std::ofstream stream(path);
+        stream << "probe fixture";
+    }
+};
 } // namespace
 
 TEST_CLASS(UnrealEnvironmentTests)
@@ -58,13 +80,13 @@ TEST_CLASS(UnrealEnvironmentTests)
             {ue58, {14, 50, 35717}, {}},
             {{launcher, {5, 9, 0}, 60738873, "60738873", 2}, {14, 50, 35717}, {}},
         };
-        constexpr Capability capabilities[]{Capability::DevelopmentPackage, Capability::PackageSceneSelection,
+        constexpr Capability capabilities[]{Capability::Packaging, Capability::PackageSceneSelection,
                                             Capability::PackageBootScene, Capability::StrictPackage};
         const auto sdk_pin = VersionConstraint::exact({10, 0, 26100, 0});
         for (const auto &test : cases)
         {
             const auto result = dh::resolve_unreal_environment(test.build, win64, win64, capabilities);
-            Assert::AreEqual(1u, result.recipe_version);
+            Assert::AreEqual(2u, result.recipe_version);
             const auto &requirements = std::get<ResolvedEnvironment>(result.requirements);
             Assert::AreEqual(size_t{6}, requirements.size());
             Assert::IsTrue(requirements.at(compiler).versions ==
@@ -84,36 +106,67 @@ TEST_CLASS(UnrealEnvironmentTests)
             "environment inherited { extends = \"studio\" tool compiler { version = \"3\" } }\n"
             "pipeline inspect { environment = \"inherited\" setup validate test validate }\n"
             "pipeline elsewhere { package }\n");
-        const auto selected = dh::workflow_environment(definition, "inspect");
+        const auto plan =
+            dh::plan(definition, "inspect", std::span(&dh::unreal_adapter, 1), dh::HostTarget::Windows);
+        const auto selected = plan.environment_selection();
         Assert::IsTrue(selected.recipe == "inherited");
         Assert::IsTrue(selected.capabilities ==
                        std::vector{Capability::AssetValidation, Capability::AutomationTests});
         const auto result = dh::resolve_unreal_environment(
             ue58, win64, win64, selected.capabilities, dh::environment_recipes(definition), selected.recipe);
         const auto &requirements = std::get<ResolvedEnvironment>(result.requirements);
-        Assert::AreEqual(size_t{3}, requirements.size());
-        Assert::IsTrue(requirements.contains(editor));
+        Assert::AreEqual(size_t{5}, requirements.size());
+        Assert::IsTrue(requirements.contains(editor) && requirements.contains(automation_tool) &&
+                       requirements.contains(dotnet));
         Assert::IsTrue(requirements.contains({RequirementKind::sdk, "studio_sdk"}));
         Assert::IsTrue(requirements.contains({RequirementKind::tool, "compiler"}));
     }
 
+    TEST_METHOD(ValidationRequiresEachLaunchToolWithoutTheDotnetSdk)
+    {
+        using dh::environment::InspectionState;
+        constexpr Capability capabilities[]{Capability::AssetValidation};
+        const auto resolution = dh::resolve_unreal_environment(
+            dh::qualified_unreal_identity(dh::QualifiedUnrealBuild::ue53), win64, win64, capabilities);
+        const auto &requirements = std::get<ResolvedEnvironment>(resolution.requirements);
+        Assert::IsTrue(resolution.dotnet_scope == dh::UnrealDotnetScope::Host);
+        Assert::IsTrue(requirements.at(dotnet).versions == VersionConstraint{});
+
+        ProbeFixture fixture;
+        const std::pair<RequirementId, fs::path> tools[]{
+            {editor, fixture.root / "Engine/Binaries/Win64/UnrealEditor-Cmd.exe"},
+            {automation_tool, fixture.root / "Engine/Binaries/DotNET/AutomationTool/AutomationTool.dll"},
+            {dotnet, fixture.root / "Engine/Binaries/ThirdParty/DotNet/6.0.302/windows/dotnet.exe"},
+        };
+        const auto inspect = [&](const RequirementId &id) {
+            const auto &required = requirements.at(id).versions;
+            return dh::environment::inspect(
+                       required,
+                       dh::observe_unreal_requirement(fixture.root, id, required, resolution.dotnet_scope))
+                .state;
+        };
+        for (const auto &[id, path] : tools)
+        {
+            Assert::IsTrue(inspect(id) == InspectionState::missing);
+            fixture.write(path);
+            Assert::IsTrue(inspect(id) == InspectionState::satisfied);
+        }
+
+        Assert::IsTrue(dh::locate(fixture.root, dh::HostTarget::Windows).dotnet == tools[2].second);
+        for (const auto &[id, path] : tools)
+        {
+            fs::remove(path);
+            Assert::IsTrue(inspect(id) == InspectionState::missing);
+            Assert::ExpectException<std::runtime_error>(
+                [&] { dh::locate(fixture.root, dh::HostTarget::Windows); });
+            fixture.write(path);
+        }
+    }
+
     TEST_METHOD(BundledDotnetProbeReadsInstalledSdkVersionWithoutRunningIt)
     {
-        namespace fs = std::filesystem;
         using dh::environment::InspectionState;
-        const auto ticks = std::chrono::steady_clock::now().time_since_epoch().count();
-
-        struct Fixture
-        {
-            fs::path root;
-
-            ~Fixture()
-            {
-                std::error_code error;
-                fs::remove_all(root, error);
-            }
-        } fixture{fs::temp_directory_path() / ("darkhephy-dotnet-probe-" + std::to_string(ticks))};
-
+        ProbeFixture fixture;
         const auto host = fixture.root / "Engine/Binaries/ThirdParty/DotNet/10.0/win-x64";
         const auto sdk_directory = host / "sdk/10.0.203";
         fs::create_directories(sdk_directory);
@@ -145,22 +198,27 @@ TEST_CLASS(UnrealEnvironmentTests)
         {
             const auto result = dh::resolve_unreal_environment(ue58, win64, win64, std::span(&capability, 1));
             const auto &requirements = std::get<ResolvedEnvironment>(result.requirements);
-            Assert::AreEqual(size_t{1}, requirements.size());
-            Assert::IsTrue(requirements.contains(editor));
+            Assert::AreEqual(size_t{3}, requirements.size());
+            Assert::IsTrue(requirements.contains(editor) && requirements.contains(automation_tool) &&
+                           requirements.contains(dotnet));
         }
 
-        constexpr Capability build_editor[]{Capability::EditorBuild};
-        const auto build = dh::resolve_unreal_environment(ue58, win64, win64, build_editor);
-        const auto &build_requirements = std::get<ResolvedEnvironment>(build.requirements);
-        Assert::AreEqual(size_t{4}, build_requirements.size());
-        Assert::IsTrue(build_requirements.contains(compiler) && build_requirements.contains(sdk) &&
-                       build_requirements.contains(automation_tool) && build_requirements.contains(dotnet));
+        for (const auto capability : {Capability::EditorBuild, Capability::Compilation})
+        {
+            const auto build = dh::resolve_unreal_environment(ue58, win64, win64, std::span(&capability, 1));
+            const auto &build_requirements = std::get<ResolvedEnvironment>(build.requirements);
+            Assert::AreEqual(size_t{5}, build_requirements.size());
+            Assert::IsTrue(build_requirements.contains(compiler) && build_requirements.contains(sdk) &&
+                           build_requirements.contains(editor) &&
+                           build_requirements.contains(automation_tool) &&
+                           build_requirements.contains(dotnet));
+        }
 
         const auto empty = dh::resolve_unreal_environment(ue58, win64, win64, {});
         Assert::IsTrue(std::get<ResolvedEnvironment>(empty.requirements).empty());
 
         constexpr Capability mixed[]{Capability::AssetValidation, Capability::EditorBuild,
-                                     Capability::DevelopmentPackage, Capability::DevelopmentPackage};
+                                     Capability::Packaging, Capability::Packaging};
         const auto combined = dh::resolve_unreal_environment(ue58, win64, win64, mixed);
         Assert::IsTrue(std::get<ResolvedEnvironment>(combined.requirements).at(compiler).sources.size() == 1);
     }
@@ -218,7 +276,7 @@ pipeline qa {
 }
 )");
         const auto custom = dh::environment_recipes(definition);
-        constexpr Capability package[]{Capability::DevelopmentPackage};
+        constexpr Capability package[]{Capability::Packaging};
         const auto compatible = dh::resolve_unreal_environment(
             ue58, win64, win64, package, custom, definition.pipelines.at("qa").selected_environment());
         const auto &requirements = std::get<ResolvedEnvironment>(compatible.requirements);

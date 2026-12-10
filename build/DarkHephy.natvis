@@ -17,11 +17,11 @@
     <Expand><Item Name="Provider">provider</Item><Item Name="Capabilities">capabilities</Item></Expand>
   </Type>
   <Type Name="dh::ResolvedPlan">
-    <DisplayString>{workflow_name} via {engine_resource.provider} on {host_target}</DisplayString>
+    <DisplayString>{workflow_name} via {engine_resource.provider} on {build_host}</DisplayString>
     <Expand>
       <Item Name="Workflow">workflow_name</Item>
       <Item Name="Engine">engine_resource</Item>
-      <Item Name="Host Target">host_target</Item>
+      <Item Name="Host">build_host</Item>
       <Item Name="Steps">resolved_steps</Item>
       <Item Name="Environment">environment_plan</Item>
     </Expand>
@@ -56,7 +56,11 @@
   </Type>
   <Type Name="dh::ResolvedStep">
     <DisplayString>{operation}</DisplayString>
-    <Expand><Item Name="Operation">operation</Item><Item Name="Required Capabilities">required_capabilities</Item><Item Name="Package">package</Item><Item Name="Publication">publish</Item></Expand>
+    <Expand><Item Name="Operation">operation</Item><Item Name="Required Capabilities">required_capabilities</Item><Item Name="Build">build</Item><Item Name="Package">package</Item><Item Name="Publication">publish</Item></Expand>
+  </Type>
+  <Type Name="dh::ResolvedBuild">
+    <DisplayString>{specification}</DisplayString>
+    <Expand><Item Name="Specification">specification</Item><Item Name="Discovered Target">target</Item></Expand>
   </Type>
   <Type Name="dh::Step">
     <DisplayString>{operation}</DisplayString>
@@ -86,7 +90,7 @@
   </Type>
   <Type Name="dh::UnrealEnvironmentResolution">
     <DisplayString>Unreal environment recipe v{recipe_version}</DisplayString>
-    <Expand><Item Name="Recipe Version">recipe_version</Item><Item Name="Requirements">requirements</Item></Expand>
+    <Expand><Item Name="Recipe Version">recipe_version</Item><Item Name=".NET Inspection Scope">dotnet_scope</Item><Item Name="Requirements">requirements</Item></Expand>
   </Type>
   <Type Name="dh::UnrealTools"><DisplayString>UE editor {editor}</DisplayString><Expand><Item Name="Editor">editor</Item><Item Name="Automation Tool">automation</Item><Item Name="Runtime">dotnet</Item></Expand></Type>
   <Type Name="dh::cli::Options"><DisplayString>{command} {name}</DisplayString><Expand><Item Name="Workflow">name</Item><Item Name="Definition">file</Item><Item Name="Project">project</Item><Item Name="Engine">engine</Item><Item Name="Output">out</Item><Item Name="JSON">json</Item></Expand></Type>
@@ -115,7 +119,7 @@
   </Type>
   <Type Name="dh::WorkflowEnvironment">
     <DisplayString>{recipe}</DisplayString>
-    <Expand><Item Name="Capabilities">capabilities</Item></Expand>
+    <Expand><Item Name="Host">host</Item><Item Name="Steps">steps</Item><Item Name="Capabilities">capabilities</Item></Expand>
   </Type>
   <Type Name="dh::environment::Observation">
     <DisplayString>{state} {detail}</DisplayString>

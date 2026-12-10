@@ -90,8 +90,9 @@ Capability operation_capability(Operation operation)
     case Operation::Test:
         return Capability::AutomationTests;
     case Operation::Package:
-        return Capability::DevelopmentPackage;
+        return Capability::Packaging;
     case Operation::Build:
+        return Capability::Compilation;
     case Operation::Publish:
     case Operation::Setup:
         break;
@@ -284,8 +285,10 @@ std::string_view capability_name(Capability capability)
         return "asset_validation";
     case Capability::AutomationTests:
         return "automation_tests";
-    case Capability::DevelopmentPackage:
-        return "development_package";
+    case Capability::Compilation:
+        return "compilation";
+    case Capability::Packaging:
+        return "packaging";
     case Capability::PackageSceneSelection:
         return "package_scene_selection";
     case Capability::PackageBootScene:
@@ -325,10 +328,21 @@ const EngineAdapter &resolve_adapter(std::span<const EngineAdapter> adapters, st
 
 namespace
 {
-void bind_build_request(const Step &step, HostTarget host)
+bool has_explicit_build_request(const Step &step)
+{
+    return step.operation == Operation::Build || step.build.role || step.build.configuration ||
+           step.build.platform;
+}
+
+build::BuildSpecification bind_build_request(const Step &step, HostTarget host)
 {
     const auto &request = step.build;
     build::BuildOptions options;
+    if (step.operation == Operation::BuildEditor)
+    {
+        options.role = build::BuildRole::Editor;
+    }
+
     if (request.role)
     {
         options.role = request.role->value;
@@ -348,7 +362,7 @@ void bind_build_request(const Step &step, HostTarget host)
     const auto operation = packaging ? build::BuildOperation::Package : build::BuildOperation::Build;
     try
     {
-        build::resolve(operation, options, host);
+        return build::resolve(operation, options, host);
     }
     catch (const std::invalid_argument &error)
     {
@@ -370,8 +384,7 @@ void bind_build_request(const Step &step, HostTarget host)
     }
 }
 
-void validate_workflow_steps(const Definition &file, const std::vector<Step> &steps, HostTarget host,
-                             bool validate_publication)
+void validate_workflow_steps(const Definition &file, const std::vector<Step> &steps, HostTarget host)
 {
     size_t package_step = 0;
     bool has_setup = false;
@@ -388,7 +401,7 @@ void validate_workflow_steps(const Definition &file, const std::vector<Step> &st
             bind_package(file.engine, step.package);
             package_step = index + 1;
         }
-        else if (validate_publication && step.operation == Operation::Publish)
+        else if (step.operation == Operation::Publish)
         {
             bind_publish(file, step, package_step ? &steps[package_step - 1] : nullptr, package_step);
         }
@@ -432,65 +445,12 @@ void validate_bindings(const Definition &file, HostTarget host)
                                                   "unknown environment '" + std::string(selected) + "'"));
         }
 
-        validate_workflow_steps(file, pipeline.steps, host, true);
+        validate_workflow_steps(file, pipeline.steps, host);
     }
 }
 
-void require_supported_workflow(const Definition &file, std::string_view name)
-{
-    const auto pipeline = file.pipelines.find(name);
-    if (pipeline == file.pipelines.end())
-    {
-        return;
-    }
-
-    for (const auto &step : pipeline->second.steps)
-    {
-        if (step.operation == Operation::Build || step.build.role || step.build.configuration ||
-            step.build.platform)
-        {
-            throw std::invalid_argument(
-                at_source(step.source, "Workflow '" + std::string(name) + "' uses " +
-                                           std::string(operation_name(step.operation)) +
-                                           " specifications, which are currently supported by check only"));
-        }
-    }
-}
-
-WorkflowEnvironment workflow_environment(const Definition &file, std::string_view name)
-{
-    WorkflowEnvironment result{engine_default_environment, {}};
-    const auto steps = workflow_steps(file, name);
-    if (const auto pipeline = file.pipelines.find(name); pipeline != file.pipelines.end())
-    {
-        result.recipe = pipeline->second.selected_environment();
-        if (result.recipe != engine_default_environment && !file.environments.contains(result.recipe))
-        {
-            throw std::invalid_argument(
-                at_source(pipeline->second.environment->source,
-                          "unknown environment '" + std::string(result.recipe) + "'"));
-        }
-    }
-
-    validate_workflow_steps(file, steps, current_host_target(), false);
-    require_supported_workflow(file, name);
-    result.setup = !steps.empty() && steps.front().operation == Operation::Setup;
-    for (const auto &step : steps)
-    {
-        for (const auto &requirement : step_capabilities(step))
-        {
-            if (std::ranges::find(result.capabilities, requirement.capability) == result.capabilities.end())
-            {
-                result.capabilities.push_back(requirement.capability);
-            }
-        }
-    }
-
-    return result;
-}
-
-ResolvedPlan::ResolvedPlan(std::string_view workflow, const EngineResource &engine, HostTarget target)
-    : workflow_name(workflow), engine_resource(engine), host_target(target)
+ResolvedPlan::ResolvedPlan(std::string_view workflow, const EngineResource &engine, HostTarget host)
+    : workflow_name(workflow), engine_resource(engine), build_host(host)
 {
 }
 
@@ -504,9 +464,9 @@ const EngineResource &ResolvedPlan::engine() const
     return engine_resource;
 }
 
-HostTarget ResolvedPlan::target() const
+HostTarget ResolvedPlan::host() const
 {
-    return host_target;
+    return build_host;
 }
 
 const std::vector<ResolvedStep> &ResolvedPlan::steps() const
@@ -517,6 +477,27 @@ const std::vector<ResolvedStep> &ResolvedPlan::steps() const
 const EnvironmentPlan &ResolvedPlan::environment() const
 {
     return environment_plan;
+}
+
+WorkflowEnvironment ResolvedPlan::environment_selection() const
+{
+    WorkflowEnvironment result{environment_plan.recipe,
+                               {},
+                               !steps().empty() && steps().front().operation == Operation::Setup,
+                               host(),
+                               steps()};
+    for (const auto &step : steps())
+    {
+        for (const auto capability : step.required_capabilities)
+        {
+            if (std::ranges::find(result.capabilities, capability) == result.capabilities.end())
+            {
+                result.capabilities.push_back(capability);
+            }
+        }
+    }
+
+    return result;
 }
 
 std::string_view status_name(EnvironmentPlanStatus status)
@@ -638,15 +619,33 @@ void plan_dependencies(EnvironmentPlan &result, const WorkflowEnvironment &selec
 } // namespace
 
 ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const EngineAdapter> adapters,
-                  HostTarget target, const InspectEnvironment &inspect,
-                  const FindPreparation &find_preparation)
+                  HostTarget host, const PlanningOptions &options)
 {
     const auto &adapter = resolve_adapter(adapters, file.engine.provider);
-    validate_bindings(file);
-    const auto selected = workflow_environment(file, name);
-    ResolvedPlan result(name, file.engine, target);
-    result.environment_plan.recipe = selected.recipe;
     const auto steps = workflow_steps(file, name);
+    ResolvedPlan result(name, file.engine, host);
+    result.environment_plan.recipe = engine_default_environment;
+    if (options.scope == PlanningScope::Definition)
+    {
+        validate_bindings(file, host);
+    }
+    else
+    {
+        validate_workflow_steps(file, steps, host);
+    }
+
+    if (const auto pipeline = file.pipelines.find(name); pipeline != file.pipelines.end())
+    {
+        const auto recipe = pipeline->second.selected_environment();
+        if (recipe != engine_default_environment && !file.environments.contains(recipe))
+        {
+            throw std::invalid_argument(at_source(pipeline->second.environment->source,
+                                                  "unknown environment '" + std::string(recipe) + "'"));
+        }
+
+        result.environment_plan.recipe = recipe;
+    }
+
     size_t package_step = 0;
     for (const auto &step : steps)
     {
@@ -688,14 +687,40 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
             throw std::invalid_argument(missing);
         }
 
+        if (step.operation == Operation::Build || step.operation == Operation::BuildEditor ||
+            step.operation == Operation::Package)
+        {
+            resolved.build = ResolvedBuild{bind_build_request(step, host)};
+            if (has_explicit_build_request(step))
+            {
+                if (!options.qualify_build)
+                {
+                    throw std::invalid_argument(
+                        at_source(step.source, "Build target qualification is unavailable"));
+                }
+
+                try
+                {
+                    resolved.build->target =
+                        options.qualify_build(resolved.build->specification, resolved.package);
+                }
+                catch (const std::invalid_argument &error)
+                {
+                    throw std::invalid_argument(at_source(step.source, error.what()));
+                }
+            }
+        }
+
         result.resolved_steps.push_back(std::move(resolved));
     }
 
-    if (inspect)
+    if (options.inspect)
     {
-        if (auto evidence = inspect(selected))
+        const auto selected = result.environment_selection();
+        if (auto evidence = options.inspect(selected))
         {
-            plan_dependencies(result.environment_plan, selected, std::move(*evidence), find_preparation);
+            plan_dependencies(result.environment_plan, selected, std::move(*evidence),
+                              options.find_preparation);
         }
     }
 
@@ -705,6 +730,11 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
 int execute_plan(const ResolvedPlan &plan, const std::function<int(const ResolvedStep &, size_t)> &perform,
                  const VerifyEnvironment &verify)
 {
+    if (std::ranges::any_of(plan.steps(), [](const auto &step) { return step.build && step.build->target; }))
+    {
+        throw std::invalid_argument("Execution of inspected build and package variants is not implemented");
+    }
+
     const auto &environment = plan.environment();
     const bool setup = !plan.steps().empty() && plan.steps().front().operation == Operation::Setup;
     if (setup || environment.recipe != engine_default_environment)
