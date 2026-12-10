@@ -67,7 +67,7 @@ Each tool or SDK requires one exact numeric `version` string with one to four un
 
 Environment selection applies to the entire pipeline, independently of setup. A pipeline can include one bare `setup` as its first operation. A setup-only pipeline is valid. The `environment` field can appear anywhere inside the pipeline and does not count as an operation.
 
-`darkhephy check` accepts these declarations and checks references, setup placement and conflicts among custom version pins offline. `engine.default` is symbolic in this release, so checks against engine-supplied requirements are deferred. `plan` and `run` reject pipelines that select a custom environment or include `setup` before engine discovery or workflow execution. Pipelines using the implicit or explicit engine default without setup continue to use the existing planning and execution behavior.
+`darkhephy check` accepts these declarations and checks references, setup placement and conflicts among custom version pins offline. Offline checking treats `engine.default` as symbolic. The Unreal adapter defines a [versioned default recipe](unreal-package-qualification.md#versioned-default-environment) for use by native callers. `plan` and `run` reject pipelines that select a custom environment or include `setup` before engine discovery or workflow execution. Pipelines using the implicit or explicit engine default without setup continue to use the existing planning and execution behavior.
 
 ### Package scene selection in the current CLI
 
