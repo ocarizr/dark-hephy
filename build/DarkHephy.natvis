@@ -53,4 +53,37 @@
     <DisplayString>{key} at {directory}</DisplayString>
     <Expand><Item Name="Key">key</Item><Item Name="Directory">directory</Item></Expand>
   </Type>
+  <Type Name="dh::environment::RequirementId">
+    <DisplayString>{kind} {name}</DisplayString>
+  </Type>
+  <Type Name="dh::environment::Version">
+    <DisplayString>{major}.{minor}.{patch}.{revision}</DisplayString>
+  </Type>
+  <Type Name="dh::environment::VersionConstraint">
+    <Expand><Item Name="Inclusive minimum">minimum_</Item><Item Name="Inclusive maximum">maximum_</Item></Expand>
+  </Type>
+  <Type Name="dh::environment::RecipeId"><DisplayString>{name}</DisplayString></Type>
+  <Type Name="dh::environment::Recipe">
+    <DisplayString>{id}</DisplayString>
+    <Expand><Item Name="Parent">parent</Item><Item Name="Includes">includes</Item><Item Name="Requirements">requirements</Item><Item Name="Overrides">overrides</Item></Expand>
+  </Type>
+  <Type Name="dh::environment::ConstraintSource">
+    <DisplayString>{recipe} ({declaration})</DisplayString>
+    <Expand><Item Name="Recipe">recipe</Item><Item Name="Declaration">declaration</Item><Item Name="Versions">versions</Item></Expand>
+  </Type>
+  <Type Name="dh::environment::ResolvedRequirement">
+    <Expand><Item Name="Versions">versions</Item><Item Name="Sources">sources</Item></Expand>
+  </Type>
+  <Type Name="dh::environment::VersionConflict">
+    <DisplayString>Incompatible constraints for {id}</DisplayString>
+    <Expand><Item Name="Requirement">id</Item><Item Name="First declaration">first</Item><Item Name="Second declaration">second</Item></Expand>
+  </Type>
+  <Type Name="dh::environment::RecipeConflict">
+    <DisplayString>{issue}</DisplayString>
+    <Expand><Item Name="Issue">issue</Item><Item Name="Path">path</Item></Expand>
+  </Type>
+  <Type Name="dh::environment::UnknownOverride">
+    <DisplayString>{recipe} overrides undeclared {id}</DisplayString>
+    <Expand><Item Name="Recipe">recipe</Item><Item Name="Requirement">id</Item></Expand>
+  </Type>
 </AutoVisualizer>
