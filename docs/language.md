@@ -69,6 +69,28 @@ Environment selection applies to the entire pipeline, independently of setup. A 
 
 `darkhephy check` accepts these declarations and checks references, setup placement and conflicts among custom version pins offline. Offline checking treats `engine.default` as symbolic. The Unreal adapter defines a [versioned default recipe](unreal-package-qualification.md#versioned-default-environment) which `darkhephy doctor NAME` inspects on a prepared host. [`plan NAME`](workflows.md#preview-environment-setup) previews the selected environment and any authorized preparation under `setup`. [`run NAME`](workflows.md#run-with-a-selected-environment) verifies the selected environment and can prepare missing custom dependencies during explicit setup. Use `extends = "engine.default"` when the custom environment should retain built-in requirements for the selected capabilities. The declaration selects versions independently of how the worker is prepared. `setup` is optional for an already prepared worker and authorizes preparation only through a matching operator grant. Pipelines using the implicit or explicit engine default without setup still support offline previews and retain legacy execution.
 
+### Build and package specifications
+
+```text
+pipeline build {
+    build { role = "editor" configuration = "development" }
+    package { configuration = "shipping" }
+    package { role = "server" configuration = "development" }
+}
+```
+
+A named pipeline can contain bare `build` and `package` steps or give either step a block. Each step has its own options. The following fields take case-sensitive strings and may appear in any order, once per step.
+
+| Field | Accepted values | Default |
+| --- | --- | --- |
+| `role` | `game`, `editor`, `client`, `server` | `game` |
+| `configuration` | `debug`, `debuggame`, `development`, `test`, `shipping` | `development` |
+| `platform` | `windows`, `linux`, `macos` | The desktop platform running Dark Hephy |
+
+`darkhephy check` applies these rules offline. An explicit platform must match the host running the check. The Editor role cannot be packaged, and Editor builds cannot use Test or Shipping. A package block can also include scene selection, boot and strict verification fields.
+
+In 0.2.2, named `doctor`, `plan` and `run` reject workflows containing any `build` step or a `package` step with any of these three fields, including explicit defaults. They reject the workflow before inspecting dependencies, preparing the worker or launching a child process. Built-in preflight still uses its existing Editor build. Packages using the existing scene, boot and strict options retain the Development workflow. `build` remains available as a user pipeline name.
+
 ### Package scene selection in the current CLI
 
 The engine's `scenes` object maps user-defined identifiers to adapter asset ID strings. A `package` step may specify `scenes` as a comma-separated array of quoted logical names, `boot` as one quoted logical name from that array, and `strict` as a boolean. Each step keeps its own options and the scenes stay in the order written. The engine declaration can appear after its pipelines. See the [Harbor example](../examples/project/Build.dh).
@@ -99,17 +121,17 @@ Run `darkhephy check` to validate the definition and store bindings. Use `darkhe
 | `test` | `test { suite = "smoke" }` |
 | `lightbake` | `bake { kind = "lighting" }` using `engine.bake_scenes` |
 
-The default target is the host desktop (`windows`, `linux` or `macos`). `--target` selects a game target and takes precedence over that default. An operation with no target dimension ignores it. The resolved target appears in the plan. Edition 1 has no implicit pipeline named `default`.
+The default target is the host desktop (`windows`, `linux` or `macos`). The planned `--target` option would select a game target for operations with a target dimension. Edition 1 has no implicit pipeline named `default`.
 
 ## Portable operation catalog
 
 | Step | Fields and defaults | Required result |
 | --- | --- | --- |
-| `build` | `role` is `editor`, `game` (default) or `server`. `configuration` is `development` (default) or `shipping`. Invalid role/configuration pairs fail planning. | Build manifest for the role and target |
+| `build` | `role`, `configuration` and `platform` as defined under [Build and package specifications](#build-and-package-specifications) | Build manifest for the role and target |
 | `validate` | No fields | Diagnostics for the project's registered validators |
 | `cook` | Optional `scenes`, optional `strict` (default `false`) | Cooked inventory with target and selection |
 | `stage` | No fields | Runnable staged build for the selected target |
-| `package` | Optional `scenes`, `boot`, `strict` as above and `configuration` as for build | Package manifest, inventory, product directory |
+| `package` | Optional `scenes`, `boot` and `strict`, plus the same specification fields as `build` | Package manifest, inventory, product directory |
 | `test` | `suite` defaults to `smoke` | JUnit cases and engine evidence, zero matching cases fails |
 | `bake` | `kind` required (`lighting` or `navigation`), optional `scenes` defaulting to `bake_scenes` | Validated change set. Missing selection fails planning. |
 | `publish` | `to` required, names a store | Verified immutable receipt for the nearest preceding package in this pipeline |

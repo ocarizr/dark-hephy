@@ -1,4 +1,5 @@
 #pragma once
+#include "build.hpp"
 #include "environment.hpp"
 #include <cstddef>
 #include <map>
@@ -12,6 +13,7 @@ namespace dh
 enum class Operation
 {
     BuildEditor,
+    Build,
     Validate,
     Test,
     Package,
@@ -27,14 +29,16 @@ struct OperationSpec
 };
 
 inline constexpr OperationSpec build_editor_operation{Operation::BuildEditor, "build_editor", false};
+inline constexpr OperationSpec build_operation{Operation::Build, "build", true};
 inline constexpr OperationSpec validate_operation{Operation::Validate, "validate", true};
 inline constexpr OperationSpec test_operation{Operation::Test, "test", true};
 inline constexpr OperationSpec package_operation{Operation::Package, "package", true};
 inline constexpr OperationSpec publish_operation{Operation::Publish, "publish", true};
 inline constexpr OperationSpec setup_operation{Operation::Setup, "setup", true};
 inline constexpr std::string_view directory_provider = "directory";
-inline constexpr OperationSpec operations[]{build_editor_operation, validate_operation, test_operation,
-                                            package_operation,      publish_operation,  setup_operation};
+inline constexpr OperationSpec operations[]{build_editor_operation, build_operation,   validate_operation,
+                                            test_operation,         package_operation, publish_operation,
+                                            setup_operation};
 inline constexpr std::string_view engine_default_environment = "engine.default";
 
 inline constexpr std::string_view preflight_workflow = "preflight";
@@ -78,12 +82,21 @@ struct PackageOptions
     bool operator==(const PackageOptions &) const = default;
 };
 
+struct BuildRequest
+{
+    std::optional<Located<build::BuildRole>> role;
+    std::optional<Located<build::BuildConfiguration>> configuration;
+    std::optional<Located<build::TargetPlatform>> platform;
+    bool operator==(const BuildRequest &) const = default;
+};
+
 struct Step
 {
     Operation operation;
     PackageOptions package{};
     std::optional<Located<std::string>> publish_to{};
     SourceLocation source{};
+    BuildRequest build{};
     bool operator==(const Step &) const = default;
 };
 

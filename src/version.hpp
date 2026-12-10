@@ -1,2 +1,2 @@
 #pragma once
-#define DARKHEPHY_VERSION "0.2.1"
+#define DARKHEPHY_VERSION "0.2.2"

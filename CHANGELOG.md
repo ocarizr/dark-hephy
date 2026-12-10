@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.2.2
+
+### Added
+
+- Accept bare and block build steps and validate optional role, configuration and platform fields on build and package steps in format 1 pipelines. Offline checking applies native desktop and Editor restrictions. Named doctor, plan and run reject workflows using the new syntax before dependency inspection, setup or execution.
+
 ## 0.2.1
 
 ### Added

@@ -6,6 +6,7 @@
     <ClInclude Include="../src/host_target.hpp" />
     <ClInclude Include="../src/model.hpp" />
     <ClCompile Include="../src/workflow.cpp" />
+    <ProjectReference Include="build_specification.vcxproj"><Project>{670D0A84-F70C-4538-8279-7BE71EB83215}</Project></ProjectReference>
     <ProjectReference Include="environment.vcxproj"><Project>{670D0A84-F70C-4538-8279-7BE71EB83209}</Project></ProjectReference>
 
   </ItemGroup>

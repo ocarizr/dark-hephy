@@ -71,6 +71,34 @@ engine unreal { project = "Game.uproject" }
         Assert::IsTrue(sdk.version.value == dh::environment::Version{4294967295u, 0, 2, 4});
     }
 
+    TEST_METHOD(ParsesIndependentBuildAndPackageRequests)
+    {
+        constexpr std::string_view source = R"(format 1
+pipeline build {
+    build
+    build { role = "editor" configuration = "development" }
+    package { configuration = "shipping" }
+    package { role = "server" configuration = "development" }
+}
+engine unreal { project = "Game.uproject" }
+)";
+        const auto file = dh::parse(source);
+        const auto &steps = file.pipelines.at("build").steps;
+        Assert::AreEqual(size_t{4}, steps.size());
+        Assert::IsTrue(steps[0].operation == dh::Operation::Build);
+        Assert::IsFalse(steps[0].build.role.has_value());
+        Assert::IsFalse(steps[0].build.configuration.has_value());
+        Assert::IsFalse(steps[0].build.platform.has_value());
+        Assert::IsTrue(steps[1].build.role->value == dh::build::BuildRole::Editor);
+        Assert::AreEqual(source.find(R"("editor")") + 1, steps[1].build.role->source.byte);
+        Assert::IsTrue(steps[1].build.configuration->value == dh::build::BuildConfiguration::Development);
+        Assert::IsTrue(steps[2].operation == dh::Operation::Package);
+        Assert::IsFalse(steps[2].build.role.has_value());
+        Assert::IsTrue(steps[2].build.configuration->value == dh::build::BuildConfiguration::Shipping);
+        Assert::IsTrue(steps[3].build.role->value == dh::build::BuildRole::Server);
+        Assert::IsTrue(steps[3].build.configuration->value == dh::build::BuildConfiguration::Development);
+    }
+
     TEST_METHOD(RejectsEmptyPipeline)
     {
         Assert::ExpectException<std::invalid_argument>(

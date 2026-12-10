@@ -60,7 +60,10 @@
   </Type>
   <Type Name="dh::Step">
     <DisplayString>{operation}</DisplayString>
-    <Expand><Item Name="Operation">operation</Item><Item Name="Package">package</Item></Expand>
+    <Expand><Item Name="Operation">operation</Item><Item Name="Build Request">build</Item><Item Name="Package">package</Item><Item Name="Source">source</Item></Expand>
+  </Type>
+  <Type Name="dh::BuildRequest">
+    <Expand><Item Name="Role">role</Item><Item Name="Configuration">configuration</Item><Item Name="Platform">platform</Item></Expand>
   </Type>
   <Type Name="dh::PackageOptions">
     <Expand><Item Name="Scenes">scenes</Item><Item Name="Boot">boot</Item><Item Name="Strict">strict</Item></Expand>
