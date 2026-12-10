@@ -1,20 +1,22 @@
 version: 2.1
 
 jobs:
-  preflight:
+  validate:
     machine: true
-    resource_class: studio/ue5-linux
+    resource_class: studio/ue5-win64
     steps:
       - checkout
       - run:
-          name: Preflight
-          command: darkhephy run preflight --out reports
-      - store_test_results:
-          path: reports/tests
+          name: Validate assets
+          shell: powershell.exe
+          command: |
+            $ErrorActionPreference = 'Stop'
+            darkhephy run studio_validate --out reports/run
+            exit $LASTEXITCODE
       - store_artifacts:
           path: reports
 
 workflows:
   validate:
     jobs:
-      - preflight
+      - validate

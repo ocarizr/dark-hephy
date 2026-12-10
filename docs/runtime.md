@@ -14,7 +14,15 @@ Commands below are the v1.0 design. See the [workflow guide](workflows.md) for t
 | `darkhephy bootstrap` | Explicitly installs the matching signed tool/provider bundle to the user cache. CI may preinstall the same pinned bundle offline. |
 | `darkhephy lsp` | Starts the shared language server over standard input/output. Logs go to standard error. |
 
+## Current environment execution
+
+The CLI replans at run time. Selected custom environments and explicit setup add an environment verification boundary before engine work. Plan checks capabilities and the relevant operator policy, reads dependency evidence and lists proposed preparation effects. The output and publication paths must pass containment checks before setup starts. Provisioning reloads the current grants per action, serializes writes per destination and verifies private output before committing it. The runtime reinspects the selected requirements and checks engine capabilities again before invoking a dependent step.
+
+The run writes `environment.json` for an explicit setup or a custom environment, including preparation outcomes and inspections it reached. A prepared worker can run a custom workflow without setup. The child environment receives selected custom tool and SDK paths in `DARKHEPHY_TOOL_<NAME>` and `DARKHEPHY_SDK_<NAME>`. A failed or cancelled environment phase stops engine work and publication. A later run can reuse each dependency that was committed before the interruption. Engine processes already running can reach the next launch or step boundary before cancellation takes effect. Separate project checkouts are required for independent concurrent engine work. [Workflow guide](workflows.md#run-with-a-selected-environment) · [Qualification](environment-qualification.md)
+
 ## Planner and executor
+
+The following planner and executor contract describes the v1.0 design.
 
 1. Parse the file into a source-spanned syntax tree. Bind names and typed options. Preserve the source range of the recipe or user step that caused each generated requirement.
 2. Resolve the one engine and the named stores against the installed bundle. Resolve logical scene and suite names. Read the active worktree's revision and host profile. Select an exact engine install by project association or a provisioned binding. Ambiguity lists candidates and fails.

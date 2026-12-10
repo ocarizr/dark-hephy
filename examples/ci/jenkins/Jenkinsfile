@@ -1,16 +1,19 @@
 pipeline {
-    agent { label 'darkhephy-ue5-linux' }
+    agent { label 'darkhephy-ue5-win64' }
 
     stages {
-        stage('Preflight') {
+        stage('Validate assets') {
             steps {
-                sh 'darkhephy run preflight --out reports'
+                powershell '''
+                    $ErrorActionPreference = 'Stop'
+                    darkhephy run studio_validate --out reports/run
+                    exit $LASTEXITCODE
+                '''
             }
         }
     }
     post {
         always {
-            junit testResults: 'reports/tests/*.xml', allowEmptyResults: true
             archiveArtifacts artifacts: 'reports/**', allowEmptyArchive: true
         }
     }

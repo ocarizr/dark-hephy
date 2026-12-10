@@ -310,37 +310,235 @@ def build_tool_preflight(build: LauncherBuild) -> None:
     )
 
 
+LAUNCHER_BUILDS = (
+    launcher_release(3, 2, 29314046, "27405482", "14.36.32532"),
+    launcher_release(4, 4, 35576357, "33043543", "14.38.33130"),
+    launcher_release(5, 4, 40574608, "37670630", "14.52.36815"),
+    launcher_release(6, 1, 44394996, "43139311", "14.52.36815"),
+    launcher_release(7, 4, 51494982, "47537391", "14.44.35207"),
+    UE58,
+    UE59,
+)
+
+EDITOR_REQUIREMENTS = {"unreal_editor"}
+BUILD_REQUIREMENTS = {"unreal_automation_tool", "unreal_dotnet", "msvc", "windows_sdk"}
+PACKAGE_REQUIREMENTS = EDITOR_REQUIREMENTS | BUILD_REQUIREMENTS | {"unreal_pak"}
+STUDIO_SDK_VERSION = "2.4.0"
+DOTNET_PINS = {
+    3: "6.0.302",
+    4: "6.0.302",
+    5: "8.0.300",
+    6: "8.0.300",
+    7: "8.0.412",
+}
+
+
+def release_id(build: LauncherBuild) -> str:
+    version = ".".join(map(str, build.version[:3]))
+    return f"{version}-preview2" if build == UE59 else version
+
+
+@pytest.mark.parametrize("build", LAUNCHER_BUILDS, ids=release_id)
+def test_win64_environment_through_cli(build: LauncherBuild):
+    engine_root = os.environ.get(build.variable)
+    if sys.platform != "win32" or not engine_root:
+        pytest.skip(f"Set {build.variable} to the exact Launcher install")
+
+    engine = Path(engine_root).resolve(strict=True)
+    version = read_json(engine / "Engine/Build/Build.version")
+    assert (
+        tuple(
+            version[key]
+            for key in ("MajorVersion", "MinorVersion", "PatchVersion", "Changelist")
+        )
+        == build.version
+    )
+    modules = read_json(engine / "Engine/Binaries/Win64/UnrealEditor.modules")
+    assert modules["BuildId"] == build.build_id
+    assert (engine / "Engine/Build/InstalledBuild.txt").is_file()
+
+    root = Path(os.environ["DARKHEPHY_QUALIFICATION_OUT"]).resolve(strict=True)
+    work = Path(tempfile.mkdtemp(prefix="env-", dir=root))
+    print(f"{build.label} environment evidence at {work}", flush=True)
+    write_json(work / "engine.json", {"root": str(engine), "label": build.label})
+    descriptor = work / "Fixture.uproject"
+    plugins = [{"Name": "DataValidation", "Enabled": True}]
+    if (engine / "Engine/Plugins/FX/Cascade/Cascade.uplugin").is_file():
+        plugins.append({"Name": "Cascade", "Enabled": True})
+
+    write_json(
+        descriptor,
+        {
+            "FileVersion": 3,
+            "DisableEnginePluginsByDefault": True,
+            "Plugins": plugins,
+        },
+    )
+    (work / "Content").mkdir()
+    (work / "Config").mkdir()
+    (work / "Config/DefaultEngine.ini").write_text(
+        "[Analytics]\nbSuppressCommandletAnalytics=true\n",
+        encoding="ascii",
+    )
+    (work / "temp").mkdir()
+    sample = Path(__file__).resolve().parents[2] / "examples/ci/Build.dh"
+    (work / "Build.dh").write_text(
+        sample.read_text(encoding="utf-8").replace(
+            'project = "Harbor/Harbor.uproject"',
+            'project = "Fixture.uproject" scenes = { quay = "/Game/Maps/Quay" }',
+        )
+        + "\npipeline empty_setup { setup }\n"
+        + 'pipeline selected_package { package { scenes = ["quay"] strict = true } }\n',
+        encoding="utf-8",
+    )
+    dependencies = work / "worker"
+    dependencies.mkdir()
+    staging = work / "staging"
+    sdk = staging / "sdk/id-studio_sdk"
+    (sdk / "include").mkdir(parents=True)
+    (sdk / "include/fixture.h").write_text(
+        "// Qualification fixture\n", encoding="ascii"
+    )
+    (sdk / "version.txt").write_text(f"{STUDIO_SDK_VERSION}\n", encoding="ascii")
+    installed = dependencies / "sdk/id-studio_sdk"
+    installed.parent.mkdir()
+
+    profile = work / "profile.json"
+    write_json(
+        profile,
+        {
+            "schema": 1,
+            "prepare": {
+                "sdk": {
+                    "studio_sdk": {
+                        "version": STUDIO_SDK_VERSION,
+                        "sourceRoot": staging.as_posix(),
+                    }
+                }
+            },
+        },
+    )
+    binary = Path(os.environ["DARKHEPHY_BINARY"]).resolve(strict=True)
+    env = {
+        **os.environ,
+        "DARKHEPHY_ENGINE_ROOT": str(engine),
+        "DARKHEPHY_DEPENDENCY_ROOT": str(dependencies),
+        "DARKHEPHY_PROFILE": str(profile),
+        "TEMP": str(work / "temp"),
+        "TMP": str(work / "temp"),
+        "UE-LocalDataCachePath": str(work / "ddc"),
+        "UE-SharedDataCachePath": "None",
+        "UE-ZenDataPath": str(work / "zen"),
+    }
+    evidence = work / "cli"
+    evidence.mkdir()
+
+    def cli(*args, status=0, timeout=30):
+        argv = [str(binary), *args]
+        result = subprocess.run(
+            argv,
+            cwd=work,
+            env=env,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=timeout,
+        )
+        key = f"{args[0]}-{args[1]}-{len(list(evidence.glob('*.json'))):02}"
+        write_json(
+            evidence / f"{key}.json",
+            {
+                "argv": argv,
+                "exit": result.returncode,
+                "stdout": result.stdout,
+                "stderr": result.stderr,
+            },
+        )
+        assert result.returncode == status, (argv, result.stdout, result.stderr)
+        return result.stdout
+
+    def snapshot():
+        return {
+            path.relative_to(work): (path.stat().st_mtime_ns, sha256(path))
+            if path.is_file()
+            else None
+            for path in work.rglob("*")
+            if path != evidence and evidence not in path.parents
+        }
+
+    before = snapshot()
+    cli("check", "--file", "Build.dh")
+    for workflow, names in (
+        ("validate", EDITOR_REQUIREMENTS),
+        ("test", EDITOR_REQUIREMENTS),
+        ("preflight", EDITOR_REQUIREMENTS | BUILD_REQUIREMENTS),
+        ("package", PACKAGE_REQUIREMENTS),
+        ("selected_package", PACKAGE_REQUIREMENTS),
+        ("empty_setup", set()),
+    ):
+        report = json.loads(cli("plan", workflow, "--json"))["environment"]
+        assert report["status"] == "ready", report
+        assert report["recipe"] == "engine.default"
+        rows = {item["name"]: item for item in report["requirements"]}
+        assert rows.keys() == names
+        assert all(item["inspection"] == "satisfied" for item in rows.values())
+        if "msvc" in names:
+            assert rows["msvc"]["required_version"] == build.msvc_family
+            assert rows["windows_sdk"]["required_version"] == WINDOWS_SDK.removesuffix(
+                ".0"
+            )
+            dotnet = rows["unreal_dotnet"]
+            pin = DOTNET_PINS.get(build.version[1])
+            assert dotnet["required_version"] == (pin or "any version")
+            assert dotnet["detected_version"]
+            if pin:
+                assert dotnet["detected_version"] == pin
+
+        doctor = cli("doctor", workflow)
+        assert not names or len(doctor.splitlines()) == len(names)
+
+    missing = json.loads(cli("plan", "studio_validate", "--json", status=3))
+    assert missing["environment"]["status"] == "blocked"
+    assert (
+        cli("doctor", "studio_validate", status=3).count("missing sdk studio_sdk") == 1
+    )
+    setup = json.loads(cli("plan", "studio_setup", "--json"))
+    assert setup["environment"]["status"] == "preparable"
+    assert [action["action"] for action in setup["steps"][0]["setup"]["actions"]] == [
+        "activate_staged_dependency"
+    ]
+    assert snapshot() == before
+
+    if build in (UE58, UE59):
+        cli("run", "studio_setup", "--out", "reports/setup", timeout=300)
+        receipt = read_json(work / "reports/setup/environment.json")
+        assert receipt["status"] == "verified"
+        assert [row["outcome"] for row in receipt["preparation"]] == ["installed"]
+        cli("run", "studio_setup", "--out", "reports/repeat", timeout=300)
+        repeat = read_json(work / "reports/repeat/environment.json")
+        assert repeat["status"] == "verified" and repeat["preparation"] == []
+    else:
+        shutil.copytree(sdk, installed)
+
+    run = cli("run", "studio_validate", "--out", "reports/run", timeout=300)
+    assert "Execution of commandlet took:" in run
+    receipt = read_json(work / "reports/run/environment.json")
+    assert receipt["status"] == "verified"
+    assert receipt["preparation"] == []
+    assert {row["name"] for row in receipt["requirements"]} == {
+        "unreal_editor",
+        "studio_sdk",
+    }
+
+
 @pytest.mark.parametrize(
     ("build", "destination"),
     [
-        pytest.param(
-            launcher_release(3, 2, 29314046, "27405482", "14.36.32532"),
-            "local",
-            id="5.3.2-local",
+        *(
+            pytest.param(build, "local", id=f"{release_id(build)}-local")
+            for build in LAUNCHER_BUILDS
         ),
-        pytest.param(
-            launcher_release(4, 4, 35576357, "33043543", "14.38.33130"),
-            "local",
-            id="5.4.4-local",
-        ),
-        pytest.param(
-            launcher_release(5, 4, 40574608, "37670630", "14.52.36815"),
-            "local",
-            id="5.5.4-local",
-        ),
-        pytest.param(
-            launcher_release(6, 1, 44394996, "43139311", "14.52.36815"),
-            "local",
-            id="5.6.1-local",
-        ),
-        pytest.param(
-            launcher_release(7, 4, 51494982, "47537391", "14.44.35207"),
-            "local",
-            id="5.7.4-local",
-        ),
-        pytest.param(UE58, "local", id="5.8.4-local"),
         pytest.param(UE58, "mounted", id="5.8.4-mounted"),
-        pytest.param(UE59, "local", id="5.9.0-preview2-local"),
     ],
 )
 def test_win64_scene_inventory_through_cli(build: LauncherBuild, destination: str):
@@ -446,10 +644,10 @@ def test_win64_scene_inventory_through_cli(build: LauncherBuild, destination: st
         profile_env["DARKHEPHY_PROFILE"] = str(profile)
         print(f"Mounted QA evidence at {allowed}", flush=True)
     else:
-        drop = work / "artifacts/qa"
+        drop = work / "qa"
 
     definition = work / "Build.dh"
-    store_path = drop.as_posix() if destination == "mounted" else "artifacts/qa"
+    store_path = drop.as_posix() if destination == "mounted" else "qa"
     definition.write_text(
         'format 1\nengine unreal { project = "fixture/Shore.uproject" '
         f'scenes = {{ quay = "{REQUESTED}" farther = "{SECOND}" }} }}\n'

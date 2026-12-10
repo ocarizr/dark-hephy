@@ -24,6 +24,7 @@ The engine resource supplies the project, resolves the installed editor and impl
 | Connecting studio infrastructure | [Providers](providers.md) | Source control, storage, symbols, DDC, build acceleration and SDK |
 | Configuring a build server | [CI integrations](ci.md) | Jenkins, Horde, TeamCity, CircleCI and GitLab examples |
 | Implementing the editor experience | [VS Code](editor.md) | Language server, diagnostics, commands and distribution |
+| Checking environment support | [Build environment qualification](environment-qualification.md) | Exact Unreal identities, observed dependencies and exercised runtime paths |
 | Building Dark Hephy itself | [Native development](native-development.md) | Visual Studio, MSBuild and native release artifacts |
 | Reviewing scope or accepting a release | [Delivery and acceptance](acceptance.md) | Milestones, scenario coverage, usability and regression gates |
 
@@ -48,5 +49,7 @@ flowchart LR
     U --> T["UBT, UAT, editor and commandlets"]
     X --> O["Reports, manifests and products"]
 ```
+
+The current environment path resolves the workflow's capability-scoped Unreal recipe and any selected custom inheritance. Inspection feeds the planner's readiness report. During a run, an explicit `setup` permits the Provisioning library to materialize authorized custom dependencies. The runtime verifies the resulting environment before launching the adapter and passes the paths of selected custom dependencies to its children. Operator profiles supply preparation grants independently of the game definition. [Runtime](runtime.md#current-environment-execution) · [Providers](providers.md#environment-preparation-grants)
 
 Product name in prose is **Dark Hephy**. Executable, package identifier and language identifier are `darkhephy`. The name derives from Hephaestus, the smith of Greek mythology. CLI verbs describe the work in the vocabulary game teams already use.

@@ -1,0 +1,19 @@
+format 1
+
+engine unreal { project = "Harbor/Harbor.uproject" }
+
+environment studio {
+  extends = "engine.default"
+  sdk studio_sdk { version = "2.4" }
+}
+
+pipeline studio_validate {
+  environment = "studio"
+  validate
+}
+
+pipeline studio_setup {
+  environment = "studio"
+  setup
+  validate
+}

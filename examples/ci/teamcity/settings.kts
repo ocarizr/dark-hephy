@@ -5,28 +5,21 @@ version = "2025.07"
 
 project {
     buildType {
-        id("DarkHephy_Preflight")
-        name = "Dark Hephy Preflight"
+        id("DarkHephy_StudioValidate")
+        name = "Dark Hephy Studio Validation"
         vcs {
             root(DslContext.settingsRoot)
             cleanCheckout = true
         }
         requirements {
-            equals("darkhephy.engine", "ue5-linux")
+            equals("darkhephy.engine", "ue5-win64")
         }
         steps {
             script {
-                name = "Preflight"
-                scriptContent = "darkhephy run preflight --out reports"
+                name = "Validate assets"
+                scriptContent = "darkhephy run studio_validate --out reports/run"
             }
         }
-        artifactRules = "reports/** => preflight"
-        features {
-            feature {
-                type = "xml-report-plugin"
-                param("xmlReportParsing.reportType", "junit")
-                param("xmlReportParsing.reportDirs", "reports/tests/*.xml")
-            }
-        }
+        artifactRules = "reports/** => validation"
     }
 }

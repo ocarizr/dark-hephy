@@ -10,7 +10,7 @@ Build [DarkHephy.sln](DarkHephy.sln) in Visual Studio 2026 with MSVC v145, selec
 $env:DARKHEPHY_ENGINE_ROOT = 'C:/Program Files/Epic Games/UE_5.8'
 darkhephy init
 darkhephy check
-darkhephy doctor
+darkhephy doctor preflight
 darkhephy plan preflight
 darkhephy run preflight
 darkhephy run package
@@ -27,6 +27,12 @@ pipeline qa { validate package }
 Run `darkhephy run qa` to execute those steps in order. Built-ins are `preflight`, `validate`, `test` and `package`. Preflight builds the editor, runs the Data Validation commandlet, then runs Unreal's Smoke filter. Engine output streams to the console. Smoke tests retain the engine log and native JSON report. A failed step stops the workflow. Runs write under `.darkhephy/runs` or an explicitly selected **new** directory (`--out PATH`). The package archive is printed at the end of its step.
 
 Dark Hephy accepts one Unreal resource, scene aliases, directory stores and ordered pipelines. Bare packages use project settings. The [QA workflow guide](docs/workflows.md#publish-a-verified-qa-package) shows how to select maps, verify the boot map and package inventory, and publish the verified stage. These options are qualified for Win64 Development legacy Pak on the exact Epic Launcher builds in the [Unreal qualification matrix](docs/unreal-package-qualification.md#build-matrix), from 5.3.2 through 5.9 Preview 2.
+
+## Build environments
+
+Use `darkhephy doctor NAME` to inspect the selected workflow's dependencies and `darkhephy plan NAME --json` to preview readiness. The built-in Unreal recipe inspects the installed editor, AutomationTool, bundled .NET, UnrealPak, MSVC and Windows SDK as needed for the selected operations on the exact qualified Windows x64 builds. Install those prerequisites outside Dark Hephy.
+
+A custom `environment` can inherit `engine.default` and pin studio tools or SDKs. Use an externally prepared worker, or add `setup` first to allow preparation of missing custom dependencies with exact-version operator grants on Windows x64. Runs verify the selected requirements and give child processes the resolved custom tool and SDK paths. See [worker setup and verification](docs/workflows.md#run-with-a-selected-environment), [CI examples](docs/ci.md) and [qualification evidence](docs/environment-qualification.md).
 
 The [v1.0 specification](docs/README.md) also describes planned features, including additional package configurations, isolated light bakes, JUnit reporting, workspace leasing and VS Code support. Use a separate game checkout per concurrent run. See [native development](docs/native-development.md) for tests and release procedures.
 

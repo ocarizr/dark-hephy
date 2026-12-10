@@ -8,13 +8,17 @@ Start behavior changes with a failing test. Follow the [native development guide
 
 Every PR into `main`, including documentation-only changes, must set `DARKHEPHY_VERSION` in `src/version.hpp` to a unique numeric `X.Y.Z` greater than the version on the latest main. Each component is an ASCII decimal integer with no leading zeroes except zero itself. The version check also recognizes the historical development baseline `0.1.0-dev`, whose only permitted successor is `0.1.0`. When another PR lands first, update your branch from main, check the version again and rerun the required checks.
 
+Before 1.0, intermediate PRs, fixes and documentation changes increment patch. A qualified, documented user-facing milestone increments minor once and resets patch to zero. If a milestone has material qualification gaps, use a patch increment and record the blockers. Reserve `1.0.0` for an explicit decision that the project is ready to make its stability commitments.
+
 Integrate changes into main only through a squash-merged PR. Each merged task produces one commit and one release.
 
 ## Writing release notes
 
 Add a new section to the root [changelog](CHANGELOG.md) for every version bump, including tooling and documentation changes. Use `## X.Y.Z` with the exact version from `src/version.hpp`. Keep earlier sections and put the newest version first. Use **Added**, **Changed**, **Fixed**, **Deprecated**, **Removed** and **Security** as level-three headings where applicable. Describe the effect for users or contributors. Label breaking changes and explain the migration steps.
 
-After fetching main, run `python python/changelog.py check --base origin/main`. The **Release version** check verifies that the PR introduces its version heading and that each section contains reader-facing text. The reviewer must compare the entry with the PR diff and verify its accuracy, including any breaking changes and migration steps.
+For a milestone, use its version section to summarize the complete user-facing change and supported scope, including material limitations. The published notes for that milestone use this section alone. Preserve the intermediate entries.
+
+After fetching main, run `python python/changelog.py check --base origin/main`. Once committed, run `python python/release_version.py origin/main HEAD` and `python python/changelog.py notes HEAD vX.Y.Z` with the new tag name to inspect the version and rendered release-note Markdown locally. The **Release version** check verifies that the PR introduces its version heading and that each section contains reader-facing text. The reviewer must compare the entry with the PR diff and verify its accuracy, including any breaking changes and migration steps.
 
 ## Release delivery and recovery
 
