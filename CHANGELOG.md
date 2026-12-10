@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.1.21
+
+### Added
+
+- Run pipelines with selected custom environments and an optional first-step setup. Reuse compatible tools and SDKs, prepare authorized missing dependencies on Windows x64, and verify the resulting environment before engine work. Child processes receive paths to selected custom tools and SDKs, and the run directory records preparation and verification outcomes.
+
 ## 0.1.20
 
 ### Added

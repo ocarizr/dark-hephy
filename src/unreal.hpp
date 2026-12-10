@@ -2,6 +2,8 @@
 #include "artifacts.hpp"
 #include "unreal_package.hpp"
 #include <filesystem>
+#include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -13,6 +15,12 @@ inline constexpr Capability unreal_capabilities[]{Capability::EditorBuild, Capab
                                                   Capability::AutomationTests,
                                                   Capability::DevelopmentPackage};
 inline constexpr EngineAdapter unreal_adapter{unreal_provider, unreal_capabilities};
+
+struct UnrealProcessContext
+{
+    std::map<std::string, std::filesystem::path, std::less<>> environment;
+    std::function<bool()> cancelled;
+};
 
 struct UnrealTools
 {
@@ -27,5 +35,6 @@ std::vector<std::string> package_arguments(const std::string &project, const std
                                            HostTarget target);
 int execute(const UnrealTools &tools, const ResolvedStep &step, HostTarget target,
             const std::filesystem::path &project, const std::filesystem::path &output,
-            std::optional<artifacts::VerifiedProduct> *verified = nullptr);
+            std::optional<artifacts::VerifiedProduct> *verified = nullptr,
+            const UnrealProcessContext &process = {});
 } // namespace dh

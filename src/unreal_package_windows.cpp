@@ -268,7 +268,8 @@ std::string read_evidence(const fs::path &path)
 }
 
 void invoke(const fs::path &output, std::string name, const fs::path &exe,
-            const std::vector<std::string> &args, unsigned timeout_ms = 0)
+            const std::vector<std::string> &args, const dh::UnrealProcessContext &process,
+            unsigned timeout_ms = 0)
 {
     std::string receipt = "{\"cwd\":" + json_string(utf8(output)) + ",\"argv\":[" + json_string(utf8(exe));
     for (const auto &arg : args)
@@ -277,7 +278,7 @@ void invoke(const fs::path &output, std::string name, const fs::path &exe,
     }
 
     write_evidence(output / (name + ".argv.json"), receipt + "]}\n");
-    const auto status = launch(exe, args, output / (name + ".stdout.log"), timeout_ms);
+    const auto status = launch(exe, args, process, output / (name + ".stdout.log"), timeout_ms);
     write_evidence(output / (name + ".exit.json"), "{\"status\":" + std::to_string(status) + "}\n");
     if (status != 0)
     {
@@ -294,7 +295,7 @@ void create_fresh_directory(const fs::path &directory)
 }
 
 void invoke_uat(const dh::UnrealTools &tools, const fs::path &output, const std::string &name,
-                std::vector<std::string> args)
+                std::vector<std::string> args, const dh::UnrealProcessContext &process)
 {
     const auto saved = output / (name + "-saved");
     const auto logs = output / (name + "-logs");
@@ -303,7 +304,7 @@ void invoke_uat(const dh::UnrealTools &tools, const fs::path &output, const std:
     args.insert(args.begin(), {utf8(tools.automation), "-WaitForUATMutex",
                                "uebp_LOCAL_ROOT=" + utf8(tools.root), "uebp_EngineSavedFolder=" + utf8(saved),
                                "uebp_LogFolder=" + utf8(logs), "uebp_FinalLogFolder=" + utf8(logs)});
-    invoke(output, name, tools.dotnet, args);
+    invoke(output, name, tools.dotnet, args, process);
 }
 
 void require_plain_path(const fs::path &path)
@@ -379,7 +380,7 @@ void prepare_package_project(const fs::path &source, const fs::path &project,
 
 std::string list_cook(const dh::UnrealTools &tools, const fs::path &project, const fs::path &output,
                       const std::string &name, const std::string &maps, bool dump_graph,
-                      std::string_view cook_instigators)
+                      std::string_view cook_instigators, const dh::UnrealProcessContext &process)
 {
     std::vector<std::string> args{utf8(project),
                                   "-run=Cook",
@@ -397,7 +398,7 @@ std::string list_cook(const dh::UnrealTools &tools, const fs::path &project, con
         args.emplace_back("-DumpAssetRegistry");
     }
 
-    invoke(output, name, tools.editor, args);
+    invoke(output, name, tools.editor, args, process);
     return read_evidence(output / (name + ".stdout.log"));
 }
 
@@ -467,7 +468,8 @@ struct StageInventory
 };
 
 void inspect_stage(const dh::UnrealTools &tools, const fs::path &output, const fs::path &stage,
-                   std::string_view project, dh::PakListingFormat format, StageInventory &inventory)
+                   std::string_view project, dh::PakListingFormat format, StageInventory &inventory,
+                   const dh::UnrealProcessContext &process)
 {
     const auto pak_tool = tools.root / "Engine/Binaries/Win64/UnrealPak.exe";
     std::set<fs::path> paks;
@@ -513,7 +515,7 @@ void inspect_stage(const dh::UnrealTools &tools, const fs::path &output, const f
                                      "-abslog=" + utf8(output / (name + ".log"))});
         }
 
-        invoke(output, name, pak_tool, args, 120000);
+        invoke(output, name, pak_tool, args, process, 120000);
         const auto entries = dh::parse_pak_listing(read_evidence(output / listing), project, format);
         for (const auto &[id, package] : entries)
         {
@@ -681,7 +683,8 @@ namespace dh::unreal_detail
 {
 int package_selected(const fs::path &engine_root, HostTarget target, const ResolvedPackageOptions &options,
                      const fs::path &source, const fs::path &output,
-                     std::optional<dh::artifacts::VerifiedProduct> *verified)
+                     std::optional<dh::artifacts::VerifiedProduct> *verified,
+                     const UnrealProcessContext &process)
 {
     const auto *build = selected_package_build(engine_root, target);
     if (!build)
@@ -728,11 +731,12 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
         {
             invoke_uat(tools, output, "build-editor",
                        {"BuildTarget", "-target=Editor", "-project=" + utf8(project), "-notools",
-                        "-unattended", "-nop4"});
+                        "-unattended", "-nop4"},
+                       process);
         }
 
-        const auto project_list =
-            list_cook(tools, project, output, "source-cook-list", maps, true, build->cook_instigators);
+        const auto project_list = list_cook(tools, project, output, "source-cook-list", maps, true,
+                                            build->cook_instigators, process);
         const auto roots = dh::selected_package_roots(options);
         dh::cook_list_packages(project_list, roots);
         const auto source_graph = read_source_graph(project);
@@ -742,7 +746,7 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
         create_fresh_directory(baseline.parent_path());
         write_evidence(baseline, build->startup_project);
         const auto startup_list = list_cook(tools, baseline, output, "engine-startup", "/Engine/Maps/Entry",
-                                            false, build->cook_instigators);
+                                            false, build->cook_instigators, process);
         for (auto &[id, evidence] : dh::cook_list_packages(
                  startup_list, {{"/engine/maps/entry", "Installed BaseEngine.ini ServerDefaultMap"}}))
         {
@@ -757,7 +761,8 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
                    {"BuildCookRun", "-project=" + utf8(project), "-noP4", "-unattended", "-platform=Win64",
                     "-clientconfig=Development", "-build", "-unrealexe=" + utf8(tools.editor), "-cook",
                     "-map=" + maps, "-stage", "-pak", "-skipiostore", "-package", "-SkipCookingEditorContent",
-                    "-stagingdirectory=" + utf8(stage)});
+                    "-stagingdirectory=" + utf8(stage)},
+                   process);
     }
     catch (const std::exception &e)
     {
@@ -769,7 +774,7 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
     const auto project_name = utf8(source.stem());
     try
     {
-        inspect_stage(tools, output, stage, project_name, build->pak_listing, inventory);
+        inspect_stage(tools, output, stage, project_name, build->pak_listing, inventory, process);
         std::set<std::string> ids;
         for (const auto &[id, evidence] : inventory.packages)
         {
@@ -816,7 +821,7 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
                 boot_args.emplace_back("-sm5");
             }
 
-            invoke(output, "boot", game, boot_args, 120000);
+            invoke(output, "boot", game, boot_args, process, 120000);
             booted = dh::package_booted(read_evidence(log), options.boot->asset_id);
             if (!*booted)
             {

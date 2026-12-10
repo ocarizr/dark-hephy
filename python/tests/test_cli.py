@@ -5,9 +5,12 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
+import time
+from uuid import uuid4
 
 import pytest
 
@@ -108,51 +111,19 @@ SCENE_ENGINE = (
 )
 
 
-@pytest.mark.parametrize(
-    ("selection", "steps", "blocked"),
-    [
-        ("", "validate", None),
-        ('environment = "engine.default"', "validate", None),
-        ("", "setup validate", "setup is recognized but cannot run in this release"),
-        (
-            'environment = "engine.default"',
-            "setup validate",
-            "setup is recognized but cannot run in this release",
-        ),
-        ("", "setup", "setup is recognized but cannot run in this release"),
-        (
-            'environment = "studio"',
-            "validate",
-            "custom environment 'studio' is recognized but cannot be used in this release",
-        ),
-        (
-            'environment = "studio"',
-            'setup validate package { scenes = ["harbor"] }',
-            "setup is recognized but cannot run in this release",
-        ),
-    ],
-)
-def test_environment_check_and_runtime_boundary(
-    tmp_path, run, selection, steps, blocked
+def test_environment_declarations_preserve_legacy_offline_preview(
+    tmp_path, run, monkeypatch
 ):
-    source = (
+    monkeypatch.delenv("DARKHEPHY_ENGINE_ROOT", raising=False)
+    (tmp_path / "Build.dh").write_text(
         "format 1\n"
-        f"pipeline build {{ {selection} {steps} }}\n"
-        'environment studio { extends = "base" sdk studio_sdk { version = "2.4.0" } }\n'
-        'environment base { extends = "engine.default" tool python { version = "3.13.2" } }\n'
         + SCENE_ENGINE
+        + 'environment studio { tool compiler { version = "3.2" } }\n'
+        'pipeline qa { environment = "engine.default" validate }\n',
+        encoding="utf-8",
     )
-    (tmp_path / "Build.dh").write_bytes(source.encode("utf-8"))
-
     assert run("check") == "Definition valid\n"
-    assert run("plan", "validate") == "validate\n"
-    if blocked is None:
-        assert run("plan", "build") == "validate\n"
-    else:
-        token = "setup" if steps.startswith("setup") else '"studio"'
-        diagnostic = f"byte {source.index(token) + 1}: {blocked}\n"
-        assert run("run", "build", "--out", "results", code=2, stderr=diagnostic) == ""
-        assert not (tmp_path / "results").exists()
+    assert run("plan", "qa") == "validate\n"
 
 
 @pytest.mark.parametrize(
@@ -805,6 +776,14 @@ def test_plan_reports_ready_environment_and_noop_setup(tmp_path, run, monkeypatc
         "environment engine.default (ready)\nsetup\n  No preparation needed\n"
     )
 
+    run("run", "prepare", "--out", "noop", stderr="")
+    result = json.loads(
+        (tmp_path / "noop/environment.json").read_text(encoding="utf-8")
+    )
+    assert result["status"] == "verified"
+    assert result["preparation"] == []
+    assert result["requirements"] == []
+
 
 @pytest.fixture
 def environment_plan_worker(tmp_path, monkeypatch):
@@ -873,6 +852,378 @@ def environment_plan_worker(tmp_path, monkeypatch):
 
     payload(root, "tool", "compiler", "3.2.0")
     return root, staged, profile, payload, grants
+
+
+def test_run_blocks_missing_dependencies_without_setup(
+    tmp_path, run, environment_plan_worker
+):
+    root, staged, _, payload, grants = environment_plan_worker
+    grants()
+    payload(staged, "sdk", "console", "7")
+    payload(staged, "tool", "formatter", "1")
+
+    output = run("run", "inspect", "--out", "blocked", code=3)
+    assert "The workflow has no setup step" in output
+    assert not (root / "sdk/id-console").exists()
+    assert not (root / "tool/id-formatter").exists()
+    assert not (tmp_path / "blocked").exists()
+
+
+def test_run_setup_only_prepares_in_plan_order_and_reuses(
+    tmp_path, run, environment_plan_worker
+):
+    root, staged, profile, payload, grants = environment_plan_worker
+    grants()
+    payload(staged, "sdk", "console", "7")
+    payload(staged, "tool", "formatter", "1")
+
+    if sys.platform != "win32":
+        assert "Preparing dependencies requires Windows x64" in run(
+            "run", "prepare", "--out", "unsupported", code=3
+        )
+        assert not (tmp_path / "unsupported").exists()
+        assert not (root / "sdk/id-console").exists()
+        return
+
+    preview = json.loads(run("plan", "prepare", "--json"))
+    run("run", "prepare", "--out", "first", stderr="")
+    result = json.loads(
+        (tmp_path / "first/environment.json").read_text(encoding="utf-8")
+    )
+    assert result["status"] == "verified"
+    assert [(row["kind"], row["name"]) for row in result["preparation"]] == [
+        (action["kind"], action["name"])
+        for action in preview["steps"][0]["setup"]["actions"]
+    ]
+    assert [row["outcome"] for row in result["preparation"]] == [
+        "installed",
+        "installed",
+    ]
+    assert all(row["inspection"] == "satisfied" for row in result["requirements"])
+
+    profile.unlink()
+    run("run", "prepare", "--out", "repeat", stderr="")
+    result = json.loads(
+        (tmp_path / "repeat/environment.json").read_text(encoding="utf-8")
+    )
+    assert result["status"] == "verified"
+    assert result["preparation"] == []
+    assert all(row["inspection"] == "satisfied" for row in result["requirements"])
+
+
+def test_run_denied_plan_does_not_prepare_any_dependency(
+    tmp_path, run, environment_plan_worker
+):
+    root, staged, _, payload, grants = environment_plan_worker
+    grants(console="8")
+    payload(staged, "sdk", "console", "7")
+    payload(staged, "tool", "formatter", "1")
+
+    output = run("run", "prepare", "--out", "denied", code=3)
+    assert "does not authorize" in output
+    assert not (root / "tool/id-formatter").exists()
+    assert not (root / "sdk/id-console").exists()
+    assert not (tmp_path / "denied").exists()
+
+
+def make_environment_runtime_worker(tmp_path, monkeypatch):
+    (tmp_path / "Game.uproject").write_text("{}", encoding="utf-8")
+    engine = tmp_path / "Fixture Engine"
+    platform = {"win32": "Win64", "linux": "Linux", "darwin": "Mac"}[sys.platform]
+    rid = {"win32": "win-x64", "linux": "linux-x64", "darwin": "mac-arm64"}[
+        sys.platform
+    ]
+    binaries = engine / "Engine/Binaries"
+    ext = ".exe" if sys.platform == "win32" else ""
+    editor = binaries / platform / f"UnrealEditor-Cmd{ext}"
+    runtime = binaries / "ThirdParty/DotNet/fixture" / rid / f"dotnet{ext}"
+    editor.parent.mkdir(parents=True)
+    runtime.parent.mkdir(parents=True)
+    runtime.touch()
+    automation = binaries / "DotNET/AutomationTool/AutomationTool.dll"
+    automation.parent.mkdir(parents=True)
+    automation.touch()
+    if sys.platform == "win32":
+        binary = Path(os.environ["DARKHEPHY_BINARY"]).resolve(strict=True)
+        shutil.copyfile(binary.with_name("provisioning_fixture.exe"), editor)
+    else:
+        editor.write_text(
+            '#!/bin/sh\nprintf "%s\\n" "$DARKHEPHY_TOOL_COMPILER" "$DARKHEPHY_SDK_CONSOLE" '
+            '"$DARKHEPHY_SDK_UNRELATED" "$ENV07_INHERITED" > "$(dirname "$1")/engine-visited.txt"\n',
+            encoding="utf-8",
+        )
+        editor.chmod(0o755)
+
+    root = tmp_path / "Worker Dépendencies"
+    staged = tmp_path / "Operator Staging"
+    profile = tmp_path / "operator.json"
+    root.mkdir()
+    staged.mkdir()
+    monkeypatch.setenv("DARKHEPHY_ENGINE_ROOT", str(engine))
+    monkeypatch.setenv("DARKHEPHY_DEPENDENCY_ROOT", str(root))
+    monkeypatch.setenv("DARKHEPHY_PROFILE", str(profile))
+    monkeypatch.setenv("ENV07_INHERITED", "inherited")
+    monkeypatch.setenv(
+        "darkhephy_tool_compiler"
+        if sys.platform == "win32"
+        else "DARKHEPHY_TOOL_COMPILER",
+        "parent",
+    )
+    monkeypatch.delenv("DARKHEPHY_SDK_UNRELATED", raising=False)
+    monkeypatch.delenv("DARKHEPHY_SDK_CONSOLE", raising=False)
+
+    def define(*, sdk_version="7", tool=True, extra="", steps="setup validate"):
+        (tmp_path / "Build.dh").write_text(
+            'format 1\nengine unreal { project = "Game.uproject" }\n'
+            f'environment studio {{ sdk console {{ version = "{sdk_version}" }} {extra}'
+            + ('tool compiler { version = "3.2" } ' if tool else "")
+            + '}\nenvironment other { sdk unrelated { version = "9" } }\n'
+            f'pipeline qa {{ environment = "studio" {steps} }}\n',
+            encoding="utf-8",
+        )
+
+    return root, staged, profile, tmp_path / "engine-visited.txt", define
+
+
+@pytest.fixture
+def environment_runtime_worker(tmp_path, monkeypatch):
+    return make_environment_runtime_worker(tmp_path, monkeypatch)
+
+
+@pytest.fixture
+def installer_workspace():
+    binary = Path(os.environ["DARKHEPHY_BINARY"]).resolve(strict=True)
+    # Recent Python versions give pytest temp roots a private Windows ACL.
+    # Use the normal worker ACL so the restricted installer can traverse the fixture.
+    directory = binary.parent / f"installer-test-{uuid4().hex[:12]}"
+    directory.mkdir()
+    try:
+        yield directory
+    finally:
+        shutil.rmtree(directory)
+
+
+@pytest.mark.parametrize("prepared", [True, False])
+def test_run_uses_same_child_environment_for_prepared_and_missing_worker(
+    tmp_path, run, environment_runtime_worker, prepared
+):
+    root, staged, profile, marker, define = environment_runtime_worker
+    define()
+    if not prepared and sys.platform != "win32":
+        pytest.skip("Provisioning writes require Windows x64")
+
+    ext = ".exe" if sys.platform == "win32" else ""
+    tool = (root if prepared else staged) / "tool/id-compiler/bin" / f"tool{ext}"
+    tool.parent.mkdir(parents=True)
+    shutil.copyfile(sys.executable, tool)
+    tool.chmod(0o755)
+    (tool.parent.parent / "version.txt").write_text("3.2\n", encoding="ascii")
+
+    sdk = (root if prepared else staged) / "sdk/id-console"
+    (sdk / "include").mkdir(parents=True)
+    (sdk / "include/fixture.h").write_text("// SDK\n", encoding="ascii")
+    (sdk / "version.txt").write_text("7\n", encoding="ascii")
+    if not prepared:
+        archive = tmp_path / "console.tar"
+        with tarfile.open(archive, "w", format=tarfile.USTAR_FORMAT) as package:
+            package.add(sdk / "version.txt", arcname="version.txt")
+            package.add(sdk / "include", arcname="include")
+
+        profile.write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "prepare": {
+                        "tool": {
+                            "compiler": {
+                                "version": "3.2",
+                                "sourceRoot": staged.as_posix(),
+                            }
+                        },
+                        "sdk": {
+                            "console": {
+                                "version": "7",
+                                "provider": "archive",
+                                "payload": archive.as_posix(),
+                                "sha256": hashlib.sha256(
+                                    archive.read_bytes()
+                                ).hexdigest(),
+                            }
+                        },
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    for output in ("first", "repeat", "verify_only"):
+        if output == "verify_only":
+            define(steps="validate")
+
+        run("run", "qa", "--out", output, stderr="")
+        child_tool, child_sdk, unrelated, inherited = marker.read_text(
+            encoding="utf-8"
+        ).splitlines()
+        assert Path(child_tool) == root / "tool/id-compiler/bin" / f"tool{ext}"
+        assert Path(child_sdk) == root / "sdk/id-console"
+        assert unrelated == ""
+        assert inherited == "inherited"
+        marker.unlink()
+        result = json.loads(
+            (tmp_path / output / "environment.json").read_text(encoding="utf-8")
+        )
+        assert result["status"] == "verified"
+        assert [row["inspection"] for row in result["requirements"]] == [
+            "satisfied",
+            "satisfied",
+        ]
+        if not prepared and output == "first":
+            assert [
+                (row["action"], row["outcome"]) for row in result["preparation"]
+            ] == [
+                ("activate_staged_dependency", "installed"),
+                ("extract_managed_archive", "installed"),
+            ]
+        else:
+            assert result["preparation"] == []
+
+    run("run", "validate", "--out", "legacy", stderr="")
+    assert marker.read_text(encoding="utf-8").splitlines() == [
+        "parent",
+        "",
+        "",
+        "inherited",
+    ]
+    assert not (tmp_path / "legacy/environment.json").exists()
+    assert os.environ.get("DARKHEPHY_TOOL_COMPILER") == "parent"
+    assert "DARKHEPHY_SDK_CONSOLE" not in os.environ
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32", reason="Unattended installer requires Windows x64"
+)
+@pytest.mark.parametrize(
+    "failure", ["denied", "verification", "installer", "cancelled"]
+)
+def test_runtime_stops_after_preparation_failure(
+    installer_workspace, failure, monkeypatch
+):
+    import ctypes
+
+    if ctypes.windll.shell32.IsUserAnAdmin():
+        pytest.skip("Unattended installer requires a non-elevated worker")
+
+    if failure == "cancelled" and not ctypes.windll.kernel32.GetConsoleCP():
+        pytest.skip("Console required to deliver CTRL_BREAK_EVENT")
+
+    tmp_path = installer_workspace
+    root, staged, profile, marker, define = make_environment_runtime_worker(
+        tmp_path, monkeypatch
+    )
+    define(
+        sdk_version="3.2",
+        tool=False,
+        extra='sdk ready { version = "1" } sdk second { version = "2" }',
+    )
+    ready = root / "sdk/id-ready"
+    second = staged / "sdk/id-second"
+    for directory, version in [(ready, "1"), (second, "2")]:
+        (directory / "include").mkdir(parents=True)
+        (directory / "include/fixture.h").write_text("// fixture\n", encoding="ascii")
+        (directory / "version.txt").write_text(version, encoding="ascii")
+
+    binary = Path(os.environ["DARKHEPHY_BINARY"]).resolve(strict=True)
+    installer = tmp_path / "fixture.exe"
+    shutil.copyfile(binary.with_name("provisioning_fixture.exe"), installer)
+    grants = {
+        "schema": 1,
+        "prepare": {
+            "sdk": {
+                "console": {
+                    "version": "3.2",
+                    "provider": "installer",
+                    "payload": installer.as_posix(),
+                    "sha256": hashlib.sha256(installer.read_bytes()).hexdigest(),
+                },
+                "second": {"version": "2", "sourceRoot": staged.as_posix()},
+            }
+        },
+    }
+    profile.write_text(json.dumps(grants), encoding="utf-8")
+    if failure == "installer":
+        (tmp_path / "fail-installer").touch()
+    else:
+        (tmp_path / "gate-installer").touch()
+
+    flags = subprocess.CREATE_NEW_PROCESS_GROUP if failure == "cancelled" else 0
+    command = [binary, "run", "qa", "--out", "failed"]
+    with subprocess.Popen(
+        command,
+        cwd=tmp_path,
+        creationflags=flags,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as process:
+        try:
+            if failure != "installer":
+                header = (
+                    root
+                    / "sdk/.darkhephy-prepare-id-console.stage/io/installation/include/fixture.h"
+                )
+                deadline = time.monotonic() + 10
+                while (
+                    not header.exists()
+                    and process.poll() is None
+                    and time.monotonic() < deadline
+                ):
+                    time.sleep(0.02)
+
+                assert header.exists(), (
+                    process.communicate()
+                    if process.poll() is not None
+                    else "installer did not reach the gate"
+                )
+                if failure == "denied":
+                    del grants["prepare"]["sdk"]["second"]
+                    changed_profile = profile.with_suffix(".new")
+                    changed_profile.write_text(json.dumps(grants), encoding="utf-8")
+                    changed_profile.replace(profile)
+                elif failure == "verification":
+                    (ready / "version.txt").write_text("9", encoding="ascii")
+                else:
+                    process.send_signal(signal.CTRL_BREAK_EVENT)
+
+                if failure != "cancelled":
+                    (tmp_path / "release-installer").touch()
+
+            stdout, stderr = process.communicate(timeout=20)
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+    assert process.returncode == 3, (stdout, stderr)
+    assert not marker.exists()
+    assert not (tmp_path / "unexpected-write.txt").exists()
+    report = json.loads(
+        (tmp_path / "failed/environment.json").read_text(encoding="utf-8")
+    )
+    assert report["status"] == ("cancelled" if failure == "cancelled" else "failed")
+    if failure == "denied":
+        assert report["preparation"][-1]["failure"] == "denied"
+        assert not (root / "sdk/id-second").exists()
+    elif failure == "verification":
+        assert [item["inspection"] for item in report["requirements"]] == [
+            "satisfied",
+            "incompatible",
+            "satisfied",
+        ]
+        assert "Could not verify sdk ready" in report["reason"]
+    else:
+        assert report["preparation"][0]["outcome"] == "failed"
+        assert not (root / "sdk/id-console").exists()
+        if failure == "installer":
+            assert "exit code 3010" in report["reason"]
 
 
 def test_plan_prepares_only_authorized_missing_dependencies(
@@ -1036,6 +1387,12 @@ def test_setup_preserves_unreal_qualification(tmp_path, run, monkeypatch):
     assert report["steps"][0]["setup"]["actions"] == []
     assert [step["operation"] for step in report["steps"]] == ["setup", "validate"]
     assert run("plan", "strict_drop", "--json", code=2) == ""
+    assert run("run", "strict_drop", "--out", "strict", code=2) == ""
+    assert report["environment"]["reason"] in run(
+        "run", "prepare_validate", "--out", "unqualified", code=3
+    )
+    assert not (tmp_path / "strict").exists()
+    assert not (tmp_path / "unqualified").exists()
     assert run("plan", "validate", stderr="") == "validate\n"
 
 
@@ -1121,7 +1478,6 @@ def test_installer_preview_requires_explicit_grant_and_never_launches(
     assert action["effects"] == ["read", "write", "execute"]
     assert action["sha256"] == binding["sha256"]
     assert Path(action["source"]) == installer
-    run("run", "prepare", code=2)
     binding["sourceRoot"] = staged.as_posix()
     set_binding()
     run("plan", "prepare", code=2)

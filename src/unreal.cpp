@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <charconv>
 #include <fstream>
+#include <memory>
 #include <stdexcept>
 #ifdef _WIN32
 #include <windows.h>
@@ -17,10 +18,65 @@ namespace fs = std::filesystem;
 
 namespace dh::unreal_detail
 {
-int launch(const fs::path &exe, const std::vector<std::string> &args, const fs::path &log,
-           unsigned timeout_ms)
-{
 #ifdef _WIN32
+namespace
+{
+std::wstring environment_block(const UnrealProcessContext &context)
+{
+    if (context.environment.empty())
+    {
+        return {};
+    }
+
+    std::unique_ptr<wchar_t, decltype(&FreeEnvironmentStringsW)> inherited(GetEnvironmentStringsW(),
+                                                                           &FreeEnvironmentStringsW);
+    if (!inherited)
+    {
+        throw std::runtime_error("Could not read the process environment");
+    }
+
+    std::vector<std::wstring> entries;
+    for (const auto *entry = inherited.get(); *entry;)
+    {
+        const std::wstring_view value(entry);
+        entries.emplace_back(value);
+        entry += value.size() + 1;
+    }
+
+    for (const auto &[name, path] : context.environment)
+    {
+        const auto prefix = from_utf8(name).wstring() + L'=';
+        std::erase_if(entries, [&](const std::wstring &entry) {
+            return _wcsnicmp(entry.c_str(), prefix.c_str(), prefix.size()) == 0;
+        });
+        entries.push_back(prefix + path.wstring());
+    }
+
+    std::ranges::sort(entries, [](const std::wstring &left, const std::wstring &right) {
+        return _wcsicmp(left.c_str(), right.c_str()) < 0;
+    });
+    std::wstring block;
+    for (const auto &entry : entries)
+    {
+        block += entry;
+        block += L'\0';
+    }
+
+    return block;
+}
+} // namespace
+#endif
+
+int launch(const fs::path &exe, const std::vector<std::string> &args, const UnrealProcessContext &context,
+           const fs::path &log, unsigned timeout_ms)
+{
+    if (context.cancelled && context.cancelled())
+    {
+        throw std::runtime_error("Run cancelled");
+    }
+
+#ifdef _WIN32
+    auto environment = environment_block(context);
     auto quote = [](const std::wstring &value) {
         std::wstring out = L"\"";
         size_t slashes = 0;
@@ -66,8 +122,10 @@ int launch(const fs::path &exe, const std::vector<std::string> &args, const fs::
 
     const auto cwd = log.parent_path();
     PROCESS_INFORMATION process{};
-    const auto started = CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, !log.empty(), 0,
-                                        nullptr, log.empty() ? nullptr : cwd.c_str(), &startup, &process);
+    const auto started = CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, !log.empty(),
+                                        environment.empty() ? 0 : CREATE_UNICODE_ENVIRONMENT,
+                                        environment.empty() ? nullptr : environment.data(),
+                                        log.empty() ? nullptr : cwd.c_str(), &startup, &process);
     if (capture != INVALID_HANDLE_VALUE)
     {
         CloseHandle(capture);
@@ -108,8 +166,36 @@ int launch(const fs::path &exe, const std::vector<std::string> &args, const fs::
     }
 
     argv.push_back(nullptr);
+    std::vector<std::string> overrides;
+    std::vector<char *> child_environment;
+    if (!context.environment.empty())
+    {
+        for (auto entry = environ; *entry; ++entry)
+        {
+            const std::string_view assignment(*entry);
+            const auto name = assignment.substr(0, assignment.find('='));
+            if (!context.environment.contains(name))
+            {
+                child_environment.push_back(*entry);
+            }
+        }
+
+        for (const auto &[name, path] : context.environment)
+        {
+            overrides.push_back(name + '=' + path.native());
+        }
+
+        for (auto &entry : overrides)
+        {
+            child_environment.push_back(entry.data());
+        }
+
+        child_environment.push_back(nullptr);
+    }
+
+    auto *environment = child_environment.empty() ? environ : child_environment.data();
     pid_t child;
-    if (posix_spawn(&child, exe.c_str(), nullptr, nullptr, argv.data(), environ) != 0)
+    if (posix_spawn(&child, exe.c_str(), nullptr, nullptr, argv.data(), environment) != 0)
     {
         throw std::runtime_error("Could not start " + exe.string());
     }
@@ -228,7 +314,8 @@ std::vector<std::string> package_arguments(const std::string &project, const std
 }
 
 int execute(const UnrealTools &tools, const ResolvedStep &step, HostTarget target, const fs::path &project,
-            const fs::path &output, std::optional<artifacts::VerifiedProduct> *verified)
+            const fs::path &output, std::optional<artifacts::VerifiedProduct> *verified,
+            const UnrealProcessContext &process)
 {
     if (verified)
     {
@@ -238,7 +325,8 @@ int execute(const UnrealTools &tools, const ResolvedStep &step, HostTarget targe
     if (!step.package.scenes.empty() || step.package.boot || step.package.strict.value_or(false))
     {
 #ifdef _WIN32
-        return unreal_detail::package_selected(tools.root, target, step.package, project, output, verified);
+        return unreal_detail::package_selected(tools.root, target, step.package, project, output, verified,
+                                               process);
 #else
         throw std::invalid_argument("Unreal selected packaging requires a qualified installation and mode");
 #endif
@@ -248,22 +336,27 @@ int execute(const UnrealTools &tools, const ResolvedStep &step, HostTarget targe
     if (operation == Operation::Validate)
     {
         return launch(tools.editor,
-                      {utf8(project), "-run=DataValidation", "-unattended", "-nop4", "-NullRHI", "-stdout"});
+                      {utf8(project), "-run=DataValidation", "-unattended", "-nop4", "-NullRHI", "-stdout"},
+                      process);
     }
 
     if (operation == Operation::BuildEditor)
     {
-        return launch(tools.dotnet, {utf8(tools.automation), "BuildTarget", "-target=Editor",
-                                     "-project=" + utf8(project), "-notools", "-unattended", "-nop4"});
+        return launch(tools.dotnet,
+                      {utf8(tools.automation), "BuildTarget", "-target=Editor", "-project=" + utf8(project),
+                       "-notools", "-unattended", "-nop4"},
+                      process);
     }
 
     if (operation == Operation::Test)
     {
         fs::create_directory(output);
         auto log = output / "automation.log";
-        int status = launch(tools.editor, {utf8(project), "-ExecCmds=Automation RunFilter Smoke; Quit",
-                                           "-ReportExportPath=" + utf8(output), "-abslog=" + utf8(log),
-                                           "-unattended", "-nop4", "-NullRHI", "-nosplash"});
+        int status = launch(tools.editor,
+                            {utf8(project), "-ExecCmds=Automation RunFilter Smoke; Quit",
+                             "-ReportExportPath=" + utf8(output), "-abslog=" + utf8(log), "-unattended",
+                             "-nop4", "-NullRHI", "-nosplash"},
+                            process);
         if (status != 0 || !fs::is_regular_file(output / "index.json"))
         {
             return 1;
@@ -298,7 +391,7 @@ int execute(const UnrealTools &tools, const ResolvedStep &step, HostTarget targe
 
     auto args = package_arguments(utf8(project), utf8(output), target);
     args.insert(args.begin(), utf8(tools.automation));
-    auto status = launch(tools.dotnet, args);
+    auto status = launch(tools.dotnet, args, process);
     if (status == 0 && fs::is_directory(output))
     {
         for (const auto &f : fs::recursive_directory_iterator(output))

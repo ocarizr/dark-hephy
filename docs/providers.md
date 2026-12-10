@@ -134,7 +134,7 @@ The Windows library takes a typed proposed action and the current operator grant
 
 A retry checks the current grant and source again. If a published receipt matches the grant and the installed file inventory, it reuses the result. It preserves existing directories with missing or mismatched receipts. After failure or interruption, retry with the same grant or a newly verified payload. The next lock holder reclaims owned private staging and proceeds from a clean directory. Keep provider-reserved entries beginning with `.darkhephy-prepare-` under worker control. If a diagnostic names an unrecognized reserved directory, inspect it before moving it out of the worker root.
 
-The CLI exposes the read-only plan preview in this release. Native library callers and the test harness exercise preparation separately from workflow execution. [Preview environment setup](workflows.md#preview-environment-setup)
+The CLI uses these providers only during explicit workflow setup. It reloads the operator profile for each planned action. Removing or changing a grant can stop a run even when the initial preview was preparable. [Run with a selected environment](workflows.md#run-with-a-selected-environment)
 
 ### Planned v1 operator profile
 
