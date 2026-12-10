@@ -97,7 +97,7 @@ Named `doctor` and `plan` qualify each `build` step and each `package` step with
 
 The engine's `scenes` object maps user-defined identifiers to adapter asset ID strings. A `package` step may specify `scenes` as a comma-separated array of quoted logical names, `boot` as one quoted logical name from that array, and `strict` as a boolean. Each step keeps its own options and the scenes stay in the order written. The engine declaration can appear after its pipelines. See the [Harbor example](../examples/project/Build.dh).
 
-`darkhephy check` validates these bindings without opening a project or loading an engine. [`plan` and `run`](workflows.md#preview-a-local-workflow) also require the selected adapter to support every requested option. Unreal supports bare development packaging using project settings. The [exact-build matrix](unreal-package-qualification.md#build-matrix) lists the Win64 Development legacy Pak installations that support scene selection, boot overrides and strict inventory verification.
+`darkhephy check` validates these bindings without opening a project or loading an engine. [`plan` and `run`](workflows.md#preview-a-local-workflow) also require the selected adapter to support every requested option. Unreal supports bare development packaging using project settings. The [exact-build matrix](unreal-package-qualification.md#build-matrix) lists the qualified Win64 Launcher installations. Strict selected-scene Game packages use legacy Pak. Development and DebugGame can verify a boot override. Shipping supports strict inventory and publication with boot omitted.
 
 ### Publishing a verified package
 
@@ -110,7 +110,7 @@ pipeline qa_drop {
 store qa { provider = "directory" path = "artifacts/qa" }
 ```
 
-Use this pipeline with an existing Unreal engine declaration that binds `harbor`. A publish step uses the nearest preceding package in the same pipeline. Unrelated steps between them leave the binding intact. A nearer bare or non-strict package makes the publication invalid, even when the pipeline has an earlier strict package. A strict verification failure stops the workflow before publication.
+Use this pipeline with an existing Unreal engine declaration that binds `harbor`. A publish step uses the nearest preceding package in the same pipeline. Unrelated steps between them leave the binding intact. A nearer bare or non-strict package makes the publication invalid, even when the pipeline has an earlier strict package. A strict verification failure stops the workflow before publication of that package. Earlier committed drops remain available.
 
 Run `darkhephy check` to validate the definition and store bindings. Use `darkhephy plan qa_drop --json` to see the planned write and its one-based `package_step`, then `darkhephy run qa_drop` to package, verify and publish. The same pipeline runs with a [provisioned store path](providers.md#directory-qa-drops). Bare packages remain available through `darkhephy run package`.
 

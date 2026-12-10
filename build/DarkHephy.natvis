@@ -177,6 +177,21 @@
       <Item Name="Target Platform">platform</Item>
     </Expand>
   </Type>
+  <Type Name="dh::build::Identity">
+    <DisplayString>{engine} {role} {configuration} for {platform} ({architecture})</DisplayString>
+    <Expand>
+      <Item Name="Target">target</Item>
+      <Item Name="Engine Build">engine_build</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::artifacts::VerifiedProduct">
+    <DisplayString>{type} at {stage}</DisplayString>
+    <Expand>
+      <Item Name="Build Identity">identity</Item>
+      <Item Name="Files">files</Item>
+      <Item Name="Legacy Receipt Type">legacy_type</Item>
+    </Expand>
+  </Type>
   <Type Name="dh::UnrealTargetDiscovery">
     <DisplayString>{project_kind} on {distribution}, host {host}</DisplayString>
     <Expand>

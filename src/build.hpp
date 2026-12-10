@@ -2,6 +2,7 @@
 
 #include "host_target.hpp"
 #include <optional>
+#include <string>
 #include <string_view>
 
 namespace dh::build
@@ -30,6 +31,12 @@ enum class TargetPlatform
     MacOS,
 };
 
+enum class Architecture
+{
+    X64,
+    Arm64,
+};
+
 enum class BuildOperation
 {
     Build,
@@ -52,6 +59,22 @@ struct BuildSpecification
     bool operator==(const BuildSpecification &) const = default;
 };
 
+struct Identity
+{
+    std::string engine;
+    BuildRole role;
+    BuildConfiguration configuration;
+    TargetPlatform platform;
+    Architecture architecture;
+    std::optional<std::string> target{};
+    std::optional<std::string> engine_build{};
+
+    bool operator==(const Identity &) const = default;
+    bool matches(const Identity &planned) const;
+};
+
+Architecture native_architecture(TargetPlatform platform);
+std::string_view architecture_name(Architecture architecture);
 std::string_view role_name(BuildRole role);
 std::string_view configuration_name(BuildConfiguration configuration);
 std::string_view platform_name(TargetPlatform platform);

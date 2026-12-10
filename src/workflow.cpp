@@ -227,7 +227,7 @@ bool has_explicit_build_request(const Step &step)
            step.build.platform;
 }
 
-PublishEffect bind_publish(const Definition &file, const Step &step, const Step *package, size_t package_step)
+auto bind_publish(const Definition &file, const Step &step, const Step *package)
 {
     if (!step.publish_to)
     {
@@ -247,15 +247,19 @@ PublishEffect bind_publish(const Definition &file, const Step &step, const Step 
             at_source(to.source, "publish requires the nearest preceding package to use strict = true"));
     }
 
-    if (has_explicit_build_request(*package))
-    {
-        throw std::invalid_argument(
-            at_source(to.source, "Publishing an explicit package variant is unsupported"));
-    }
-
-    return {store->first, store->second.path.value, package_step};
+    return store;
 }
 } // namespace
+
+build::Identity ResolvedBuild::identity(std::string_view engine) const
+{
+    return {std::string(engine),
+            specification.role,
+            specification.configuration,
+            specification.platform,
+            build::native_architecture(specification.platform),
+            target};
+}
 
 std::vector<environment::Recipe> environment_recipes(const Definition &file)
 {
@@ -414,7 +418,7 @@ void validate_workflow_steps(const Definition &file, const std::vector<Step> &st
         }
         else if (step.operation == Operation::Publish)
         {
-            bind_publish(file, step, package_step ? &steps[package_step - 1] : nullptr, package_step);
+            bind_publish(file, step, package_step ? &steps[package_step - 1] : nullptr);
         }
         else if (step.operation == Operation::Setup)
         {
@@ -679,7 +683,10 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
         };
         if (step.operation == Operation::Publish)
         {
-            resolved.publish = bind_publish(file, step, &steps.at(package_step - 1), package_step);
+            const auto store = bind_publish(file, step, &steps.at(package_step - 1));
+            const auto &package = result.resolved_steps.at(package_step - 1).build.value();
+            resolved.publish = PublishEffect{store->first, store->second.path.value, package_step,
+                                             package.identity(adapter.provider)};
         }
 
         for (const auto &[capability, source] : step_capabilities(step))

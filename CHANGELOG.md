@@ -2,6 +2,13 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.2.7
+
+### Added
+
+- Publish strict selected-scene Win64 Game packages in Development, Shipping and DebugGame on qualified Unreal Launcher installations. Each publish uses its nearest preceding package. Shipping can publish with strict inventory and no boot request.
+- Key new drops by resolved build identity and staged file evidence. Replays reuse matching receipts, including historical Development receipts, and preserve existing drops.
+
 ## 0.2.6
 
 ### Added

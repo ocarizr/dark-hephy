@@ -23,6 +23,26 @@ namespace fs = std::filesystem;
 
 namespace dh::artifacts
 {
+std::string identity_json(const build::Identity &identity)
+{
+    auto result = "{\"engine\":" + json_string(identity.engine) +
+                  ",\"role\":" + json_string(build::role_name(identity.role)) +
+                  ",\"configuration\":" + json_string(build::configuration_name(identity.configuration)) +
+                  ",\"platform\":" + json_string(build::platform_name(identity.platform)) +
+                  ",\"architecture\":" + json_string(build::architecture_name(identity.architecture));
+    if (identity.target)
+    {
+        result += ",\"target\":" + json_string(*identity.target);
+    }
+
+    if (identity.engine_build)
+    {
+        result += ",\"engine_build\":" + json_string(*identity.engine_build);
+    }
+
+    return result + '}';
+}
+
 namespace
 {
 constexpr std::string_view lower_hex = "0123456789abcdef";
@@ -465,6 +485,13 @@ void validate_manifest(const VerifiedProduct &product)
         throw std::invalid_argument("Publication requires a nonempty verified product");
     }
 
+    if ((product.identity && (product.identity->engine.empty() || product.identity->target == std::string{} ||
+                              product.identity->engine_build == std::string{})) ||
+        (product.legacy_type && (!product.identity || product.legacy_type->empty())))
+    {
+        throw std::invalid_argument("Invalid publication identity");
+    }
+
     // Remember the original spelling of directory prefixes as well as files.
     std::map<fs::path, bool, LessPath> entries;
     for (const auto &[name, evidence] : product.files)
@@ -500,10 +527,18 @@ void validate_manifest(const VerifiedProduct &product)
     }
 }
 
-std::string manifest(std::string_view store, const VerifiedProduct &product)
+std::string manifest(std::string_view store, const VerifiedProduct &product, bool legacy = false)
 {
-    auto result = "{\"schema\":1,\"store\":" + json_string(store) + ",\"type\":" + json_string(product.type) +
-                  ",\"files\":[";
+    const auto identity = product.identity && !legacy;
+    auto result = std::string(identity ? "{\"schema\":2" : "{\"schema\":1") +
+                  ",\"store\":" + json_string(store) +
+                  ",\"type\":" + json_string(legacy ? product.legacy_type.value() : product.type);
+    if (identity)
+    {
+        result += ",\"identity\":" + identity_json(*product.identity);
+    }
+
+    result += ",\"files\":[";
     std::string_view separator;
     for (const auto &[path, file] : product.files)
     {
@@ -841,7 +876,11 @@ Receipt put_verified(const fs::path &destination, std::string_view store, const 
     }
 
     const ProductKey key{sha256(contents)};
-    const auto receipt = "{\"key\":" + json_string(key.digest) + ",\"manifest\":" + contents + "}\n";
+    const auto receipt_text = [](const ProductKey &product_key, std::string_view product_manifest) {
+        return "{\"key\":" + json_string(product_key.digest) +
+               ",\"manifest\":" + std::string(product_manifest) + "}\n";
+    };
+    const auto receipt = receipt_text(key, contents);
     const auto root = fs::absolute(destination);
     check_directories(root, false);
     DirectoryPins pins(root);
@@ -870,19 +909,39 @@ Receipt put_verified(const fs::path &destination, std::string_view store, const 
     pins.pin(staging);
     const auto work = staging / key.digest;
     const auto final = root / key.digest;
-    const auto final_kind = inspect_path(final);
-    if (final_kind == PathKind::Directory)
-    {
-        pins.pin(final);
-        verify_receipt(final, receipt, product, checkpoint);
+    const auto replay = [&](const ProductKey &committed_key,
+                            const std::string &expected_receipt) -> std::optional<Receipt> {
+        const auto directory = root / committed_key.digest;
+        const auto kind = inspect_path(directory);
+        if (kind == PathKind::Missing)
+        {
+            return std::nullopt;
+        }
+
+        if (kind != PathKind::Directory)
+        {
+            throw std::runtime_error("Conflicting artifact commit path: " + utf8(directory));
+        }
+
+        pins.pin(directory);
+        verify_receipt(directory, expected_receipt, product, checkpoint);
         verify_tree(fs::absolute(product.stage), {}, product, checkpoint);
         recover_staging(staging);
-        return {key, final};
+        return Receipt{committed_key, directory};
+    };
+    if (auto committed = replay(key, receipt))
+    {
+        return std::move(*committed);
     }
 
-    if (final_kind != PathKind::Missing)
+    if (product.legacy_type)
     {
-        throw std::runtime_error("Conflicting artifact commit path: " + utf8(final));
+        const auto old_manifest = manifest(store, product, true);
+        const ProductKey old_key{sha256(old_manifest)};
+        if (auto committed = replay(old_key, receipt_text(old_key, old_manifest)))
+        {
+            return std::move(*committed);
+        }
     }
 
     recover_staging(staging);

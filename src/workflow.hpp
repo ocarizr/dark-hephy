@@ -56,6 +56,7 @@ struct PublishEffect
     std::string store;
     std::string path;
     size_t package_step; // One-based, as in the run evidence.
+    build::Identity identity;
     bool operator==(const PublishEffect &) const = default;
 };
 
@@ -63,6 +64,7 @@ struct ResolvedBuild
 {
     build::BuildSpecification specification;
     std::optional<std::string> target{};
+    build::Identity identity(std::string_view engine) const;
     bool operator==(const ResolvedBuild &) const = default;
 };
 

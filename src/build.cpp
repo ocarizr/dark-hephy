@@ -25,6 +25,41 @@ TargetPlatform native_platform(HostTarget host)
 }
 } // namespace
 
+bool Identity::matches(const Identity &planned) const
+{
+    return engine == planned.engine && role == planned.role && configuration == planned.configuration &&
+           platform == planned.platform && architecture == planned.architecture &&
+           (!planned.target || target == planned.target) &&
+           (!planned.engine_build || engine_build == planned.engine_build);
+}
+
+Architecture native_architecture(TargetPlatform platform)
+{
+    switch (platform)
+    {
+    case TargetPlatform::Windows:
+    case TargetPlatform::Linux:
+        return Architecture::X64;
+    case TargetPlatform::MacOS:
+        return Architecture::Arm64;
+    }
+
+    throw std::invalid_argument("Unknown build target platform");
+}
+
+std::string_view architecture_name(Architecture architecture)
+{
+    switch (architecture)
+    {
+    case Architecture::X64:
+        return "x64";
+    case Architecture::Arm64:
+        return "arm64";
+    }
+
+    throw std::invalid_argument("Unknown build architecture");
+}
+
 std::string_view role_name(BuildRole role)
 {
     switch (role)

@@ -278,6 +278,13 @@ void write_report(const fs::path &output, const UnrealTools &tools, const fs::pa
            << ",\"role\":" << json_string(build::role_name(spec.role))
            << ",\"configuration\":" << json_string(build::configuration_name(spec.configuration))
            << ",\"platform\":" << json_string(build::platform_name(spec.platform));
+    auto identity = build.identity(unreal_provider);
+    if (report.evidence)
+    {
+        identity.target = report.evidence->target;
+    }
+
+    stream << ",\"identity\":" << artifacts::identity_json(identity);
     if (report.evidence || build.target)
     {
         stream << ",\"target\":" << json_string(report.evidence ? report.evidence->target : *build.target);

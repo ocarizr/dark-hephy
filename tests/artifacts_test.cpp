@@ -166,6 +166,94 @@ pipeline both {
         Assert::IsTrue(first.key != different_namespace.key);
     }
 
+    TEST_METHOD(UsesCanonicalIdentityAndFileEvidenceForNewDrops)
+    {
+        using namespace dh::build;
+        Fixture fixture;
+        fixture.product.identity = Identity{"test-engine",
+                                            BuildRole::Game,
+                                            BuildConfiguration::Development,
+                                            TargetPlatform::Windows,
+                                            Architecture::X64,
+                                            "Harbor",
+                                            "1"};
+        const auto development = artifact::put_verified(fixture.store, "qa", fixture.product);
+        const auto repeat = artifact::put_verified(fixture.store, "qa", fixture.product);
+        Assert::IsTrue(development.key == repeat.key && development.directory == repeat.directory);
+
+        const auto assert_distinct = [&](const Identity &identity) {
+            auto variant = fixture.product;
+            variant.identity = identity;
+            const auto committed = artifact::put_verified(fixture.store, "qa", variant);
+            Assert::IsTrue(development.key != committed.key);
+            Assert::IsTrue(artifact::measure(committed.directory / "files/game/artifact.pak") ==
+                           fixture.product.files.begin()->second);
+            std::ifstream file(committed.directory / artifact::receipt_filename, std::ios::binary);
+            const std::string receipt(std::istreambuf_iterator<char>{file}, {});
+            Assert::IsTrue(receipt.find("\"schema\":2") != std::string::npos);
+            Assert::IsTrue(receipt.find(artifact::identity_json(identity)) != std::string::npos);
+        };
+        const auto base = fixture.product.identity.value();
+        auto variant = base;
+        variant.configuration = BuildConfiguration::Shipping;
+        assert_distinct(variant);
+        variant.configuration = BuildConfiguration::DebugGame;
+        assert_distinct(variant);
+        variant = base;
+        variant.target = "OtherTarget";
+        assert_distinct(variant);
+        variant = base;
+        variant.engine_build = "2";
+        assert_distinct(variant);
+        variant = base;
+        variant.architecture = Architecture::Arm64;
+        assert_distinct(variant);
+
+        write(fixture.stage / "game/artifact.pak", "xyz");
+        Assert::ExpectException<std::runtime_error>(
+            [&] { artifact::put_verified(fixture.store, "qa", fixture.product); });
+        Assert::AreEqual(size_t{6}, complete_drops(fixture.store));
+        Assert::IsTrue(artifact::measure(development.directory / "files/game/artifact.pak") ==
+                       fixture.product.files.begin()->second);
+    }
+
+    TEST_METHOD(ReplaysHistoricalReceiptWithoutChangingIt)
+    {
+        using namespace dh::build;
+        Fixture fixture;
+        constexpr std::string_view historical_manifest =
+            R"({"schema":1,"store":"qa","type":"test-game","files":[{"path":"game/artifact.pak","bytes":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}]})";
+        const auto key = artifact::sha256(historical_manifest);
+        const auto old_drop = fixture.store / key;
+        const auto marker = old_drop / artifact::receipt_filename;
+        fs::create_directories(old_drop / "files/game");
+        write(old_drop / "files/game/artifact.pak", "abc");
+        const auto historical_receipt = "{\"key\":" + artifact::json_string(key) +
+                                        ",\"manifest\":" + std::string(historical_manifest) + "}\n";
+        write(marker, historical_receipt);
+        const auto old_evidence = artifact::measure(marker);
+
+        fixture.product.legacy_type = fixture.product.type;
+        fixture.product.type = "test-game-with-identity";
+        fixture.product.identity =
+            Identity{"test-engine",           BuildRole::Game,   BuildConfiguration::Development,
+                     TargetPlatform::Windows, Architecture::X64, "Harbor"};
+        const auto result = artifact::put_verified(fixture.store, "qa", fixture.product);
+        Assert::IsTrue(result.key.digest == key && result.directory == old_drop);
+        Assert::IsTrue(artifact::measure(marker) == old_evidence);
+        Assert::AreEqual(size_t{1}, complete_drops(fixture.store));
+
+        auto shipping = fixture.product;
+        shipping.identity->configuration = BuildConfiguration::Shipping;
+        shipping.legacy_type.reset();
+        const auto qualified = artifact::put_verified(fixture.store, "qa", shipping);
+        Assert::IsTrue(qualified.key.digest != key);
+        write(marker, "{}");
+        Assert::ExpectException<std::runtime_error>(
+            [&] { artifact::put_verified(fixture.store, "qa", fixture.product); });
+        Assert::AreEqual(size_t{2}, complete_drops(fixture.store));
+    }
+
     TEST_METHOD(RejectsMissingExtraAndTamperedSourceBytes)
     {
         Fixture fixture;

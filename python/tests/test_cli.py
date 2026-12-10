@@ -1012,32 +1012,35 @@ def test_exact_package_failure_keeps_evidence_and_stops_workflow(
     assert not (tmp_path / "results/step-2").exists()
 
 
-def test_explicit_package_cannot_publish_under_legacy_identity(
-    tmp_path, build_variant_fixture
-):
+def test_check_accepts_multiple_strict_package_publications(tmp_path, run):
     definition = tmp_path / "Build.dh"
-    definition.write_text(
-        'format 1 engine unreal { project = "Native & Project/Harbor.uproject" '
+    workflow = (
+        'format 1 engine unreal { project = "Harbor.uproject" '
         'scenes = { quay = "/Game/Quay" } } '
-        'pipeline qa { package { configuration = "shipping" scenes = ["quay"] '
-        'strict = true } publish { to = "qa" } } '
-        'store qa { provider = "directory" path = "artifacts/qa" }',
+        'pipeline qa { package { scenes = ["quay"] strict = true } '
+        'publish { to = "qa" } package { configuration = "shipping" '
+        'scenes = ["quay"] strict = true } publish { to = "qa" } } '
+        'store qa { provider = "directory" path = "artifacts/qa" }'
+    )
+    definition.write_text(workflow, encoding="utf-8")
+    run("check")
+
+    definition.write_text(
+        workflow.replace(
+            'configuration = "shipping" scenes = ["quay"] strict = true',
+            'configuration = "shipping" scenes = ["quay"] strict = false',
+        ),
         encoding="utf-8",
     )
-    expected = "Publishing an explicit package variant is unsupported"
-    for command in ("check", "plan", "doctor", "run"):
-        args = () if command == "check" else ("qa",)
-        binary = Path(os.environ["DARKHEPHY_BINARY"]).resolve(strict=True)
-        result = subprocess.run(
-            [binary, command, *args],
-            cwd=tmp_path,
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-        assert result.returncode == 2
-        assert expected in result.stderr
-
+    rejected = subprocess.run(
+        [Path(os.environ["DARKHEPHY_BINARY"]).resolve(strict=True), "check"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert rejected.returncode == 2
+    assert "nearest preceding package to use strict = true" in rejected.stderr
     assert not (tmp_path / "artifacts").exists()
 
 

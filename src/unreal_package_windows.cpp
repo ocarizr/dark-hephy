@@ -24,6 +24,8 @@ using dh::unreal_detail::utf8;
 constexpr auto stage_directory = "stage";
 constexpr auto windows_game_stage = "Windows";
 constexpr auto staged_binaries_directory = "Binaries/Win64";
+constexpr auto selected_product_type = "unreal-selected-scene-pak";
+constexpr auto stock_game_target = "UnrealGame";
 constexpr auto legacy_product_type = "unreal-win64-development-legacy-pak";
 constexpr const char *project_inputs[]{"Config",    "Content", "Source",       "Plugins",  "Build",
                                        "Platforms", "Shaders", "Localization", "Binaries", "Restricted"};
@@ -554,7 +556,7 @@ StagedGame staged_game(const fs::path &stage, const fs::path &project, const dh:
     const auto platform_root = stage / windows_game_stage;
     const auto filename = dh::from_utf8(binary + ".exe");
     const auto project_game = platform_root / project.stem() / staged_binaries_directory / filename;
-    if (!variant.target || name != "UnrealGame")
+    if (!variant.target || name != stock_game_target)
     {
         return {project_game};
     }
@@ -572,24 +574,94 @@ StagedGame staged_game(const fs::path &stage, const fs::path &project, const dh:
     return {project_executable ? project_game : engine_game, utf8(argument.make_preferred())};
 }
 
+// UAT keeps target receipts with the build outputs. Correlate them with executables
+// recorded in the strict stage inventory, ignoring receipts for unstaged binaries.
+std::optional<std::string> staged_target(const fs::path &engine, const fs::path &project,
+                                         const dh::build::Identity &identity, const StageInventory &inventory)
+{
+    namespace metadata = dh::unreal_target_metadata;
+    const auto project_binaries = project.parent_path() / staged_binaries_directory;
+    const auto engine_binaries = engine / "Engine" / staged_binaries_directory;
+    const auto project_stage = fs::path(windows_game_stage) / project.stem() / staged_binaries_directory;
+    const auto engine_stage = fs::path(windows_game_stage) / "Engine" / staged_binaries_directory;
+    std::string suffix;
+    if (identity.configuration != dh::build::BuildConfiguration::Development)
+    {
+        suffix = "-Win64-" + std::string(metadata::configuration_label(identity.configuration));
+    }
+
+    std::set<std::string> targets;
+    for (const auto &[name, evidence] : inventory.files)
+    {
+        const auto executable = dh::from_utf8(name);
+        const auto parent = executable.parent_path();
+        if (evidence.bytes == 0 || executable.extension() != ".exe" ||
+            (parent != project_stage && parent != engine_stage))
+        {
+            continue;
+        }
+
+        auto target = utf8(executable.stem());
+        if (!target.ends_with(suffix))
+        {
+            continue;
+        }
+
+        target.resize(target.size() - suffix.size());
+        if (target.empty() || (parent == engine_stage && target != stock_game_target))
+        {
+            continue;
+        }
+
+        const auto receipt_name = dh::from_utf8(target + suffix + ".target");
+        auto receipt = project_binaries / receipt_name;
+        if (!fs::is_regular_file(receipt) && target == stock_game_target)
+        {
+            receipt = engine_binaries / receipt_name;
+        }
+
+        if (!fs::is_regular_file(receipt))
+        {
+            continue;
+        }
+
+        require_plain_path(receipt);
+        const auto text = metadata::read(receipt);
+        const auto fields = metadata::json_fields(text);
+        const auto field = [&](std::string_view key) {
+            return metadata::json_string(fields, key).value_or("");
+        };
+        const auto architecture = field("Architecture");
+        if (field("TargetName") == target && field("Platform") == "Win64" &&
+            metadata::role(field("TargetType")) == identity.role &&
+            metadata::configuration(field("Configuration")) == identity.configuration &&
+            (architecture.empty() || architecture == dh::build::architecture_name(identity.architecture)))
+        {
+            targets.insert(std::move(target));
+        }
+    }
+
+    return targets.size() == 1 ? std::optional(*targets.begin()) : std::nullopt;
+}
+
 void write_inventory(const fs::path &output, const SelectedPackageBuild &build,
-                     const dh::ResolvedBuild &variant, const fs::path &boot_executable,
+                     const dh::build::Identity &identity, const fs::path &boot_executable,
                      const dh::ExpectedPackages &expected, const StageInventory &inventory,
                      const dh::PackageComparison &comparison, std::string_view status,
                      std::optional<bool> booted, const std::vector<std::string> &errors)
 {
-    const auto &spec = variant.specification;
-    const auto config = dh::unreal_target_metadata::configuration_label(spec.configuration);
+    const auto config = dh::unreal_target_metadata::configuration_label(identity.configuration);
     std::ostringstream report;
     report << "{\n\"schema\":1,\n\"status\":" << json_string(status)
            << ",\n\"engine\":" << json_string(build.label)
            << ",\n\"mode\":" << json_string("Windows x64 / Win64 " + std::string(config) + " legacy Pak")
-           << ",\n\"role\":" << json_string(dh::build::role_name(spec.role))
-           << ",\n\"configuration\":" << json_string(dh::build::configuration_name(spec.configuration))
-           << ",\n\"platform\":" << json_string(dh::build::platform_name(spec.platform));
-    if (variant.target)
+           << ",\n\"role\":" << json_string(dh::build::role_name(identity.role))
+           << ",\n\"configuration\":" << json_string(dh::build::configuration_name(identity.configuration))
+           << ",\n\"platform\":" << json_string(dh::build::platform_name(identity.platform))
+           << ",\n\"identity\":" << dh::artifacts::identity_json(identity);
+    if (identity.target)
     {
-        report << ",\n\"target\":" << json_string(*variant.target);
+        report << ",\n\"target\":" << json_string(*identity.target);
     }
 
     if (!boot_executable.empty())
@@ -761,6 +833,9 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
     std::vector<std::string> errors;
     const auto stage = output / stage_directory;
     fs::path boot_executable;
+    auto identity = variant.identity(unreal_provider);
+    identity.engine_build = build->label;
+    const auto project = output / "project" / source.filename();
     try
     {
         if (options.scenes.empty())
@@ -784,7 +859,6 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
             maps += scene.asset_id;
         }
 
-        const auto project = output / "project" / source.filename();
         prepare_package_project(source, project, options);
         if (fs::is_directory(project.parent_path() / "Source"))
         {
@@ -824,7 +898,7 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
     catch (const std::exception &e)
     {
         errors.emplace_back(e.what());
-        write_inventory(output, *build, variant, boot_executable, expected, inventory, comparison, "failed",
+        write_inventory(output, *build, identity, boot_executable, expected, inventory, comparison, "failed",
                         booted, errors);
         return 1;
     }
@@ -902,13 +976,41 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
         }
     }
 
-    const bool ok = errors.empty() && comparison.missing.empty() && (!strict || comparison.verified());
-    write_inventory(output, *build, variant, boot_executable, expected, inventory, comparison,
-                    ok ? (strict ? "verified" : "selection-checked") : "failed", booted, errors);
-    if (ok && strict && verified && !variant.target)
+    if (errors.empty())
     {
-        verified->emplace(
-            dh::artifacts::VerifiedProduct{legacy_product_type, stage, std::move(inventory.files)});
+        try
+        {
+            const auto observed = staged_target(engine_root, project, identity, inventory);
+            if (strict && verified && identity.target && observed != identity.target)
+            {
+                errors.emplace_back(
+                    "Staged executable and target receipt do not match the qualified package identity");
+            }
+
+            if (observed)
+            {
+                identity.target = observed;
+            }
+        }
+        catch (const std::exception &error)
+        {
+            if (strict && verified && identity.target)
+            {
+                errors.emplace_back(error.what());
+            }
+        }
+    }
+
+    const bool ok = errors.empty() && comparison.missing.empty() && (!strict || comparison.verified());
+    write_inventory(output, *build, identity, boot_executable, expected, inventory, comparison,
+                    ok ? (strict ? "verified" : "selection-checked") : "failed", booted, errors);
+    if (ok && strict && verified)
+    {
+        const auto legacy = identity.configuration == dh::build::BuildConfiguration::Development
+                                ? std::optional<std::string>(legacy_product_type)
+                                : std::nullopt;
+        verified->emplace(dh::artifacts::VerifiedProduct{
+            selected_product_type, stage, std::move(inventory.files), std::move(identity), legacy});
     }
 
     return ok ? 0 : 1;
