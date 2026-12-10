@@ -739,7 +739,7 @@ def test_named_program_blocks_unqualified_requests_before_setup(
         expected = "target unknown"
     elif failure == "dotnet":
         dotnet.unlink()
-        expected = "requires UnrealBuildTool and one bundled .NET host"
+        expected = "verify the bundled .NET host for this platform"
     elif failure == "duplicate":
         write(rule.parent / "duplicate/HarborTool.Target.cs", original)
         expected = "target ambiguous"
@@ -1436,12 +1436,14 @@ def test_explicit_relative_paths_with_spaces(tmp_path, run):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
 
+    build = binaries.parent / "Build"
+    build.mkdir()
+    (build / "Build.version").write_text('{"MajorVersion":5,"Changelist":123}')
+    (build / "InstalledBuild.txt").touch()
     doctor = run("doctor", "--file", definition, "--engine", "Engine Folder")
-    assert [line.split(maxsplit=1)[0] for line in doctor.splitlines()] == [
-        "Project",
-        "Editor",
-        "UAT",
-    ]
+    assert "Engine installed editor_available" in doctor
+    assert "editor_command" in doctor and "automation_tool" in doctor
+
     output = tmp_path / "Run Output"
     output.mkdir()
     run(
@@ -1693,7 +1695,9 @@ def test_workflow_doctor_requires_qualified_installation_for_engine_recipe(
     root = tmp_path / "Unqualified Unreal"
     build = root / "Engine" / "Build"
     build.mkdir(parents=True)
-    (build / "Build.version").write_text("{}", encoding="utf-8")
+    (build / "Build.version").write_text(
+        '{"MajorVersion":5,"Changelist":123}', encoding="utf-8"
+    )
     (build / "InstalledBuild.txt").touch()
     modules = root / "Engine" / "Binaries" / "Win64" / "UnrealEditor.modules"
     modules.parent.mkdir(parents=True)
@@ -2447,3 +2451,54 @@ def test_installer_preview_requires_explicit_grant_and_never_launches(
     set_binding()
     run("plan", "prepare", code=2)
     assert before == sorted(root.rglob("*"))
+
+
+def test_source_override_reports_checkout_and_partial_tools(
+    tmp_path, run, monkeypatch, build_variant_fixture
+):
+    fallback, _, write, _, define, _ = build_variant_fixture
+    define("validate")
+    source = tmp_path / "Source Engine"
+    version = source / "Engine/Build/Build.version"
+    write(
+        version, '{"MajorVersion":5,"MinorVersion":9,"PatchVersion":0,"Changelist":0}'
+    )
+    write(source / "Engine/Source/Programs/UnrealBuildTool/UnrealBuildTool.csproj")
+    revision = "3eff67728f3af055923319b71972e86b39cc77bd"
+    write(source / ".git/HEAD", f"ref: refs/heads/release\n")
+    write(source / ".git/packed-refs", f"{revision} refs/heads/release\n")
+    descriptor = tmp_path / "Native & Project/Harbor.uproject"
+    project = json.loads(descriptor.read_text())
+    project["EngineAssociation"] = "5.9"
+    write(descriptor, json.dumps(project))
+    monkeypatch.setenv("DARKHEPHY_ENGINE_ROOT", str(fallback))
+
+    initial = run("doctor", "--engine", source, code=3, stderr="")
+    assert "source checkout" in initial
+    assert revision in initial
+    for tool in (
+        "UE5.sln",
+        "Engine/Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.dll",
+    ):
+        write(source / tool)
+
+    before = {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*")}
+    for command in ("plan", "doctor"):
+        report = json.loads(
+            run(command, "qa", "--engine", source, "--json", code=3, stderr="")
+        )
+        engine = report["engine_lifecycle"]
+        assert Path(engine["root"]) == source
+        assert engine["distribution"] == "source"
+        assert engine["state"] == "partially_prepared"
+        assert engine["changelist"] == 0
+        assert engine["source_revision"] == revision
+        assert engine["build_tool"]
+        assert engine["project_files"]
+        assert not engine["editor_command"]
+        assert not engine["automation_tool"]
+        assert "UnrealEditor-Cmd" in report["environment"]["reason"]
+
+    assert run("check", stderr="") == "Definition valid\n"
+    assert json.loads(descriptor.read_text())["EngineAssociation"] == "5.9"
+    assert before == {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*")}

@@ -199,9 +199,28 @@
       <Item Name="Legacy Receipt Type">legacy_type</Item>
     </Expand>
   </Type>
+  <Type Name="dh::UnrealEngineLifecycle">
+    <DisplayString>{distribution} {state} at {root}</DisplayString>
+    <Expand>
+      <Item Name="Changelist">changelist</Item>
+      <Item Name="Source Revision">source_revision</Item>
+      <Item Name="Editor BuildId">editor_build_id</Item>
+      <Item Name="Project Files">project_files</Item>
+      <Item Name="Editor">editor</Item>
+      <Item Name="Editor Command">editor_command</Item>
+      <Item Name="UnrealBuildTool">build_tool</Item>
+      <Item Name="AutomationTool">automation_tool</Item>
+      <Item Name="Bundled .NET Hosts">dotnet_hosts</Item>
+      <Item Name="Metadata Blocker">metadata_blocker</Item>
+      <Item Name="Compile Blocker">compile_blocker</Item>
+      <Item Name="Editor Command Blocker">launch_blocker</Item>
+      <Item Name="Package Blocker">package_blocker</Item>
+    </Expand>
+  </Type>
   <Type Name="dh::UnrealTargetDiscovery">
     <DisplayString>{project_kind} on {distribution}, host {host}</DisplayString>
     <Expand>
+      <Item Name="Engine">engine</Item>
       <Item Name="Targets">targets</Item>
       <Item Name="Capabilities">capabilities</Item>
     </Expand>

@@ -78,7 +78,9 @@ TEST_CLASS(UnrealEnvironmentTests)
              {14, 44, 35207},
              VersionConstraint::exact({8, 0, 412})},
             {ue58, {14, 50, 35717}, {}},
-            {{launcher, {5, 9, 0}, 60738873, "60738873", 2}, {14, 50, 35717}, {}},
+            {{launcher, {5, 9, 0}, 61469031, "61469031"},
+             {14, 50, 35717},
+             VersionConstraint::exact({10, 0, 203})},
         };
         constexpr Capability capabilities[]{Capability::Packaging, Capability::PackageSceneSelection,
                                             Capability::PackageBootScene, Capability::StrictPackage};
@@ -232,7 +234,9 @@ TEST_CLASS(UnrealEnvironmentTests)
             {dh::UnrealDistribution::Source, {5, 8, 4}, 58902052, "55116800"},
             {dh::UnrealDistribution::Unknown, {5, 8, 4}, 58902052, "55116800"},
             {launcher, {5, 9, 0}, 60738873, "60738873"},
-            {launcher, {5, 9, 0}, 60738873, "60738873", 1},
+            {launcher, {5, 9, 0}, 60738873, "60738873", 2},
+            {launcher, {5, 9, 0}, 61469031, "60738873"},
+            {dh::UnrealDistribution::Source, {5, 9, 0}, 0, ""},
         };
         for (const auto &build : mismatches)
         {

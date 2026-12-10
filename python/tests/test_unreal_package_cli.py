@@ -248,13 +248,7 @@ def launcher_release(
 
 
 UE58 = launcher_release(8, 4, 58902052, "55116800", "14.50.35717")
-UE59 = LauncherBuild(
-    "DARKHEPHY_QUALIFY_UE59_PREVIEW2",
-    (5, 9, 0, 60738873),
-    "60738873",
-    "Epic Launcher Unreal 5.9.0 Preview 2 CL 60738873 / BuildId 60738873",
-    "14.50.35717",
-)
+UE59 = launcher_release(9, 0, 61469031, "61469031", "14.50.35717")
 
 
 def build_tool_preflight(build: LauncherBuild) -> None:
@@ -318,7 +312,6 @@ LAUNCHER_BUILDS = (
     launcher_release(6, 1, 44394996, "43139311", "14.52.36815"),
     launcher_release(7, 4, 51494982, "47537391", "14.44.35207"),
     UE58,
-    UE59,
 )
 
 EDITOR_REQUIREMENTS = {"unreal_editor", "unreal_automation_tool", "unreal_dotnet"}
@@ -331,15 +324,15 @@ DOTNET_PINS = {
     5: "8.0.300",
     6: "8.0.300",
     7: "8.0.412",
+    9: "10.0.203",
 }
 
 
 def release_id(build: LauncherBuild) -> str:
-    version = ".".join(map(str, build.version[:3]))
-    return f"{version}-preview2" if build == UE59 else version
+    return ".".join(map(str, build.version[:3]))
 
 
-@pytest.mark.parametrize("build", LAUNCHER_BUILDS, ids=release_id)
+@pytest.mark.parametrize("build", (*LAUNCHER_BUILDS, UE59), ids=release_id)
 def test_win64_environment_through_cli(build: LauncherBuild):
     engine_root = os.environ.get(build.variable)
     if sys.platform != "win32" or not engine_root:
@@ -474,10 +467,18 @@ def test_win64_environment_through_cli(build: LauncherBuild):
         ("test", EDITOR_REQUIREMENTS),
         ("preflight", BUILD_REQUIREMENTS),
         ("package", PACKAGE_REQUIREMENTS),
-        ("selected_package", PACKAGE_REQUIREMENTS),
+        *((("selected_package", PACKAGE_REQUIREMENTS),) if build != UE59 else ()),
         ("empty_setup", set()),
     ):
-        report = json.loads(cli("plan", workflow, "--json"))["environment"]
+        plan = json.loads(cli("plan", workflow, "--json"))
+        if names:
+            lifecycle = plan["engine_lifecycle"]
+            assert lifecycle["distribution"] == "installed"
+            assert lifecycle["state"] == "editor_available"
+            assert lifecycle["changelist"] == build.version[-1]
+            assert lifecycle["editor_build_id"] == build.build_id
+
+        report = plan["environment"]
         assert report["status"] == "ready", report
         assert report["recipe"] == "engine.default"
         rows = {item["name"]: item for item in report["requirements"]}
@@ -496,7 +497,12 @@ def test_win64_environment_through_cli(build: LauncherBuild):
                 assert dotnet["detected_version"] == pin
 
         doctor = cli("doctor", workflow)
-        assert not names or len(doctor.splitlines()) == len(names)
+        assert all(name in doctor for name in names)
+
+    if build == UE59:
+        cli("plan", "selected_package", "--json", status=2)
+        assert snapshot() == before
+        return
 
     missing = json.loads(cli("plan", "studio_validate", "--json", status=3))
     assert missing["environment"]["status"] == "blocked"
@@ -510,7 +516,7 @@ def test_win64_environment_through_cli(build: LauncherBuild):
     ]
     assert snapshot() == before
 
-    if build in (UE58, UE59):
+    if build == UE58:
         cli("run", "studio_setup", "--out", "reports/setup", timeout=300)
         receipt = read_json(work / "reports/setup/environment.json")
         assert receipt["status"] == "verified"

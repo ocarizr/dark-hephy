@@ -14,9 +14,9 @@ The qualification uses a Windows x64 host, Win64 Development, legacy Pak storage
 | 5.6.1 CL 44394996 | 43139311 | **Passed.** MSVC 14.52.36815 and Windows SDK 10.0.26100.0. |
 | 5.7.4 CL 51494982 | 47537391 | **Passed.** MSVC 14.44.35229 and Windows SDK 10.0.26100.0. |
 | 5.8.4 CL 58902052 | 55116800 | **Passed.** MSVC 14.50.35739 and Windows SDK 10.0.26100.0. |
-| 5.9.0 Preview 2 CL 60738873 | 60738873 | **Passed.** MSVC 14.50.35739 and Windows SDK 10.0.26100.0. |
+| 5.9.0 final CL 61469031 | 61469031 | Strict packaging qualification pending. |
 
-Launcher manifests and on-disk build metadata identified seven installations on D:. Some Launcher and registry records still pointed to their former C: locations. The engine manifests and on-disk changelists agree for the moved installs. The 5.9 engine manifest, version file and editor log identify CL 60738873, so the Preview 2 evidence applies to that exact build. [Epic's Preview 2 announcement](https://forums.unrealengine.com/t/preview-2-unreal-engine-5-9-preview/2852840/42).
+The historical AUD-02 run identified seven installations on D: using Launcher manifests and on-disk metadata. Some Launcher and registry records still pointed to their former C: locations. The engine manifests and on-disk changelists agree for the moved installs. The 5.9 engine manifest, version file and editor log identify CL 60738873, so the Preview 2 evidence applies to that exact build. [Epic's Preview 2 announcement](https://forums.unrealengine.com/t/preview-2-unreal-engine-5-9-preview/2852840/42).
 
 
 ## Build tool prerequisites
@@ -63,9 +63,9 @@ Each publish pair returned the same receipt path, leaving two schema 2 drops. Th
 
 ## Versioned default environment
 
-The Unreal adapter's `engine.default` recipe version 2 accepts the seven exact identities in the build matrix. It matches the Epic Launcher distribution, version and preview number, changelist, and editor BuildId. The supported pair is a Windows x64 host and a Win64 target. An unknown identity or another host or target produces a diagnostic. Named doctor identifies the installation from the recorded Build.version, InstalledBuild.txt and UnrealEditor.modules fingerprints.
+The Unreal adapter's `engine.default` recipe version 2 accepts the seven exact identities in the build matrix. It matches the Epic Launcher distribution, release version, changelist, and editor BuildId. The supported pair is a Windows x64 host and a Win64 target. An unknown identity or another host or target produces a diagnostic. Named doctor identifies the installation from the recorded Build.version, InstalledBuild.txt and UnrealEditor.modules fingerprints.
 
-The `tool msvc` pin is the x64 toolset family selected in the AUD-02 fixture's UBT configuration and verified against the toolset directory in the UAT log. It covers the compiler, linker and static CRT libraries. The `sdk windows_sdk` pin is `10.0.26100.0` for all seven builds. Fixture preflight checks headers, Windows and UCRT libraries, and the resource compiler. These exact pins reproduce tested selections. They establish no minimum supported version or range. The build matrix above lists the compiler versions reported by UBT, which can differ from the family directory. Dark Hephy's own MSBuild v145 toolset is independent of these pins.
+The `tool msvc` pin is the x64 toolset family selected in the AUD-02 fixture's UBT configuration and verified against the toolset directory in the UAT log. It covers the compiler, linker and static CRT libraries. The `sdk windows_sdk` pin is `10.0.26100.0` for all seven builds. Fixture preflight checks headers, Windows and UCRT libraries, and the resource compiler. These exact pins reproduce tested selections. The 5.9.0 final pin uses the first preferred MSVC family in its Windows SDK configuration. The local compiler reports 19.50.35739 from that family. Its Windows SDK config specifies 10.0.26100.0 and its bundled .NET SDK directory is 10.0.203. These final-release pins were inspected without executing UBT or UAT. The build matrix above lists the compiler versions reported by UBT, which can differ from the family directory. Dark Hephy's own MSBuild v145 toolset is independent of these pins.
 
 | Unreal build | UBT MSVC family pin | Bundled .NET SDK directory pin |
 | --- | --- | --- |
@@ -75,9 +75,9 @@ The `tool msvc` pin is the x64 toolset family selected in the AUD-02 fixture's U
 | 5.6.1 | `14.52.36815` | `8.0.300` |
 | 5.7.4 | `14.44.35207` | `8.0.412` |
 | 5.8.4 | `14.50.35717` | Bundle required, exact version unrecorded |
-| 5.9.0 Preview 2 | `14.50.35717` | Bundle required, exact version unrecorded |
+| 5.9.0 final | `14.50.35717` | `10.0.203` |
 
-The [AUD-02 fixture](../python/tests/test_unreal_package_cli.py) supplies the toolchain pins. The [adapter's qualification fingerprints](../src/unreal_package_windows.cpp) record the older bundled .NET directory versions and the newer AutomationTool scripts' `net10.0` target framework. The latter identifies a framework target without identifying the bundled SDK patch. `unreal_dotnet`, `unreal_editor`, `unreal_automation_tool` and `unreal_pak` refer to tools in the qualified installation. Package verification details such as the Preview 2 Cascade plugin and the 5.5.4 boot shader model are part of the existing selected-package implementation.
+The recipe probes check the installed editor, AutomationTool, bundled .NET and UnrealPak at the selected root. The 5.9.0 final environment fingerprints cover Build.version, InstalledBuild.txt and UnrealEditor.modules. The earlier strict packaging fingerprints also check the tool and configuration payloads. [Recipe probes](../python/tests/test_unreal_package_cli.py)
 
 Asset validation and automation tests resolve the editor, AutomationTool and bundled .NET host used in the adapter's launch preflight. Builds also resolve MSVC, the Windows SDK and the SDK payload in the bundled .NET installation. Packaging adds UnrealPak to the build requirements. An empty capability set contributes no built-in requirements. Custom declarations that extend `engine.default` inherit the requirements for that capability set. Additional pins compose with inherited requirements, and disjoint constraints report both declaring recipes. A custom declaration without a parent contributes only its own requirements.
 
@@ -89,7 +89,7 @@ The result establishes the presence and recorded versions of the observed prereq
 
 A selected-scene step runs from an invocation-local project copy with fresh cook and staging directories. For a project with native source, the adapter builds the editor target in the copy before collecting source evidence. It passes the selected `/Game` long package names to UAT, forces legacy Pak with `-skipiostore`, and passes `-SkipCookingEditorContent` explicitly. The 5.8.4 UAT log showed that the original fixture's project setting alone omitted the cooker flag. With the explicit flag, the cooker rejected the two example editor packages below. If a boot scene is supplied, the adapter changes `GameDefaultMap` in the copy and launches the staged executable with a fresh user directory and no map argument. The first world started for play must match the requested map. On UE 5.5.4 CL 40574608, the launch also passes `-sm5`. The default NullRHI Shader Model 6 launch reached the map and logged shutdown, then crashed during Nanite resource cleanup in `GPUMessage::FSocket::Reset`. The crash reporter held the process open. The Shader Model 5 launch verifies the same initial world and requires a zero process exit.
 
-Before UAT runs, `-CookList -DumpAssetRegistry` records the project's uncooked hard and soft package edges. The verifier requires the complete transitive closure of the selected scenes, excluding native `/Script` packages. A separate `-CookList -CookShowInstigators` run on an empty project supplies optional engine-owned startup roots and their hard and soft dependency chains. Root reasons include native startup loads, startup soft object paths, and named default-map settings. `/Engine/Maps/Entry` is the installed `BaseEngine.ini` server default. The engine-only probe admits specific engine packages before any Pak inspection. In UE 5.3 through 5.7, `-DPCVars=cook.displaymode=4` enables instigator logging. These builds write dependency reasons as `HardDependency: /Parent` or `SoftDependency: /Parent`. The newer cookers emit the parent before the dependency type. Both formats supply the same package-edge evidence. The 5.9 Preview 2 probe enables the installed Cascade plugin. Its renderer settings import the GPU simulation texture-size variables registered by Cascade, and the commandlet exits with errors when those variables are missing. World-partition generated assets, packages under unsupported plugin mounts, IoStore, loose packages and unreadable dependencies or listings can cause verification to fail. This format currently accepts Pak package mounts for `/Game` and `/Engine`.
+Before UAT runs, `-CookList -DumpAssetRegistry` records the project's uncooked hard and soft package edges. The verifier requires the complete transitive closure of the selected scenes, excluding native `/Script` packages. A separate `-CookList -CookShowInstigators` run on an empty project supplies optional engine-owned startup roots and their hard and soft dependency chains. Root reasons include native startup loads, startup soft object paths, and named default-map settings. `/Engine/Maps/Entry` is the installed `BaseEngine.ini` server default. The engine-only probe admits specific engine packages before any Pak inspection. In UE 5.3 through 5.7, `-DPCVars=cook.displaymode=4` enables instigator logging. These builds write dependency reasons as `HardDependency: /Parent` or `SoftDependency: /Parent`. The newer cookers emit the parent before the dependency type. Both formats supply the same package-edge evidence. World-partition generated assets, packages under unsupported plugin mounts, IoStore, loose packages and unreadable dependencies or listings can cause verification to fail. This format currently accepts Pak package mounts for `/Game` and `/Engine`.
 
 From an Unreal project using the [Harbor QA workflow](workflows.md#publish-a-verified-qa-package), set `$engineRoot` to a qualified installation directory containing `Engine/Build/Build.version`.
 
@@ -99,7 +99,7 @@ darkhephy plan qa_drop --json
 darkhephy run qa_drop --out out/scene-check
 ```
 
-The Win64 Launcher capability check requires the fingerprints of the qualified build identity, editor, cooker module, AutomationTool, UnrealPak and base configuration. It checks files relative to the supplied engine root, so moving an installation preserves its identity. The Preview 2 fingerprints also cover the Cascade descriptor and its editor modules. A report identifies the matched installation, including its Preview channel where applicable. A bare package still uses the normal project-default path.
+The Win64 Launcher capability check requires the fingerprints of the qualified build identity, editor, cooker module, AutomationTool, UnrealPak and base configuration. It checks files relative to the supplied engine root, so moving an installation preserves its identity. A report identifies the matched installation. A bare package still uses the normal project-default path.
 
 UE 5.3.2 and 5.4.4 ship UnrealPak builds that report the mount point at Log verbosity. The adapter captures the full output and requires the mount record and matching entry count before interpreting package paths. These engines also bundle .NET under the legacy Windows runtime directory.
 
@@ -107,7 +107,7 @@ The package step's `inventory.json` lists the normalized expected package IDs, t
 
 ### Opt-in CLI reproduction
 
-Build the native executable and install the Python test dependencies. Set `DARKHEPHY_QUALIFY_UE53`, `DARKHEPHY_QUALIFY_UE54`, `DARKHEPHY_QUALIFY_UE55`, `DARKHEPHY_QUALIFY_UE56`, `DARKHEPHY_QUALIFY_UE57`, `DARKHEPHY_QUALIFY_UE58` and `DARKHEPHY_QUALIFY_UE59_PREVIEW2` to the installed roots you want to exercise. Check the actual `Build.version` and editor module manifest if a Launcher record points to a former location. Use an existing, short output root so UAT has room for generated subdirectories. Before fixture generation the qualification test verifies the build-specific MSVC x64 compiler, linker, runtime libraries and Windows SDK. It pins those versions in the disposable fixture and verifies the versions UBT actually selected in each UAT log. For 5.3 or 5.4, provision the preferred MSVC family listed in that engine's UBT SDK configuration before attempting a new qualification.
+Build the native executable and install the Python test dependencies. Set `DARKHEPHY_QUALIFY_UE53`, `DARKHEPHY_QUALIFY_UE54`, `DARKHEPHY_QUALIFY_UE55`, `DARKHEPHY_QUALIFY_UE56`, `DARKHEPHY_QUALIFY_UE57` and `DARKHEPHY_QUALIFY_UE58` to the installed roots you want to exercise. Check the actual `Build.version` and editor module manifest if a Launcher record points to a former location. Use an existing, short output root so UAT has room for generated subdirectories. Before fixture generation the qualification test verifies the build-specific MSVC x64 compiler, linker, runtime libraries and Windows SDK. It pins those versions in the disposable fixture and verifies the versions UBT actually selected in each UAT log. For 5.3 or 5.4, provision the preferred MSVC family listed in that engine's UBT SDK configuration before attempting a new qualification.
 
 ```powershell
 $env:DARKHEPHY_BINARY = (Resolve-Path out/windows-x64/Release/darkhephy.exe).Path
@@ -141,7 +141,7 @@ For both builds, the two clean runs agreed on the package IDs and staged 41 file
 
 The December 9 AUD-02 evidence is under `D:/Projects/dark-hephy/out/aud02` on the qualification host. The `n584/cli-a6_hro9x` and `n59p2/cli-42o8i0b6` directories contain the 0.1.12 run receipts, editor version and BuildId, source and startup evidence, UAT toolchain logs, Pak listings, game command lines, inventories, `repeat-differences.json` and local QA receipts. See `engine-discovery.txt` for the installation recheck and `mixed-build-checks.json` for the mismatched-tool controls.
 
-### Relocated install results
+### Historical relocated install results
 
 | Relocated build | Clean package IDs | Injected-map package IDs | Clean staged files | Changed digests | Evidence directory |
 | --- | ---: | ---: | ---: | ---: | --- |
@@ -151,17 +151,18 @@ The December 9 AUD-02 evidence is under `D:/Projects/dark-hephy/out/aud02` on th
 | 5.6 | 132 | 133 | 40 | 6 | `u6/cli-bq2ofg47` |
 | 5.7 | 134 | 135 | 40 | 6 | `u7/cli-ob63rmta` |
 | 5.8 | 136 | 137 | 41 | 6 | `current/cli-adug8q4d` |
-| 5.9 | 139 | 140 | 41 | 6 | `current/cli-hjwyd9rk` |
+| 5.9 Preview 2 | 139 | 140 | 41 | 6 | `current/cli-hjwyd9rk` |
 
 Every qualified build matched its two clean inventories, booted without a map override, and published twice to one local QA drop. The unrelated map was the sole unexpected package in the contaminated case, which failed strict verification and left the QA store unchanged. Raw evidence for all seven attempts is under `D:/Projects/dark-hephy/out/aud02-relocated`. `launcher-installs.json` records the relocated installations. The `u3` and `u4` logs record the original compiler failures, the `compat3` and `compat4` logs record the MSVC 14.42 retries, and `u5` plus `boot5-*` record the original Shader Model 6 boot failure and the direct Shader Model 5 replays. The native stack is in `boot5-dbghelp/threads.log`. `mixed-engine-controls.json` records the rejected mixed-build configurations.
 
-## Original fixture reproduction
+## Historical original fixture reproduction
+
+The Preview 2 run used CL and BuildId 60738873. Its results apply to that build, which current recipes and strict packaging probes have retired.
 
 Use PowerShell at the repository root with Python 3.12+, the pinned engine's Win64 components, and a Visual Studio C++ toolchain and Windows SDK recognized by that build's UBT. Install the exact build through an authorized Epic distribution or obtain a licensed, already provisioned builder for that build. For a source distribution, record the source revision and distribution separately. Verify the root against `Engine/Build/Build.version`, `Engine/Binaries/Win64/UnrealEditor.modules`, and the executable/tool paths recorded by the run. Some Launcher patches use a compatible module BuildId that differs from the release changelist.
 
 ```powershell
 python python/unreal_package_evidence.py --engine $env:DARKHEPHY_QUALIFY_UE58 --expect-cl 58902052 --output out/ueq-58
-python python/unreal_package_evidence.py --engine $env:DARKHEPHY_QUALIFY_UE59_PREVIEW2 --expect-cl 60738873 --output out/ueq-59-preview2
 ```
 
 For an untested row, substitute its engine root, exact CL, and output path. Use a fresh, short output path for each run. Two cases produce separate project, intermediate, and staging directories. UAT may build a temporary native target because the fixture disables default engine plugins. The 5.9 Preview 2 installation supplies the renderer's GPU particle console variables through the Cascade plugin, which the fixture enables when the modular plugin is present.

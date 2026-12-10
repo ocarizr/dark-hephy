@@ -5,6 +5,7 @@
 namespace dh::unreal_detail
 {
 std::string utf8(const std::filesystem::path &path);
+std::filesystem::path editor_path(const std::filesystem::path &root, HostTarget host);
 std::filesystem::path editor_command_path(const std::filesystem::path &root, HostTarget host);
 std::filesystem::path automation_tool_path(const std::filesystem::path &root);
 std::filesystem::path build_tool_path(const std::filesystem::path &root);

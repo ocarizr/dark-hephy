@@ -26,7 +26,7 @@ pipeline qa { validate package }
 
 Run `darkhephy run qa` to execute those steps in order. Built-ins are `preflight`, `validate`, `test`, `package` and `build`. Use `darkhephy run build` for a standalone Game Development build on the native host. Preflight builds the editor, runs the Data Validation commandlet, then runs Unreal's Smoke filter. Engine output streams to the console. Smoke tests retain the engine log and native JSON report. A failed step stops the workflow. Runs write under `.darkhephy/runs` or an explicitly selected **new** directory (`--out PATH`). The package archive is printed at the end of its step. [Configure and inspect builds](docs/workflows.md#compile-an-unreal-target)
 
-Dark Hephy accepts one Unreal resource, scene aliases, directory stores and ordered pipelines. Bare packages use project settings. The [QA workflow guide](docs/workflows.md#publish-a-verified-qa-package) shows how to select maps, verify the boot map and package inventory, and publish the verified stage. These options are qualified for Win64 Development legacy Pak on the exact Epic Launcher builds in the [Unreal qualification matrix](docs/unreal-package-qualification.md#build-matrix), from 5.3.2 through 5.9 Preview 2.
+Dark Hephy accepts one Unreal resource, scene aliases, directory stores and ordered pipelines. Bare packages use project settings. The [QA workflow guide](docs/workflows.md#publish-a-verified-qa-package) shows how to select maps, verify the boot map and package inventory, and publish the verified stage. These options are qualified for Win64 Development legacy Pak on the exact Epic Launcher builds in the [Unreal qualification matrix](docs/unreal-package-qualification.md#build-matrix), from 5.3.2 through 5.8.4.
 
 ## Build environments
 

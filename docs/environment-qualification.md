@@ -2,6 +2,8 @@
 
 ENV-08 exercised the ENV-01 through ENV-07 implementation from 0.1.21 on a Windows x64 host with the installed Epic Launcher builds below. Dark Hephy was built with Visual Studio 2026 MSBuild and MSVC v145. The fixtures used separate game and dependency roots and disposable grants and payloads. Unreal, MSVC and the Windows SDK were already installed.
 
+Current read-only probes use 5.9.0 final CL and BuildId 61469031 for the 5.9 recipe. The Preview 2 rows below record historical execution. [Current environment pins](unreal-package-qualification.md#versioned-default-environment)
+
 ## Recipe resolution and host inspection
 
 The native environment suite resolved recipe version 1 for every exact identity. It exercised capability selection and inheritance, and rejected unsupported identities and host/target pairs. Offline `check` binds custom selections and pins while treating `engine.default` as symbolic. The CLI checks the installed identity when resolving inherited Unreal requirements for named doctor or planning. The plan-and-doctor matrix then exercised these scopes on every install.

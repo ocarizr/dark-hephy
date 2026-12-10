@@ -526,11 +526,120 @@ void print_build(const ResolvedBuild &resolved, bool json)
     }
 }
 
-void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, bool json)
+void print_engine_lifecycle(const UnrealEngineLifecycle &engine, bool json)
+{
+    using artifacts::json_string;
+    const auto distribution = unreal_distribution_name(engine.distribution);
+    const auto state = unreal_engine_state_name(engine.state);
+    const std::array files{
+        std::pair{"project_files", &engine.project_files},     std::pair{"editor", &engine.editor},
+        std::pair{"editor_command", &engine.editor_command},   std::pair{"build_tool", &engine.build_tool},
+        std::pair{"automation_tool", &engine.automation_tool},
+    };
+    const std::array blockers{
+        std::pair{"metadata", &engine.metadata_blocker},
+        std::pair{"compile", &engine.compile_blocker},
+        std::pair{"editor command", &engine.launch_blocker},
+        std::pair{"package", &engine.package_blocker},
+    };
+    if (json)
+    {
+        std::cout << ",\"engine_lifecycle\":{\"root\":" << json_string(path_utf8(engine.root))
+                  << ",\"distribution\":" << json_string(distribution) << ",\"state\":" << json_string(state);
+        if (engine.changelist)
+        {
+            std::cout << ",\"changelist\":" << *engine.changelist;
+        }
+
+        if (engine.source_revision)
+        {
+            std::cout << ",\"source_revision\":" << json_string(*engine.source_revision);
+        }
+
+        if (engine.editor_build_id)
+        {
+            std::cout << ",\"editor_build_id\":" << json_string(*engine.editor_build_id);
+        }
+
+        for (const auto &[name, file] : files)
+        {
+            std::cout << ',' << json_string(name) << ':'
+                      << (file->empty() ? "null" : json_string(path_utf8(*file)));
+        }
+
+        std::cout << ",\"dotnet_hosts\":[";
+        std::string_view separator;
+        for (const auto &path : engine.dotnet_hosts)
+        {
+            std::cout << separator << json_string(path_utf8(path));
+            separator = ",";
+        }
+
+        std::cout << "],\"blockers\":{";
+        separator = "";
+        for (const auto &[name, blocker] : blockers)
+        {
+            if (!blocker->empty())
+            {
+                std::cout << separator << json_string(name) << ':' << json_string(*blocker);
+                separator = ",";
+            }
+        }
+
+        std::cout << "}}";
+        return;
+    }
+
+    std::cout << "Engine " << distribution << ' ' << state << " (" << path_utf8(engine.root) << ')';
+    if (engine.changelist)
+    {
+        std::cout << " CL " << *engine.changelist;
+    }
+
+    if (engine.editor_build_id)
+    {
+        std::cout << " / BuildId " << *engine.editor_build_id;
+    }
+
+    if (engine.source_revision)
+    {
+        std::cout << " revision " << *engine.source_revision;
+    }
+
+    std::cout << '\n';
+    for (const auto &[name, file] : files)
+    {
+        if (!file->empty())
+        {
+            std::cout << name << ' ' << path_utf8(*file) << '\n';
+        }
+    }
+
+    for (const auto &path : engine.dotnet_hosts)
+    {
+        std::cout << "Bundled .NET " << path_utf8(path) << '\n';
+    }
+
+    for (const auto &[name, blocker] : blockers)
+    {
+        if (!blocker->empty())
+        {
+            std::cout << name << " requires attention. " << *blocker << '\n';
+        }
+    }
+}
+
+void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, bool json,
+                const UnrealEngineLifecycle *engine = nullptr)
 {
     const bool show_build_specs = has_qualified_build(plan.steps());
     if (!json)
     {
+        if (engine)
+        {
+            print_engine_lifecycle(*engine, false);
+        }
+
         print_environment(plan.environment(), false);
         if (show_build_specs)
         {
@@ -568,6 +677,11 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
     std::cout << "{\"workflow\":" << std::quoted(plan.workflow())
               << ",\"engine_provider\":" << std::quoted(plan.engine().provider)
               << ",\"host_target\":" << std::quoted(dh::host_target_name(plan.host()));
+    if (engine)
+    {
+        print_engine_lifecycle(*engine, true);
+    }
+
     print_environment(plan.environment(), true);
     std::cout << ",\"steps\":[";
     std::string_view separator;
@@ -661,6 +775,45 @@ fs::path unreal_project(const Options &o, const EngineResource &resource)
     return o.file.parent_path() / dh::from_utf8(resource.project);
 }
 
+std::string source_operation_blocker(const UnrealEngineLifecycle &engine, std::span<const ResolvedStep> steps)
+{
+    if (engine.distribution != UnrealBuildDistribution::SourceBuilt)
+    {
+        return {};
+    }
+
+    std::string result;
+    for (const auto &step : steps)
+    {
+        const auto operation = step.operation;
+        const std::string *blocker = nullptr;
+        if (operation == Operation::Package)
+        {
+            blocker = &engine.package_blocker;
+        }
+        else if (operation == Operation::Build || operation == Operation::BuildEditor)
+        {
+            blocker = &engine.compile_blocker;
+        }
+        else if (operation == Operation::Validate || operation == Operation::Test)
+        {
+            blocker = &engine.launch_blocker;
+        }
+
+        if (blocker && !blocker->empty())
+        {
+            if (!result.empty())
+            {
+                result += ". ";
+            }
+
+            result += std::string(operation_name(operation)) + " requires source engine tools. " + *blocker;
+        }
+    }
+
+    return result;
+}
+
 InstalledUnreal locate_unreal(const Options &o, const dh::EngineResource &resource, dh::HostTarget host,
                               std::span<const dh::ResolvedStep> steps = {})
 {
@@ -671,6 +824,19 @@ InstalledUnreal locate_unreal(const Options &o, const dh::EngineResource &resour
     }
 
     const auto root = require_engine_root(o);
+    const auto engine = inspect_unreal_engine(root, host);
+    if (engine.distribution == UnrealBuildDistribution::SourceBuilt)
+    {
+        const auto blocker = source_operation_blocker(engine, steps);
+        if (!blocker.empty())
+        {
+            throw std::runtime_error(blocker);
+        }
+
+        const auto dotnet = engine.dotnet_hosts.size() == 1 ? engine.dotnet_hosts.front() : fs::path{};
+        return {std::move(project), {engine.editor_command, dotnet, engine.automation_tool, root}};
+    }
+
     const bool program_only = !steps.empty() && std::ranges::all_of(steps, [](const auto &step) {
         return step.required_capabilities.empty() ||
                (step.operation == dh::Operation::Build && step.build &&
@@ -791,14 +957,19 @@ bool environment_unready(const EnvironmentPlan &environment)
            environment.status == EnvironmentPlanStatus::Unknown;
 }
 
-int doctor_workflow(const ResolvedPlan &plan, bool json)
+int doctor_workflow(const ResolvedPlan &plan, bool json, const UnrealEngineLifecycle *engine)
 {
     const auto &environment = plan.environment();
     const auto status = environment_unready(environment) ? unsatisfied_dependencies : 0;
     if (json)
     {
-        print_plan(plan, {}, true);
+        print_plan(plan, {}, true, engine);
         return status;
+    }
+
+    if (engine)
+    {
+        print_engine_lifecycle(*engine, false);
     }
 
     if (has_qualified_build(plan.steps()))
@@ -1255,6 +1426,7 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
             {
                 revalidate_capabilities(plan, workflow_adapter(o, file, plan.host()));
                 installed = locate_unreal(o, plan.engine(), plan.host(), plan.steps());
+
                 if (has_qualified_build(plan.steps()))
                 {
                     auto qualify =
@@ -1334,15 +1506,25 @@ int dispatch(const Options &o)
         }
         else
         {
-            const auto [project, tools] = locate_unreal(o, file.engine, host);
-            std::cout << "Project " << project << "\nEditor " << tools.editor << "\nUAT " << tools.automation
-                      << '\n';
+            const auto project = unreal_project(o, file.engine);
+            if (project.extension() != unreal_project_extension || !fs::is_regular_file(project))
+            {
+                throw std::runtime_error("Missing Unreal project: " + project.string());
+            }
+
+            const auto engine = inspect_unreal_engine(require_engine_root(o), host);
+            std::cout << "Project " << project << '\n';
+            print_engine_lifecycle(engine, false);
+            return engine.metadata_blocker.empty() && engine.package_blocker.empty()
+                       ? 0
+                       : unsatisfied_dependencies;
         }
 
         return 0;
     }
 
     const auto adapter = workflow_adapter(o, file, host);
+    std::optional<UnrealEngineLifecycle> engine;
     QualifyBuildTarget discovery;
     const auto qualify = [&](const build::BuildSpecification &spec, const ResolvedPackageOptions &package) {
         if (!discovery)
@@ -1369,10 +1551,28 @@ int dispatch(const Options &o)
             }
         }
 
+        if (!engine_root(o).empty() && !selected.capabilities.empty())
+        {
+            engine = inspect_unreal_engine(require_engine_root(o), host);
+            if (o.command != Command::Run && !o.engine.empty() && !engine->metadata_blocker.empty())
+            {
+                return EnvironmentInspection{.unresolved_recipe = engine->metadata_blocker};
+            }
+
+            const auto blocker = source_operation_blocker(*engine, selected.steps);
+            if (!blocker.empty())
+            {
+                return EnvironmentInspection{.unresolved_recipe = blocker};
+            }
+        }
+
         const bool qualified_build = has_qualified_build(selected.steps);
         if (named_doctor)
         {
-            return inspect_workflow_environment(o, file, selected, o.json || qualified_build);
+            return inspect_workflow_environment(
+                o, file, selected,
+                o.json || qualified_build ||
+                    (engine && engine->distribution == UnrealBuildDistribution::SourceBuilt));
         }
 
         const bool legacy =
@@ -1404,16 +1604,19 @@ int dispatch(const Options &o)
     }
 
     const auto plan = dh::plan(file, o.name, std::span(&adapter, 1), host, planning);
+    const auto *report =
+        engine && (!o.engine.empty() || engine->distribution != UnrealBuildDistribution::Unknown) ? &*engine
+                                                                                                  : nullptr;
     if (named_doctor)
     {
-        return doctor_workflow(plan, o.json);
+        return doctor_workflow(plan, o.json, report);
     }
 
     const auto destinations =
         publication_destinations(base, file, operator_profile, &plan, o.command == Command::Run);
     if (o.command == Command::Plan)
     {
-        print_plan(plan, destinations, o.json);
+        print_plan(plan, destinations, o.json, report);
         return environment_unready(plan.environment()) ? unsatisfied_dependencies : 0;
     }
 

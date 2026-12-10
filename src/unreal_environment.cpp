@@ -55,10 +55,10 @@ constexpr QualifiedBuild qualified_builds[]{
      {14, 44, 35207},
      Version{8, 0, 412}},
     {QualifiedUnrealBuild::ue58, {launcher, {5, 8, 4}, 58902052, "55116800"}, msvc_14_50_family, {}},
-    {QualifiedUnrealBuild::ue59_preview2,
-     {launcher, {5, 9, 0}, 60738873, "60738873", 2},
+    {QualifiedUnrealBuild::ue59,
+     {launcher, {5, 9, 0}, 61469031, "61469031"},
      msvc_14_50_family,
-     {}},
+     Version{10, 0, 203}},
 };
 
 std::string_view platform_name(UnrealEnvironmentPlatform platform)
