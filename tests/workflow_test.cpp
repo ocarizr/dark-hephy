@@ -19,7 +19,7 @@ constexpr dh::EngineAdapter adapters[]{dh::unreal_adapter, studio_adapter};
 dh::Definition qa_definition()
 {
     return {{std::string(dh::unreal_adapter.provider), "Game.uproject"},
-            {{"qa", {{dh::Operation::Validate}, {dh::Operation::Package}}}}};
+            {{"qa", {{{dh::Operation::Validate}, {dh::Operation::Package}}}}}};
 }
 } // namespace
 
@@ -66,7 +66,7 @@ TEST_CLASS(WorkflowTests)
     {
         auto file = qa_definition();
         file.engine = {"studio", "Game"};
-        file.pipelines.at("qa").push_back({dh::Operation::Test});
+        file.pipelines.at("qa").steps.push_back({dh::Operation::Test});
 
         size_t started = 0;
         std::string diagnostic;
@@ -86,6 +86,27 @@ TEST_CLASS(WorkflowTests)
         Assert::IsTrue(diagnostic ==
                        "Engine provider studio cannot perform test: missing capability automation_tests");
         Assert::AreEqual(size_t{0}, started);
+    }
+
+    TEST_METHOD(EnvironmentBindingsAcceptCompatibleInheritedPinsAndRejectUnsupportedPlans)
+    {
+        const auto file = dh::parse(R"(format 1
+pipeline default_qa { environment = "engine.default" validate }
+pipeline custom_qa { environment = "child" validate }
+pipeline prepare { setup }
+environment child { extends = "parent" tool kit { version = "3.1.0" } }
+environment parent { extends = "engine.default" tool kit { version = "3.1" } }
+engine unreal { project = "Game.uproject" }
+)");
+        dh::validate_bindings(file);
+        const auto legacy = dh::plan(file, "default_qa", adapters, dh::HostTarget::Windows);
+        Assert::IsTrue(legacy.steps().at(0).operation == dh::Operation::Validate);
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { dh::plan(file, "custom_qa", adapters, dh::HostTarget::Windows); });
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { dh::plan(file, "prepare", adapters, dh::HostTarget::Windows); });
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { dh::plan(file, "setup", adapters, dh::HostTarget::Windows); });
     }
 
     TEST_METHOD(UnknownWorkflowFails)
