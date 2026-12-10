@@ -449,7 +449,7 @@ def build_variant_fixture(tmp_path, monkeypatch):
         "darwin": ("macos", "Mac", "Mac", "mac-arm64", ""),
     }[sys.platform]
     engine = tmp_path / "Fixture Engine"
-    project_root = tmp_path / "Project"
+    project_root = tmp_path / "Native & Project"
     binaries = engine / "Engine/Binaries"
 
     def write(path, content="fixture"):
@@ -468,7 +468,7 @@ def build_variant_fixture(tmp_path, monkeypatch):
     def define(steps, recipe='environment = "inspection"'):
         write(
             tmp_path / "Build.dh",
-            'format 1 engine unreal { project = "Project/Harbor.uproject" } '
+            'format 1 engine unreal { project = "Native & Project/Harbor.uproject" } '
             f"environment inspection {{}} pipeline qa {{ {recipe} {steps} }}",
         )
 
@@ -591,8 +591,215 @@ def test_variant_diagnostics_are_shared_and_read_only(
             assert "alternatives" in result.stderr.lower()
             diagnostics.append(result.stderr)
 
+    run("run", "qa", "--out", "blocked", code=2, stderr=diagnostics[0])
     assert len(set(diagnostics)) == 1
     assert before == {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*")}
+
+
+def install_python_fixture(destination, monkeypatch):
+    interpreter = Path(sys._base_executable).resolve(strict=True)
+    if sys.platform == "win32":
+        shutil.copyfile(interpreter, destination)
+        for library in interpreter.parent.glob("*.dll"):
+            if library.name.startswith(("python", "vcruntime")):
+                shutil.copyfile(library, destination.parent / library.name)
+
+        monkeypatch.setenv("PYTHONHOME", sys.base_prefix)
+    else:
+        destination.unlink()
+        destination.symlink_to(interpreter)
+
+
+@pytest.fixture
+def runtime_build_fixture(build_variant_fixture, monkeypatch):
+    _, platform, _, _, _, tools = build_variant_fixture
+    editor, automation, dotnet = tools
+    install_python_fixture(dotnet, monkeypatch)
+    fixture = Path(__file__).with_name("unreal_build_tool.py")
+    shutil.copyfile(fixture, automation)
+    shutil.copyfile(
+        fixture, automation.parent.parent / "UnrealBuildTool/UnrealBuildTool.dll"
+    )
+    native = {"windows": "Win64", "linux": "Linux", "macos": "Mac"}[platform]
+    monkeypatch.setenv("BUILD_FIXTURE_PLATFORM", native)
+    monkeypatch.delenv("BUILD_FIXTURE_MODE", raising=False)
+    return build_variant_fixture
+
+
+def test_standalone_builds_use_exact_targets_and_report_repeat_outputs(
+    tmp_path, run, runtime_build_fixture
+):
+    _, platform, write, _, define, _ = runtime_build_fixture
+    define(
+        'setup build build { configuration = "debuggame" } '
+        'build { role = "editor" } build { role = "client" configuration = "test" } '
+        'build { role = "server" configuration = "shipping" } package'
+    )
+    definition = tmp_path / "Build.dh"
+    definition.write_text(
+        definition.read_text(encoding="utf-8").replace(
+            "environment inspection {}",
+            'environment inspection { sdk console { version = "7" } }',
+        ),
+        encoding="utf-8",
+    )
+    sdk = tmp_path / "worker/sdk/id-console"
+    write(sdk / "include/console.h")
+    write(sdk / "version.txt", "7")
+    project = tmp_path / "Native & Project/Harbor.uproject"
+    unrelated = write(project.parent / "Binaries/stale-other-binary.exe")
+    expected = [
+        ("game", "development", "Marina", "Development"),
+        ("game", "debuggame", "Marina", "DebugGame"),
+        ("editor", "development", "HarborClient", "Development"),
+        ("client", "test", "Breakwater", "Test"),
+        ("server", "shipping", "Lighthouse", "Shipping"),
+    ]
+    timestamps = {}
+    for output in ("compiled", "repeat"):
+        assert "Succeeded:" in run("run", "qa", "--out", output, stderr="")
+        root = tmp_path / output
+        assert (root / "step-7/packaged.bin").read_bytes() == b"package"
+        assert (
+            json.loads((root / "environment.json").read_text())["status"] == "verified"
+        )
+        for index, (role, config, target, ue_config) in enumerate(expected, start=2):
+            step = root / f"step-{index}"
+            report = json.loads((step / "build-result.json").read_text())
+            assert (report["role"], report["configuration"], report["target"]) == (
+                role,
+                config,
+                target,
+            )
+            assert report["platform"] == platform
+            assert Path(report["project"]) == project
+            assert report["outcome"] == "succeeded" and report["exit_code"] == 0
+            native = os.environ["BUILD_FIXTURE_PLATFORM"]
+            log = json.loads((step / "child.json").read_text())
+            assert log["args"][:3] == [target, native, ue_config]
+            assert Path(log["sdk"]) == sdk
+            assert (step / report["manifest"]).is_file()
+            receipt = step / report["receipt"]
+            assert receipt.read_bytes() == Path(report["source_receipt"]).read_bytes()
+            assert json.loads(receipt.read_text())["TargetName"] == target
+            binary = project.parent / "Binaries" / native / f"{target}-{ue_config}.bin"
+            assert report["binaries"] == [{"path": str(binary), "size": len(target)}]
+            assert (
+                timestamps.setdefault(binary, binary.stat().st_mtime_ns)
+                == binary.stat().st_mtime_ns
+            )
+
+    assert unrelated.is_file()
+
+
+@pytest.mark.parametrize(
+    ("mode", "cli_code", "exit_code", "outcome"),
+    [
+        ("fail", 1, 47, "failed"),
+        ("no-manifest", 3, 0, "evidence_unavailable"),
+        ("wrong-receipt", 3, 0, "evidence_unavailable"),
+        ("missing-binary", 3, 0, "evidence_unavailable"),
+        ("unlisted-binary", 3, 0, "evidence_unavailable"),
+    ],
+)
+def test_failed_build_stops_pipeline_and_keeps_step_result(
+    tmp_path,
+    run,
+    runtime_build_fixture,
+    monkeypatch,
+    mode,
+    cli_code,
+    exit_code,
+    outcome,
+):
+    _, _, _, _, define, _ = runtime_build_fixture
+    define("build package")
+    run("run", "qa", "--out", "prior")
+    monkeypatch.setenv("BUILD_FIXTURE_MODE", mode)
+    run("run", "qa", "--out", "failure", code=cli_code)
+    directory = tmp_path / "failure"
+    report = json.loads((directory / "step-1/build-result.json").read_text())
+    assert report["outcome"] == outcome and report["exit_code"] == exit_code
+    assert report["target"] == "Marina" and "binaries" not in report
+    assert not (directory / "step-2").exists()
+
+
+def test_preflight_compiles_then_validates_then_tests(
+    tmp_path, run, runtime_build_fixture, monkeypatch
+):
+    _, _, write, _, define, (editor, _, _) = runtime_build_fixture
+    define("validate")
+    install_python_fixture(editor, monkeypatch)
+    write(
+        tmp_path / "Native & Project/Harbor.uproject",
+        """import sys
+from pathlib import Path
+root = Path(sys.argv[0]).parent
+marker = root / "validation"
+if "-run=DataValidation" in sys.argv:
+    assert (root / "Binaries").is_dir()
+    marker.touch()
+else:
+    assert marker.is_file()
+    for arg in sys.argv[1:]:
+        if arg.startswith("-ReportExportPath="):
+            (Path(arg.split("=", 1)[1]) / "index.json").touch()
+        if arg.startswith("-abslog="):
+            Path(arg.split("=", 1)[1]).write_text(
+                "LogAutomationCommandLine: Display: Running 1 Automation Tests", encoding="utf-8"
+            )
+""",
+    )
+    run("run", "preflight", "--out", "preflight", stderr="")
+    report = json.loads((tmp_path / "preflight/step-1/build-result.json").read_text())
+    assert report["target"] == "HarborClient"
+    assert report["outcome"] == "succeeded"
+    assert (tmp_path / "preflight/step-3/index.json").is_file()
+
+
+def test_cancelled_build_stops_before_packaging(
+    tmp_path, runtime_build_fixture, monkeypatch
+):
+    if sys.platform == "win32":
+        import ctypes
+
+        if not ctypes.windll.kernel32.GetConsoleCP():
+            pytest.skip("Console required to deliver CTRL_BREAK_EVENT")
+
+    _, _, _, _, define, _ = runtime_build_fixture
+    define("build package")
+    monkeypatch.setenv("BUILD_FIXTURE_MODE", "cancel")
+    binary = Path(os.environ["DARKHEPHY_BINARY"]).resolve(strict=True)
+    output = tmp_path / "cancelled"
+    flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+    with subprocess.Popen(
+        [binary, "run", "qa", "--out", output],
+        cwd=tmp_path,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        creationflags=flags,
+    ) as process:
+        try:
+            deadline = time.monotonic() + 8
+            while not (output / "step-1/child.json").exists():
+                assert process.poll() is None and time.monotonic() < deadline
+                time.sleep(0.02)
+
+            cancellation = (
+                signal.CTRL_BREAK_EVENT if sys.platform == "win32" else signal.SIGTERM
+            )
+            process.send_signal(cancellation)
+            (tmp_path / "Native & Project/release").touch()
+            stdout, stderr = process.communicate(timeout=12)
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+    assert process.returncode == 3, (stdout, stderr)
+    result = json.loads((output / "step-1/build-result.json").read_text())
+    assert result["outcome"] == "cancelled"
+    assert not (output / "step-2").exists()
 
 
 @pytest.fixture
@@ -700,17 +907,15 @@ def test_validation_readiness_checks_the_launch_tools(
 @pytest.mark.parametrize(
     "step",
     [
-        "build",
-        'build { role = "editor" }',
         'package { configuration = "shipping" }',
         'package { configuration = "development" }',
     ],
 )
-def test_build_workflow_guard_runs_before_inspection_or_setup(
+def test_package_variant_guard_runs_before_any_build_or_setup(
     tmp_path, run, environment_runtime_worker, step
 ):
     root, staged, profile, marker, define = environment_runtime_worker
-    define(tool=False, steps=f"setup validate {step}")
+    define(tool=False, steps=f"setup validate build {step}")
     sdk = staged / "sdk/id-console"
     (sdk / "include").mkdir(parents=True)
     (sdk / "include/fixture.h").write_text("// SDK\n", encoding="ascii")
@@ -734,7 +939,7 @@ def test_build_workflow_guard_runs_before_inspection_or_setup(
     source = (tmp_path / "Build.dh").read_bytes()
     byte = source.index(step.encode("utf-8"), source.index(b"setup validate")) + 1
     diagnostic = (
-        f"byte {byte}: Execution of explicit build and package variants is not implemented. "
+        f"byte {byte}: Execution of explicit package variants is not implemented. "
         "Use plan or doctor to inspect eligibility.\n"
     )
     assert run("run", "qa", "--out", "results", code=2, stderr=diagnostic) == ""
@@ -786,7 +991,7 @@ def test_help_text(run):
     assert run("--help").splitlines() == [
         "darkhephy init [--project PATH] | check | doctor [NAME] [--json] | plan NAME [--json] | run NAME [--out NEW_DIR]",
         "Use --file PATH to select a definition. doctor/plan/run accept --engine UE_ROOT.",
-        "Built-in workflows: preflight, validate, test, package",
+        "Built-in workflows: preflight, validate, test, package, build",
     ]
 
 

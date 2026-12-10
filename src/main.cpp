@@ -1234,6 +1234,19 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
             {
                 revalidate_capabilities(plan, workflow_adapter(o, file, plan.host()));
                 installed = locate_unreal(o, plan.engine(), plan.host());
+                if (has_qualified_build(plan.steps()))
+                {
+                    auto qualify =
+                        unreal_build_target_resolver(installed->tools.root, installed->project, plan.host());
+                    for (const auto &step : plan.steps())
+                    {
+                        if (step.build && step.build->target &&
+                            qualify(step.build->specification, step.package) != *step.build->target)
+                        {
+                            throw std::runtime_error("The qualified Unreal target changed during the run");
+                        }
+                    }
+                }
             }
 
             stop_if_cancelled();
@@ -1311,11 +1324,6 @@ int dispatch(const Options &o)
     const auto adapter = workflow_adapter(o, file, host);
     QualifyBuildTarget discovery;
     const auto qualify = [&](const build::BuildSpecification &spec, const ResolvedPackageOptions &package) {
-        if (o.command == Command::Run)
-        {
-            return reject_unreal_variant_execution(spec, package);
-        }
-
         if (!discovery)
         {
             discovery =
@@ -1348,7 +1356,8 @@ int dispatch(const Options &o)
         return evidence;
     };
 
-    PlanningOptions planning{.inspect = inspect, .qualify_build = qualify};
+    PlanningOptions planning{
+        .inspect = inspect, .qualify_build = qualify, .reject_explicit_packages = o.command == Command::Run};
     if (named_doctor)
     {
         planning.scope = PlanningScope::Workflow;

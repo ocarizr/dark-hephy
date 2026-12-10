@@ -16,7 +16,7 @@ std::vector<Step> workflow_steps(const Definition &file, std::string_view name)
 
     for (const auto &operation : operations)
     {
-        if (operation.spelling == name &&
+        if (operation.spelling == name && name != build_workflow &&
             std::ranges::find(builtin_workflows, name) != std::end(builtin_workflows))
         {
             return {{operation.operation}};
@@ -26,6 +26,11 @@ std::vector<Step> workflow_steps(const Definition &file, std::string_view name)
     if (auto entry = file.pipelines.find(name); entry != file.pipelines.end())
     {
         return entry->second.steps;
+    }
+
+    if (name == build_workflow)
+    {
+        return {{Operation::Build}};
     }
 
     throw std::invalid_argument("Unknown workflow: " + std::string(name));
@@ -646,6 +651,19 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
         result.environment_plan.recipe = recipe;
     }
 
+    if (options.reject_explicit_packages)
+    {
+        for (const auto &step : steps)
+        {
+            if (step.operation == Operation::Package && has_explicit_build_request(step))
+            {
+                throw std::invalid_argument(
+                    at_source(step.source, "Execution of explicit package variants is not implemented. "
+                                           "Use plan or doctor to inspect eligibility."));
+            }
+        }
+    }
+
     size_t package_step = 0;
     for (const auto &step : steps)
     {
@@ -730,14 +748,19 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
 int execute_plan(const ResolvedPlan &plan, const std::function<int(const ResolvedStep &, size_t)> &perform,
                  const VerifyEnvironment &verify)
 {
-    if (std::ranges::any_of(plan.steps(), [](const auto &step) { return step.build && step.build->target; }))
+    const auto has_operation = [&](Operation operation) {
+        return std::ranges::any_of(plan.steps(), [&](const auto &step) {
+            return step.operation == operation && step.build && step.build->target;
+        });
+    };
+    if (has_operation(Operation::Package))
     {
-        throw std::invalid_argument("Execution of inspected build and package variants is not implemented");
+        throw std::invalid_argument("Execution of inspected package variants is not implemented");
     }
 
     const auto &environment = plan.environment();
     const bool setup = !plan.steps().empty() && plan.steps().front().operation == Operation::Setup;
-    if (setup || environment.recipe != engine_default_environment)
+    if (setup || has_operation(Operation::Build) || environment.recipe != engine_default_environment)
     {
         if (!verify || (environment.status != EnvironmentPlanStatus::Ready &&
                         environment.status != EnvironmentPlanStatus::Preparable))

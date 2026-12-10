@@ -150,7 +150,7 @@ int launch(const fs::path &exe, const std::vector<std::string> &args, const Unre
     }
 
     CloseHandle(process.hProcess);
-    return code == 0 ? 0 : 1;
+    return static_cast<int>(code);
 #else
     if (!log.empty() || timeout_ms != 0)
     {
@@ -209,7 +209,7 @@ int launch(const fs::path &exe, const std::vector<std::string> &args, const Unre
         }
     }
 
-    return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : 1;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
 #endif
 }
 
@@ -270,6 +270,16 @@ fs::path unreal_detail::editor_command_path(const fs::path &root, HostTarget hos
 fs::path unreal_detail::automation_tool_path(const fs::path &root)
 {
     return root / "Engine/Binaries/DotNET/AutomationTool/AutomationTool.dll";
+}
+
+fs::path unreal_detail::build_tool_path(const fs::path &root)
+{
+    return root / "Engine/Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.dll";
+}
+
+std::string_view unreal_detail::build_platform_name(HostTarget host)
+{
+    return unreal_platform(host).name;
 }
 
 std::vector<fs::path> unreal_detail::bundled_dotnet_hosts(const fs::path &root, HostTarget host)
@@ -350,12 +360,6 @@ QualifyBuildTarget unreal_build_target_resolver(fs::path root, fs::path project,
     };
 }
 
-std::string reject_unreal_variant_execution(const build::BuildSpecification &, const ResolvedPackageOptions &)
-{
-    throw std::invalid_argument("Execution of explicit build and package variants is not implemented. Use "
-                                "plan or doctor to inspect eligibility.");
-}
-
 std::vector<std::string> package_arguments(const std::string &project, const std::string &archive,
                                            HostTarget target)
 {
@@ -383,6 +387,11 @@ int execute(const UnrealTools &tools, const ResolvedStep &step, HostTarget targe
         verified->reset();
     }
 
+    if (step.operation == Operation::Package && step.build && step.build->target)
+    {
+        throw std::invalid_argument("Execution of inspected package variants is not implemented");
+    }
+
     if (!step.package.scenes.empty() || step.package.boot || step.package.strict.value_or(false))
     {
 #ifdef _WIN32
@@ -401,12 +410,9 @@ int execute(const UnrealTools &tools, const ResolvedStep &step, HostTarget targe
                       process);
     }
 
-    if (operation == Operation::BuildEditor)
+    if (operation == Operation::BuildEditor || operation == Operation::Build)
     {
-        return launch(tools.dotnet,
-                      {utf8(tools.automation), "BuildTarget", "-target=Editor", "-project=" + utf8(project),
-                       "-notools", "-unattended", "-nop4"},
-                      process);
+        return unreal_detail::compile(tools, step, target, project, output, process);
     }
 
     if (operation == Operation::Test)

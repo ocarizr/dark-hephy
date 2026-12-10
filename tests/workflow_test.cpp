@@ -44,6 +44,36 @@ TEST_CLASS(WorkflowTests)
         Assert::IsTrue(preview.host() == dh::HostTarget::Linux);
     }
 
+    TEST_METHOD(BuiltInBuildResolvesDefaultAndPreservesCustomPipeline)
+    {
+        using namespace dh::build;
+        auto file = qa_definition();
+        const auto qualify = [](const BuildSpecification &spec, const dh::ResolvedPackageOptions &) {
+            Assert::IsTrue(spec == BuildSpecification{BuildOperation::Build, BuildRole::Game,
+                                                      BuildConfiguration::Development,
+                                                      TargetPlatform::Windows});
+            return "CustomGame";
+        };
+        const auto inspect = [](const auto &) { return dh::EnvironmentInspection{}; };
+        const auto plan = dh::plan(file, "build", adapters, dh::HostTarget::Windows,
+                                   {.inspect = inspect, .qualify_build = qualify});
+        Assert::AreEqual(size_t{1}, plan.steps().size());
+        Assert::IsTrue(plan.steps().front().build->target == "CustomGame");
+        bool verified = false;
+        const auto status = dh::execute_plan(
+            plan,
+            [&](const auto &step, size_t index) {
+                Assert::IsTrue(verified && step.operation == dh::Operation::Build);
+                Assert::AreEqual(size_t{1}, index);
+                return 19;
+            },
+            [&](const auto &) { verified = true; });
+        Assert::AreEqual(19, status);
+
+        file.pipelines.emplace("build", dh::Pipeline{{{dh::Operation::Validate}}});
+        const auto custom = dh::plan(file, "build", adapters, dh::HostTarget::Windows);
+        Assert::IsTrue(custom.steps().front().operation == dh::Operation::Validate);
+    }
     TEST_METHOD(BuildBindingsUseTheSuppliedHost)
     {
         const auto file = dh::parse(

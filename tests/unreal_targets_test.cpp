@@ -196,6 +196,12 @@ TEST_CLASS(UnrealTargetTests)
         Assert::AreEqual("UnrealGame", qualified.target->name.c_str());
         Assert::IsTrue(fixture.snapshot() == before);
 
+        fs::remove(fixture.root / ubt);
+        const auto missing_tool = fixture.discover().qualify(build_request);
+        Assert::IsTrue(missing_tool.eligibility == UnrealTargetEligibility::Unknown);
+        Assert::IsTrue(missing_tool.diagnostic.find("UnrealBuildTool.dll") != std::string::npos);
+        fixture.write(ubt, "ubt");
+
         fixture.write(receipt, R"({"TargetName":"UnrealGame","TargetType":"Game","Platform":"Win64",
 "Architecture":"x64","Version":{"Changelist":456},"Configuration":"Development",
 "Launch":"$(EngineDir)/Binaries/Win64/UnrealGame.exe"})");

@@ -2,6 +2,13 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.2.5
+
+### Added
+
+- Execute standalone Unreal builds for exact, eligible targets. The built-in `build` workflow compiles Game Development for the host. An existing pipeline named `build` takes precedence.
+- Record each build command, outcome and receipt-backed binaries in the step output. Repeat builds verify the requested target's current products. Preflight retains the Editor build, validation and smoke-test sequence.
+
 ## 0.2.4
 
 ### Added

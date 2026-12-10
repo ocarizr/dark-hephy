@@ -133,6 +133,7 @@ struct PlanningOptions
     FindPreparation find_preparation{};
     QualifyBuildTarget qualify_build{};
     PlanningScope scope = PlanningScope::Definition;
+    bool reject_explicit_packages = false;
 };
 
 struct PlannedDependency

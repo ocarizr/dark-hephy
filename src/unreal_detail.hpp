@@ -7,6 +7,14 @@ namespace dh::unreal_detail
 std::string utf8(const std::filesystem::path &path);
 std::filesystem::path editor_command_path(const std::filesystem::path &root, HostTarget host);
 std::filesystem::path automation_tool_path(const std::filesystem::path &root);
+std::filesystem::path build_tool_path(const std::filesystem::path &root);
+std::string_view build_platform_name(HostTarget host);
+std::vector<std::string> build_arguments(const UnrealTools &tools, const ResolvedBuild &build,
+                                         HostTarget host, const std::filesystem::path &project,
+                                         const std::filesystem::path &manifest);
+int compile(const UnrealTools &tools, const ResolvedStep &step, HostTarget host,
+            const std::filesystem::path &project, const std::filesystem::path &output,
+            const UnrealProcessContext &process);
 std::vector<std::filesystem::path> bundled_dotnet_hosts(const std::filesystem::path &root, HostTarget host);
 int launch(const std::filesystem::path &exe, const std::vector<std::string> &args,
            const UnrealProcessContext &context, const std::filesystem::path &log = {},

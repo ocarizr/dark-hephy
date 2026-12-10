@@ -91,7 +91,7 @@ A named pipeline can contain bare `build` and `package` steps or give either ste
 
 Named `doctor` and `plan` qualify each `build` step and each `package` step with an explicit build field against the selected Unreal root and project. This includes an explicit default such as `configuration = "development"`. The adapter reports missing evidence, unsupported variants and ambiguous targets with the requested variant and known alternatives. Eligibility requires a single matching target and metadata for the exact configuration. A plan also reports the selected workflow's dependency readiness.
 
-`run` rejects those steps before setup or engine launch. Use the built-in preflight or `build_editor` for the existing Editor build, and omit the three build fields to run the existing Game Development package. Scene selection, boot overrides and strict verification require Game Development on a qualified installation. `build` remains available as a user pipeline name.
+`run` executes a qualified `build` step with the exact target, platform and configuration. The built-in `build` runs one default Game Development build for the native host. A user pipeline named `build` takes precedence. Explicit package build fields are available for inspection only and block execution of the entire selected workflow. To run the Game Development package, omit those fields. Scene selection, boot overrides and strict verification require Game Development on a qualified installation.
 
 ### Package scene selection in the current CLI
 
@@ -119,6 +119,7 @@ Run `darkhephy check` to validate the definition and store bindings. Use `darkhe
 | Workflow | Expansion |
 | --- | --- |
 | `preflight` | `build { role = "editor" }`, `validate`, `test { suite = "smoke" }` |
+| `build` | One Game Development build for the native host |
 | `package` | `package` for development and the selected target |
 | `test` | `test { suite = "smoke" }` |
 | `lightbake` | `bake { kind = "lighting" }` using `engine.bake_scenes` |

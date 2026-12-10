@@ -1,4 +1,4 @@
-#include "../src/unreal.hpp"
+#include "../src/unreal_detail.hpp"
 #include <CppUnitTest.h>
 #include <algorithm>
 #include <sstream>
@@ -19,6 +19,29 @@ TEST_CLASS(UnrealTests)
         {
             Assert::IsTrue(std::find(args.begin(), args.end(), arg) != args.end());
         }
+    }
+
+    TEST_METHOD(BuildArgumentsSelectExactClientAndServerNamesAndNativeSpellings)
+    {
+        using namespace dh::build;
+        const dh::UnrealTools tools{{}, "dotnet", "AutomationTool.dll", "Fixture Engine"};
+        const auto check = [&](BuildRole role, BuildConfiguration configuration, dh::HostTarget host,
+                               const char *target, const char *platform, const char *config) {
+            const dh::ResolvedBuild build{resolve(BuildOperation::Build, {role, configuration}, host),
+                                          std::string(target)};
+            const auto args = dh::unreal_detail::build_arguments(tools, build, host, "Game Dir/Game.uproject",
+                                                                 "Output Dir/manifest.xml");
+            Assert::IsTrue(args ==
+                           std::vector<std::string>{
+                               dh::unreal_detail::utf8(
+                                   tools.root / "Engine/Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.dll"),
+                               target, platform, config, "-Project=Game Dir/Game.uproject", "-NoUBTMakefiles",
+                               "-WaitMutex", "-Manifest=Output Dir/manifest.xml"});
+        };
+        check(BuildRole::Client, BuildConfiguration::Test, dh::HostTarget::Linux, "Breakwater", "Linux",
+              "Test");
+        check(BuildRole::Server, BuildConfiguration::Shipping, dh::HostTarget::MacOS, "Lighthouse", "Mac",
+              "Shipping");
     }
 
     TEST_METHOD(ComparesIndependentClosureAndReportsBothDiscrepancies)

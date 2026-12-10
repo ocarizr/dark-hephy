@@ -42,5 +42,6 @@ bool has_installed_override(std::string_view ini);
 
 using Fields = std::map<std::string_view, std::string_view, std::less<>>;
 Fields json_fields(std::string_view text);
+std::vector<Fields> json_objects(std::string_view text);
 std::optional<std::string_view> json_string(const Fields &fields, std::string_view key);
 } // namespace dh::unreal_target_metadata
