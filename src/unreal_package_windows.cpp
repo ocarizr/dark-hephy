@@ -163,31 +163,12 @@ constexpr BuildFingerprint ue58_files[] = {
      "9fa2254f686132d65d30dcfdca8991885b45d6f37f6cef4dd5f8618bd9902705"},
     {"Config/BaseEngine.ini", "6ca4023652e67d6e2cda2a33bf1373f9fca45c738228654ea37c227d2438258c"},
 };
-constexpr BuildFingerprint ue59_preview2_files[] = {
-    {"Build/Build.version", "0ab42f15715d94b4953a167ec21dbe99d6e07b39133d7b7a33a3613bbab65aea"},
+// Identity for engine.default environment inspection. Strict packaging uses its own fingerprints.
+constexpr BuildFingerprint ue59_environment_files[] = {
+    {"Build/Build.version", "1965dacf6d9f44b2d72e594db5dbc3441625f7a8a0ec996ffca9ca4e90bae624"},
     {"Build/InstalledBuild.txt", "09d4639f6caf23345877d7d36016ad256e1c5ced484d4eccf2ba0446d365c1b8"},
     {"Binaries/Win64/UnrealEditor.modules",
-     "cc245c79be22b26ce2594cab75aa8f38770b98e8fe52e17ae7fcb71fdd5d12b6"},
-    {"Binaries/Win64/UnrealEditor-Cmd.exe",
-     "af34d636b6a0cbcb91d0f826b56d28c51b3b6e9ebe6ed18546df52bc40fee511"},
-    {"Binaries/Win64/UnrealEditor-UnrealEd.dll",
-     "d024c51b26f570bba52769d7de566efc3a49230788f98b079e28823599e168eb"},
-    {"Binaries/Win64/UnrealPak.exe", "d1aff7a75d4680758315abff758472012621073694b01da4e17e48a994796400"},
-    {"Binaries/DotNET/AutomationTool/AutomationTool.dll",
-     "2a1fba673a9f2a09e086530813e4246d97b5a91159ac13dbbace90f7d61a8ea7"},
-    {"Binaries/DotNET/AutomationTool/AutomationScripts/Scripts/net10.0/AutomationScripts.Automation.dll",
-     "b7d4d95f9c45d8a66466aac5f6783124d593302c20a9f4737bebc53146a2957a"},
-    {"Config/BaseEngine.ini", "ffb9505b9dc54e385b3801955fa365ec05f43b82c50d036b1abb08c1b1ceff1a"},
-    {"Plugins/FX/Cascade/Cascade.uplugin",
-     "66a64a95685992556d005b0fa67e4acd3d7a3db2526bfdde824eac4b7b272361"},
-    {"Plugins/FX/Cascade/Binaries/Win64/UnrealEditor.modules",
-     "a4ed689375e18ec918e1a4aee3fc1bda0b116546818668035400843ce41c95c0"},
-    {"Plugins/FX/Cascade/Binaries/Win64/UnrealEditor-CascadeEditor.dll",
-     "c327bc9d203e91e735d1d01e8a57cc7a0df7a3cc2b9361146770675747e3fbad"},
-    {"Plugins/FX/Cascade/Binaries/Win64/UnrealEditor-CascadeRuntime.dll",
-     "ff7f8457603d0aded88e96ee70537ee00202f027cc59350cea0f2e2e0751202b"},
-    {"Plugins/FX/Cascade/Binaries/Win64/UnrealEditor-CascadeVertexFactories.dll",
-     "1e2c13a12d8bbd88b9be7f4e5deb4641cc1a4bbc5d83fc915f4d1ee594843fc1"},
+     "78e2f2de667138f811f5568ba7935f365381aa679d4001f60981bf37a95ebb3a"},
 };
 
 constexpr auto empty_startup_project = R"({"FileVersion":3,"DisableEnginePluginsByDefault":true})";
@@ -208,10 +189,6 @@ constexpr SelectedPackageBuild qualified_builds[] = {
      empty_startup_project, "-DPCVars=cook.displaymode=4"},
     {dh::QualifiedUnrealBuild::ue58, "Epic Launcher Unreal 5.8.4 CL 58902052 / BuildId 55116800", ue58_files,
      empty_startup_project},
-    // The Preview 2 renderer imports GPU particle settings from Cascade.
-    {dh::QualifiedUnrealBuild::ue59_preview2,
-     "Epic Launcher Unreal 5.9.0 Preview 2 CL 60738873 / BuildId 60738873", ue59_preview2_files,
-     R"({"FileVersion":3,"DisableEnginePluginsByDefault":true,"Plugins":[{"Name":"Cascade","Enabled":true}]})"},
 };
 
 const SelectedPackageBuild *selected_package_build(const fs::path &root, dh::HostTarget target)
@@ -760,14 +737,22 @@ UnrealBuildIdentity identify_unreal_environment(const fs::path &root)
                                  std::string(error.what()));
     }
 
+    const auto matches_identity = [&](std::span<const BuildFingerprint> fingerprints) {
+        const auto matches = [&](std::string_view path, const std::string &digest) {
+            const auto file = std::ranges::find(fingerprints, path, &BuildFingerprint::path);
+            return file != fingerprints.end() && file->sha256 == digest;
+        };
+        return matches(version_file, version_digest) && matches(installed_file, installed_digest) &&
+               matches(modules_file, modules_digest);
+    };
+    if (matches_identity(ue59_environment_files))
+    {
+        return qualified_unreal_identity(QualifiedUnrealBuild::ue59);
+    }
+
     for (const auto &build : qualified_builds)
     {
-        const auto matches = [&](std::string_view path, const std::string &digest) {
-            const auto file = std::ranges::find(build.fingerprints, path, &BuildFingerprint::path);
-            return file != build.fingerprints.end() && file->sha256 == digest;
-        };
-        if (matches(version_file, version_digest) && matches(installed_file, installed_digest) &&
-            matches(modules_file, modules_digest))
+        if (matches_identity(build.fingerprints))
         {
             return qualified_unreal_identity(build.build);
         }

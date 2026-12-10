@@ -250,6 +250,7 @@ struct UnrealPlatform
 {
     const char *name;
     const char *editor;
+    const char *editor_gui;
     const char *runtime;
     const char *rid;
 };
@@ -259,11 +260,12 @@ UnrealPlatform unreal_platform(dh::HostTarget target)
     switch (target)
     {
     case dh::HostTarget::Windows:
-        return {"Win64", "Win64/UnrealEditor-Cmd.exe", "dotnet.exe", "win-x64"};
+        return {"Win64", "Win64/UnrealEditor-Cmd.exe", "Win64/UnrealEditor.exe", "dotnet.exe", "win-x64"};
     case dh::HostTarget::MacOS:
-        return {"Mac", "Mac/UnrealEditor-Cmd", "dotnet", "mac-arm64"};
+        return {"Mac", "Mac/UnrealEditor-Cmd", "Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor", "dotnet",
+                "mac-arm64"};
     case dh::HostTarget::Linux:
-        return {"Linux", "Linux/UnrealEditor-Cmd", "dotnet", "linux-x64"};
+        return {"Linux", "Linux/UnrealEditor-Cmd", "Linux/UnrealEditor", "dotnet", "linux-x64"};
     }
 
     throw std::logic_error("Unknown Unreal host target");
@@ -286,6 +288,11 @@ void validate_unreal_package_output(const fs::path &, const fs::path &)
 {
 }
 #endif
+
+fs::path unreal_detail::editor_path(const fs::path &root, HostTarget host)
+{
+    return root / "Engine/Binaries" / unreal_platform(host).editor_gui;
+}
 
 fs::path unreal_detail::editor_command_path(const fs::path &root, HostTarget host)
 {

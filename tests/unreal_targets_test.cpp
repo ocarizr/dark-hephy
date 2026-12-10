@@ -116,6 +116,84 @@ constexpr auto game_development =
 TEST_CLASS(UnrealTargetTests)
 {
   public:
+    TEST_METHOD(InspectsCheckoutAndIndependentSourceToolReadiness)
+    {
+        TargetFixture fixture;
+        fixture.source_built();
+        fixture.target("Marina", "Game");
+        fixture.target("Workshop", "Editor");
+        fixture.write("EngineRoot/Engine/Build/Build.version", R"({"MajorVersion":5,"Changelist":0})");
+        constexpr auto editor = "EngineRoot/Engine/Binaries/Win64/UnrealEditor-Cmd.exe";
+        constexpr auto dotnet = "EngineRoot/Engine/Binaries/ThirdParty/DotNet/8.0.300/win-x64/dotnet.exe";
+        constexpr auto automation = "EngineRoot/Engine/Binaries/DotNET/AutomationTool/AutomationTool.dll";
+        for (const auto *path : {ubt, editor, dotnet, automation})
+        {
+            fs::remove(fixture.root / path);
+        }
+
+        const auto game = request(BuildRole::Game, BuildConfiguration::Development);
+        const auto package =
+            request(BuildRole::Game, BuildConfiguration::Development, BuildOperation::Package);
+        auto discovery = fixture.discover();
+        Assert::IsTrue(discovery.distribution == dh::UnrealBuildDistribution::SourceBuilt);
+        Assert::IsTrue(discovery.engine.state == dh::UnrealEngineState::Checkout);
+        Assert::IsTrue(discovery.engine.changelist == 0u);
+        Assert::IsTrue(!discovery.engine.source_revision);
+        Assert::IsTrue(discovery.qualify(game).eligibility == UnrealTargetEligibility::Unknown);
+
+        fixture.write("EngineRoot/UE5.sln", "");
+        fixture.write(ubt, "ubt");
+        discovery = fixture.discover();
+        Assert::IsTrue(discovery.engine.state == dh::UnrealEngineState::PartiallyPrepared);
+        Assert::IsTrue(discovery.engine.compile_blocker.find(".NET") != std::string::npos);
+
+        fixture.write(dotnet, "dotnet");
+        discovery = fixture.discover();
+        Assert::IsTrue(discovery.qualify(game).eligibility == UnrealTargetEligibility::Eligible);
+        Assert::IsTrue(discovery.engine.state == dh::UnrealEngineState::PartiallyPrepared);
+        Assert::IsTrue(discovery.qualify(package).eligibility == UnrealTargetEligibility::Unknown);
+
+        fixture.write(editor, "editor");
+        discovery = fixture.discover();
+        Assert::IsTrue(discovery.engine.state == dh::UnrealEngineState::EditorAvailable);
+        Assert::IsTrue(discovery.engine.launch_blocker.empty());
+        Assert::IsTrue(discovery.engine.package_blocker.find("AutomationTool.dll") != std::string::npos);
+
+        fixture.write(automation, "uat");
+        const auto before = fixture.snapshot();
+        discovery = fixture.discover();
+        Assert::IsTrue(discovery.engine.package_blocker.empty());
+        Assert::IsTrue(discovery.qualify(package).eligibility == UnrealTargetEligibility::Eligible);
+        Assert::IsTrue(fixture.snapshot() == before);
+
+        fixture.write("EngineRoot/Engine/Binaries/ThirdParty/DotNet/10.0/win-x64/dotnet.exe", "dotnet");
+        discovery = fixture.discover();
+        Assert::IsTrue(discovery.engine.dotnet_hosts.size() == 2);
+        Assert::IsTrue(discovery.engine.compile_blocker.find("ambiguous") != std::string::npos);
+        Assert::IsTrue(discovery.qualify(package).eligibility == UnrealTargetEligibility::Unknown);
+    }
+
+    TEST_METHOD(RejectsUnsupportedAndAmbiguousEngineMetadataBeforeClassifyingSource)
+    {
+        TargetFixture fixture;
+        fixture.source_built();
+        constexpr auto version = "EngineRoot/Engine/Build/Build.version";
+        for (const auto *text :
+             {R"({"MajorVersion":4,"Changelist":0})", R"({"MajorVersion":5,"Changelist":0,"Changelist":123})",
+              R"({"MajorVersion":5,"Changelist":99999999999999999999})"})
+        {
+            fixture.write(version, text);
+            const auto inspected = fixture.discover().engine;
+            Assert::IsTrue(inspected.distribution == dh::UnrealBuildDistribution::Unknown);
+            Assert::IsTrue(!inspected.metadata_blocker.empty());
+        }
+
+        fixture.write(version, R"({"MajorVersion":5,"Changelist":0})");
+        fs::create_directories(fixture.root / installed_marker);
+        const auto inspected = fixture.discover().engine;
+        Assert::IsTrue(inspected.state == dh::UnrealEngineState::Unknown);
+        Assert::IsTrue(inspected.metadata_blocker.find("InstalledBuild.txt") != std::string::npos);
+    }
     TEST_METHOD(UsesDeclaredRolesAndCustomNamesWithSourceBuiltEngine)
     {
         TargetFixture fixture;
@@ -350,21 +428,22 @@ public class HarborServerTarget : TargetRules
         Assert::IsTrue(discovered.qualify(game).eligibility == UnrealTargetEligibility::Unknown);
     }
 
-    TEST_METHOD(ReadsExactAud02InstallationsWhenRequested)
+    TEST_METHOD(ReadsExactLauncherInstallationsWhenRequested)
     {
         const auto root = _wgetenv(L"DARKHEPHY_QUALIFY_TARGETS_ROOT");
         if (!root || !*root)
         {
-            Logger::WriteMessage(L"Set DARKHEPHY_QUALIFY_TARGETS_ROOT to exercise the seven AUD-02 installs");
+            Logger::WriteMessage(
+                L"Set DARKHEPHY_QUALIFY_TARGETS_ROOT to exercise the seven current Launcher installs");
             return;
         }
 
         using Build = dh::QualifiedUnrealBuild;
         constexpr std::array installs{
-            std::pair{"UE_5.3", Build::ue53},          std::pair{"UE_5.4", Build::ue54},
-            std::pair{"UE_5.5", Build::ue55},          std::pair{"UE_5.6", Build::ue56},
-            std::pair{"UE_5.7", Build::ue57},          std::pair{"UE_5.8", Build::ue58},
-            std::pair{"UE_5.9", Build::ue59_preview2},
+            std::pair{"UE_5.3", Build::ue53}, std::pair{"UE_5.4", Build::ue54},
+            std::pair{"UE_5.5", Build::ue55}, std::pair{"UE_5.6", Build::ue56},
+            std::pair{"UE_5.7", Build::ue57}, std::pair{"UE_5.8", Build::ue58},
+            std::pair{"UE_5.9", Build::ue59},
         };
         constexpr std::array matrix_roles{BuildRole::Game, BuildRole::Editor, BuildRole::Client,
                                           BuildRole::Server};

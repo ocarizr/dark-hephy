@@ -4,7 +4,10 @@
 #include "unreal_target_metadata.hpp"
 #include <algorithm>
 #include <array>
+#include <charconv>
+#include <fstream>
 #include <ranges>
+#include <sstream>
 #include <stdexcept>
 
 namespace dh
@@ -21,7 +24,7 @@ constexpr auto target_suffix = ".Target.cs"sv;
 constexpr auto build_version = "Engine/Build/Build.version";
 constexpr auto installed_marker = "Engine/Build/InstalledBuild.txt";
 constexpr auto installed_ini = "Engine/Config/BaseEngine.ini";
-constexpr auto ubt_assembly = "Engine/Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.dll";
+constexpr auto source_solution = "UE5.sln";
 constexpr auto ubt_source = "Engine/Source/Programs/UnrealBuildTool";
 constexpr auto source_project = "UnrealBuildTool.csproj";
 constexpr auto package_editor_configuration = BuildConfiguration::Development;
@@ -78,13 +81,9 @@ struct ProjectEvidence
 
 struct EngineEvidence
 {
-    UnrealBuildDistribution distribution = UnrealBuildDistribution::Unknown;
+    UnrealEngineLifecycle lifecycle;
     std::vector<metadata::InstalledVariant> installed_variants;
     std::string blocker;
-    std::string changelist;
-    std::string build_blocker;
-    std::string program_blocker;
-    std::string package_blocker;
 };
 
 std::string lower_ascii(std::string text)
@@ -298,9 +297,124 @@ void check_installed_overrides(const fs::path &root, const NativePlatform &platf
     }
 }
 
-EngineEvidence inspect_engine(const fs::path &root, HostTarget host, const NativePlatform &platform)
+std::string read_line(const fs::path &path)
 {
-    EngineEvidence evidence;
+    std::ifstream input(path, std::ios::binary);
+    std::string line;
+    std::getline(input, line);
+    if (line.ends_with('\r'))
+    {
+        line.pop_back();
+    }
+
+    return line;
+}
+
+bool is_git_object_id(std::string_view text)
+{
+    constexpr auto hex = "0123456789abcdef"sv;
+    return (text.size() == 40 || text.size() == 64) && text.find_first_not_of(hex) == text.npos &&
+           text.find_first_not_of('0') != text.npos;
+}
+
+std::optional<std::string> source_revision(const fs::path &root)
+{
+    auto git = root / ".git";
+    constexpr auto gitdir = "gitdir: "sv;
+    constexpr auto ref = "ref: "sv;
+    if (fs::is_regular_file(git))
+    {
+        const auto link = read_line(git);
+        if (!link.starts_with(gitdir) || link.size() == gitdir.size())
+        {
+            return {};
+        }
+
+        git = root / from_utf8(std::string_view(link).substr(gitdir.size()));
+    }
+
+    const auto head = read_line(git / "HEAD");
+    if (is_git_object_id(head))
+    {
+        return head;
+    }
+
+    if (!head.starts_with("ref: refs/") || head.find_first_of("\\: \t", ref.size()) != head.npos)
+    {
+        return {};
+    }
+
+    const auto name = std::string_view(head).substr(ref.size());
+    const auto relative = from_utf8(name);
+    if (std::ranges::find(relative, fs::path("..")) != relative.end())
+    {
+        return {};
+    }
+
+    const auto common_link = read_line(git / "commondir");
+    const auto common = common_link.empty() ? git : git / from_utf8(common_link);
+    const auto loose = read_line(common / relative);
+    if (is_git_object_id(loose))
+    {
+        return loose;
+    }
+
+    if (fs::exists(common / relative))
+    {
+        return {};
+    }
+
+    std::ifstream packed(common / "packed-refs");
+    for (std::string line; std::getline(packed, line);)
+    {
+        std::istringstream row(line);
+        std::string hash, entry;
+        if (row >> hash >> entry && entry == name && is_git_object_id(hash))
+        {
+            return hash;
+        }
+    }
+
+    return {};
+}
+
+unsigned read_changelist(const metadata::Fields &fields)
+{
+    const auto cl = fields.find("Changelist");
+    if (cl != fields.end())
+    {
+        unsigned value{};
+        const auto *end = cl->second.data() + cl->second.size();
+        const auto parsed = std::from_chars(cl->second.data(), end, value);
+        if (parsed.ec == std::errc{} && parsed.ptr == end)
+        {
+            return value;
+        }
+    }
+
+    throw std::runtime_error("Unreal Build.version does not declare a valid changelist");
+}
+
+std::string missing_tools(const std::vector<std::string> &missing)
+{
+    std::string result;
+    for (const auto &item : missing)
+    {
+        if (!result.empty())
+        {
+            result += ". ";
+        }
+
+        result += item;
+    }
+
+    return result;
+}
+
+UnrealEngineLifecycle inspect_lifecycle(const fs::path &root, HostTarget host, const NativePlatform &platform)
+{
+    UnrealEngineLifecycle evidence;
+    evidence.root = root;
     try
     {
         const auto version = metadata::read(root / build_version);
@@ -311,13 +425,7 @@ EngineEvidence inspect_engine(const fs::path &root, HostTarget host, const Nativ
                 "Supply an Unreal 5 engine root with a valid Engine/Build/Build.version");
         }
 
-        const auto cl = fields.find("Changelist");
-        if (cl == fields.end() || cl->second.find_first_not_of("0123456789") != cl->second.npos)
-        {
-            throw std::runtime_error("Unreal Build.version does not declare a valid changelist");
-        }
-
-        evidence.changelist = cl->second;
+        evidence.changelist = read_changelist(fields);
         if (fs::exists(root / installed_marker))
         {
             if (!fs::is_regular_file(root / installed_marker))
@@ -326,56 +434,163 @@ EngineEvidence inspect_engine(const fs::path &root, HostTarget host, const Nativ
             }
 
             evidence.distribution = UnrealBuildDistribution::Installed;
+        }
+        else if (fs::is_regular_file(root / ubt_source / source_project))
+        {
+            evidence.distribution = UnrealBuildDistribution::SourceBuilt;
+        }
+        else
+        {
+            throw std::runtime_error("Select an installed engine with InstalledBuild.txt or an Unreal source "
+                                     "checkout with UnrealBuildTool.csproj");
+        }
+    }
+    catch (const std::runtime_error &error)
+    {
+        evidence.metadata_blocker =
+            "Inspect Unreal engine metadata in " + path_utf8(root) + ": " + error.what();
+        return evidence;
+    }
+
+    const bool source = evidence.distribution == UnrealBuildDistribution::SourceBuilt;
+    if (source)
+    {
+        // Revision is optional evidence. A source archive or unreadable Git metadata can lack it.
+        try
+        {
+            evidence.source_revision = source_revision(root);
+        }
+        catch (const std::runtime_error &)
+        {
+        }
+
+        const auto generated = host == HostTarget::Windows ? root / source_solution
+                               : host == HostTarget::Linux ? root / "Makefile"
+                                                           : root / "UE5.xcworkspace";
+        if (fs::is_regular_file(generated) || (host == HostTarget::MacOS && fs::is_directory(generated)))
+        {
+            evidence.project_files = generated;
+        }
+    }
+
+    const auto file = [](const fs::path &path) { return fs::is_regular_file(path) ? path : fs::path{}; };
+    evidence.build_tool = file(unreal_detail::build_tool_path(root));
+    evidence.automation_tool = file(unreal_detail::automation_tool_path(root));
+    evidence.editor_command = file(unreal_detail::editor_command_path(root, host));
+    evidence.editor = file(unreal_detail::editor_path(root, host));
+    try
+    {
+        evidence.dotnet_hosts = unreal_detail::bundled_dotnet_hosts(root, host);
+    }
+    catch (const fs::filesystem_error &error)
+    {
+        evidence.metadata_blocker =
+            "Inspect bundled .NET in the selected engine. " + std::string(error.what());
+    }
+
+    const auto modules = root / "Engine/Binaries" / platform.name / "UnrealEditor.modules";
+    if (fs::is_regular_file(modules))
+    {
+        try
+        {
+            const auto manifest = metadata::read(modules);
+            const auto fields = metadata::json_fields(manifest);
+            evidence.editor_build_id = metadata::json_string(fields, "BuildId");
+        }
+        catch (const std::runtime_error &)
+        {
+            // Module identity is optional for lifecycle inspection. Recipe matching checks its fingerprint.
+        }
+    }
+
+    std::ranges::sort(evidence.dotnet_hosts);
+
+    if (!evidence.editor.empty() || !evidence.editor_command.empty())
+    {
+        evidence.state = UnrealEngineState::EditorAvailable;
+    }
+    else if (source && evidence.project_files.empty() && evidence.build_tool.empty() &&
+             evidence.automation_tool.empty() && evidence.dotnet_hosts.empty())
+    {
+        evidence.state = UnrealEngineState::Checkout;
+    }
+    else
+    {
+        evidence.state = UnrealEngineState::PartiallyPrepared;
+    }
+
+    std::vector<std::string> compile;
+    std::vector<std::string> package;
+    if (evidence.build_tool.empty())
+    {
+        compile.emplace_back(
+            source ? "Generate project files for the selected checkout and verify UnrealBuildTool.dll"
+                   : "Restore UnrealBuildTool.dll in the selected engine");
+    }
+
+    if (source && !fs::is_regular_file(root / ubt_source / platform.ubt_registration))
+    {
+        compile.emplace_back("Restore the native UBT platform registration in the selected checkout");
+    }
+
+    if (!evidence.metadata_blocker.empty())
+    {
+        package.push_back(evidence.metadata_blocker);
+    }
+    else if (evidence.dotnet_hosts.empty())
+    {
+        const auto action = source ? "Run Unreal Setup for the selected checkout and verify" : "Restore";
+        package.emplace_back(std::string(action) + " the bundled .NET host for this platform");
+    }
+    else if (evidence.dotnet_hosts.size() > 1)
+    {
+        package.emplace_back("Resolve the ambiguous bundled .NET hosts in the selected engine");
+    }
+
+    if (source)
+    {
+        const auto dotnet = package;
+        package.insert(package.end(), compile.begin(), compile.end());
+        compile.insert(compile.end(), dotnet.begin(), dotnet.end());
+    }
+
+    if (evidence.editor_command.empty())
+    {
+        const auto action = source ? "Build the Development Editor for this host and verify" : "Restore";
+        evidence.launch_blocker =
+            std::string(action) + " " + path_utf8(unreal_detail::editor_command_path(root, host).filename());
+        package.push_back(evidence.launch_blocker);
+    }
+
+    if (evidence.automation_tool.empty())
+    {
+        package.emplace_back(source ? "Build AutomationTool and verify AutomationTool.dll"
+                                    : "Restore AutomationTool.dll in the selected engine");
+    }
+
+    evidence.compile_blocker = missing_tools(compile);
+
+    evidence.package_blocker = missing_tools(package);
+    return evidence;
+}
+
+EngineEvidence inspect_engine(const fs::path &root, HostTarget host, const NativePlatform &platform)
+{
+    EngineEvidence evidence;
+    evidence.lifecycle = inspect_lifecycle(root, host, platform);
+    evidence.blocker = evidence.lifecycle.metadata_blocker;
+    if (evidence.lifecycle.distribution == UnrealBuildDistribution::Installed)
+    {
+        try
+        {
             check_installed_overrides(root, platform);
             evidence.installed_variants =
                 metadata::installed_variants(metadata::read(root / installed_ini), platform.name);
         }
-        else if (fs::is_regular_file(root / ubt_source / source_project) &&
-                 fs::is_regular_file(root / ubt_assembly))
-        {
-            evidence.distribution = UnrealBuildDistribution::SourceBuilt;
-            if (!fs::is_regular_file(root / ubt_source / platform.ubt_registration))
-            {
-                evidence.blocker = "Find the native UBT platform registration in the source-built engine";
-            }
-        }
-        else
-        {
-            evidence.blocker =
-                "Supply an installed build with InstalledBuild.txt or a source-built engine with UBT";
-        }
-
-        if (!fs::is_regular_file(root / ubt_assembly))
-        {
-            evidence.build_blocker = std::string("Find ") + ubt_assembly + " in the selected engine";
-        }
-    }
-    catch (const std::runtime_error &error)
-    {
-        evidence.blocker = "Inspect Unreal engine metadata in " + path_utf8(root) + ": " + error.what();
-    }
-
-    if (evidence.distribution == UnrealBuildDistribution::SourceBuilt && evidence.blocker.empty())
-    {
-        try
-        {
-            locate_program_tools(root, host);
-        }
         catch (const std::runtime_error &error)
         {
-            evidence.program_blocker = error.what();
+            evidence.blocker = "Inspect Unreal engine metadata in " + path_utf8(root) + ": " + error.what();
         }
-    }
-
-    try
-    {
-        locate(root, host);
-    }
-    catch (const std::runtime_error &error)
-    {
-        evidence.package_blocker =
-            "Verify UnrealEditor-Cmd, AutomationTool and bundled .NET for packaging: " +
-            std::string(error.what());
     }
 
     return evidence;
@@ -680,15 +895,10 @@ UnrealTargetCapability inspect_variant(const BuildSpecification &spec, HostTarge
 
         if (spec.role == BuildRole::Program)
         {
-            if (engine.distribution != UnrealBuildDistribution::SourceBuilt)
+            if (engine.lifecycle.distribution != UnrealBuildDistribution::SourceBuilt)
             {
                 return result(spec, Unsupported,
                               "Project Program compilation requires a source-built engine");
-            }
-
-            if (!engine.program_blocker.empty())
-            {
-                return result(spec, Unknown, engine.program_blocker);
             }
 
             if (project.kind == UnrealProjectKind::ContentOnly && project.blocker.empty() &&
@@ -699,7 +909,7 @@ UnrealTargetCapability inspect_variant(const BuildSpecification &spec, HostTarge
             }
         }
 
-        if (engine.distribution == UnrealBuildDistribution::Installed)
+        if (engine.lifecycle.distribution == UnrealBuildDistribution::Installed)
         {
             const auto available = check_installed(spec, engine, root, platform, project.kind);
             if (available.eligibility != Eligible)
@@ -708,24 +918,24 @@ UnrealTargetCapability inspect_variant(const BuildSpecification &spec, HostTarge
             }
         }
 
-        auto target = select_project_target(spec, project, stock, stock_name, engine.distribution);
+        auto target = select_project_target(spec, project, stock, stock_name, engine.lifecycle.distribution);
         if (target.eligibility != Eligible)
         {
             return target;
         }
 
         if ((spec.operation == BuildOperation::Build || project.kind == UnrealProjectKind::Native ||
-             engine.distribution == UnrealBuildDistribution::SourceBuilt) &&
-            !engine.build_blocker.empty())
+             engine.lifecycle.distribution == UnrealBuildDistribution::SourceBuilt) &&
+            !engine.lifecycle.compile_blocker.empty())
         {
-            return result(spec, Unknown, engine.build_blocker);
+            return result(spec, Unknown, engine.lifecycle.compile_blocker);
         }
 
         if (spec.operation == BuildOperation::Package)
         {
             const BuildSpecification editor{BuildOperation::Build, BuildRole::Editor,
                                             package_editor_configuration, spec.platform};
-            if (engine.distribution == UnrealBuildDistribution::Installed)
+            if (engine.lifecycle.distribution == UnrealBuildDistribution::Installed)
             {
                 const auto available = check_installed(editor, engine, root, platform, project.kind);
                 if (available.eligibility != Eligible)
@@ -746,7 +956,7 @@ UnrealTargetCapability inspect_variant(const BuildSpecification &spec, HostTarge
             }
 
             const auto editor_target =
-                select_project_target(editor, project, stock, "UnrealEditor", engine.distribution);
+                select_project_target(editor, project, stock, "UnrealEditor", engine.lifecycle.distribution);
             if (editor_target.eligibility != Eligible)
             {
                 return result(spec, editor_target.eligibility,
@@ -754,9 +964,9 @@ UnrealTargetCapability inspect_variant(const BuildSpecification &spec, HostTarge
                                   editor_target.diagnostic);
             }
 
-            if (!engine.package_blocker.empty())
+            if (!engine.lifecycle.package_blocker.empty())
             {
-                return result(spec, Unknown, engine.package_blocker);
+                return result(spec, Unknown, engine.lifecycle.package_blocker);
             }
         }
 
@@ -777,6 +987,43 @@ std::string describe(const BuildSpecification &spec)
 }
 } // namespace
 
+UnrealEngineLifecycle inspect_unreal_engine(const fs::path &root, HostTarget host)
+{
+    return inspect_lifecycle(root, host, native_platform(host));
+}
+
+std::string_view unreal_distribution_name(UnrealBuildDistribution distribution)
+{
+    switch (distribution)
+    {
+    case UnrealBuildDistribution::Installed:
+        return "installed";
+    case UnrealBuildDistribution::SourceBuilt:
+        return "source";
+    case UnrealBuildDistribution::Unknown:
+        return "unknown";
+    }
+
+    throw std::invalid_argument("Unknown Unreal distribution");
+}
+
+std::string_view unreal_engine_state_name(UnrealEngineState state)
+{
+    switch (state)
+    {
+    case UnrealEngineState::Checkout:
+        return "checkout";
+    case UnrealEngineState::PartiallyPrepared:
+        return "partially_prepared";
+    case UnrealEngineState::EditorAvailable:
+        return "editor_available";
+    case UnrealEngineState::Unknown:
+        return "unknown";
+    }
+
+    throw std::invalid_argument("Unknown Unreal engine state");
+}
+
 UnrealTargetDiscovery discover_unreal_targets(const fs::path &engine_root, const fs::path &project,
                                               HostTarget host)
 {
@@ -784,7 +1031,8 @@ UnrealTargetDiscovery discover_unreal_targets(const fs::path &engine_root, const
     const auto target_platform = resolve(BuildOperation::Build, {}, host).platform;
     const auto engine = inspect_engine(engine_root, host, platform);
     const auto project_evidence = inspect_project(project);
-    UnrealTargetDiscovery discovery{host, engine.distribution, project_evidence.kind, {}, {}};
+    UnrealTargetDiscovery discovery{
+        host, engine.lifecycle.distribution, project_evidence.kind, {}, {}, engine.lifecycle};
     for (const auto &target : project_evidence.native_targets)
     {
         if (target.rules.role)
@@ -793,9 +1041,10 @@ UnrealTargetDiscovery discover_unreal_targets(const fs::path &engine_root, const
         }
     }
 
-    const auto stock = project_evidence.kind == UnrealProjectKind::ContentOnly && !engine.changelist.empty()
-                           ? inspect_stock(engine_root, platform, engine.changelist)
-                           : StockTargets{};
+    const auto stock =
+        project_evidence.kind == UnrealProjectKind::ContentOnly && engine.lifecycle.changelist.has_value()
+            ? inspect_stock(engine_root, platform, std::to_string(*engine.lifecycle.changelist))
+            : StockTargets{};
     for (const auto &entry : stock)
     {
         const auto &target = entry.second;

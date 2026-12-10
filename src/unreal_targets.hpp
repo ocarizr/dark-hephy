@@ -15,6 +15,37 @@ enum class UnrealBuildDistribution
     SourceBuilt,
 };
 
+enum class UnrealEngineState
+{
+    Unknown,
+    Checkout,
+    PartiallyPrepared,
+    EditorAvailable,
+};
+
+struct UnrealEngineLifecycle
+{
+    std::filesystem::path root;
+    UnrealBuildDistribution distribution = UnrealBuildDistribution::Unknown;
+    UnrealEngineState state = UnrealEngineState::Unknown;
+    std::optional<unsigned> changelist;
+    std::optional<std::string> source_revision;
+    std::optional<std::string> editor_build_id;
+    std::filesystem::path project_files;
+    std::filesystem::path editor;
+    std::filesystem::path editor_command;
+    std::filesystem::path build_tool;
+    std::filesystem::path automation_tool;
+    std::vector<std::filesystem::path> dotnet_hosts;
+    std::string metadata_blocker;
+    std::string compile_blocker;
+    std::string launch_blocker;
+    std::string package_blocker;
+};
+
+UnrealEngineLifecycle inspect_unreal_engine(const std::filesystem::path &root, HostTarget host);
+std::string_view unreal_distribution_name(UnrealBuildDistribution distribution);
+std::string_view unreal_engine_state_name(UnrealEngineState state);
 enum class UnrealProjectKind
 {
     Unknown,
@@ -52,6 +83,8 @@ struct UnrealTargetDiscovery
     UnrealProjectKind project_kind = UnrealProjectKind::Unknown;
     std::vector<UnrealDiscoveredTarget> targets;
     std::vector<UnrealTargetCapability> capabilities;
+
+    UnrealEngineLifecycle engine;
 
     UnrealTargetCapability qualify(const build::BuildSpecification &request) const;
 };

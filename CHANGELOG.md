@@ -2,6 +2,16 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.2.10
+
+### Added
+
+- Discover Unreal source checkouts before their tools are built. Doctor and planning report source revision when available, generated files and tool evidence, and operation-specific prerequisites.
+
+### Changed
+
+- Recognize UE 5.9.0 final CL and BuildId 61469031 for Win64 environment inspection. Retire Preview 2 from active recipes and strict packaging. Strict packaging qualification remains available on the previously qualified UE 5.3.2 through 5.8.4 builds.
+
 ## 0.2.9
 
 ### Added
