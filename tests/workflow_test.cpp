@@ -145,6 +145,63 @@ TEST_CLASS(WorkflowTests)
         Assert::IsTrue(executed == std::vector<size_t>{2, 3});
     }
 
+    TEST_METHOD(EachPublishCarriesTheNearestStrictPackageIdentity)
+    {
+        using namespace dh::build;
+        const auto file = dh::parse(R"(
+            format 1
+            engine studio { project = "Game.uproject" scenes = { quay = "/Game/Quay" } }
+            pipeline qa {
+                package { scenes = ["quay"] strict = true }
+                publish { to = "qa" }
+                package { role = "game" configuration = "development" platform = "windows"
+                          scenes = ["quay"] strict = true }
+                publish { to = "qa" }
+                package { configuration = "shipping" scenes = ["quay"] strict = true }
+                validate
+                publish { to = "qa" }
+            }
+            store qa { provider = "directory" path = "qa" })");
+        const auto qualify = [](const BuildSpecification &, const dh::ResolvedPackageOptions &) {
+            return "Harbor";
+        };
+        const auto inspect = [](const dh::WorkflowEnvironment &) { return dh::EnvironmentInspection{}; };
+        const auto planned = dh::plan(file, "qa", adapters, dh::HostTarget::Windows,
+                                      {.inspect = inspect, .qualify_build = qualify});
+        const auto &steps = planned.steps();
+        Assert::AreEqual(size_t{1}, steps[1].publish->package_step);
+        Assert::AreEqual(size_t{3}, steps[3].publish->package_step);
+        Assert::AreEqual(size_t{5}, steps[6].publish->package_step);
+
+        const Identity observed{"studio",
+                                BuildRole::Game,
+                                BuildConfiguration::Development,
+                                TargetPlatform::Windows,
+                                Architecture::X64,
+                                "Harbor",
+                                "1"};
+        Assert::IsTrue(observed.matches(steps[1].publish->identity));
+        Assert::IsTrue(observed.matches(steps[3].publish->identity));
+        Assert::IsFalse(observed.matches(steps[6].publish->identity));
+        auto wrong_target = observed;
+        wrong_target.target = "WrongTarget";
+        Assert::IsFalse(wrong_target.matches(steps[3].publish->identity));
+        Assert::IsTrue(steps[6].publish->identity.configuration == BuildConfiguration::Shipping);
+        Assert::IsFalse(steps[4].package.boot.has_value());
+
+        std::vector<size_t> publishes;
+        const auto perform = [&](const dh::ResolvedStep &step, size_t index) {
+            if (step.publish)
+            {
+                publishes.push_back(step.publish->package_step);
+            }
+
+            return index == 5 ? 7 : 0;
+        };
+        Assert::AreEqual(7, dh::execute_plan(planned, perform, [](const auto &) {}));
+        Assert::IsTrue(publishes == std::vector<size_t>{1, 3});
+    }
+
     TEST_METHOD(ChangingOnlyEngineResourcePreservesPortableStepsAndExecutionOrder)
     {
         auto file = qa_definition();

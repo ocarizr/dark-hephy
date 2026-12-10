@@ -1,5 +1,6 @@
 #pragma once
 
+#include "build.hpp"
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -24,6 +25,9 @@ struct VerifiedProduct
     std::string type;
     std::filesystem::path stage;
     std::map<std::string, FileEvidence, std::less<>> files;
+    std::optional<build::Identity> identity{};
+    // Existing schema 1 drops in this namespace can be replayed under this historical type.
+    std::optional<std::string> legacy_type{};
 };
 
 struct ProductKey
@@ -39,6 +43,7 @@ struct Receipt
 };
 
 std::string json_string(std::string_view value);
+std::string identity_json(const build::Identity &identity);
 std::filesystem::path resolve_destination(const std::filesystem::path &base,
                                           const std::filesystem::path &root, std::string_view configured);
 bool contains_path(const std::filesystem::path &root, const std::filesystem::path &candidate);

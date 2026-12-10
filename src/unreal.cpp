@@ -428,6 +428,7 @@ int package_variant(const UnrealTools &tools, const ResolvedBuild &variant, Host
              << ",\"configuration\":" << json_string(build::configuration_name(spec.configuration))
              << ",\"platform\":" << json_string(build::platform_name(spec.platform))
              << ",\"native_platform\":" << json_string(unreal_detail::build_platform_name(host))
+             << ",\"identity\":" << artifacts::identity_json(variant.identity(unreal_provider))
              << ",\"stage\":" << json_string(package_stage_directory)
              << ",\"archive\":" << json_string(package_archive_directory)
              << ",\"outcome\":" << json_string(outcome);

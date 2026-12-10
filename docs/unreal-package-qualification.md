@@ -46,7 +46,18 @@ The DebugGame negative control forced `/Game/Maps/Contamination/Unrelated` to co
 
 The legacy Development case verified strict inventory and boot, then published twice to the same receipt under the existing `unreal-win64-development-legacy-pak` identity. Its run output is `D:/b6-qual/legacy` and its store is `D:/b6-qual/qa`.
 
-Deterministic fixtures cover Client and Server target, role, configuration and platform arguments. The audited Launcher matrices lack those roles. Real Client and Server packaging, Linux and macOS packaging, source-engine qualification and Lyra qualification remain unverified. Explicit variants cannot publish through the legacy QA artifact identity. Scene selection and inventory verification require a qualified Win64 Launcher Game package using legacy Pak.
+Deterministic fixtures cover Client and Server target, role, configuration and platform arguments. The audited Launcher matrices lack those roles. Real Client and Server packaging, Linux and macOS packaging, source-engine qualification and Lyra qualification remain unverified. Scene selection and inventory verification require a qualified Win64 Launcher Game package using legacy Pak.
+
+## Configuration-aware publication
+
+The BLD-07 qualification used the HarborGame native fixture with Epic Launcher UE 5.8.4 (CL 58902052, editor BuildId 55116800). One workflow ran strict selected-scene Development and Shipping packages into the same fresh local directory store at `D:/b7/qa`. Each package was followed by two publish steps. Both Development writes bound to step 1. Both Shipping writes bound to step 4.
+
+| Win64 Game configuration | Target | Package IDs | Missing or unexpected | Staged files | Boot signal | Receipt key |
+| --- | --- | ---: | --- | ---: | --- | --- |
+| Development | `HarborGame` | 136 | None | 41 | `/Game/Maps/Requested` | `4fe84e136e3f6cbec6aa507a60f14b448d8d3f2532db33032675b6cfa31363ef` |
+| Shipping | `HarborGame` | 136 | None | 23 | Omitted | `d2471ef7062e070bd1a8ceba9433d857349602e5f6e2fe6a34b39c64ab846926` |
+
+Each publish pair returned the same receipt path, leaving two schema 2 drops. The manifest keys, staged and committed SHA-256 digests, byte counts and inventory identities agreed. A Shipping boot request and an operator profile without a publish grant both failed before creating run output. See `D:/b7/plan.json`, `run.log`, `verified-publication.json` and the step evidence under `D:/b7/r`. This publication run covers one Launcher build and the local directory provider. The deterministic tests cover DebugGame identity, distinct variants with equal payload bytes, historical Development receipts and failure isolation.
 
 ## Versioned default environment
 

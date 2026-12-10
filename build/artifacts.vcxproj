@@ -4,6 +4,7 @@
   <ItemGroup>
     <ClInclude Include="../src/artifacts.hpp" />
     <ClCompile Include="../src/artifacts.cpp" />
+    <ProjectReference Include="build_specification.vcxproj"><Project>{670D0A84-F70C-4538-8279-7BE71EB83215}</Project></ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

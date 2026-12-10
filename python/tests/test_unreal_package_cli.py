@@ -66,7 +66,7 @@ def qualification_share():
     return share
 
 
-def committed_drop(store, staged_digests, product_type):
+def committed_drop(store, staged_digests, product_type, identity=None):
     (drop,) = [path for path in store.iterdir() if (path / "receipt.json").is_file()]
     receipt = read_json(drop / "receipt.json")
     manifest = receipt["manifest"]
@@ -75,7 +75,8 @@ def committed_drop(store, staged_digests, product_type):
     ).hexdigest()
     assert receipt == {"key": key, "manifest": manifest}
     assert drop.name == key
-    assert manifest["schema"] == 1
+    assert manifest["schema"] == (2 if identity else 1)
+    assert manifest.get("identity") == identity
     assert manifest["type"] == product_type
     assert manifest["store"] == "qa"
     entries = manifest["files"]
@@ -706,6 +707,13 @@ def test_win64_scene_inventory_through_cli(build: LauncherBuild, destination: st
                 "provider": "directory",
                 "to": "qa",
                 "package_step": 1,
+                "identity": {
+                    "engine": "unreal",
+                    "role": "game",
+                    "configuration": "development",
+                    "platform": "windows",
+                    "architecture": "x64",
+                },
             },
         }
 
@@ -809,7 +817,7 @@ def test_win64_scene_inventory_through_cli(build: LauncherBuild, destination: st
         for name, digest in positive["files"].items()
     }
     drop_dir = committed_drop(
-        drop, staged_digests, "unreal-win64-development-legacy-pak"
+        drop, staged_digests, "unreal-selected-scene-pak", positive["identity"]
     )
     log = (work / "positive.cli.log").read_text(encoding="utf-8")
     receipts = [line for line in log.splitlines() if line.startswith("publish -> ")]

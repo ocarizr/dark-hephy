@@ -549,7 +549,10 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
             {
                 const auto &effect = *step.publish;
                 std::cout << " package step " << effect.package_step << " -> " << effect.store << " ("
-                          << path_utf8(destinations.at(effect.store)) << ")";
+                          << path_utf8(destinations.at(effect.store)) << ')';
+                print_build(*plan.steps()[effect.package_step - 1].build, false);
+                std::cout << " (" << effect.identity.engine << ' '
+                          << build::architecture_name(effect.identity.architecture) << ')';
             }
 
             std::cout << '\n';
@@ -604,7 +607,8 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
                 std::cout << ",\"path\":" << dh::artifacts::json_string(path_utf8(destination->second));
             }
 
-            std::cout << ",\"package_step\":" << effect.package_step << '}';
+            std::cout << ",\"package_step\":" << effect.package_step
+                      << ",\"identity\":" << artifacts::identity_json(effect.identity) << '}';
         }
 
         if (step.operation == Operation::Setup)
@@ -1158,8 +1162,13 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
     {
         if (step.publish)
         {
+            if (!installed)
+            {
+                throw std::logic_error("Publication requires an installed engine");
+            }
+
             const auto &store = destinations.at(step.publish->store);
-            const auto &project = installed.value().project;
+            const auto &project = installed->project;
             if (dh::artifacts::contains_path(store, resolved_out) ||
                 dh::artifacts::contains_path(resolved_out, store) ||
                 dh::artifacts::contains_path(store, fs::canonical(project)) || overlaps_worker_files(store))
@@ -1200,6 +1209,11 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
             if (!verified)
             {
                 throw std::logic_error("Publish did not receive a verified package product");
+            }
+
+            if (!verified->identity || !verified->identity->matches(effect.identity))
+            {
+                throw std::runtime_error("Verified package identity does not match the planned publication");
             }
 
             const auto receipt = dh::artifacts::put_verified(destinations.at(effect.store), effect.store,
