@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.1.15
+
+### Added
+
+- Add a standalone C++ Environment library that resolves recipe inheritance and composition in memory. It intersects numeric version constraints, supports compatible overrides, and reports conflicting declarations and broken recipe references. The CLI does not yet expose this library.
+
 ## 0.1.14
 
 ### Changed

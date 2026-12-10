@@ -1,0 +1,166 @@
+#include "../src/environment.hpp"
+#include <CppUnitTest.h>
+#include <algorithm>
+#include <stdexcept>
+
+namespace env = dh::environment;
+using namespace Microsoft::VisualStudio::CppUnitTestFramework;
+
+namespace tests
+{
+namespace
+{
+const env::RequirementId compiler{env::RequirementKind::tool, "compiler"};
+const env::RequirementId toolkit{env::RequirementKind::sdk, "toolkit"};
+const env::RecipeId base{"base"};
+const env::RecipeId desktop{"desktop"};
+const env::RecipeId tools{"tools"};
+constexpr env::Version v1{1}, v2{2}, v3{3}, v4{4};
+} // namespace
+
+TEST_CLASS(EnvironmentTests)
+{
+  public:
+    TEST_METHOD(InclusiveConstraintsIntersectAndAcceptNumericVersions)
+    {
+        const env::VersionConstraint minimum{v2, {}};
+        const env::VersionConstraint maximum{{}, v3};
+        const auto intersection = minimum.intersect(maximum);
+        Assert::IsTrue(intersection == env::VersionConstraint{v2, v3});
+        Assert::IsTrue(intersection->accepts(v2) && intersection->accepts(v3));
+        Assert::IsFalse(intersection->accepts(v1) || intersection->accepts(v4));
+        Assert::IsTrue(maximum.intersect(env::VersionConstraint{v3, {}}) ==
+                       env::VersionConstraint::exact(v3));
+        Assert::IsFalse(maximum.intersect(env::VersionConstraint{v4, {}}).has_value());
+        Assert::IsTrue(env::VersionConstraint{}.intersect(minimum) == minimum);
+        Assert::IsTrue(env::VersionConstraint::exact({2, 10, 1}).accepts({2, 10, 1}));
+        Assert::IsFalse(env::VersionConstraint::exact({2, 10, 1}).accepts({2, 1, 10}));
+        Assert::IsTrue(env::VersionConstraint{{}, env::Version{2, 10, 1, 4}}.accepts({2, 10, 1, 3}));
+        Assert::IsFalse(env::VersionConstraint{{}, env::Version{2, 10, 1, 4}}.accepts({2, 10, 1, 5}));
+        Assert::ExpectException<std::invalid_argument>([] { (void)env::VersionConstraint{v4, v1}; });
+    }
+
+    TEST_METHOD(InheritanceAndCompositionIntersectWithACompatibleOverride)
+    {
+        const std::vector<env::Recipe> catalog{
+            {base, {}, {}, {{compiler, {v1, v3}}}, {}},
+            {tools, {}, {}, {{compiler, {v2, v4}}, {toolkit, {}}}, {}},
+            {desktop, base, {tools}, {}, {{compiler, env::VersionConstraint::exact(v2)}}},
+        };
+        const auto result = env::resolve(catalog, std::vector{desktop});
+        const auto &resolved = std::get<env::ResolvedEnvironment>(result);
+        Assert::AreEqual<size_t>(2, resolved.size());
+        const auto &requirement = resolved.at(compiler);
+        Assert::IsTrue(requirement.versions == env::VersionConstraint::exact(v2));
+        Assert::IsTrue(requirement.sources ==
+                       std::vector<env::ConstraintSource>{
+                           {base, env::DeclarationKind::requirement, {v1, v3}},
+                           {desktop, env::DeclarationKind::refinement, env::VersionConstraint::exact(v2)},
+                           {tools, env::DeclarationKind::requirement, {v2, v4}},
+                       });
+        Assert::IsTrue(resolved.at(toolkit).versions.accepts(v4));
+    }
+
+    TEST_METHOD(OverlappingOverridePreservesInheritedBounds)
+    {
+        const std::vector<env::Recipe> catalog{
+            {base, {}, {}, {{compiler, {v1, v3}}}, {}},
+            {desktop, base, {}, {}, {{compiler, {v2, v4}}}},
+        };
+        const auto result = env::resolve(catalog, std::vector{desktop});
+        const auto &requirement = std::get<env::ResolvedEnvironment>(result).at(compiler);
+        Assert::IsTrue(requirement.versions == env::VersionConstraint{v2, v3});
+    }
+
+    TEST_METHOD(SelectedRecipesComposeWithoutAnySetupInput)
+    {
+        const std::vector<env::Recipe> catalog{
+            {base, {}, {}, {{compiler, {v1, v3}}}, {}},
+            {tools, {}, {}, {{compiler, {v2, v4}}, {toolkit, {}}}, {}},
+        };
+        const auto result = env::resolve(catalog, std::vector{tools, base});
+        const auto &environment = std::get<env::ResolvedEnvironment>(result);
+        Assert::IsTrue(environment.at(compiler).versions == env::VersionConstraint{v2, v3});
+        Assert::IsTrue(environment.contains(toolkit));
+        Assert::IsTrue(std::get<env::ResolvedEnvironment>(env::resolve(catalog, {})).empty());
+    }
+
+    TEST_METHOD(IncompatiblePinsIdentifyTheTwoDeclarations)
+    {
+        const std::vector<env::Recipe> catalog{
+            {desktop, base, {tools}, {}, {{compiler, env::VersionConstraint::exact(v3)}}},
+            {tools, {}, {}, {{compiler, env::VersionConstraint::exact(v2)}}, {}},
+            {base, {}, {}, {{compiler, {v1, v4}}}, {}},
+        };
+        const auto result = env::resolve(catalog, std::vector{desktop});
+        const auto &conflict = std::get<env::VersionConflict>(result);
+        Assert::IsTrue(conflict.id == compiler);
+        Assert::IsTrue(conflict.first == env::ConstraintSource{desktop, env::DeclarationKind::refinement,
+                                                               env::VersionConstraint::exact(v3)});
+        Assert::IsTrue(conflict.second == env::ConstraintSource{tools, env::DeclarationKind::requirement,
+                                                                env::VersionConstraint::exact(v2)});
+    }
+
+    TEST_METHOD(DiamondAndDuplicateDeclarationsAreDeduplicatedInStableOrder)
+    {
+        const env::RequirementId sdk_compiler{env::RequirementKind::sdk, compiler.name};
+        std::vector<env::Recipe> catalog{
+            {tools, base, {}, {{compiler, {v2, {}}}, {sdk_compiler, {}}}, {}},
+            {desktop, base, {tools, base, tools}, {}, {}},
+            {base, {}, {}, {{compiler, {v1, v4}}, {compiler, {v1, v4}}, {compiler, {{}, v3}}}, {}},
+        };
+        const auto first = env::resolve(catalog, std::vector{desktop, tools, desktop});
+        std::reverse(catalog.begin(), catalog.end());
+        std::reverse(catalog.front().requirements.begin(), catalog.front().requirements.end());
+        std::reverse(catalog[1].includes.begin(), catalog[1].includes.end());
+        const auto second = env::resolve(catalog, std::vector{tools, desktop});
+        const auto &resolved = std::get<env::ResolvedEnvironment>(first);
+        Assert::IsTrue(resolved == std::get<env::ResolvedEnvironment>(second));
+        Assert::AreEqual<size_t>(2, resolved.size());
+        Assert::IsTrue(resolved.begin()->first == compiler);
+        Assert::AreEqual<size_t>(3, resolved.at(compiler).sources.size());
+        Assert::IsTrue(resolved.at(compiler).versions == env::VersionConstraint{v2, v3});
+    }
+
+    TEST_METHOD(MissingRecipeReportsTheReferencePath)
+    {
+        const std::vector<env::Recipe> catalog{{desktop, base, {}, {}, {}}, {base, {}, {tools}, {}, {}}};
+        const auto result = env::resolve(catalog, std::vector{desktop});
+        const auto &conflict = std::get<env::RecipeConflict>(result);
+        Assert::IsTrue(conflict.issue == env::RecipeIssue::missing);
+        Assert::IsTrue(conflict.path == std::vector{desktop, base, tools});
+        const auto missing = env::resolve(catalog, std::vector{tools});
+        Assert::IsTrue(std::get<env::RecipeConflict>(missing).path == std::vector{tools});
+    }
+
+    TEST_METHOD(CycleReportsTheClosingEdgeAcrossInheritanceAndIncludes)
+    {
+        const std::vector<env::Recipe> catalog{{desktop, base, {}, {}, {}}, {base, {}, {desktop}, {}, {}}};
+        const auto result = env::resolve(catalog, std::vector{desktop});
+        const auto &conflict = std::get<env::RecipeConflict>(result);
+        Assert::IsTrue(conflict.issue == env::RecipeIssue::cycle);
+        Assert::IsTrue(conflict.path == std::vector{desktop, base, desktop});
+    }
+
+    TEST_METHOD(DuplicateRecipeIdsAreRejected)
+    {
+        const std::vector<env::Recipe> catalog{{base, {}, {}, {}, {}}, {base, {}, {}, {}, {}}};
+        const auto result = env::resolve(catalog, std::vector{base});
+        const auto &conflict = std::get<env::RecipeConflict>(result);
+        Assert::IsTrue(conflict.issue == env::RecipeIssue::duplicate);
+        Assert::IsTrue(conflict.path == std::vector{base});
+    }
+
+    TEST_METHOD(OverrideMustTargetARequirementInItsOwnDependencies)
+    {
+        const std::vector<env::Recipe> catalog{
+            {base, {}, {}, {{compiler, {}}}, {}},
+            {desktop, {}, {}, {}, {{compiler, env::VersionConstraint::exact(v2)}}},
+        };
+        const auto result = env::resolve(catalog, std::vector{base, desktop});
+        const auto &conflict = std::get<env::UnknownOverride>(result);
+        Assert::IsTrue(conflict.recipe == desktop);
+        Assert::IsTrue(conflict.id == compiler);
+    }
+};
+} // namespace tests
