@@ -91,6 +91,7 @@ Capability operation_capability(Operation operation)
         return Capability::AutomationTests;
     case Operation::Package:
         return Capability::DevelopmentPackage;
+    case Operation::Build:
     case Operation::Publish:
     case Operation::Setup:
         break;
@@ -324,7 +325,52 @@ const EngineAdapter &resolve_adapter(std::span<const EngineAdapter> adapters, st
 
 namespace
 {
-void validate_workflow_steps(const Definition &file, const std::vector<Step> &steps,
+void bind_build_request(const Step &step, HostTarget host)
+{
+    const auto &request = step.build;
+    build::BuildOptions options;
+    if (request.role)
+    {
+        options.role = request.role->value;
+    }
+
+    if (request.configuration)
+    {
+        options.configuration = request.configuration->value;
+    }
+
+    if (request.platform)
+    {
+        options.platform = request.platform->value;
+    }
+
+    const bool packaging = step.operation == Operation::Package;
+    const auto operation = packaging ? build::BuildOperation::Package : build::BuildOperation::Build;
+    try
+    {
+        build::resolve(operation, options, host);
+    }
+    catch (const std::invalid_argument &error)
+    {
+        auto source = step.source;
+        if (request.platform && request.platform->value != build::resolve(operation, {}, host).platform)
+        {
+            source = request.platform->source;
+        }
+        else if (packaging && request.role)
+        {
+            source = request.role->source;
+        }
+        else if (request.configuration)
+        {
+            source = request.configuration->source;
+        }
+
+        throw std::invalid_argument(at_source(source, error.what()));
+    }
+}
+
+void validate_workflow_steps(const Definition &file, const std::vector<Step> &steps, HostTarget host,
                              bool validate_publication)
 {
     size_t package_step = 0;
@@ -332,6 +378,11 @@ void validate_workflow_steps(const Definition &file, const std::vector<Step> &st
     for (size_t index = 0; index < steps.size(); ++index)
     {
         const auto &step = steps[index];
+        if (step.operation == Operation::Build || step.operation == Operation::Package)
+        {
+            bind_build_request(step, host);
+        }
+
         if (step.operation == Operation::Package)
         {
             bind_package(file.engine, step.package);
@@ -359,7 +410,7 @@ void validate_workflow_steps(const Definition &file, const std::vector<Step> &st
 }
 } // namespace
 
-void validate_bindings(const Definition &file)
+void validate_bindings(const Definition &file, HostTarget host)
 {
     for (const auto &[name, store] : file.stores)
     {
@@ -381,7 +432,28 @@ void validate_bindings(const Definition &file)
                                                   "unknown environment '" + std::string(selected) + "'"));
         }
 
-        validate_workflow_steps(file, pipeline.steps, true);
+        validate_workflow_steps(file, pipeline.steps, host, true);
+    }
+}
+
+void require_supported_workflow(const Definition &file, std::string_view name)
+{
+    const auto pipeline = file.pipelines.find(name);
+    if (pipeline == file.pipelines.end())
+    {
+        return;
+    }
+
+    for (const auto &step : pipeline->second.steps)
+    {
+        if (step.operation == Operation::Build || step.build.role || step.build.configuration ||
+            step.build.platform)
+        {
+            throw std::invalid_argument(
+                at_source(step.source, "Workflow '" + std::string(name) + "' uses " +
+                                           std::string(operation_name(step.operation)) +
+                                           " specifications, which are currently supported by check only"));
+        }
     }
 }
 
@@ -400,7 +472,8 @@ WorkflowEnvironment workflow_environment(const Definition &file, std::string_vie
         }
     }
 
-    validate_workflow_steps(file, steps, false);
+    validate_workflow_steps(file, steps, current_host_target(), false);
+    require_supported_workflow(file, name);
     result.setup = !steps.empty() && steps.front().operation == Operation::Setup;
     for (const auto &step : steps)
     {

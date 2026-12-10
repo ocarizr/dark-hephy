@@ -14,8 +14,11 @@ enum class EngineField
     Scenes,
 };
 
-enum class PackageField
+enum class BuildStepField
 {
+    Role,
+    Configuration,
+    Platform,
     Scenes,
     Boot,
     Strict,
@@ -54,8 +57,18 @@ template <typename Field> struct FieldSpec
 
 constexpr FieldSpec<EngineField> engine_fields[]{{EngineField::Project, "project"},
                                                  {EngineField::Scenes, "scenes"}};
-constexpr FieldSpec<PackageField> package_fields[]{
-    {PackageField::Scenes, "scenes"}, {PackageField::Boot, "boot"}, {PackageField::Strict, "strict"}};
+constexpr FieldSpec<BuildStepField> build_fields[]{
+    {BuildStepField::Role, "role"},         {BuildStepField::Configuration, "configuration"},
+    {BuildStepField::Platform, "platform"}, {BuildStepField::Scenes, "scenes"},
+    {BuildStepField::Boot, "boot"},         {BuildStepField::Strict, "strict"}};
+constexpr build::BuildRole build_roles[]{build::BuildRole::Game, build::BuildRole::Editor,
+                                         build::BuildRole::Client, build::BuildRole::Server};
+constexpr build::BuildConfiguration build_configurations[]{
+    build::BuildConfiguration::Debug, build::BuildConfiguration::DebugGame,
+    build::BuildConfiguration::Development, build::BuildConfiguration::Test,
+    build::BuildConfiguration::Shipping};
+constexpr build::TargetPlatform build_platforms[]{build::TargetPlatform::Windows,
+                                                  build::TargetPlatform::Linux, build::TargetPlatform::MacOS};
 
 constexpr FieldSpec<StoreField> store_fields[]{{StoreField::Provider, "provider"},
                                                {StoreField::Path, "path"}};
@@ -404,9 +417,10 @@ class Reader
             }
 
             Step step{operation->operation, {}, {}, start};
-            if (step.operation == Operation::Package && remaining().starts_with("{"))
+            if ((step.operation == Operation::Build || step.operation == Operation::Package) &&
+                remaining().starts_with("{"))
             {
-                step.package = package();
+                build_step_options(step);
             }
             else if (step.operation == Operation::Publish)
             {
@@ -602,17 +616,49 @@ class Reader
         return to;
     }
 
-    PackageOptions package()
+    template <typename Value, size_t N>
+    Located<Value> build_value(const Value (&values)[N], std::string_view (*name)(Value),
+                               std::string_view field)
     {
-        PackageOptions result;
+        const auto literal = scene_string();
+        const auto match = std::ranges::find(values, literal.value, name);
+        if (match == std::end(values))
+        {
+            fail("unknown build " + std::string(field) + ": " + literal.value, literal.source);
+        }
+
+        return {*match, literal.source};
+    }
+
+    void build_step_options(Step &step)
+    {
         expect("{");
-        std::set<PackageField> seen;
+        std::set<BuildStepField> seen;
         while (!remaining().starts_with("}"))
         {
             const auto field_start = location();
-            switch (read_field(package_fields, seen))
+            const auto field = read_field(build_fields, seen);
+            if (step.operation == Operation::Build &&
+                (field == BuildStepField::Scenes || field == BuildStepField::Boot ||
+                 field == BuildStepField::Strict))
             {
-            case PackageField::Scenes: {
+                const auto entry = std::ranges::find(build_fields, field, &FieldSpec<BuildStepField>::field);
+                fail("unknown field: " + std::string(entry->spelling), field_start);
+            }
+
+            switch (field)
+            {
+            case BuildStepField::Role:
+                step.build.role = build_value(build_roles, build::role_name, "role");
+                break;
+            case BuildStepField::Configuration:
+                step.build.configuration =
+                    build_value(build_configurations, build::configuration_name, "configuration");
+                break;
+            case BuildStepField::Platform:
+                step.build.platform = build_value(build_platforms, build::platform_name, "platform");
+                break;
+            case BuildStepField::Scenes: {
                 expect("[");
                 std::vector<SceneReference> scenes;
                 if (!remaining().starts_with("]"))
@@ -626,13 +672,13 @@ class Reader
                 }
 
                 expect("]");
-                result.scenes = Located<std::vector<SceneReference>>{std::move(scenes), field_start};
+                step.package.scenes = Located<std::vector<SceneReference>>{std::move(scenes), field_start};
                 break;
             }
-            case PackageField::Boot:
-                result.boot = scene_string();
+            case BuildStepField::Boot:
+                step.package.boot = scene_string();
                 break;
-            case PackageField::Strict: {
+            case BuildStepField::Strict: {
                 const auto start = location();
                 const bool value = remaining().starts_with("true");
                 if (!value && !remaining().starts_with("false"))
@@ -641,14 +687,13 @@ class Reader
                 }
 
                 expect(value ? "true" : "false");
-                result.strict = Located<bool>{value, start};
+                step.package.strict = Located<bool>{value, start};
                 break;
             }
             }
         }
 
         expect("}");
-        return result;
     }
 
     Located<std::string> scene_string()

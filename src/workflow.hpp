@@ -40,7 +40,8 @@ struct WorkflowEnvironment
 };
 
 WorkflowEnvironment workflow_environment(const Definition &file, std::string_view workflow);
-void validate_bindings(const Definition &file);
+void validate_bindings(const Definition &file, HostTarget host = current_host_target());
+void require_supported_workflow(const Definition &file, std::string_view workflow);
 
 struct ResolvedScene
 {

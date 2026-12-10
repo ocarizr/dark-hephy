@@ -283,7 +283,7 @@ def test_unreal_rejects_unsupported_package_before_runtime_setup(
         ),
         ("strict = true", "true", "strict = true requires explicit scenes"),
         ("strict = false strict = true", "strict = true", "duplicate field: strict"),
-        ("configuration = false", "configuration", "unknown field: configuration"),
+        ("configuration = false", "false", "expected a string"),
         ('scenes = "harbor"', '"harbor"', "expected ["),
         ("scenes = [true]", "true", "expected a string"),
         ("boot = []", "[]", "expected a string"),
@@ -355,6 +355,138 @@ def test_scene_diagnostic_counts_bytes_including_bom_and_crlf(tmp_path, run):
         code=2,
         stderr=f"byte {byte}: unknown scene: missing; available scenes: harbor, night\n",
     )
+
+
+def test_build_requests_check_offline_and_keep_unrelated_workflows(
+    tmp_path, run, monkeypatch
+):
+    monkeypatch.delenv("DARKHEPHY_ENGINE_ROOT", raising=False)
+    platform = {"win32": "windows", "darwin": "macos", "linux": "linux"}[sys.platform]
+    (tmp_path / "Build.dh").write_text(
+        'format 1 engine unreal { project = "missing.uproject" }\n'
+        'pipeline typed { build build {} build { role = "editor" }\n'
+        '  build { role = "client" configuration = "debuggame" }\n'
+        f'  build {{ role = "game" configuration = "debug" platform = "{platform}" }}\n'
+        '  package { configuration = "shipping" }\n'
+        '  package { role = "server" configuration = "development" }\n'
+        '  package { role = "client" configuration = "test" } }\n'
+        "pipeline build { package {} validate }\n",
+        encoding="utf-8",
+    )
+    assert run("check") == "Definition valid\n"
+    assert "build_editor" in run("plan", "preflight", "--json")
+    assert "package" in run("plan", "build", "--json")
+
+
+@pytest.mark.parametrize(
+    ("step", "token", "diagnostic"),
+    [
+        ('build { role = "worker" }', '"worker"', "unknown build role"),
+        (
+            'package { configuration = "release" }',
+            '"release"',
+            "unknown build configuration",
+        ),
+        ('build { platform = "console" }', '"console"', "unknown build platform"),
+        ("build { role = true }", "true", "expected a string"),
+        ('package { platform = ["windows"] }', "[", "expected a string"),
+        (
+            'build { role = "game" role = "server" }',
+            'role = "server"',
+            "duplicate field: role",
+        ),
+        ('build { scenes = ["harbor"] }', "scenes", "unknown field: scenes"),
+        ('validate { role = "editor" }', "{ role", "expected"),
+        ('package { role = "editor" }', '"editor"', "editor role cannot be packaged"),
+        (
+            'build { role = "editor" configuration = "test" }',
+            '"test"',
+            "does not support test",
+        ),
+        (
+            'build { role = "editor" configuration = "shipping" }',
+            '"shipping"',
+            "does not support shipping",
+        ),
+    ],
+)
+def test_build_request_diagnostics(tmp_path, run, step, token, diagnostic):
+    source = f'format 1 engine unreal {{ project = "missing.uproject" }} pipeline qa {{ {step} }}'
+    (tmp_path / "Build.dh").write_text(source, encoding="utf-8")
+    binary = Path(os.environ["DARKHEPHY_BINARY"]).resolve(strict=True)
+    result = subprocess.run(
+        [binary, "check"], cwd=tmp_path, capture_output=True, text=True, timeout=15
+    )
+    assert result.returncode == 2
+    assert f"byte {source.index(token) + 1}:" in result.stderr
+    assert diagnostic in result.stderr
+
+
+def test_build_request_rejects_non_native_platform(tmp_path, run):
+    host, foreign = {
+        "win32": ("windows", "linux"),
+        "linux": ("linux", "macos"),
+        "darwin": ("macos", "windows"),
+    }[sys.platform]
+    source = (
+        'format 1 engine unreal { project = "missing.uproject" } '
+        f'pipeline qa {{ package {{ platform = "{foreign}" }} }}'
+    )
+    (tmp_path / "Build.dh").write_text(source, encoding="utf-8")
+    byte = source.index(f'"{foreign}"') + 1
+    diagnostic = (
+        f"byte {byte}: "
+        f"Target '{foreign}' requires a native host (supplied host is '{host}')\n"
+    )
+    run("check", code=2, stderr=diagnostic)
+
+
+@pytest.mark.parametrize("command", ["doctor", "plan", "run"])
+@pytest.mark.parametrize(
+    ("step", "operation"),
+    [
+        ("build", "build"),
+        ('build { role = "editor" }', "build"),
+        ('package { configuration = "shipping" }', "package"),
+        ('package { configuration = "development" }', "package"),
+    ],
+)
+def test_build_workflow_guard_runs_before_inspection_or_setup(
+    tmp_path, run, environment_runtime_worker, command, step, operation
+):
+    root, staged, profile, marker, define = environment_runtime_worker
+    define(tool=False, steps=f"setup validate {step}")
+    sdk = staged / "sdk/id-console"
+    (sdk / "include").mkdir(parents=True)
+    (sdk / "include/fixture.h").write_text("// SDK\n", encoding="ascii")
+    (sdk / "version.txt").write_text("7\n", encoding="ascii")
+    profile.write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "prepare": {
+                    "sdk": {
+                        "console": {
+                            "version": "7",
+                            "sourceRoot": staged.as_posix(),
+                        }
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    source = (tmp_path / "Build.dh").read_bytes()
+    byte = source.index(step.encode("utf-8"), source.index(b"setup validate")) + 1
+    diagnostic = (
+        f"byte {byte}: Workflow 'qa' uses {operation} specifications, "
+        "which are currently supported by check only\n"
+    )
+    args = ["--out", "results"] if command == "run" else []
+    assert run(command, "qa", *args, code=2, stderr=diagnostic) == ""
+    assert not any(root.iterdir())
+    assert not marker.exists()
+    assert not (tmp_path / "results").exists()
 
 
 def test_unknown_workflow_is_a_definition_error(project, run):

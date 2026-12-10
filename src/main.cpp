@@ -1231,6 +1231,7 @@ int dispatch(const Options &o)
         return 0;
     }
 
+    dh::require_supported_workflow(file, o.name);
     if (o.command == Command::Run)
     {
         watch_cancellation();

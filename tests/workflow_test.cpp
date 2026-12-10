@@ -38,6 +38,32 @@ TEST_CLASS(WorkflowTests)
         Assert::IsTrue(preview.target() == dh::HostTarget::Linux);
     }
 
+    TEST_METHOD(BuildBindingsUseTheSuppliedHost)
+    {
+        const auto file = dh::parse(
+            R"(format 1 engine unreal { project = "Game.uproject" }
+               pipeline qa { build { platform = "macos" } package { platform = "macos" } })");
+        dh::validate_bindings(file, dh::HostTarget::MacOS);
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { dh::validate_bindings(file, dh::HostTarget::Linux); });
+    }
+
+    TEST_METHOD(BuildSpecificationsStopPlanningBeforeEnvironmentInspection)
+    {
+        const auto file = dh::parse(
+            R"(format 1 engine unreal { project = "Game.uproject" }
+               pipeline qa { setup validate package { role = "server" } })");
+        bool inspected = false;
+        const auto inspect =
+            [&](const dh::WorkflowEnvironment &) -> std::optional<dh::EnvironmentInspection> {
+            inspected = true;
+            return std::nullopt;
+        };
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { dh::plan(file, "qa", adapters, dh::current_host_target(), inspect); });
+        Assert::IsFalse(inspected);
+    }
+
     TEST_METHOD(ChangingOnlyEngineResourcePreservesPortableStepsAndExecutionOrder)
     {
         auto file = qa_definition();
