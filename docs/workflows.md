@@ -24,7 +24,7 @@ darkhephy doctor validate --engine 'D:/EpicGames/UE/UE_5.7/UE_5.7'
 darkhephy doctor qa_drop --file 'Build.dh' --engine 'D:/EpicGames/UE/UE_5.7/UE_5.7'
 ~~~
 
-The engine recipe supplies only the tools and SDKs needed by the selected operations. For example, the validate workflow checks the editor, while packaging also checks the build toolchain, AutomationTool, the bundled .NET SDK and UnrealPak. The recipe is available on Windows x64 for the exact builds in the [Unreal qualification matrix](unreal-package-qualification.md#versioned-default-environment). A custom environment with no `engine.default` ancestor uses only its declared and inherited requirements and can be inspected on any supported CLI host. The selected recipe determines which requirements are checked. The setup step controls whether a run may prepare missing custom dependencies.
+The engine recipe supplies only the tools and SDKs needed by the selected operations. Validation and automation tests check the editor, AutomationTool and bundled .NET. Build and package steps add the compiler and SDK. Package steps also check UnrealPak. The recipe is available on Windows x64 for the exact builds in the [Unreal qualification matrix](unreal-package-qualification.md#versioned-default-environment). A custom environment with no `engine.default` ancestor uses only its declared and inherited requirements and can be inspected on any supported CLI host. The selected recipe determines which requirements are checked. The setup step controls whether a run may prepare missing custom dependencies.
 
 For a worker-provisioned tool named compiler and SDK named studio_sdk, set `DARKHEPHY_DEPENDENCY_ROOT` to an absolute directory controlled by the worker operator. Use the following layout. Use `bin/tool` on Linux and macOS and give it execute permission.
 
@@ -139,15 +139,25 @@ The directory provider probes locking and rename behavior on the destination. Th
 
 ## Preview a local workflow
 
-Pass `--file PATH` to `check`, `doctor`, `plan` or `run` to use a definition other than `Build.dh`. The current CLI uses the host target.
+Pass `--file PATH` to `check`, `doctor`, `plan` or `run` to use a definition other than `Build.dh`. Build and package targets must match the CLI's native desktop platform.
 
 | Command | What it does |
 | --- | --- |
 | `darkhephy check` | Validates the whole definition, scene and publish bindings, and authorization and paths for every declared store. It needs no installed engine or game assets. Paths may require filesystem access. |
-| `darkhephy plan NAME` | Resolves the named workflow, capabilities, and available environment evidence without executing steps. Bare previews work without Unreal. For selected scenes, planning inspects the engine supplied by `DARKHEPHY_ENGINE_ROOT`. It resolves only stores used by the selected workflow and prints the destination for each publish. |
-| `darkhephy run NAME` | Resolves the same workflow, locates the project and engine tools, and executes the steps in order. It stops at the first failure. |
+| `darkhephy plan NAME` | Resolves the named workflow, capabilities and available environment evidence without executing steps. Bare previews work without Unreal. Explicit build requests and selected-scene packages use the engine supplied by `--engine UE_ROOT` or `DARKHEPHY_ENGINE_ROOT`. Planning checks destination policy and prints the path for each selected publish step. |
+| `darkhephy doctor NAME` | Inspects the named workflow's build requests and dependencies. Add `--json` for the ordered steps and requirement states. |
+| `darkhephy run NAME` | Resolves the same workflow, locates the project and engine tools, and executes the steps in order. It stops at the first failure. Explicit build and package variants are available for inspection only. |
 
-`darkhephy plan NAME --json` prints a single object with `workflow`, `engine_provider`, `host_target` and ordered `steps`. Each step has `operation` and `required_capabilities`. A package step includes `package` when it has options. Its `scenes` array and `boot` object use `name` and `asset_id` strings. Its `strict` field is a boolean. Omitted fields stay absent. Publish steps include a `publish` object with the write effect, directory provider, store name, resolved path and one-based `package_step`. A preview checks the requested capabilities and destination policy. The package inventory and store commit are verified during execution.
+`darkhephy plan NAME --json` prints a single object with `workflow`, `engine_provider`, `host_target` and ordered `steps`. Each step has `operation` and `required_capabilities`. A package step includes `package` when it has options. Its `scenes` array and `boot` object use `name` and `asset_id` strings. Its `strict` field is a boolean. Omitted fields stay absent. Publish steps include a `publish` object with the write effect, directory provider, store name, resolved path and one-based `package_step`. The `host_target` field describes the host. If the workflow uses explicit build syntax, build and package steps include a `build` object with `role`, `configuration` and `platform`. The object includes `target` for each qualified request. Named doctor uses the same step and dependency fields. Resolved publication paths and setup preparation previews are available in `plan`.
+
+For example, preview the `shipping_qa` pipeline in your definition against an installed engine:
+
+```powershell
+darkhephy plan shipping_qa --engine 'D:/EpicGames/UE/UE_5.8/UE_5.8' --json
+darkhephy doctor shipping_qa --engine 'D:/EpicGames/UE/UE_5.8/UE_5.8'
+```
+
+A discovered target indicates metadata eligibility. Environment status covers the selected recipe and any preparation. Compilation, cooking, staging, boot and the verified store commit require execution. [Unreal discovery and qualification limits](unreal-target-discovery.md)
 
 ## Inspect results and retry
 

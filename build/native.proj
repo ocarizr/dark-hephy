@@ -11,13 +11,17 @@
     <Options>-std=c++20 -Wall -Wextra -Werror $(Flags)</Options>
   </PropertyGroup>
   <ItemGroup>
-    <Domain Include="language;workflow;unreal_targets;unreal_target_metadata;unreal;unreal_environment;unreal_package;provisioning;artifacts;dependency_inspection;environment;build" />
+    <Domain Include="language;workflow;unreal;unreal_environment;unreal_package;provisioning;artifacts;dependency_inspection;environment;build" />
+    <!-- Target discovery calls back into the adapter for tool paths. Archive them together. -->
+    <UnrealSource Include="unreal_targets;unreal_target_metadata" />
+    <Source Include="@(Domain);@(UnrealSource)" />
   </ItemGroup>
   <Target Name="Build">
     <Error Condition="'$(Host)' == '' or '$(Flags)' == ''" Text="Use Debug or Release on Linux/macOS, or DarkHephy.sln on Windows." />
     <MakeDir Directories="$(OutputDir)" />
-    <Exec Command="&quot;$(Compiler)&quot; $(Options) -c ../src/%(Domain.Identity).cpp -o &quot;$(OutputDir)/%(Domain.Identity).o&quot;" />
+    <Exec Command="&quot;$(Compiler)&quot; $(Options) -c ../src/%(Source.Identity).cpp -o &quot;$(OutputDir)/%(Source.Identity).o&quot;" />
     <Exec Command="ar rcs &quot;$(OutputDir)/lib%(Domain.Identity).a&quot; &quot;$(OutputDir)/%(Domain.Identity).o&quot;" />
+    <Exec Command="ar rcs &quot;$(OutputDir)/libunreal.a&quot; @(UnrealSource->'&quot;$(OutputDir)/%(Identity).o&quot;', ' ')" />
     <Exec Command="&quot;$(Compiler)&quot; $(Options) ../src/main.cpp @(Domain->'&quot;$(OutputDir)/lib%(Identity).a&quot;', ' ') -o &quot;$(OutputDir)/darkhephy&quot;" />
   </Target>
 </Project>

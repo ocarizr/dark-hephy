@@ -441,18 +441,273 @@ def test_build_request_rejects_non_native_platform(tmp_path, run):
     run("check", code=2, stderr=diagnostic)
 
 
-@pytest.mark.parametrize("command", ["doctor", "plan", "run"])
+@pytest.fixture
+def build_variant_fixture(tmp_path, monkeypatch):
+    platform, engine_platform, platform_dir, rid, extension = {
+        "win32": ("windows", "Win64", "Windows", "win-x64", ".exe"),
+        "linux": ("linux", "Linux", "Linux", "linux-x64", ""),
+        "darwin": ("macos", "Mac", "Mac", "mac-arm64", ""),
+    }[sys.platform]
+    engine = tmp_path / "Fixture Engine"
+    project_root = tmp_path / "Project"
+    binaries = engine / "Engine/Binaries"
+
+    def write(path, content="fixture"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        return path
+
+    def target(name, role):
+        return write(
+            project_root / "Source" / f"{name}.Target.cs",
+            f"using UnrealBuildTool; public class {name}Target : TargetRules {{ "
+            f"public {name}Target(TargetInfo Target) : base(Target) {{ Type = "
+            f'TargetType.{role}; ExtraModuleNames.Add("Harbor"); }} }}',
+        )
+
+    def define(steps, recipe='environment = "inspection"'):
+        write(
+            tmp_path / "Build.dh",
+            'format 1 engine unreal { project = "Project/Harbor.uproject" } '
+            f"environment inspection {{}} pipeline qa {{ {recipe} {steps} }}",
+        )
+
+    monkeypatch.setenv("DARKHEPHY_ENGINE_ROOT", str(engine))
+    monkeypatch.delenv("DARKHEPHY_PROFILE", raising=False)
+    monkeypatch.setenv("DARKHEPHY_DEPENDENCY_ROOT", str(tmp_path / "worker"))
+    write(engine / "Engine/Build/Build.version", '{"MajorVersion":5,"Changelist":123}')
+    write(binaries / "DotNET/UnrealBuildTool/UnrealBuildTool.dll")
+    automation = write(binaries / "DotNET/AutomationTool/AutomationTool.dll")
+    editor = write(binaries / engine_platform / f"UnrealEditor-Cmd{extension}")
+    dotnet = write(binaries / "ThirdParty/DotNet/10.0" / rid / f"dotnet{extension}")
+    write(dotnet.parent / "sdk/10.0.107/dotnet.dll")
+    ubt = engine / "Engine/Source/Programs/UnrealBuildTool"
+    write(ubt / "UnrealBuildTool.csproj", "<Project/>")
+    write(ubt / "Platform" / platform_dir / f"UEBuild{platform_dir}.cs")
+    write(
+        project_root / "Harbor.uproject",
+        '{"FileVersion":3,"Modules":[{"Name":"Harbor","Type":"Runtime"}]}',
+    )
+    for name, role in (
+        ("Marina", "Game"),
+        ("HarborClient", "Editor"),
+        ("Breakwater", "Client"),
+        ("Lighthouse", "Server"),
+    ):
+        target(name, role)
+
+    return engine, platform, write, target, define, (editor, automation, dotnet)
+
+
+def test_plan_and_doctor_keep_exact_build_variants(
+    tmp_path, run, build_variant_fixture
+):
+    engine, platform, _, _, define, _ = build_variant_fixture
+    define(
+        'setup build { role = "editor" configuration = "debug" } '
+        'build { role = "client" configuration = "test" } '
+        'validate package { role = "server" configuration = "shipping" } '
+        'package { configuration = "debuggame" }'
+    )
+    before = {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*")}
+    run("check", stderr="")
+    plan = json.loads(run("plan", "qa", "--engine", engine, "--json", stderr=""))
+    doctor = json.loads(run("doctor", "qa", "--engine", engine, "--json", stderr=""))
+    assert plan["host_target"] == doctor["host_target"] == platform
+    expected = [
+        ("editor", "debug", "HarborClient"),
+        ("client", "test", "Breakwater"),
+        ("server", "shipping", "Lighthouse"),
+        ("game", "debuggame", "Marina"),
+    ]
+    for report in (plan, doctor):
+        assert report["environment"]["status"] == "ready"
+        assert [step["operation"] for step in report["steps"]] == [
+            "setup",
+            "build",
+            "build",
+            "validate",
+            "package",
+            "package",
+        ]
+        assert [step["build"] for step in report["steps"] if "build" in step] == [
+            {
+                "role": role,
+                "configuration": configuration,
+                "platform": platform,
+                "target": target_name,
+            }
+            for role, configuration, target_name in expected
+        ]
+
+    for command in ("plan", "doctor"):
+        console = run(command, "qa", stderr="")
+        for role, configuration, target_name in expected:
+            assert f"{role} {configuration} for {platform} -> {target_name}" in console
+
+    assert before == {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*")}
+
+
+@pytest.mark.parametrize("eligibility", ["unsupported", "unknown", "ambiguous"])
+def test_variant_diagnostics_are_shared_and_read_only(
+    tmp_path, run, build_variant_fixture, eligibility
+):
+    engine, platform, write, target, define, _ = build_variant_fixture
+    define('setup build { role = "client" configuration = "test" }')
+    if eligibility == "ambiguous":
+        target("SecondClient", "Client")
+    elif eligibility == "unknown":
+        write(engine / "Engine/Build/Build.version", "{}")
+    else:
+        platform_name, architecture = {
+            "windows": ("Win64", "x64"),
+            "linux": ("Linux", "x64"),
+            "macos": ("Mac", "arm64"),
+        }[platform]
+        write(engine / "Engine/Build/InstalledBuild.txt")
+        write(
+            engine / "Engine/Config/BaseEngine.ini",
+            "[InstalledPlatforms]\nHasInstalledPlatformInfo=true\n"
+            f'+InstalledPlatformConfigurations=(PlatformName="{platform_name}",'
+            'Configuration="Development",PlatformType="Game",'
+            f'Architecture="{architecture}",ProjectType="Any")\n',
+        )
+
+    before = {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*")}
+    binary = Path(os.environ["DARKHEPHY_BINARY"]).resolve(strict=True)
+    diagnostics = []
+    for command in ("plan", "doctor"):
+        for form in ((), ("--json",)):
+            result = subprocess.run(
+                [binary, command, "qa", *form],
+                cwd=tmp_path,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            assert result.returncode == 2
+            assert not result.stdout
+            assert eligibility in result.stderr and "client test" in result.stderr
+            assert "alternatives" in result.stderr.lower()
+            diagnostics.append(result.stderr)
+
+    assert len(set(diagnostics)) == 1
+    assert before == {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*")}
+
+
+@pytest.fixture
+def launcher_variant_fixture(build_variant_fixture):
+    launcher_root = os.environ.get("DARKHEPHY_QUALIFY_TARGETS_ROOT")
+    if not launcher_root:
+        pytest.skip(
+            "Set DARKHEPHY_QUALIFY_TARGETS_ROOT for exact Launcher identity fixtures"
+        )
+
+    launcher = Path(launcher_root) / "UE_5.8/UE_5.8"
+    engine, _, write, _, _, _ = build_variant_fixture
+    for metadata in (
+        "Engine/Build/Build.version",
+        "Engine/Build/InstalledBuild.txt",
+        "Engine/Binaries/Win64/UnrealEditor.modules",
+    ):
+        target = engine / metadata
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(launcher / metadata, target)
+
+    rows = "".join(
+        '+InstalledPlatformConfigurations=(PlatformName="Win64",'
+        f'Configuration="{configuration}",PlatformType="{role}",'
+        'Architecture="x64",ProjectType="Any")\n'
+        for role, configuration in (
+            ("Editor", "Development"),
+            ("Game", "Development"),
+            ("Game", "Shipping"),
+        )
+    )
+    write(
+        engine / "Engine/Config/BaseEngine.ini",
+        "[InstalledPlatforms]\nHasInstalledPlatformInfo=true\n" + rows,
+    )
+    return build_variant_fixture
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32", reason="Qualified Unreal recipe requires Win64"
+)
+def test_engine_recipe_scopes_exact_build_and_package_requirements(
+    tmp_path, run, launcher_variant_fixture, monkeypatch
+):
+    _, _, _, _, define, _ = launcher_variant_fixture
+    monkeypatch.setenv("DARKHEPHY_MSVC_ROOT", str(tmp_path / "missing-msvc"))
+    monkeypatch.setenv("DARKHEPHY_WINDOWS_SDK_ROOT", str(tmp_path / "missing-sdk"))
+    common = {
+        "unreal_editor",
+        "unreal_automation_tool",
+        "unreal_dotnet",
+        "msvc",
+        "windows_sdk",
+    }
+    for steps, expected in (
+        ('setup build { configuration = "shipping" }', common),
+        ('setup build package { configuration = "shipping" }', common | {"unreal_pak"}),
+    ):
+        define(steps, recipe="")
+        report = json.loads(run("plan", "qa", "--json", code=3, stderr=""))
+        assert report["environment"]["status"] == "blocked"
+        assert {
+            row["name"] for row in report["environment"]["requirements"]
+        } == expected
+        assert report["steps"][0]["setup"]["actions"] == []
+        assert report["steps"][-1]["build"]["configuration"] == "shipping"
+
+    assert not (tmp_path / "worker").exists()
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32", reason="Qualified Unreal recipe requires Win64"
+)
 @pytest.mark.parametrize(
-    ("step", "operation"),
+    "missing", ["unreal_editor", "unreal_automation_tool", "unreal_dotnet"]
+)
+def test_validation_readiness_checks_the_launch_tools(
+    tmp_path, run, launcher_variant_fixture, missing
+):
+    _, _, _, _, define, tools = launcher_variant_fixture
+    define("setup validate", recipe="")
+    (tools[2].parent / "sdk/10.0.107/dotnet.dll").unlink()
+    names = ["unreal_editor", "unreal_automation_tool", "unreal_dotnet"]
+    for command in ("plan", "doctor"):
+        report = json.loads(run(command, "qa", "--json", stderr=""))
+        assert report["environment"]["status"] == "ready"
+
+    tools[names.index(missing)].unlink()
+
+    for command in ("plan", "doctor"):
+        report = json.loads(run(command, "qa", "--json", code=3, stderr=""))
+        assert report["environment"]["status"] == "blocked"
+        rows = report["environment"]["requirements"]
+        assert {row["name"] for row in rows} == set(names)
+        assert (
+            next(row for row in rows if row["name"] == missing)["inspection"]
+            == "missing"
+        )
+
+    run("run", "qa", "--out", "forbidden", code=3)
+    assert not (tmp_path / "forbidden").exists()
+    assert not (tmp_path / "worker").exists()
+
+
+@pytest.mark.parametrize(
+    "step",
     [
-        ("build", "build"),
-        ('build { role = "editor" }', "build"),
-        ('package { configuration = "shipping" }', "package"),
-        ('package { configuration = "development" }', "package"),
+        "build",
+        'build { role = "editor" }',
+        'package { configuration = "shipping" }',
+        'package { configuration = "development" }',
     ],
 )
 def test_build_workflow_guard_runs_before_inspection_or_setup(
-    tmp_path, run, environment_runtime_worker, command, step, operation
+    tmp_path, run, environment_runtime_worker, step
 ):
     root, staged, profile, marker, define = environment_runtime_worker
     define(tool=False, steps=f"setup validate {step}")
@@ -479,11 +734,10 @@ def test_build_workflow_guard_runs_before_inspection_or_setup(
     source = (tmp_path / "Build.dh").read_bytes()
     byte = source.index(step.encode("utf-8"), source.index(b"setup validate")) + 1
     diagnostic = (
-        f"byte {byte}: Workflow 'qa' uses {operation} specifications, "
-        "which are currently supported by check only\n"
+        f"byte {byte}: Execution of explicit build and package variants is not implemented. "
+        "Use plan or doctor to inspect eligibility.\n"
     )
-    args = ["--out", "results"] if command == "run" else []
-    assert run(command, "qa", *args, code=2, stderr=diagnostic) == ""
+    assert run("run", "qa", "--out", "results", code=2, stderr=diagnostic) == ""
     assert not any(root.iterdir())
     assert not marker.exists()
     assert not (tmp_path / "results").exists()
@@ -530,8 +784,8 @@ def test_invalid_pipeline_is_rejected(project, run, declaration):
 
 def test_help_text(run):
     assert run("--help").splitlines() == [
-        "darkhephy init [--project PATH] | check | doctor [NAME] | plan NAME [--json] | run NAME [--out NEW_DIR]",
-        "Use --file PATH to select a definition. doctor/run accept --engine UE_ROOT.",
+        "darkhephy init [--project PATH] | check | doctor [NAME] [--json] | plan NAME [--json] | run NAME [--out NEW_DIR]",
+        "Use --file PATH to select a definition. doctor/plan/run accept --engine UE_ROOT.",
         "Built-in workflows: preflight, validate, test, package",
     ]
 
@@ -563,7 +817,8 @@ def test_help_text(run):
             "Missing value or repeated option: --file",
         ),
         (("check", "--FILE", "one.dh"), "Unsupported option: --FILE"),
-        (("plan", "package", "--engine", "UE"), "Unsupported option: --engine"),
+        (("check", "--engine", "UE"), "Unsupported option: --engine"),
+        (("doctor", "--json"), "Expected workflow name for doctor --json"),
         (("doctor", "--out", "results"), "Unsupported option: --out"),
         (
             ("run", "package", "--project", "game.uproject"),

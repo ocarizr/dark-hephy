@@ -13,8 +13,8 @@ namespace dh
 inline constexpr auto unreal_provider = "unreal";
 inline constexpr auto unreal_project_extension = ".uproject";
 inline constexpr Capability unreal_capabilities[]{Capability::EditorBuild, Capability::AssetValidation,
-                                                  Capability::AutomationTests,
-                                                  Capability::DevelopmentPackage};
+                                                  Capability::AutomationTests, Capability::Compilation,
+                                                  Capability::Packaging};
 inline constexpr EngineAdapter unreal_adapter{unreal_provider, unreal_capabilities};
 
 struct UnrealProcessContext
@@ -28,6 +28,10 @@ struct UnrealTools
     std::filesystem::path editor, dotnet, automation, root;
 };
 
+QualifyBuildTarget unreal_build_target_resolver(std::filesystem::path root, std::filesystem::path project,
+                                                HostTarget host);
+std::string reject_unreal_variant_execution(const build::BuildSpecification &,
+                                            const ResolvedPackageOptions &);
 EngineAdapter unreal_package_adapter(const std::filesystem::path &root, HostTarget target);
 void validate_unreal_package_output(const std::filesystem::path &project,
                                     const std::filesystem::path &output);

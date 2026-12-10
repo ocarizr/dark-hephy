@@ -320,9 +320,9 @@ LAUNCHER_BUILDS = (
     UE59,
 )
 
-EDITOR_REQUIREMENTS = {"unreal_editor"}
-BUILD_REQUIREMENTS = {"unreal_automation_tool", "unreal_dotnet", "msvc", "windows_sdk"}
-PACKAGE_REQUIREMENTS = EDITOR_REQUIREMENTS | BUILD_REQUIREMENTS | {"unreal_pak"}
+EDITOR_REQUIREMENTS = {"unreal_editor", "unreal_automation_tool", "unreal_dotnet"}
+BUILD_REQUIREMENTS = EDITOR_REQUIREMENTS | {"msvc", "windows_sdk"}
+PACKAGE_REQUIREMENTS = BUILD_REQUIREMENTS | {"unreal_pak"}
 STUDIO_SDK_VERSION = "2.4.0"
 DOTNET_PINS = {
     3: "6.0.302",
@@ -471,7 +471,7 @@ def test_win64_environment_through_cli(build: LauncherBuild):
     for workflow, names in (
         ("validate", EDITOR_REQUIREMENTS),
         ("test", EDITOR_REQUIREMENTS),
-        ("preflight", EDITOR_REQUIREMENTS | BUILD_REQUIREMENTS),
+        ("preflight", BUILD_REQUIREMENTS),
         ("package", PACKAGE_REQUIREMENTS),
         ("selected_package", PACKAGE_REQUIREMENTS),
         ("empty_setup", set()),
@@ -525,9 +525,8 @@ def test_win64_environment_through_cli(build: LauncherBuild):
     receipt = read_json(work / "reports/run/environment.json")
     assert receipt["status"] == "verified"
     assert receipt["preparation"] == []
-    assert {row["name"] for row in receipt["requirements"]} == {
-        "unreal_editor",
-        "studio_sdk",
+    assert {row["name"] for row in receipt["requirements"]} == EDITOR_REQUIREMENTS | {
+        "studio_sdk"
     }
 
 

@@ -59,14 +59,22 @@ UnrealBuildIdentity identify_unreal_environment(const std::filesystem::path &roo
 // The caller first validates the selected recipe and its parent chain.
 bool uses_engine_environment(std::span<const environment::Recipe> catalog, std::string_view selected);
 
+enum class UnrealDotnetScope
+{
+    Host,
+    Sdk,
+};
+
 environment::Observation observe_unreal_requirement(const std::filesystem::path &root,
                                                     const environment::RequirementId &id,
-                                                    const environment::VersionConstraint &required);
+                                                    const environment::VersionConstraint &required,
+                                                    UnrealDotnetScope dotnet_scope = UnrealDotnetScope::Sdk);
 
 struct UnrealEnvironmentResolution
 {
     unsigned recipe_version;
     environment::Resolution requirements;
+    UnrealDotnetScope dotnet_scope;
 };
 
 // Resolves engine.default or a custom recipe for the selected capabilities. The caller supplies the
@@ -75,4 +83,8 @@ UnrealEnvironmentResolution resolve_unreal_environment(
     const UnrealBuildIdentity &build, UnrealEnvironmentPlatform host, UnrealEnvironmentPlatform target,
     std::span<const Capability> capabilities, std::span<const environment::Recipe> custom = {},
     std::string_view selected = engine_default_environment);
+
+UnrealEnvironmentResolution resolve_unreal_environment(const std::filesystem::path &root,
+                                                       const WorkflowEnvironment &workflow,
+                                                       std::span<const environment::Recipe> custom);
 } // namespace dh

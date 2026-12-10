@@ -5,6 +5,9 @@
 namespace dh::unreal_detail
 {
 std::string utf8(const std::filesystem::path &path);
+std::filesystem::path editor_command_path(const std::filesystem::path &root, HostTarget host);
+std::filesystem::path automation_tool_path(const std::filesystem::path &root);
+std::vector<std::filesystem::path> bundled_dotnet_hosts(const std::filesystem::path &root, HostTarget host);
 int launch(const std::filesystem::path &exe, const std::vector<std::string> &args,
            const UnrealProcessContext &context, const std::filesystem::path &log = {},
            unsigned timeout_ms = 0);

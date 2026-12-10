@@ -89,7 +89,9 @@ A named pipeline can contain bare `build` and `package` steps or give either ste
 
 `darkhephy check` applies these rules offline. An explicit platform must match the host running the check. The Editor role cannot be packaged, and Editor builds cannot use Test or Shipping. See the [Unreal adapter discovery matrix](unreal-target-discovery.md) for project and distribution checks. A package block can also include scene selection, boot and strict verification fields.
 
-Named `doctor`, `plan` and `run` reject workflows containing any `build` step or a `package` step with any of these three fields, including explicit defaults. They reject the workflow before inspecting dependencies, preparing the worker or launching a child process. Built-in preflight still uses its existing Editor build. Packages using the existing scene, boot and strict options retain the Development workflow. `build` remains available as a user pipeline name.
+Named `doctor` and `plan` qualify each `build` step and each `package` step with an explicit build field against the selected Unreal root and project. This includes an explicit default such as `configuration = "development"`. The adapter reports missing evidence, unsupported variants and ambiguous targets with the requested variant and known alternatives. Eligibility requires a single matching target and metadata for the exact configuration. A plan also reports the selected workflow's dependency readiness.
+
+`run` rejects those steps before setup or engine launch. Use the built-in preflight or `build_editor` for the existing Editor build, and omit the three build fields to run the existing Game Development package. Scene selection, boot overrides and strict verification require Game Development on a qualified installation. `build` remains available as a user pipeline name.
 
 ### Package scene selection in the current CLI
 

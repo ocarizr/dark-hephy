@@ -11,8 +11,8 @@ namespace tests
 namespace
 {
 constexpr dh::Capability studio_capabilities[]{
-    dh::Capability::AssetValidation, dh::Capability::DevelopmentPackage,
-    dh::Capability::PackageSceneSelection, dh::Capability::PackageBootScene, dh::Capability::StrictPackage};
+    dh::Capability::AssetValidation, dh::Capability::Packaging, dh::Capability::PackageSceneSelection,
+    dh::Capability::PackageBootScene, dh::Capability::StrictPackage};
 constexpr dh::EngineAdapter studio_adapter{"studio", studio_capabilities};
 constexpr dh::EngineAdapter adapters[]{dh::unreal_adapter, studio_adapter};
 
@@ -29,13 +29,19 @@ TEST_CLASS(WorkflowTests)
     TEST_METHOD(PreflightBuildsValidatesAndTestsInOrder)
     {
         const std::vector<dh::ResolvedStep> expected{
-            {dh::Operation::BuildEditor, {dh::Capability::EditorBuild}},
+            {dh::Operation::BuildEditor,
+             {dh::Capability::EditorBuild},
+             {},
+             {},
+             dh::ResolvedBuild{{dh::build::BuildOperation::Build, dh::build::BuildRole::Editor,
+                                dh::build::BuildConfiguration::Development,
+                                dh::build::TargetPlatform::Linux}}},
             {dh::Operation::Validate, {dh::Capability::AssetValidation}},
             {dh::Operation::Test, {dh::Capability::AutomationTests}}};
         const auto preview =
             dh::plan(qa_definition(), dh::preflight_workflow, adapters, dh::HostTarget::Linux);
         Assert::IsTrue(preview.steps() == expected);
-        Assert::IsTrue(preview.target() == dh::HostTarget::Linux);
+        Assert::IsTrue(preview.host() == dh::HostTarget::Linux);
     }
 
     TEST_METHOD(BuildBindingsUseTheSuppliedHost)
@@ -60,8 +66,53 @@ TEST_CLASS(WorkflowTests)
             return std::nullopt;
         };
         Assert::ExpectException<std::invalid_argument>(
-            [&] { dh::plan(file, "qa", adapters, dh::current_host_target(), inspect); });
+            [&] { dh::plan(file, "qa", adapters, dh::current_host_target(), {.inspect = inspect}); });
         Assert::IsFalse(inspected);
+    }
+
+    TEST_METHOD(PassesOrderedQualifiedStepsAndExactSpecsToEnvironmentInspection)
+    {
+        using namespace dh::build;
+        const auto file = dh::parse(
+            R"(format 1 engine unreal { project = "Game.uproject" }
+               pipeline qa { setup build { role = "client" configuration = "test" }
+               package { role = "server" configuration = "shipping" } package })");
+        const std::vector expected{BuildSpecification{BuildOperation::Build, BuildRole::Client,
+                                                      BuildConfiguration::Test, TargetPlatform::MacOS},
+                                   BuildSpecification{BuildOperation::Package, BuildRole::Server,
+                                                      BuildConfiguration::Shipping, TargetPlatform::MacOS}};
+        std::vector<BuildSpecification> qualified;
+        const auto qualify = [&](const BuildSpecification &spec, const dh::ResolvedPackageOptions &) {
+            qualified.push_back(spec);
+            return spec.role == BuildRole::Client ? "ClientTarget" : "ServerTarget";
+        };
+        const auto inspect = [&](const dh::WorkflowEnvironment &workflow) {
+            Assert::IsTrue(workflow.setup);
+            Assert::IsTrue(workflow.host == dh::HostTarget::MacOS);
+            Assert::IsTrue(qualified == expected);
+            Assert::AreEqual(size_t{4}, workflow.steps.size());
+            Assert::IsTrue(workflow.steps[1].build->specification == expected[0]);
+            Assert::IsTrue(workflow.steps[2].build->specification == expected[1]);
+            Assert::IsTrue(workflow.steps[3].build->specification.role == BuildRole::Game);
+            Assert::IsTrue(workflow.steps[3].build->specification.configuration ==
+                           BuildConfiguration::Development);
+            return dh::EnvironmentInspection{};
+        };
+        const auto plan = dh::plan(file, "qa", adapters, dh::HostTarget::MacOS,
+                                   {.inspect = inspect, .qualify_build = qualify});
+        Assert::IsTrue(plan.steps()[1].build->target == "ClientTarget");
+        Assert::IsTrue(plan.steps()[2].build->target == "ServerTarget");
+        bool performed = false;
+        Assert::ExpectException<std::invalid_argument>([&] {
+            dh::execute_plan(
+                plan,
+                [&](const auto &, size_t) {
+                    performed = true;
+                    return 0;
+                },
+                [&](const auto &) { performed = true; });
+        });
+        Assert::IsFalse(performed);
     }
 
     TEST_METHOD(ChangingOnlyEngineResourcePreservesPortableStepsAndExecutionOrder)
@@ -73,7 +124,13 @@ TEST_CLASS(WorkflowTests)
 
         const std::vector<dh::ResolvedStep> expected{
             {dh::Operation::Validate, {dh::Capability::AssetValidation}},
-            {dh::Operation::Package, {dh::Capability::DevelopmentPackage}}};
+            {dh::Operation::Package,
+             {dh::Capability::Packaging},
+             {},
+             {},
+             dh::ResolvedBuild{{dh::build::BuildOperation::Package, dh::build::BuildRole::Game,
+                                dh::build::BuildConfiguration::Development,
+                                dh::build::TargetPlatform::Windows}}}};
         Assert::IsTrue(unreal.engine().provider == dh::unreal_adapter.provider);
         Assert::IsTrue(studio.engine().provider == studio_adapter.provider);
         Assert::IsTrue(unreal.steps() == expected);
@@ -175,14 +232,14 @@ pipeline setup_studio { environment = "studio" setup }
                 dependency.id, version, "stage", "active", dh::provisioning::Provider::StagedDirectory, {}};
         };
 
-        const auto blocked =
-            dh::plan(file, "check_studio", adapters, dh::HostTarget::Windows, inspect, prepare);
+        const auto blocked = dh::plan(file, "check_studio", adapters, dh::HostTarget::Windows,
+                                      {.inspect = inspect, .find_preparation = prepare});
         Assert::IsTrue(blocked.environment().status == dh::EnvironmentPlanStatus::Blocked);
         Assert::IsTrue(blocked.environment().actions.empty());
         Assert::AreEqual(size_t{0}, preparation_requests);
 
-        const auto preparable =
-            dh::plan(file, "setup_studio", adapters, dh::HostTarget::Windows, inspect, prepare);
+        const auto preparable = dh::plan(file, "setup_studio", adapters, dh::HostTarget::Windows,
+                                         {.inspect = inspect, .find_preparation = prepare});
         const auto &environment = preparable.environment();
         Assert::IsTrue(environment.status == dh::EnvironmentPlanStatus::Preparable);
         Assert::AreEqual(size_t{1}, preparation_requests);
@@ -198,9 +255,9 @@ engine unreal { project = "Game.uproject" }
 environment studio {}
 pipeline qa { environment = "studio" setup validate package }
 )");
-        const auto resolved =
-            dh::plan(file, "qa", adapters, dh::HostTarget::Windows,
-                     [](const dh::WorkflowEnvironment &) { return dh::EnvironmentInspection{}; });
+        const auto resolved = dh::plan(
+            file, "qa", adapters, dh::HostTarget::Windows,
+            {.inspect = [](const dh::WorkflowEnvironment &) { return dh::EnvironmentInspection{}; }});
         bool verified = false;
         std::vector<size_t> started;
         const auto perform = [&](const dh::ResolvedStep &, size_t step) {
@@ -246,7 +303,7 @@ engine studio { project = "A" scenes = { harbor = "level:1" night = "level:2" } 
         const auto &first = a.steps().at(0);
         const auto &second = a.steps().at(1);
         Assert::IsTrue(first.required_capabilities ==
-                       std::vector{dh::Capability::DevelopmentPackage, dh::Capability::PackageSceneSelection,
+                       std::vector{dh::Capability::Packaging, dh::Capability::PackageSceneSelection,
                                    dh::Capability::PackageBootScene, dh::Capability::StrictPackage});
         Assert::IsTrue(first.package.scenes == std::vector<dh::ResolvedScene>{
                                                    {"night", "level:2", {source.find("\"night\"") + 1}},
