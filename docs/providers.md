@@ -1,6 +1,6 @@
 # Infrastructure providers and extension SDK
 
-Providers translate typed operations into the systems a studio already runs. v1 ships a usable local path for every common workflow. A project needs only an engine declaration for local validation, testing and packaging. Providers are resolved from the pinned installation or agent profile when an operation actually needs them.
+Providers translate typed operations into the systems a studio already runs. [Directory QA drops](#directory-qa-drops) describes the current CLI. The other sections describe the v1 provider design. v1 ships a usable local path for every common workflow. A project needs only an engine declaration for local validation, testing and packaging. Providers are resolved from the pinned installation or agent profile when an operation actually needs them.
 
 ## Source control
 
@@ -91,7 +91,7 @@ The host profile is operator-owned, outside the game checkout. Its schema maps e
 
 Provider settings never override pipeline semantics invisibly. A profile may locate a tool or deny an effect. A profile-selected test harness, target mapping or cache impacting the result must appear in the plan/provenance. Missing permissions, credentials or capabilities identify the binding and operation without exposing secret material.
 
-### Operator profile example
+### Planned v1 operator profile
 
 The service account sets `DARKHEPHY_PROFILE` to an absolute path it controls. Without an explicit profile, use the installed built-ins, the current worktree, the engine's project association, scratch storage and local directory stores under the project. On an untrusted CI worker the provisioner must supply a restricted profile. The job's launcher owns the environment and profile file permissions. A field in a game definition cannot select another profile or elevate its permissions.
 
@@ -105,4 +105,4 @@ The service account sets `DARKHEPHY_PROFILE` to an absolute path it controls. Wi
 }
 ```
 
-This worker can publish only to `qa` beneath that canonical root. An explicit profile denies effects and external roots it omits. Resolve and verify a store beneath the permitted root after resolving symlinks or reparse points. Provision exact bundle versions through the agent image or workstation installation; a reproduction uses the versions printed in the run record. The version printed by a game editor may describe several builds, so compare its build identity too.
+In the v1 design, this worker can publish only to `qa` beneath that canonical root. An explicit profile denies effects and external roots it omits. Resolve and verify a store beneath the permitted root after resolving symlinks or reparse points. Provision exact bundle versions through the agent image or workstation installation; a reproduction uses the versions printed in the run record. The version printed by a game editor may describe several builds, so compare its build identity too.

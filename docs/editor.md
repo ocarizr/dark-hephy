@@ -1,6 +1,6 @@
 # VS Code development environment
 
-The extension registers language ID `darkhephy` for `.dh`. Its purpose is to let a developer write, inspect and run the same definition CI will use. Installation supplies syntax coloring and offline feedback on a supported host. The extension has a small TypeScript client because that is the VS Code extension API boundary. The parser, binder, catalog and language server are the native C++ implementation shared with the CLI. [VS Code language server guide](https://code.visualstudio.com/api/language-extensions/language-server-extension-guide)
+This page describes the v1 editor design. The extension registers language ID `darkhephy` for `.dh`. Its purpose is to let a developer write, inspect and run the same definition CI will use. Installation supplies syntax coloring and offline feedback on a supported host. The extension has a small TypeScript client because that is the VS Code extension API boundary. The parser, binder, catalog and language server are the native C++ implementation shared with the CLI. [VS Code language server guide](https://code.visualstudio.com/api/language-extensions/language-server-extension-guide)
 
 ## Editing a pipeline
 

@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.1.14
+
+### Changed
+
+- Document the current Unreal packaging and directory-store workflow with a copyable selected-scene QA pipeline, store permissions, verification and retry guidance. Clarify the exact-build and mounted test evidence and which CI reports belong to the v1 design.
+
 ## 0.1.13
 
 ### Added

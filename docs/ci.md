@@ -1,12 +1,14 @@
-# Using one workflow on five build servers
+# CI reference jobs
 
-The examples below are job definitions for a **game repository** containing `Build.dh`. They target the designed CLI. Put a pinned Dark Hephy bundle on each agent, provision the engine and target SDK, hydrate game sources and use a clean per-job checkout. Choose the same `--target` when comparing targets across hosts. For preflight, the host must be able to build and run its own editor. The shared invocation is:
+These five sample jobs target the v1 design and require adaptation for the current CLI. Put a pinned Dark Hephy bundle on each game agent, provision Unreal and its compiler and SDK, hydrate the game sources and allocate a clean per-job checkout. Set `DARKHEPHY_ENGINE_ROOT` to the installed engine.
+
+The current CLI accepts the shared preflight invocation with a fresh output path.
 
 ```sh
 darkhephy run preflight --out reports
 ```
 
-The CLI writes `reports/run.json`, logs and, when tests ran, `reports/tests/junit.xml`. Run collectors even on failure. A failure before tests produces a failed job with diagnostics and potentially no JUnit file. Collecting reports must preserve the CLI exit status. A pre-existing, nonempty `reports` directory is rejected to prevent stale success from an earlier job. For a persistent agent allocate a unique per-job work directory or output path and point all collectors at that same path.
+Collect console output and the run step directories on success and failure while preserving the CLI exit status. The current smoke step retains the Unreal log and native JSON. The v1 samples expect JUnit and the designed run report layout. Remove or adapt their JUnit collectors and any report-path assumptions for current runs. Test the adapted configuration and retention on the CI service that will run it.
 
 | Host and reference file | Installation in the game repository | Agent contract and results |
 | --- | --- | --- |
@@ -20,6 +22,6 @@ Horde owns the checkout, agent lease and graph lifecycle. The graph deliberately
 
 ## Packaging and publication
 
-To produce a package, change the invocation to `darkhephy run package --target linux --out reports` on a supported Linux worker. Retain `reports/products/` and `run.json`. To publish the validated Harbor package, select `qa_build` on a protected worker with write access to the configured `qa` store. Store publication is a workflow effect. CI report retention is independent and still runs when publication fails.
+For a local Development build, use `darkhephy run package --out reports` and retain the package step output. For a verified Harbor QA drop, select `qa_drop` on a qualified Win64 worker with the store and grants described in the [QA workflow](workflows.md#publish-a-verified-qa-package). Retain the package inventory and console output, which identifies the receipt on successful publication. CI report retention is independent of store publication.
 
 The sample jobs assume SCM access is already configured through the host and that the checkout contains real LFS assets. Provision LFS hydration before the CLI command if the host checkout leaves pointers. Keep secrets in CI-managed bindings. Scheduling, pull-request triggers, shelf triggers, retention duration and credential grants are studio settings. [Jenkins test and artifact steps](https://www.jenkins.io/doc/pipeline/tour/tests-and-artifacts/) · [TeamCity Kotlin DSL](https://www.jetbrains.com/help/teamcity/kotlin-dsl.html) · [CircleCI configuration reference](https://circleci.com/docs/reference/configuration-reference/) · [GitLab job artifacts](https://docs.gitlab.com/ci/jobs/job_artifacts/)

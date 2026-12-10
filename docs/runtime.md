@@ -2,7 +2,7 @@
 
 ## Public command surface
 
-Commands below are the v1.0 contract. `--file PATH` selects a definition for `check`, `doctor`, `plan` and `run`. The default is `Build.dh` in the current directory. Relative declarations always use the definition directory. `--out DIR` on `run` selects a **new or empty** results directory relative to the current directory. The default is `.darkhephy/runs/<run-id>/` beneath the definition directory.
+Commands below are the v1.0 design. See the [workflow guide](workflows.md) for the current CLI. `--file PATH` selects a definition for `check`, `doctor`, `plan` and `run`. The default is `Build.dh` in the current directory. Relative declarations always use the definition directory. `--out DIR` on `run` selects a **new or empty** results directory relative to the current directory. The default is `.darkhephy/runs/<run-id>/` beneath the definition directory.
 
 | Command | Observable behavior |
 | --- | --- |

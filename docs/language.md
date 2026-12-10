@@ -1,6 +1,6 @@
 # The .dh language, edition 1
 
-`Build.dh` is a project-owned, UTF-8 text format defined by Dark Hephy. The grammar, operation catalog, formatter and compatibility tests are shipped together. CI wrappers may use their host's native format. The build file itself has a dedicated parser and a mandatory edition header.
+`Build.dh` is a project-owned, UTF-8 text format defined by Dark Hephy. This page describes the v1 language design. The sections on scene selection and verified publication describe current CLI behavior. CI wrappers may use their host's native format. The build file itself has a dedicated parser and a mandatory edition header.
 
 ## Grammar
 
@@ -39,7 +39,7 @@ Internal paths use forward slashes. A logical scene or suite resolves in the act
 
 The engine's `scenes` object maps user-defined identifiers to adapter asset ID strings. A `package` step may specify `scenes` as a comma-separated array of quoted logical names, `boot` as one quoted logical name from that array, and `strict` as a boolean. Each step keeps its own options and the scenes stay in the order written. The engine declaration can appear after its pipelines. See the [Harbor example](../examples/project/Build.dh).
 
-`darkhephy check` validates these bindings without opening a project or loading an engine. [`plan` and `run`](workflows.md#preview-a-local-workflow) also require the selected adapter to support every requested option. Unreal supports bare development packaging using project settings. Explicit scene selection and boot overrides require new adapter capabilities. Strict packaging requires a qualified inventory verifier.
+`darkhephy check` validates these bindings without opening a project or loading an engine. [`plan` and `run`](workflows.md#preview-a-local-workflow) also require the selected adapter to support every requested option. Unreal supports bare development packaging using project settings. The [exact-build matrix](unreal-package-qualification.md#build-matrix) lists the Win64 Development legacy Pak installations that support scene selection, boot overrides and strict inventory verification.
 
 ### Publishing a verified package
 
@@ -56,7 +56,7 @@ Use this pipeline with an existing Unreal engine declaration that binds `harbor`
 
 Run `darkhephy check` to validate the definition and store bindings. Use `darkhephy plan qa_drop --json` to see the planned write and its one-based `package_step`, then `darkhephy run qa_drop` to package, verify and publish. The same pipeline runs with a [provisioned store path](providers.md#directory-qa-drops). Bare packages remain available through `darkhephy run package`.
 
-## Built-in workflows
+## Planned v1 workflows and operation catalog
 
 | Workflow | Expansion |
 | --- | --- |
@@ -82,6 +82,6 @@ The default target is the host desktop (`windows`, `linux` or `macos`). `--targe
 
 `strict = true` requires explicit scenes and a verifiable closure. Omitting scenes delegates selection to project settings. `stage` and `package` may generate their own prerequisites. They can reuse an earlier compatible build/cook in the same run when its receipt matches the project, role, target, configuration, engine build and content selection. Publication requires an earlier package step. Independent package steps each produce a distinct output. Edition 1 keeps branching, matrices and agent scheduling in the host CI.
 
-## Compatibility fixtures
+## v1 compatibility fixtures
 
 A valid file can place the store after a pipeline that refers to it. `pipeline check { validate test }` runs those steps in that order. `engine unreal { project = "a" project = "b" }` fails at the second key. `pipeline qa { publish { to = "qa" } }` with a valid store still fails because there is no package input. `format 2` fails before edition-1 parsing. The formatter retains comments and the order of steps. Formatting twice must produce identical bytes. The CLI and editor share these fixtures.

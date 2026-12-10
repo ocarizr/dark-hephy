@@ -1,16 +1,18 @@
 format 1
-pipeline qa_build {
-  validate
-  package
-}
-
-# Check the bindings offline with darkhephy check. Unreal planning rejects this selection.
-pipeline qa_scenes {
-  package { scenes = ["night", "harbor"] boot = "harbor" strict = true }
-  package { scenes = ["harbor"] }
-}
 
 engine unreal {
   project = "Harbor/Harbor.uproject"
   scenes = { harbor = "/Game/Maps/Harbor" night = "/Game/Maps/Night" }
 }
+
+pipeline qa_build {
+  validate
+  package
+}
+
+pipeline qa_drop {
+  package { scenes = ["night", "harbor"] boot = "harbor" strict = true }
+  publish { to = "qa" }
+}
+
+store qa { provider = "directory" path = "artifacts/qa" }

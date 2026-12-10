@@ -1,6 +1,6 @@
 # Dark Hephy
 
-Dark Hephy runs Unreal Engine workflows from a small, versioned `.dh` file. The local MVP builds an editor, validates assets, runs Unreal smoke tests, and packages a development game for the host desktop.
+Dark Hephy runs Unreal Engine workflows from a small, versioned `.dh` file. It builds an editor, validates assets, runs Unreal smoke tests, and packages a development game for the host desktop.
 
 ## First run
 
@@ -26,9 +26,9 @@ pipeline qa { validate package }
 
 Run `darkhephy run qa` to execute those steps in order. Built-ins are `preflight`, `validate`, `test` and `package`. Preflight builds the editor, runs the Data Validation commandlet, then runs Unreal's Smoke filter. Engine output streams to the console. Smoke tests retain the engine log and native JSON report. A failed step stops the workflow. Runs write under `.darkhephy/runs` or an explicitly selected **new** directory (`--out PATH`). The package archive is printed at the end of its step.
 
-The MVP accepts one Unreal resource, its project path and scene aliases, and ordered pipelines of validate, test and package operations. `darkhephy check` validates explicit package scene selections offline. Unreal uses project settings for bare packages. The exact Epic Launcher builds in the Unreal qualification matrix support scene selection, boot verification and strict inventory for Win64 Development legacy Pak. Use `darkhephy plan NAME --json` to preview the resolved provider, host target, operations and required capabilities. [JSON plan contract](docs/workflows.md#preview-a-local-workflow) · [Unreal qualification matrix](docs/unreal-package-qualification.md#build-matrix)
+Dark Hephy accepts one Unreal resource, scene aliases, directory stores and ordered pipelines. Bare packages use project settings. The [QA workflow guide](docs/workflows.md#publish-a-verified-qa-package) shows how to select maps, verify the boot map and package inventory, and publish the verified stage. These options are qualified for Win64 Development legacy Pak on the exact Epic Launcher builds in the [Unreal qualification matrix](docs/unreal-package-qualification.md#build-matrix), from 5.3.2 through 5.9 Preview 2.
 
-The [v1.0 specification](docs/README.md) also describes planned features, including stores, additional package configurations, isolated light bakes, JUnit reporting, workspace leasing and VS Code support. Use a separate game checkout per concurrent run. See [native development](docs/native-development.md) for tests and release procedures.
+The [v1.0 specification](docs/README.md) also describes planned features, including additional package configurations, isolated light bakes, JUnit reporting, workspace leasing and VS Code support. Use a separate game checkout per concurrent run. See [native development](docs/native-development.md) for tests and release procedures.
 
 ## License and product credit
 
