@@ -13,6 +13,7 @@ enum class BuildRole
     Editor,
     Client,
     Server,
+    Program,
 };
 
 enum class BuildConfiguration
@@ -48,6 +49,7 @@ struct BuildOptions
     std::optional<BuildRole> role{};
     std::optional<BuildConfiguration> configuration{};
     std::optional<TargetPlatform> platform{};
+    std::optional<std::string> target{};
 };
 
 struct BuildSpecification
@@ -56,6 +58,7 @@ struct BuildSpecification
     BuildRole role;
     BuildConfiguration configuration;
     TargetPlatform platform;
+    std::optional<std::string> target{};
     bool operator==(const BuildSpecification &) const = default;
 };
 
@@ -76,6 +79,7 @@ struct Identity
 Architecture native_architecture(TargetPlatform platform);
 std::string_view architecture_name(Architecture architecture);
 std::string_view role_name(BuildRole role);
+bool valid_target_name(std::string_view name);
 std::string_view configuration_name(BuildConfiguration configuration);
 std::string_view platform_name(TargetPlatform platform);
 

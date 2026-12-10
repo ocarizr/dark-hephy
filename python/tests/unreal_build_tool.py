@@ -53,6 +53,45 @@ if args[0] == "BuildCookRun":
     (output / "packaged.bin").write_bytes(b"package")
     if stage:
         (output / "child.json").write_text(json.dumps(args), encoding="utf-8")
+        target = next(
+            arg.split("=", 1)[1] for arg in args if arg.startswith("-target=")
+        )
+        project = Path(
+            next(arg.split("=", 1)[1] for arg in args if arg.startswith("-project="))
+        )
+        platform_flag = "-serverplatform=" if "-server" in args else "-platform="
+        config_flag = "-serverconfig=" if "-server" in args else "-clientconfig="
+        platform = next(
+            arg.split("=", 1)[1] for arg in args if arg.startswith(platform_flag)
+        )
+        config = next(
+            arg.split("=", 1)[1] for arg in args if arg.startswith(config_flag)
+        )
+        stem = target if config == "Development" else f"{target}-{platform}-{config}"
+        launch = Path("Binaries") / platform / f"{stem}.bin"
+        receipt = project.parent / launch.with_suffix(".target")
+        receipt.parent.mkdir(parents=True, exist_ok=True)
+        receipt.write_text(
+            json.dumps(
+                {
+                    "TargetName": "Other" if mode == "wrong-target" else target,
+                    "Platform": platform,
+                    "TargetType": "Server"
+                    if "-server" in args
+                    else "Client"
+                    if "-client" in args
+                    else "Game",
+                    "Configuration": config,
+                    "Project": f"../../{project.name}",
+                    "Launch": f"$(ProjectDir)/{launch.as_posix()}",
+                }
+            ),
+            encoding="utf-8",
+        )
+        for location in (staged, output):
+            product = location / platform / project.stem / launch
+            product.parent.mkdir(parents=True)
+            product.write_bytes(b"package")
 
     sys.exit(0)
 
@@ -77,6 +116,7 @@ else:
         "Marina": "Game",
         "Breakwater": "Client",
         "Lighthouse": "Server",
+        "HarborTool": "Program",
     }[name]
     flags = args[3:]
 
@@ -101,6 +141,14 @@ if mode == "no-manifest":
     sys.exit(0)
 
 root = project.parent / "Binaries" / platform
+marker = "$(ProjectDir)"
+project_relative = f"../../{project.name}"
+if mode == "engine-launch":
+    engine = Path(sys.argv[0]).parents[3]
+    root = engine / "Binaries" / platform
+    marker = "$(EngineDir)"
+    project_relative = Path(os.path.relpath(project, root)).as_posix()
+
 root.mkdir(parents=True, exist_ok=True)
 binary = root / f"{name}-{configuration}.bin"
 receipt = binary.with_suffix(".target")
@@ -110,15 +158,17 @@ if not binary.exists():
 receipt.write_text(
     json.dumps(
         {
-            "TargetName": name,
+            "TargetName": "Other" if mode == "wrong-name" else name,
             "Platform": platform,
-            "TargetType": role,
+            "TargetType": "Game" if mode == "wrong-role" else role,
             "Configuration": "Debug" if mode == "wrong-receipt" else configuration,
-            "Project": f"../../{project.name}",
+            "Project": project_relative,
+            "Launch": f"{marker}/Binaries/{platform}/"
+            + ("Wrong.exe" if mode == "wrong-launch" else binary.name),
             "BuildProducts": [
                 {
-                    "Path": f"$(ProjectDir)/Binaries/{platform}/{binary.name}",
-                    "Type": "DynamicLibrary",
+                    "Path": f"{marker}/Binaries/{platform}/{binary.name}",
+                    "Type": "Executable" if role == "Program" else "DynamicLibrary",
                 }
             ],
         }

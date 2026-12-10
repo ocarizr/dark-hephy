@@ -14,6 +14,7 @@ struct TargetRules
     std::set<build::BuildConfiguration> configurations;
     std::set<build::TargetPlatform> platforms;
     bool requires_unique_environment = false;
+    std::optional<std::string> launch_module{};
 };
 
 enum class ProjectType

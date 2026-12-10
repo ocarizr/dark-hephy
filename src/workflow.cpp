@@ -224,7 +224,7 @@ ResolvedPackageOptions bind_package(const EngineResource &engine, const PackageO
 bool has_explicit_build_request(const Step &step)
 {
     return step.operation == Operation::Build || step.build.role || step.build.configuration ||
-           step.build.platform;
+           step.build.platform || step.build.target;
 }
 
 auto bind_publish(const Definition &file, const Step &step, const Step *package)
@@ -371,6 +371,11 @@ build::BuildSpecification bind_build_request(const Step &step, HostTarget host)
     if (request.platform)
     {
         options.platform = request.platform->value;
+    }
+
+    if (request.target)
+    {
+        options.target = request.target->value;
     }
 
     const bool packaging = step.operation == Operation::Package;
@@ -721,6 +726,12 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
                 {
                     resolved.build->target =
                         options.qualify_build(resolved.build->specification, resolved.package);
+                    const auto &requested = resolved.build->specification.target;
+                    if (requested && requested != resolved.build->target)
+                    {
+                        throw std::invalid_argument(
+                            "The resolved build target differs from the explicit name");
+                    }
                 }
                 catch (const std::invalid_argument &error)
                 {

@@ -661,7 +661,8 @@ fs::path unreal_project(const Options &o, const EngineResource &resource)
     return o.file.parent_path() / dh::from_utf8(resource.project);
 }
 
-InstalledUnreal locate_unreal(const Options &o, const dh::EngineResource &resource, dh::HostTarget host)
+InstalledUnreal locate_unreal(const Options &o, const dh::EngineResource &resource, dh::HostTarget host,
+                              std::span<const dh::ResolvedStep> steps = {})
 {
     auto project = unreal_project(o, resource);
     if (project.extension() != dh::unreal_project_extension || !fs::is_regular_file(project))
@@ -669,7 +670,13 @@ InstalledUnreal locate_unreal(const Options &o, const dh::EngineResource &resour
         throw std::runtime_error("Missing Unreal project: " + project.string());
     }
 
-    return {std::move(project), dh::locate(require_engine_root(o), host)};
+    const auto root = require_engine_root(o);
+    const bool program_only = !steps.empty() && std::ranges::all_of(steps, [](const auto &step) {
+        return step.required_capabilities.empty() ||
+               (step.operation == dh::Operation::Build && step.build &&
+                step.build->specification.role == dh::build::BuildRole::Program);
+    });
+    return {std::move(project), program_only ? dh::locate_program_tools(root, host) : dh::locate(root, host)};
 }
 
 const environment::ResolvedEnvironment &require_resolved(const environment::Resolution &resolution)
@@ -1127,7 +1134,7 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
     if (std::ranges::any_of(plan.steps(),
                             [](const auto &step) { return !step.required_capabilities.empty(); }))
     {
-        installed = locate_unreal(o, plan.engine(), plan.host());
+        installed = locate_unreal(o, plan.engine(), plan.host(), plan.steps());
     }
 
     const auto id = std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
@@ -1247,7 +1254,7 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
             if (installed)
             {
                 revalidate_capabilities(plan, workflow_adapter(o, file, plan.host()));
-                installed = locate_unreal(o, plan.engine(), plan.host());
+                installed = locate_unreal(o, plan.engine(), plan.host(), plan.steps());
                 if (has_qualified_build(plan.steps()))
                 {
                     auto qualify =
@@ -1348,6 +1355,20 @@ int dispatch(const Options &o)
     };
     const InspectEnvironment inspect =
         [&](const WorkflowEnvironment &selected) -> std::optional<EnvironmentInspection> {
+        const auto legacy_package = std::ranges::find_if(selected.steps, [](const auto &step) {
+            return step.operation == Operation::Package && step.build && !step.build->target;
+        });
+        if (legacy_package != selected.steps.end() && !engine_root(o).empty())
+        {
+            const auto metadata = discover_unreal_targets(require_engine_root(o),
+                                                          unreal_project(o, file.engine), selected.host);
+            const auto decision = metadata.qualify(legacy_package->build->specification);
+            if (decision.eligibility == UnrealTargetEligibility::Ambiguous)
+            {
+                throw std::invalid_argument("Unreal target ambiguous: " + decision.diagnostic);
+            }
+        }
+
         const bool qualified_build = has_qualified_build(selected.steps);
         if (named_doctor)
         {

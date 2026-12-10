@@ -72,9 +72,19 @@ std::string_view role_name(BuildRole role)
         return "client";
     case BuildRole::Server:
         return "server";
+    case BuildRole::Program:
+        return "program";
     }
 
     throw std::invalid_argument("Unknown build role");
+}
+
+bool valid_target_name(std::string_view name)
+{
+    constexpr std::string_view letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_";
+    constexpr std::string_view identifier = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789";
+    return !name.empty() && letters.find(name.front()) != letters.npos &&
+           name.find_first_not_of(identifier) == name.npos;
 }
 
 std::string_view configuration_name(BuildConfiguration configuration)
@@ -132,20 +142,23 @@ BuildSpecification resolve(BuildOperation operation, const BuildOptions &options
                                     std::string(platform_name(host_platform)) + "')");
     }
 
-    if (role == BuildRole::Editor)
+    if (options.target && !valid_target_name(*options.target))
     {
-        if (operation == BuildOperation::Package)
-        {
-            throw std::invalid_argument("The " + std::string(role_label) + " role cannot be packaged");
-        }
-
-        if (configuration == BuildConfiguration::Test || configuration == BuildConfiguration::Shipping)
-        {
-            throw std::invalid_argument("The " + std::string(role_label) + " role does not support " +
-                                        std::string(configuration_label) + " configuration");
-        }
+        throw std::invalid_argument("Invalid build target name: expected an ASCII identifier");
     }
 
-    return {operation, role, configuration, platform};
+    if (operation == BuildOperation::Package && (role == BuildRole::Editor || role == BuildRole::Program))
+    {
+        throw std::invalid_argument("The " + std::string(role_label) + " role cannot be packaged");
+    }
+
+    if (role == BuildRole::Editor &&
+        (configuration == BuildConfiguration::Test || configuration == BuildConfiguration::Shipping))
+    {
+        throw std::invalid_argument("The " + std::string(role_label) + " role does not support " +
+                                    std::string(configuration_label) + " configuration");
+    }
+
+    return {operation, role, configuration, platform, options.target};
 }
 } // namespace dh::build

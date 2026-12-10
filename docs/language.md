@@ -74,8 +74,8 @@ Environment selection applies to the entire pipeline, independently of setup. A 
 ```text
 pipeline build {
     build { role = "editor" configuration = "development" }
-    package { configuration = "shipping" }
-    package { role = "server" configuration = "development" }
+    build { role = "program" target = "HarborTool" configuration = "development" }
+    package { role = "game" target = "HarborAlternate" }
 }
 ```
 
@@ -83,15 +83,16 @@ A named pipeline can contain bare `build` and `package` steps or give either ste
 
 | Field | Accepted values | Default |
 | --- | --- | --- |
-| `role` | `game`, `editor`, `client`, `server` | `game` |
+| `role` | `game`, `editor`, `client`, `server`, `program` | `game` |
+| `target` | Exact Unreal target name matching `[A-Za-z_][A-Za-z0-9_]*` | Automatic selection |
 | `configuration` | `debug`, `debuggame`, `development`, `test`, `shipping` | `development` |
 | `platform` | `windows`, `linux`, `macos` | The desktop platform running Dark Hephy |
 
-`darkhephy check` applies these rules offline. An explicit platform must match the host running the check. The Editor role cannot be packaged, and Editor builds cannot use Test or Shipping. See the [Unreal adapter discovery matrix](unreal-target-discovery.md) for project and distribution checks. A package block can also include scene selection, boot and strict verification fields.
+`darkhephy check` applies these rules offline. An explicit platform must match the host running the check. Editor and Program are build-only roles. Editor builds cannot use Test or Shipping. See the [Unreal adapter discovery matrix](unreal-target-discovery.md) for project and distribution checks. A package block can also include scene selection, boot and strict verification fields.
 
-Named `doctor` and `plan` qualify each `build` step and each `package` step with an explicit build field against the selected Unreal root and project. This includes an explicit default such as `configuration = "development"`. The adapter reports missing evidence, unsupported variants and ambiguous targets with the requested variant and known alternatives. Eligibility requires a single matching target and metadata for the exact configuration. A plan also reports the selected workflow's dependency readiness.
+Named `doctor` and `plan` qualify each `build` step and each `package` step with an explicit build field against the selected Unreal root and project. This includes an explicit default such as `configuration = "development"`. The adapter reports missing evidence, unsupported variants and ambiguous targets with the requested variant and known alternatives. Omitting `target` allows automatic selection when the role has a unique target. An explicit name must match exactly one discovered target of the requested role, with evidence for the chosen configuration and platform. A misspelled name, conflicting rules or unsupported variant blocks the request. With an engine root available, a legacy bare package also stops when discovery reports ambiguous targets. A plan also reports the selected workflow's dependency readiness.
 
-`run` executes a qualified `build` step with the exact target, platform and configuration. The built-in `build` runs one default Game Development build for the native host. A user pipeline named `build` takes precedence. Explicit package build fields are available for inspection only and block execution of the entire selected workflow. To run the Game Development package, omit those fields. Scene selection, boot overrides and strict verification require Game Development on a qualified installation.
+`run` executes qualified build and package steps with the resolved target, platform and configuration. The built-in `build` runs one default Game Development build for the native host. A user pipeline named `build` takes precedence. Program compilation requires a source-built Unreal distribution and a provisioned environment. Scene selection and strict verification require a qualified Win64 Game package. Boot verification supports Development and DebugGame.
 
 ### Package scene selection in the current CLI
 
@@ -130,7 +131,7 @@ The default target is the host desktop (`windows`, `linux` or `macos`). The plan
 
 | Step | Fields and defaults | Required result |
 | --- | --- | --- |
-| `build` | `role`, `configuration` and `platform` as defined under [Build and package specifications](#build-and-package-specifications) | Build manifest for the role and target |
+| `build` | `role`, `target`, `configuration` and `platform` as defined under [Build and package specifications](#build-and-package-specifications) | Build manifest for the role and target |
 | `validate` | No fields | Diagnostics for the project's registered validators |
 | `cook` | Optional `scenes`, optional `strict` (default `false`) | Cooked inventory with target and selection |
 | `stage` | No fields | Runnable staged build for the selected target |

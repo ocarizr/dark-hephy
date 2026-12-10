@@ -24,6 +24,7 @@ constexpr std::array role_names{
     std::pair{BuildRole::Editor, std::string_view{"editor"}},
     std::pair{BuildRole::Client, std::string_view{"client"}},
     std::pair{BuildRole::Server, std::string_view{"server"}},
+    std::pair{BuildRole::Program, std::string_view{"program"}},
 };
 constexpr std::array configuration_names{
     std::pair{BuildConfiguration::Debug, std::string_view{"debug"}},
@@ -67,21 +68,22 @@ TEST_CLASS(BuildTests)
                 const auto package = [&] {
                     return resolve(BuildOperation::Package, options, HostTarget::Linux);
                 };
-                if (role.first == BuildRole::Editor)
+                if (role.first == BuildRole::Editor || role.first == BuildRole::Program)
                 {
                     Assert::ExpectException<std::invalid_argument>([&] { (void)package(); });
-                    if (configuration.first == BuildConfiguration::Test ||
-                        configuration.first == BuildConfiguration::Shipping)
-                    {
-                        Assert::ExpectException<std::invalid_argument>([&] { (void)build(); });
-                        continue;
-                    }
                 }
                 else
                 {
                     const BuildSpecification expected{BuildOperation::Package, role.first,
                                                       configuration.first, TargetPlatform::Linux};
                     Assert::IsTrue(package() == expected);
+                }
+
+                if (role.first == BuildRole::Editor && (configuration.first == BuildConfiguration::Test ||
+                                                        configuration.first == BuildConfiguration::Shipping))
+                {
+                    Assert::ExpectException<std::invalid_argument>([&] { (void)build(); });
+                    continue;
                 }
 
                 const BuildSpecification expected{BuildOperation::Build, role.first, configuration.first,
@@ -108,6 +110,21 @@ TEST_CLASS(BuildTests)
                        resolve(operation, {}, HostTarget::Windows));
         Assert::ExpectException<std::invalid_argument>(
             [] { (void)resolve(BuildOperation::Package, {BuildRole::Editor, {}, {}}, HostTarget::Windows); });
+    }
+
+    TEST_METHOD(TargetNamesPreserveSpellingAndDefaultTheOtherFields)
+    {
+        const auto spec = resolve(BuildOperation::Build, {{}, {}, {}, "Harbor_2"}, HostTarget::Windows);
+        const BuildSpecification expected{BuildOperation::Build, BuildRole::Game,
+                                          BuildConfiguration::Development, TargetPlatform::Windows,
+                                          "Harbor_2"};
+        Assert::IsTrue(spec == expected);
+
+        for (const auto *name : {"", " Harbor", "-project", "3Harbor", "../Harbor", "Harbor.Client"})
+        {
+            Assert::ExpectException<std::invalid_argument>(
+                [&] { (void)resolve(BuildOperation::Build, {{}, {}, {}, name}, HostTarget::Windows); });
+        }
     }
 
     TEST_METHOD(ExplicitCrossPlatformTargetsAreRejectedForBuildAndPackage)

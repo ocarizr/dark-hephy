@@ -1,6 +1,6 @@
 #include "unreal_targets.hpp"
 #include "paths.hpp"
-#include "unreal.hpp"
+#include "unreal_detail.hpp"
 #include "unreal_target_metadata.hpp"
 #include <algorithm>
 #include <array>
@@ -72,6 +72,7 @@ struct ProjectEvidence
     UnrealProjectKind kind = UnrealProjectKind::Unknown;
     std::vector<NativeTarget> native_targets;
     std::vector<std::string> unresolved_rules;
+    std::vector<fs::path> module_rules;
     std::string blocker;
 };
 
@@ -82,6 +83,7 @@ struct EngineEvidence
     std::string blocker;
     std::string changelist;
     std::string build_blocker;
+    std::string program_blocker;
     std::string package_blocker;
 };
 
@@ -167,6 +169,7 @@ void scan_source(const fs::path &directory, ProjectEvidence &evidence)
         {
             // UBT reads target files beside module rules and stops its rules search below them.
             search_children = false;
+            evidence.module_rules.push_back(entry.path().filename());
         }
 
         if (folded.ends_with(".cpp") || folded.ends_with(".h") || folded.ends_with(".build.cs"))
@@ -352,6 +355,18 @@ EngineEvidence inspect_engine(const fs::path &root, HostTarget host, const Nativ
         evidence.blocker = "Inspect Unreal engine metadata in " + path_utf8(root) + ": " + error.what();
     }
 
+    if (evidence.distribution == UnrealBuildDistribution::SourceBuilt && evidence.blocker.empty())
+    {
+        try
+        {
+            locate_program_tools(root, host);
+        }
+        catch (const std::runtime_error &error)
+        {
+            evidence.program_blocker = error.what();
+        }
+    }
+
     try
     {
         locate(root, host);
@@ -460,7 +475,7 @@ UnrealTargetCapability select_native(const BuildSpecification &spec, const Proje
     std::vector<std::string> declared;
     for (const auto &candidate : project.native_targets)
     {
-        if (candidate.rules.role == spec.role)
+        if (candidate.rules.role == spec.role && (!spec.target || candidate.name == *spec.target))
         {
             declared.push_back(candidate.name);
         }
@@ -482,6 +497,12 @@ UnrealTargetCapability select_native(const BuildSpecification &spec, const Proje
 
     if (declared.empty())
     {
+        if (spec.target)
+        {
+            return result(spec, Unsupported,
+                          "No project target named '" + *spec.target + "' declares the requested role");
+        }
+
         return result(spec, Unsupported, "Declare a project TargetRules class with the requested TargetType");
     }
 
@@ -494,8 +515,8 @@ UnrealTargetCapability select_native(const BuildSpecification &spec, const Proje
         return result(spec, Ambiguous, "The project target name has conflicting definitions: " + name);
     }
 
-    const auto target = std::ranges::find_if(
-        project.native_targets, [&](const auto &candidate) { return candidate.rules.role == spec.role; });
+    const auto target = std::ranges::find_if(project.native_targets,
+                                             [&](const auto &candidate) { return candidate.name == name; });
     const auto &rules = target->rules;
     if (distribution == UnrealBuildDistribution::Installed && rules.requires_unique_environment)
     {
@@ -508,6 +529,20 @@ UnrealTargetCapability select_native(const BuildSpecification &spec, const Proje
     {
         return result(spec, Unsupported,
                       name + " excludes this configuration or platform in " + path_utf8(target->evidence));
+    }
+
+    if (spec.role == BuildRole::Program)
+    {
+        const auto filename = rules.launch_module.value_or("") + ".Build.cs";
+        const auto folded = lower_ascii(filename);
+        const auto matches = std::ranges::count_if(
+            project.module_rules, [&](const auto &rule) { return lower_ascii(path_utf8(rule)) == folded; });
+        if (!rules.launch_module || matches != 1 ||
+            std::ranges::find(project.module_rules, fs::path(filename)) == project.module_rules.end())
+        {
+            return result(spec, Unknown,
+                          name + " requires one project build rule for its literal launch module");
+        }
     }
 
     return result(spec, Eligible, "Literal project TargetRules and engine metadata cover the variant",
@@ -604,6 +639,12 @@ UnrealTargetCapability select_project_target(const BuildSpecification &spec, con
         return result(spec, Unknown, "Inspect unresolved source: " + join(project.unresolved_rules));
     }
 
+    if (spec.target && *spec.target != stock_name)
+    {
+        return result(spec, Unsupported,
+                      "No stock target named '" + *spec.target + "' declares the requested role");
+    }
+
     const auto target = stock.find({spec.role, spec.configuration});
     if (target == stock.end())
     {
@@ -623,7 +664,7 @@ UnrealTargetCapability inspect_variant(const BuildSpecification &spec, HostTarge
 {
     try
     {
-        resolve(spec.operation, {spec.role, spec.configuration, spec.platform}, host);
+        resolve(spec.operation, {spec.role, spec.configuration, spec.platform, spec.target}, host);
     }
     catch (const std::invalid_argument &error)
     {
@@ -635,6 +676,27 @@ UnrealTargetCapability inspect_variant(const BuildSpecification &spec, HostTarge
         if (!engine.blocker.empty())
         {
             return result(spec, Unknown, engine.blocker);
+        }
+
+        if (spec.role == BuildRole::Program)
+        {
+            if (engine.distribution != UnrealBuildDistribution::SourceBuilt)
+            {
+                return result(spec, Unsupported,
+                              "Project Program compilation requires a source-built engine");
+            }
+
+            if (!engine.program_blocker.empty())
+            {
+                return result(spec, Unknown, engine.program_blocker);
+            }
+
+            if (project.kind == UnrealProjectKind::ContentOnly && project.blocker.empty() &&
+                project.unresolved_rules.empty())
+            {
+                return result(spec, Unsupported,
+                              "Declare a project TargetRules class with TargetType.Program");
+            }
         }
 
         if (engine.distribution == UnrealBuildDistribution::Installed)
@@ -709,8 +771,8 @@ UnrealTargetCapability inspect_variant(const BuildSpecification &spec, HostTarge
 std::string describe(const BuildSpecification &spec)
 {
     const auto operation = spec.operation == BuildOperation::Package ? "package " : "build ";
-    return operation + std::string(role_name(spec.role)) + " " +
-           std::string(configuration_name(spec.configuration)) + " for " +
+    return operation + std::string(role_name(spec.role)) + (spec.target ? " '" + *spec.target + "'" : "") +
+           " " + std::string(configuration_name(spec.configuration)) + " for " +
            std::string(platform_name(spec.platform));
 }
 } // namespace
@@ -744,18 +806,34 @@ UnrealTargetDiscovery discover_unreal_targets(const fs::path &engine_root, const
         }
     }
 
-    for (const auto operation : build_operations)
-    {
-        for (const auto &[role, stock_name] : stock_targets)
+    const auto add_variants = [&](BuildRole role, std::string_view stock_name) {
+        for (const auto operation : build_operations)
         {
             for (const auto configuration : configurations)
             {
-                const BuildSpecification spec{operation, role, configuration, target_platform};
-                discovery.capabilities.push_back(inspect_variant(spec, host, engine, engine_root, platform,
-                                                                 project_evidence, stock, stock_name));
+                BuildSpecification spec{operation, role, configuration, target_platform};
+                const auto qualify = [&] {
+                    return inspect_variant(spec, host, engine, engine_root, platform, project_evidence, stock,
+                                           stock_name);
+                };
+                discovery.capabilities.push_back(qualify());
+                for (const auto &target : discovery.targets)
+                {
+                    if (target.role == role)
+                    {
+                        spec.target = target.name;
+                        discovery.capabilities.push_back(qualify());
+                    }
+                }
             }
         }
+    };
+    for (const auto &[role, stock_name] : stock_targets)
+    {
+        add_variants(role, stock_name);
     }
+
+    add_variants(BuildRole::Program, {});
 
     return discovery;
 }
@@ -767,11 +845,28 @@ UnrealTargetCapability UnrealTargetDiscovery::qualify(const BuildSpecification &
     try
     {
         requested = describe(request);
-        resolve(request.operation, {request.role, request.configuration, request.platform}, host);
+        resolve(request.operation, {request.role, request.configuration, request.platform, request.target},
+                host);
         const auto found = std::ranges::find(capabilities, request, &UnrealTargetCapability::specification);
         if (found != capabilities.end())
         {
             capability = *found;
+        }
+        else if (request.target)
+        {
+            auto automatic = request;
+            automatic.target.reset();
+            const auto fallback =
+                std::ranges::find(capabilities, automatic, &UnrealTargetCapability::specification);
+            if (fallback != capabilities.end() && fallback->eligibility == Unknown)
+            {
+                capability.diagnostic = fallback->diagnostic;
+            }
+            else
+            {
+                capability = result(request, Unsupported,
+                                    "No target named '" + *request.target + "' declares the requested role");
+            }
         }
     }
     catch (const std::invalid_argument &error)
@@ -787,8 +882,13 @@ UnrealTargetCapability UnrealTargetDiscovery::qualify(const BuildSpecification &
             if (candidate.specification.operation == request.operation && candidate.eligibility == Eligible &&
                 candidate.target)
             {
-                alternatives.push_back(describe(candidate.specification) + " (" + candidate.target->name +
-                                       ")");
+                auto automatic = candidate.specification;
+                automatic.target.reset();
+                auto alternative = describe(automatic) + " (" + candidate.target->name + ")";
+                if (std::ranges::find(alternatives, alternative) == alternatives.end())
+                {
+                    alternatives.push_back(std::move(alternative));
+                }
             }
         }
 

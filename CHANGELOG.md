@@ -2,6 +2,13 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.2.9
+
+### Added
+
+- Select exact Unreal target names in format 1 build and package steps. Planning checks the requested role and variant, and named packages verify the staged executable against its receipt before they can succeed or publish.
+- Compile standalone Unreal Program targets when source-built engine metadata and project rules establish eligibility. Record the Program launch executable and matching target receipt.
+
 ## 0.2.8
 
 ### Added

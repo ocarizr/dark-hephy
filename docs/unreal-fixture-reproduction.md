@@ -20,9 +20,9 @@ Set `DARKHEPHY_BINARY` to the freshly built CLI before running pytest. Construct
 | `content` | `Fixture.uproject` with no native rules | Stock engine targets for the existing content-only baseline |
 | `named` | `Marina` and `Breakwater` in place of the default Game and Client names | DH discovers the declared roles with the alternate names |
 | `missing` | No Server rule | Unsupported Server |
-| `ambiguous` | A second Game rule, `HarborAlternate` | Ambiguous Game |
+| `ambiguous` | A second Game rule, `HarborAlternate` | Ambiguous automatic Game selection. Exact named Game requests qualify individually. |
 | `invalid` | Server filename and rule class disagree | Unknown Server |
-| `program` | Separate `HarborTool.uproject` and Program rule | Definition for future Unreal work. DH rejects the Program role. |
+| `program` | Separate `HarborTool.uproject`, Program rule and launch module | Compile-only eligibility on a compatible source-built metadata fixture. Installed builds and packaging are blocked. |
 
 ## Win64 Launcher execution
 
@@ -56,6 +56,12 @@ The checked-in fixture built Game and Editor Development with MSVC 14.50.35739 a
 | Shipping | `HarborGame-Win64-Shipping.exe` | 136 package IDs, zero discrepancies | Unrequested |
 
 The Launcher rejected the four unsupported requests before setup. Each source-engine or Lyra probe reported an explicit skip with its opt-in variables unset.
+
+### BLD-03B named targets and Program
+
+Run the deterministic CLI fixture cases with `python -m pytest python/tests/test_cli.py -k "qualification_targets or named_program or program_build or named_packages"`. They exercise exact selection, including the ambiguous native rules, and validate stand-in UBT commands and Program receipts for project-local and engine-local outputs. They also exercise blocked Program distributions and reject a named package whose receipt names a different target. These fixtures do not compile Unreal binaries.
+
+Use the same Win64 Launcher prerequisites above and run `python -m pytest python/tests/test_unreal_native_qualification.py -k named_harbor_target_on_launcher -s -rs` to build and strictly stage `HarborAlternate` Development from the ambiguous fixture. The probe checks the UBT target receipt, the UAT target argument, the strict staged executable digest and a separate ordinary package archive.
 
 ## Source engine and external Lyra
 

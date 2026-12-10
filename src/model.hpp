@@ -88,6 +88,7 @@ struct BuildRequest
     std::optional<Located<build::BuildRole>> role;
     std::optional<Located<build::BuildConfiguration>> configuration;
     std::optional<Located<build::TargetPlatform>> platform;
+    std::optional<Located<std::string>> target;
     bool operator==(const BuildRequest &) const = default;
 };
 
