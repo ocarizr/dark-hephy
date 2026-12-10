@@ -9,7 +9,9 @@
 #include "workflow.hpp"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -18,6 +20,10 @@
 #include <set>
 #include <sstream>
 #include <utility>
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -49,6 +55,9 @@ constexpr auto executable_name = "darkhephy";
 constexpr auto default_definition = "Build.dh";
 constexpr auto engine_root_environment = "DARKHEPHY_ENGINE_ROOT";
 constexpr auto run_directory = "runs";
+constexpr auto environment_report_filename = "environment.json";
+constexpr auto tool_variable_prefix = "DARKHEPHY_TOOL_";
+constexpr auto sdk_variable_prefix = "DARKHEPHY_SDK_";
 constexpr auto step_directory_prefix = "step-";
 constexpr dh::EngineAdapter adapters[]{dh::unreal_adapter};
 
@@ -586,81 +595,6 @@ InstalledUnreal locate_unreal(const Options &o, const dh::EngineResource &resour
     return {std::move(project), dh::locate(fs::absolute(engine), target)};
 }
 
-int run(const Options &o, const dh::ResolvedPlan &plan, const Destinations &destinations)
-{
-    const auto installed = locate_unreal(o, plan.engine(), plan.target());
-    auto id = std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
-    auto out =
-        fs::absolute(o.out.empty() ? o.file.parent_path() / state_directory / run_directory / id : o.out);
-    if (std::any_of(plan.steps().begin(), plan.steps().end(),
-                    [](const auto &step) { return !step.package.scenes.empty(); }))
-    {
-        dh::validate_unreal_package_output(installed.project, out);
-    }
-
-    const auto resolved_out = fs::weakly_canonical(out);
-    std::map<size_t, std::optional<dh::artifacts::VerifiedProduct>> publication_products;
-    for (const auto &step : plan.steps())
-    {
-        if (step.publish)
-        {
-            const auto &store = destinations.at(step.publish->store);
-            if (dh::artifacts::contains_path(store, resolved_out) ||
-                dh::artifacts::contains_path(resolved_out, store) ||
-                dh::artifacts::contains_path(store, fs::canonical(installed.project)))
-            {
-                throw std::invalid_argument("Artifact store overlaps the run output or Unreal project");
-            }
-
-            dh::validate_unreal_package_output(installed.project, store);
-            publication_products.try_emplace(step.publish->package_step);
-        }
-    }
-
-    fs::create_directories(out.parent_path());
-    if (!fs::create_directory(out))
-    {
-        throw std::runtime_error("Output directory already exists: " + out.string());
-    }
-
-    const auto status = dh::execute_plan(plan, [&](const dh::ResolvedStep &step, size_t index) {
-        const auto name = dh::operation_name(step.operation);
-        auto product = out / (step_directory_prefix + std::to_string(index));
-        if (step.publish)
-        {
-            const auto &effect = *step.publish;
-            const auto &verified = publication_products.at(effect.package_step);
-            if (!verified)
-            {
-                throw std::logic_error("Publish did not receive a verified package product");
-            }
-
-            const auto receipt =
-                dh::artifacts::put_verified(destinations.at(effect.store), effect.store, *verified);
-            std::cout << name << " -> " << receipt.directory / dh::artifacts::receipt_filename << std::endl;
-            return 0;
-        }
-
-        const auto requested = publication_products.find(index);
-        auto *verified = requested == publication_products.end() ? nullptr : &requested->second;
-        std::cout << name << " -> " << product << std::endl;
-        if (dh::execute(installed.tools, step, plan.target(), installed.project, product, verified) != 0)
-        {
-            std::cerr << name << " failed\n";
-            return 1;
-        }
-
-        return 0;
-    });
-    if (status != 0)
-    {
-        return status;
-    }
-
-    std::cout << "Succeeded: " << out << '\n';
-    return 0;
-}
-
 const environment::ResolvedEnvironment &require_resolved(const environment::Resolution &resolution)
 {
     if (const auto *resolved = std::get_if<environment::ResolvedEnvironment>(&resolution))
@@ -812,6 +746,437 @@ int doctor_workflow(const Options &o, const Definition &file)
     return satisfied ? 0 : unsatisfied_dependencies;
 }
 
+#ifdef _WIN32
+std::atomic_bool run_cancelled{false};
+
+BOOL WINAPI cancel_run(DWORD event)
+{
+    if (event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT)
+    {
+        run_cancelled.store(true, std::memory_order_relaxed);
+        return TRUE;
+    }
+
+    return FALSE;
+}
+
+bool cancellation_requested()
+{
+    return run_cancelled.load(std::memory_order_relaxed);
+}
+
+void watch_cancellation()
+{
+    if (!SetConsoleCtrlHandler(cancel_run, TRUE))
+    {
+        throw std::runtime_error("Could not enable run cancellation");
+    }
+}
+#else
+volatile std::sig_atomic_t run_cancelled = 0;
+
+void cancel_run(int)
+{
+    run_cancelled = 1;
+}
+
+bool cancellation_requested()
+{
+    return run_cancelled != 0;
+}
+
+void watch_cancellation()
+{
+    if (std::signal(SIGINT, cancel_run) == SIG_ERR || std::signal(SIGTERM, cancel_run) == SIG_ERR)
+    {
+        throw std::runtime_error("Could not enable run cancellation");
+    }
+}
+#endif
+
+void stop_if_cancelled()
+{
+    if (cancellation_requested())
+    {
+        throw std::runtime_error("Run cancelled");
+    }
+}
+
+struct PreparationRecord
+{
+    const provisioning::Action *action;
+    std::variant<provisioning::Outcome, provisioning::Unavailable> result;
+};
+
+struct EnvironmentRunReport
+{
+    std::vector<PreparationRecord> preparation;
+    EnvironmentInspection verification;
+};
+
+std::string_view preparation_failure_name(provisioning::Failure failure)
+{
+    switch (failure)
+    {
+    case provisioning::Failure::Denied:
+        return "denied";
+    case provisioning::Failure::Unavailable:
+        return "unavailable";
+    case provisioning::Failure::Conflict:
+        return "conflict";
+    case provisioning::Failure::Integrity:
+        return "integrity";
+    case provisioning::Failure::Cancelled:
+        return "cancelled";
+    }
+
+    throw std::logic_error("Unknown preparation failure");
+}
+
+void write_environment_report(const fs::path &out, const EnvironmentPlan &plan,
+                              const EnvironmentRunReport &report, std::string_view error = {})
+{
+    using artifacts::json_string;
+
+    const auto path = out / environment_report_filename;
+    std::ofstream stream(path, std::ios::binary);
+    const auto status = error.empty() ? "verified" : cancellation_requested() ? "cancelled" : "failed";
+    stream << "{\"recipe\":" << json_string(plan.recipe) << ",\"status\":" << json_string(status);
+    if (!error.empty())
+    {
+        stream << ",\"reason\":" << json_string(error);
+    }
+
+    stream << ",\"preparation\":[";
+    std::string_view separator;
+    for (const auto &[action, result] : report.preparation)
+    {
+        stream << separator << "{\"kind\":" << json_string(environment::kind_name(action->id.kind))
+               << ",\"name\":" << json_string(action->id.name)
+               << ",\"action\":" << json_string(provisioning::action_name(action->provider))
+               << ",\"version\":" << json_string(environment::version_text(action->version));
+        if (const auto *outcome = std::get_if<provisioning::Outcome>(&result))
+        {
+            stream << ",\"outcome\":"
+                   << json_string(*outcome == provisioning::Outcome::Installed ? "installed" : "reused");
+        }
+        else
+        {
+            const auto &failure = std::get<provisioning::Unavailable>(result);
+            stream << ",\"outcome\":\"failed\",\"failure\":"
+                   << json_string(preparation_failure_name(failure.failure))
+                   << ",\"reason\":" << json_string(failure.reason);
+        }
+
+        stream << '}';
+        separator = ",";
+    }
+
+    stream << "],\"requirements\":[";
+    separator = "";
+    for (const auto &[id, inspection, from_engine] : report.verification.requirements)
+    {
+        stream << separator << "{\"kind\":" << json_string(environment::kind_name(id.kind))
+               << ",\"name\":" << json_string(id.name)
+               << ",\"required_version\":" << json_string(environment::version_text(inspection.required))
+               << ",\"inspection\":" << json_string(environment::state_name(inspection.state))
+               << ",\"detail\":" << json_string(inspection.detected.detail);
+        if (inspection.detected.version)
+        {
+            stream << ",\"detected_version\":"
+                   << json_string(environment::version_text(*inspection.detected.version));
+        }
+
+        stream << '}';
+        separator = ",";
+    }
+
+    stream << "]}\n";
+    stream.close();
+    if (!stream)
+    {
+        throw std::runtime_error("Could not write " + path_utf8(path));
+    }
+}
+
+void prepare_environment(const EnvironmentPlan &plan, const OperatorProfile &profile,
+                         EnvironmentRunReport &report)
+{
+    for (const auto &action : plan.actions)
+    {
+        stop_if_cancelled();
+        try
+        {
+            // Reload operator policy for every action, independently of the plan.
+            const auto current = profile.current();
+            const provisioning::Grants no_grants;
+            const auto outcome =
+                provisioning::prepare(action, worker_dependency_root(),
+                                      current ? current->preparation : no_grants, cancellation_requested);
+            report.preparation.push_back({&action, outcome});
+        }
+        catch (const provisioning::Error &error)
+        {
+            report.preparation.push_back({&action, provisioning::Unavailable{error.failure, error.what()}});
+            throw;
+        }
+        catch (const std::exception &error)
+        {
+            report.preparation.push_back(
+                {&action, provisioning::Unavailable{provisioning::Failure::Unavailable, error.what()}});
+            throw;
+        }
+    }
+}
+
+std::string activation_name(const environment::RequirementId &id)
+{
+    auto name = id.name;
+    for (auto &c : name)
+    {
+        if (c >= 'a' && c <= 'z')
+        {
+            c = static_cast<char>(c - 'a' + 'A');
+        }
+    }
+
+    return (id.kind == environment::RequirementKind::tool ? tool_variable_prefix : sdk_variable_prefix) +
+           name;
+}
+
+void activate_environment(const EnvironmentPlan &plan, const EnvironmentInspection &verified,
+                          UnrealProcessContext &process)
+{
+    if (!verified.unresolved_recipe.empty())
+    {
+        throw std::runtime_error(verified.unresolved_recipe);
+    }
+
+    if (!std::ranges::equal(plan.requirements, verified.requirements,
+                            [](const PlannedDependency &old, const DependencyInspection &current) {
+                                return old.dependency.id == current.id &&
+                                       old.dependency.from_engine == current.from_engine &&
+                                       old.dependency.inspection.required == current.inspection.required;
+                            }))
+    {
+        throw std::runtime_error("The selected environment changed during the run");
+    }
+
+    const auto root = worker_dependency_root();
+    for (const auto &[id, inspection, from_engine] : verified.requirements)
+    {
+        if (inspection.state != environment::InspectionState::satisfied)
+        {
+            throw std::runtime_error("Could not verify " + std::string(environment::kind_name(id.kind)) +
+                                     " " + id.name + ": " + inspection.detected.detail);
+        }
+
+        if (!from_engine)
+        {
+            auto installation = dependency_installation(root, id);
+            if (id.kind == environment::RequirementKind::tool)
+            {
+                installation /= custom_tool_executable;
+            }
+
+            process.environment.emplace(activation_name(id), std::move(installation));
+        }
+    }
+}
+
+EngineAdapter workflow_adapter(const Options &o, const Definition &file, HostTarget target)
+{
+    const auto pipeline = file.pipelines.find(o.name);
+    if (file.engine.provider == unreal_provider && pipeline != file.pipelines.end() &&
+        std::ranges::any_of(pipeline->second.steps,
+                            [](const auto &step) { return step.package.scenes.has_value(); }))
+    {
+        const auto root = engine_root(o);
+        if (!root.empty())
+        {
+            return unreal_package_adapter(fs::absolute(root), target);
+        }
+    }
+
+    return unreal_adapter;
+}
+
+void revalidate_capabilities(const ResolvedPlan &plan, const EngineAdapter &adapter)
+{
+    for (const auto &step : plan.steps())
+    {
+        for (const auto capability : step.required_capabilities)
+        {
+            if (std::ranges::find(adapter.capabilities, capability) == adapter.capabilities.end())
+            {
+                throw std::runtime_error("Engine capability is no longer available: " +
+                                         std::string(capability_name(capability)));
+            }
+        }
+    }
+}
+
+int run(const Options &o, const Definition &file, const ResolvedPlan &plan, const Destinations &destinations,
+        const OperatorProfile &operator_profile)
+{
+    const auto &environment = plan.environment();
+    if (environment.status == EnvironmentPlanStatus::Blocked ||
+        environment.status == EnvironmentPlanStatus::Unknown)
+    {
+        print_environment(environment, false);
+        std::cerr << "The workflow environment is not ready for execution\n";
+        return unsatisfied_dependencies;
+    }
+
+#if !defined(_WIN32) || !defined(_M_X64)
+    if (!environment.actions.empty())
+    {
+        print_environment(environment, false);
+        std::cout << "Preparing dependencies requires Windows x64\n";
+        return unsatisfied_dependencies;
+    }
+#endif
+
+    std::optional<InstalledUnreal> installed;
+    if (std::ranges::any_of(plan.steps(),
+                            [](const auto &step) { return !step.required_capabilities.empty(); }))
+    {
+        installed = locate_unreal(o, plan.engine(), plan.target());
+    }
+
+    const auto id = std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
+    const auto out =
+        fs::absolute(o.out.empty() ? o.file.parent_path() / state_directory / run_directory / id : o.out);
+    if (installed &&
+        std::ranges::any_of(plan.steps(), [](const auto &step) { return !step.package.scenes.empty(); }))
+    {
+        dh::validate_unreal_package_output(installed->project, out);
+    }
+
+    const auto resolved_out = fs::weakly_canonical(out);
+    const auto dependency_root = worker_dependency_root();
+    const auto overlaps_worker_files = [&](const fs::path &path) {
+        const auto overlaps = [&](const fs::path &protected_path) {
+            return artifacts::contains_path(path, protected_path) ||
+                   artifacts::contains_path(protected_path, path);
+        };
+        return (std::ranges::any_of(environment.requirements,
+                                    [](const auto &row) { return !row.dependency.from_engine; }) &&
+                overlaps(fs::weakly_canonical(dependency_root))) ||
+               std::ranges::any_of(environment.actions,
+                                   [&](const auto &action) { return overlaps(action.source); });
+    };
+    if (overlaps_worker_files(resolved_out))
+    {
+        throw std::invalid_argument("Run output overlaps operator dependency files");
+    }
+
+    std::map<size_t, std::optional<dh::artifacts::VerifiedProduct>> publication_products;
+    for (const auto &step : plan.steps())
+    {
+        if (step.publish)
+        {
+            const auto &store = destinations.at(step.publish->store);
+            const auto &project = installed.value().project;
+            if (dh::artifacts::contains_path(store, resolved_out) ||
+                dh::artifacts::contains_path(resolved_out, store) ||
+                dh::artifacts::contains_path(store, fs::canonical(project)) || overlaps_worker_files(store))
+            {
+                throw std::invalid_argument(
+                    "Artifact store overlaps the run output, Unreal project or operator dependency files");
+            }
+
+            dh::validate_unreal_package_output(project, store);
+            publication_products.try_emplace(step.publish->package_step);
+        }
+    }
+
+    stop_if_cancelled();
+    fs::create_directories(out.parent_path());
+    if (!fs::create_directory(out))
+    {
+        throw std::runtime_error("Output directory already exists: " + out.string());
+    }
+
+    UnrealProcessContext process{{}, cancellation_requested};
+    const auto perform = [&](const ResolvedStep &step, size_t index) {
+        stop_if_cancelled();
+        const auto name = dh::operation_name(step.operation);
+        auto product = out / (step_directory_prefix + std::to_string(index));
+        if (step.publish)
+        {
+            OperatorProfile current(std::getenv(profile_environment));
+            if (publication_destinations(o.file.parent_path().lexically_normal(), file, current, &plan,
+                                         true) != destinations)
+            {
+                throw std::runtime_error("The operator publication destination changed during the run");
+            }
+
+            stop_if_cancelled();
+            const auto &effect = *step.publish;
+            const auto &verified = publication_products.at(effect.package_step);
+            if (!verified)
+            {
+                throw std::logic_error("Publish did not receive a verified package product");
+            }
+
+            const auto receipt = dh::artifacts::put_verified(destinations.at(effect.store), effect.store,
+                                                             *verified, stop_if_cancelled);
+            std::cout << name << " -> " << receipt.directory / dh::artifacts::receipt_filename << std::endl;
+            return 0;
+        }
+
+        const auto &engine = installed.value();
+        const auto requested = publication_products.find(index);
+        auto *verified = requested == publication_products.end() ? nullptr : &requested->second;
+        std::cout << name << " -> " << product << std::endl;
+        if (dh::execute(engine.tools, step, plan.target(), engine.project, product, verified, process) != 0)
+        {
+            stop_if_cancelled();
+            std::cerr << name << " failed\n";
+            return 1;
+        }
+
+        return 0;
+    };
+    const auto verify = [&](const EnvironmentPlan &selected_plan) {
+        EnvironmentRunReport report;
+        try
+        {
+            stop_if_cancelled();
+            prepare_environment(selected_plan, operator_profile, report);
+            stop_if_cancelled();
+            const auto selected = workflow_environment(file, plan.workflow());
+            report.verification = inspect_workflow_environment(o, file, selected, true);
+            activate_environment(selected_plan, report.verification, process);
+            if (installed)
+            {
+                revalidate_capabilities(plan, workflow_adapter(o, file, plan.target()));
+                installed = locate_unreal(o, plan.engine(), plan.target());
+            }
+
+            stop_if_cancelled();
+        }
+        catch (const std::exception &error)
+        {
+            write_environment_report(out, selected_plan, report, error.what());
+            throw;
+        }
+
+        write_environment_report(out, selected_plan, report);
+        std::cout << "Environment verified: " << out / environment_report_filename << '\n';
+    };
+    const auto status = execute_plan(plan, perform, verify);
+    stop_if_cancelled();
+    if (status != 0)
+    {
+        return status;
+    }
+
+    std::cout << "Succeeded: " << out << '\n';
+    return 0;
+}
+
 int dispatch(const Options &o)
 {
     if (o.command == Command::Init)
@@ -868,41 +1233,26 @@ int dispatch(const Options &o)
 
     if (o.command == Command::Run)
     {
-        dh::require_supported_environment(file, o.name);
+        watch_cancellation();
     }
 
-    auto adapter = dh::unreal_adapter;
-    const auto pipeline = file.pipelines.find(o.name);
-    if (file.engine.provider == dh::unreal_provider && pipeline != file.pipelines.end() &&
-        std::any_of(pipeline->second.steps.begin(), pipeline->second.steps.end(),
-                    [](const auto &step) { return step.package.scenes.has_value(); }))
-    {
-        const auto root = engine_root(o);
-        if (!root.empty())
+    const auto adapter = workflow_adapter(o, file, target);
+    const InspectEnvironment inspect =
+        [&](const WorkflowEnvironment &selected) -> std::optional<EnvironmentInspection> {
+        const auto legacy = !selected.setup && selected.recipe == engine_default_environment;
+        if (legacy && (o.command == Command::Run || engine_root(o).empty()))
         {
-            adapter = dh::unreal_package_adapter(fs::absolute(root), target);
+            return std::nullopt;
         }
-    }
 
-    InspectEnvironment inspect;
-    if (o.command == Command::Plan)
-    {
-        inspect = [&](const WorkflowEnvironment &selected) -> std::optional<EnvironmentInspection> {
-            const auto legacy = !selected.setup && selected.recipe == engine_default_environment;
-            if (legacy && engine_root(o).empty())
-            {
-                return std::nullopt;
-            }
+        auto evidence = inspect_workflow_environment(o, file, selected, true);
+        if (legacy && !evidence.unresolved_recipe.empty())
+        {
+            return std::nullopt;
+        }
 
-            auto evidence = inspect_workflow_environment(o, file, selected, true);
-            if (legacy && !evidence.unresolved_recipe.empty())
-            {
-                return std::nullopt;
-            }
-
-            return evidence;
-        };
-    }
+        return evidence;
+    };
 
     const auto plan = dh::plan(file, o.name, std::span(&adapter, 1), target, inspect,
                                [&](const DependencyInspection &dependency) {
@@ -919,7 +1269,7 @@ int dispatch(const Options &o)
                    : 0;
     }
 
-    return run(o, plan, destinations);
+    return run(o, file, plan, destinations, operator_profile);
 }
 } // namespace dh::cli
 

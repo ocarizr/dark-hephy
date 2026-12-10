@@ -88,7 +88,7 @@ TEST_CLASS(WorkflowTests)
         Assert::AreEqual(size_t{0}, started);
     }
 
-    TEST_METHOD(EnvironmentBindingsAcceptCompatibleInheritedPinsAndGuardExecution)
+    TEST_METHOD(EnvironmentBindingsAcceptCompatibleInheritedPinsAndGuardUninspectedExecution)
     {
         const auto file = dh::parse(R"(format 1
 pipeline default_qa { environment = "engine.default" validate }
@@ -163,6 +163,35 @@ pipeline setup_studio { environment = "studio" setup }
         Assert::IsTrue(environment.requirements.at(0).disposition == dh::DependencyDisposition::Reused);
         Assert::IsTrue(environment.requirements.at(1).disposition == dh::DependencyDisposition::Preparable);
         Assert::IsTrue(environment.actions.at(0).id == environment.requirements.at(1).dependency.id);
+    }
+
+    TEST_METHOD(ExecutesEnvironmentBeforeDependentOperationsAndKeepsStepNumbers)
+    {
+        const auto file = dh::parse(R"(format 1
+engine unreal { project = "Game.uproject" }
+environment studio {}
+pipeline qa { environment = "studio" setup validate package }
+)");
+        const auto resolved =
+            dh::plan(file, "qa", adapters, dh::HostTarget::Windows,
+                     [](const dh::WorkflowEnvironment &) { return dh::EnvironmentInspection{}; });
+        bool verified = false;
+        std::vector<size_t> started;
+        const auto perform = [&](const dh::ResolvedStep &, size_t step) {
+            Assert::IsTrue(verified);
+            started.push_back(step);
+            return 0;
+        };
+        Assert::ExpectException<std::runtime_error>([&] {
+            dh::execute_plan(resolved, perform,
+                             [](const dh::EnvironmentPlan &) { throw std::runtime_error("Run cancelled"); });
+        });
+        Assert::IsTrue(started.empty());
+        Assert::AreEqual(0, dh::execute_plan(resolved, perform, [&](const dh::EnvironmentPlan &environment) {
+                             Assert::IsTrue(environment.recipe == "studio");
+                             verified = true;
+                         }));
+        Assert::IsTrue(started == std::vector<size_t>{2, 3});
     }
 
     TEST_METHOD(UnknownWorkflowFails)

@@ -6,6 +6,11 @@
 namespace dh
 {
 inline constexpr auto dependency_root_variable = "DARKHEPHY_DEPENDENCY_ROOT";
+#ifdef _WIN32
+inline constexpr auto custom_tool_executable = "bin/tool.exe";
+#else
+inline constexpr auto custom_tool_executable = "bin/tool";
+#endif
 
 #ifdef _WIN32
 enum class WindowsExecutable

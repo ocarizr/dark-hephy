@@ -27,30 +27,35 @@ class OperatorProfile
 
     const HostProfile *get()
     {
+        if (!profile && profile_path)
+        {
+            profile = current();
+        }
+
+        return profile ? &*profile : nullptr;
+    }
+
+    std::optional<HostProfile> current() const
+    {
         if (!profile_path)
         {
-            return nullptr;
+            return {};
         }
 
-        if (!profile)
+        const auto path = from_utf8(profile_path);
+        if (!path.is_absolute())
         {
-            const auto path = from_utf8(profile_path);
-            if (!path.is_absolute())
-            {
-                throw std::invalid_argument("DARKHEPHY_PROFILE must be an absolute file path");
-            }
-
-            std::ifstream stream(path, std::ios::binary);
-            if (!stream)
-            {
-                throw std::invalid_argument("Cannot open the operator profile");
-            }
-
-            const std::string source{std::istreambuf_iterator<char>(stream), {}};
-            profile = parse_host_profile(source);
+            throw std::invalid_argument("DARKHEPHY_PROFILE must be an absolute file path");
         }
 
-        return &*profile;
+        std::ifstream stream(path, std::ios::binary);
+        if (!stream)
+        {
+            throw std::invalid_argument("Cannot open the operator profile");
+        }
+
+        const std::string source{std::istreambuf_iterator<char>(stream), {}};
+        return parse_host_profile(source);
     }
 
   private:

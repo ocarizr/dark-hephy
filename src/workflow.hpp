@@ -58,7 +58,6 @@ struct WorkflowEnvironment
 
 WorkflowEnvironment workflow_environment(const Definition &file, std::string_view workflow);
 void validate_bindings(const Definition &file);
-void require_supported_environment(const Definition &file, std::string_view name);
 
 struct ResolvedScene
 {
@@ -170,5 +169,7 @@ class ResolvedPlan
 ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const EngineAdapter> adapters,
                   HostTarget target, const InspectEnvironment &inspect = {},
                   const FindPreparation &find_preparation = {});
-int execute_plan(const ResolvedPlan &plan, const std::function<int(const ResolvedStep &, size_t)> &perform);
+using VerifyEnvironment = std::function<void(const EnvironmentPlan &)>;
+int execute_plan(const ResolvedPlan &plan, const std::function<int(const ResolvedStep &, size_t)> &perform,
+                 const VerifyEnvironment &verify = {});
 } // namespace dh

@@ -30,6 +30,19 @@
     <DisplayString>{recipe} ({status})</DisplayString>
     <Expand><Item Name="Reason">reason</Item><Item Name="Requirements">requirements</Item><Item Name="Setup Actions">actions</Item></Expand>
   </Type>
+  <Type Name="dh::cli::EnvironmentRunReport">
+    <Expand><Item Name="Preparation">preparation</Item><Item Name="Verification">verification</Item></Expand>
+  </Type>
+  <Type Name="dh::cli::PreparationRecord">
+    <DisplayString>{*action}</DisplayString>
+    <Expand><Item Name="Action">*action</Item><Item Name="Result">result</Item></Expand>
+  </Type>
+  <Type Name="dh::EnvironmentInspection">
+    <Expand><Item Name="Requirements">requirements</Item><Item Name="Unresolved Recipe">unresolved_recipe</Item></Expand>
+  </Type>
+  <Type Name="dh::UnrealProcessContext">
+    <Expand><Item Name="Child Environment">environment</Item></Expand>
+  </Type>
   <Type Name="dh::PlannedDependency">
     <DisplayString>{dependency.id} ({disposition})</DisplayString>
     <Expand><Item Name="Inspection">dependency.inspection</Item><Item Name="From Engine">dependency.from_engine</Item><Item Name="Reason">reason</Item></Expand>

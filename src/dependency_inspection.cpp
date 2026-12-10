@@ -105,12 +105,7 @@ environment::Observation observe_custom_installation(const std::filesystem::path
     try
     {
         const bool is_tool = kind == environment::RequirementKind::tool;
-#if defined(_WIN32)
-        constexpr auto executable = "bin/tool.exe";
-#else
-        constexpr auto executable = "bin/tool";
-#endif
-        const auto payload = installation / (is_tool ? executable : "include");
+        const auto payload = installation / (is_tool ? custom_tool_executable : "include");
         const bool has_payload =
             is_tool ? fs::is_regular_file(payload) : fs::is_directory(payload) && !fs::is_empty(payload);
         if (!has_payload)

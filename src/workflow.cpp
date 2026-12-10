@@ -416,31 +416,6 @@ WorkflowEnvironment workflow_environment(const Definition &file, std::string_vie
     return result;
 }
 
-void require_supported_environment(const Definition &file, std::string_view name)
-{
-    const auto entry = file.pipelines.find(name);
-    if (entry == file.pipelines.end())
-    {
-        return;
-    }
-
-    const auto &pipeline = entry->second;
-    const auto setup = std::ranges::find(pipeline.steps, Operation::Setup, &Step::operation);
-    if (setup != pipeline.steps.end())
-    {
-        throw std::invalid_argument(
-            at_source(setup->source, "setup is recognized but cannot run in this release"));
-    }
-
-    const auto selected = pipeline.selected_environment();
-    if (selected != engine_default_environment)
-    {
-        throw std::invalid_argument(at_source(pipeline.environment->source,
-                                              "custom environment '" + std::string(selected) +
-                                                  "' is recognized but cannot be used in this release"));
-    }
-}
-
 ResolvedPlan::ResolvedPlan(std::string_view workflow, const EngineResource &engine, HostTarget target)
     : workflow_name(workflow), engine_resource(engine), host_target(target)
 {
@@ -654,19 +629,32 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
     return result;
 }
 
-int execute_plan(const ResolvedPlan &plan, const std::function<int(const ResolvedStep &, size_t)> &perform)
+int execute_plan(const ResolvedPlan &plan, const std::function<int(const ResolvedStep &, size_t)> &perform,
+                 const VerifyEnvironment &verify)
 {
-    if (plan.environment().recipe != engine_default_environment ||
-        std::ranges::any_of(plan.steps(),
-                            [](const auto &step) { return step.operation == Operation::Setup; }))
+    const auto &environment = plan.environment();
+    const bool setup = !plan.steps().empty() && plan.steps().front().operation == Operation::Setup;
+    if (setup || environment.recipe != engine_default_environment)
     {
-        throw std::invalid_argument("Setup and custom environments cannot run in this release");
+        if (!verify || (environment.status != EnvironmentPlanStatus::Ready &&
+                        environment.status != EnvironmentPlanStatus::Preparable))
+        {
+            throw std::invalid_argument("The workflow environment is not ready for execution");
+        }
+
+        verify(environment);
     }
 
     size_t index = 0;
     for (const auto &step : plan.steps())
     {
-        if (const auto status = perform(step, ++index); status != 0)
+        ++index;
+        if (step.operation == Operation::Setup)
+        {
+            continue;
+        }
+
+        if (const auto status = perform(step, index); status != 0)
         {
             return status;
         }
