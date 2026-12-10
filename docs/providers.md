@@ -47,7 +47,18 @@ For mounted qualification, set the following variables in the worker's Windows s
 
 Run `python -m pytest -rs -s python/tests/test_unreal_package_cli.py -k mounted`. Require two passing cases. The 5.8.4 case runs the qualified CLI, verifies the manifest key and payload SHA-256 digests, checks replay and rejects the contaminated cook without modifying the drop. The provider case uses a small fixture and separate native MSTest test hosts. It exits a publisher at a mid-copy checkpoint without unwinding, observes only private staging, and then confirms orphan recovery. A second process contends while the retry has a complete private receipt and still holds the lock. Releasing the retry makes one receipt and payload visible, and both successful processes return the same key. The provider's lock exclusion and collision-safe rename probes also run on that destination.
 
-Retain the CLI package inventory, QA result, worker logs and provider result outside Git. Record the Windows client and share protocol, server or appliance version if known, and whether the run used a mapping or UNC. The worker processes run on one client. Cross-client exclusion and visibility, server restart and storage-loss behavior require separate observations. Mounted QA qualification remains pending an authorized remote test root.
+Retain the CLI package inventory, QA result, worker logs and provider result outside Git. Record the Windows client and share protocol, server or appliance version if known, and whether the run used a mapping or UNC. The worker processes run on one client. Cross-client exclusion and visibility, server restart and storage-loss behavior require separate observations.
+
+### Mounted observation
+
+On December 9, 2026, both 0.1.13 mounted cases passed through a Windows SMB drive mapping to a server off the client. The client ran Windows 11 build 26300, Python 3.12.14, pytest 9.2.0 and VSTest 18.11. The server version and negotiated SMB dialect were unavailable to the test account. Each case used its own fresh child under the authorized test root.
+
+| Case | Observation | Receipt SHA-256 |
+| --- | --- | --- |
+| UE 5.8.4 Launcher Win64 CLI, CL 58902052 and BuildId 55116800 | Verified 136 package IDs and 41 payload files (514903550 bytes). Replay returned the same receipt. The injected unrelated map was rejected and the share contents for the drop matched their prior digests. | 03e634d4650c0a6d7a1202bc50b943d2bf77b457fdadb2d34db933c93e36ce1e |
+| Native directory provider | An interrupted publisher left 1 MiB in private staging and no completed drop. The retry reclaimed the orphan. Two competing processes returned the same key after one verified rename. | 31ef3eda2480bb4f95c7029ea03394f8e4c51b0cafca6a3004494dba5b1f6390 |
+
+The interruption, retry and contender ran in three distinct processes on one Windows client. The result covers this SMB destination and client session. Cross-client behavior, server restart and storage loss remain untested.
 
 ## Extension contract
 
