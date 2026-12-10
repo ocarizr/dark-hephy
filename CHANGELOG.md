@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.2.8
+
+### Added
+
+- Add reproducible Unreal qualification projects with native role targets, runtime and editor modules, a custom plugin, and generated maps. Include isolated discovery variants and opt-in qualification tests for Launcher, source engines, and external Lyra checkouts.
+
 ## 0.2.7
 
 ### Added

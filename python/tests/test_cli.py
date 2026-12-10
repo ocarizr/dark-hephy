@@ -15,6 +15,7 @@ from uuid import uuid4
 import pytest
 
 from release_version import declared_version
+from unreal_qualification_fixture import Variant, materialize
 
 
 @pytest.fixture
@@ -593,6 +594,62 @@ def test_variant_diagnostics_are_shared_and_read_only(
 
     run("run", "qa", "--out", "blocked", code=2, stderr=diagnostics[0])
     assert len(set(diagnostics)) == 1
+    assert before == {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*")}
+
+
+@pytest.mark.parametrize(
+    ("variant", "steps", "expected", "diagnostic"),
+    [
+        (
+            Variant.NATIVE,
+            'build build { role = "editor" } build { role = "client" } build { role = "server" }',
+            ["HarborGame", "HarborGameEditor", "HarborGameClient", "HarborGameServer"],
+            None,
+        ),
+        (
+            Variant.NAMED,
+            'build build { role = "client" }',
+            ["Marina", "Breakwater"],
+            None,
+        ),
+        (Variant.MISSING, 'build { role = "server" }', [], "target unsupported"),
+        (Variant.AMBIGUOUS, "build", [], "target ambiguous"),
+        (Variant.INVALID, 'build { role = "server" }', [], "target unknown"),
+        (Variant.PROGRAM, 'build { role = "program" }', [], "program"),
+    ],
+)
+def test_qualification_targets_use_production_discovery(
+    tmp_path, run, build_variant_fixture, variant, steps, expected, diagnostic
+):
+    descriptor = materialize(tmp_path / "qualification", variant)
+    (tmp_path / "Build.dh").write_text(
+        f'format 1 engine unreal {{ project = "qualification/{descriptor.name}" }} '
+        f'environment inspection {{}} pipeline qa {{ environment = "inspection" {steps} }}',
+        encoding="utf-8",
+    )
+    before = {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*")}
+    if diagnostic:
+        binary = Path(os.environ["DARKHEPHY_BINARY"]).resolve(strict=True)
+        for args in (
+            ("plan", "qa", "--json"),
+            ("doctor", "qa"),
+            ("run", "qa", "--out", "blocked"),
+        ):
+            result = subprocess.run(
+                [binary, *args],
+                cwd=tmp_path,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            assert result.returncode == 2
+            assert diagnostic in result.stderr.lower()
+            assert not result.stdout
+    else:
+        for command in ("plan", "doctor"):
+            report = json.loads(run(command, "qa", "--json", stderr=""))
+            assert [step["build"]["target"] for step in report["steps"]] == expected
+
     assert before == {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*")}
 
 

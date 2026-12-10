@@ -146,4 +146,5 @@ def source_graph():
 
 if __name__ == "__main__":
     create_maps()
-    source_graph()
+    if os.environ.get("DARKHEPHY_UE_SOURCE"):
+        source_graph()

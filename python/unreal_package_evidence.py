@@ -172,7 +172,10 @@ def project(directory, engine):
     ]
     # When modularized, Cascade registers the GPU simulation CVars imported by
     # RendererSettings during the cook commandlet's native initialization.
-    if (engine / "Engine/Plugins/FX/Cascade/Cascade.uplugin").is_file():
+    if (
+        engine is not None
+        and (engine / "Engine/Plugins/FX/Cascade/Cascade.uplugin").is_file()
+    ):
         plugins.append({"Name": "Cascade", "Enabled": True})
 
     write_json(

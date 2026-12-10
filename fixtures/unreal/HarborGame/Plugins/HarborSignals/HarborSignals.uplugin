@@ -1,0 +1,10 @@
+{
+    "FileVersion": 3,
+    "Version": 1,
+    "VersionName": "1.0",
+    "FriendlyName": "Harbor Signals",
+    "CanContainContent": false,
+    "Modules": [
+        { "Name": "HarborSignals", "Type": "Runtime", "LoadingPhase": "Default" }
+    ]
+}
