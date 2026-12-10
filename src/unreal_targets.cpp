@@ -734,10 +734,11 @@ UnrealTargetDiscovery discover_unreal_targets(const fs::path &engine_root, const
     const auto stock = project_evidence.kind == UnrealProjectKind::ContentOnly && !engine.changelist.empty()
                            ? inspect_stock(engine_root, platform, engine.changelist)
                            : StockTargets{};
-    for (const auto &[key, target] : stock)
+    for (const auto &entry : stock)
     {
+        const auto &target = entry.second;
         if (std::ranges::none_of(discovery.targets,
-                                 [&](const auto &known) { return known.name == target.name; }))
+                                 [&target](const auto &known) { return known.name == target.name; }))
         {
             discovery.targets.push_back(target);
         }
