@@ -177,7 +177,7 @@ Handle installer_job()
     return job;
 }
 
-void wait_for_installer(HANDLE process, HANDLE job, std::stop_token stop)
+void wait_for_installer(HANDLE process, HANDLE job, const Cancellation &stop)
 {
     const auto deadline = std::chrono::steady_clock::now() + installer_timeout;
     for (;;)
@@ -193,7 +193,8 @@ void wait_for_installer(HANDLE process, HANDLE job, std::stop_token stop)
             fail("Cannot wait for unattended installer");
         }
 
-        if (stop.stop_requested() || std::chrono::steady_clock::now() >= deadline)
+        const bool cancelled = stop && stop();
+        if (cancelled || std::chrono::steady_clock::now() >= deadline)
         {
             if (!TerminateJobObject(job, failed_installer) ||
                 WaitForSingleObject(process, 10'000) != WAIT_OBJECT_0)
@@ -201,7 +202,11 @@ void wait_for_installer(HANDLE process, HANDLE job, std::stop_token stop)
                 fail("Cannot stop unattended installer cleanly");
             }
 
-            check_cancellation(stop);
+            if (cancelled)
+            {
+                throw Error(Failure::Cancelled, cancellation_reason);
+            }
+
             throw Error(Failure::Unavailable, "Unattended installer exceeded the ten-minute limit");
         }
     }
@@ -209,7 +214,7 @@ void wait_for_installer(HANDLE process, HANDLE job, std::stop_token stop)
 } // namespace
 
 void run_installer(const fs::path &file, const fs::path &io, const fs::path &installation,
-                   std::stop_token stop)
+                   const Cancellation &stop)
 {
     check_cancellation(stop);
     const auto token = limited_token(io);

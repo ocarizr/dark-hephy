@@ -1,7 +1,7 @@
 #pragma once
 #include "provisioning_types.hpp"
+#include <functional>
 #include <stdexcept>
-#include <stop_token>
 
 namespace dh::provisioning
 {
@@ -25,7 +25,10 @@ class Error : public std::runtime_error
 Preview preview(const environment::RequirementId &id, const environment::VersionConstraint &required,
                 const std::filesystem::path &root, const Grants &grants);
 
+// A nonempty cancellation callback returns true when preparation should stop.
+using Cancellation = std::function<bool()>;
+
 // The caller supplies current operator policy, independently of the proposed action.
 Outcome prepare(const Action &action, const std::filesystem::path &root, const Grants &grants,
-                std::stop_token stop = {});
+                const Cancellation &stop = {});
 } // namespace dh::provisioning

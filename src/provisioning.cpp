@@ -64,7 +64,7 @@ bool detail::exists(const fs::path &path)
 }
 
 Action detail::resolve(const environment::RequirementId &id, environment::Version version,
-                       const fs::path &root, const Grants &grants, [[maybe_unused]] std::stop_token stop)
+                       const fs::path &root, const Grants &grants, [[maybe_unused]] const Cancellation &stop)
 {
     if (!supported(id))
     {
@@ -207,7 +207,7 @@ Preview preview(const environment::RequirementId &id, const environment::Version
 }
 
 #ifndef _WIN32
-Outcome prepare(const Action &, const fs::path &, const Grants &, std::stop_token)
+Outcome prepare(const Action &, const fs::path &, const Grants &, const Cancellation &)
 {
     throw Error(Failure::Unavailable, "Preparing dependencies requires Windows x64");
 }

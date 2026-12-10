@@ -175,7 +175,7 @@ fs::path register_entry(Entries &entries, std::string_view name, bool directory,
     invalid("Empty path component");
 }
 
-void unpack_file(std::istream &archive, const fs::path &path, std::uint64_t size, std::stop_token stop)
+void unpack_file(std::istream &archive, const fs::path &path, std::uint64_t size, const Cancellation &stop)
 {
     std::ofstream output;
     if (!path.empty())
@@ -217,7 +217,7 @@ void unpack_file(std::istream &archive, const fs::path &path, std::uint64_t size
 }
 } // namespace
 
-void scan_archive(const fs::path &path, const fs::path &destination, std::stop_token stop)
+void scan_archive(const fs::path &path, const fs::path &destination, const Cancellation &stop)
 {
     if (fs::file_size(path) > max_bytes)
     {

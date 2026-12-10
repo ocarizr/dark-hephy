@@ -98,7 +98,7 @@ class DirectoryPins
     std::vector<Handle> directories;
 };
 
-Handle acquire(const fs::path &path, std::stop_token stop)
+Handle acquire(const fs::path &path, const Cancellation &stop)
 {
     const auto deadline = std::chrono::steady_clock::now() + lock_timeout;
     for (;;)
@@ -301,7 +301,8 @@ bool receipt_name(const fs::path &name)
 }
 
 std::map<fs::path, std::optional<artifacts::FileEvidence>> inspect_tree(const fs::path &directory,
-                                                                        bool installed, std::stop_token stop,
+                                                                        bool installed,
+                                                                        const Cancellation &stop,
                                                                         const fs::path &copy_to = {},
                                                                         bool flush = false)
 {
@@ -382,7 +383,7 @@ void verify(const Action &action, const fs::path &path)
 }
 
 void materialize(const Action &action, const fs::path &workspace, const fs::path &installation,
-                 std::stop_token stop)
+                 const Cancellation &stop)
 {
     switch (action.provider)
     {
@@ -415,15 +416,15 @@ void materialize(const Action &action, const fs::path &workspace, const fs::path
 }
 } // namespace
 
-void detail::check_cancellation(std::stop_token stop)
+void detail::check_cancellation(const Cancellation &stop)
 {
-    if (stop.stop_requested())
+    if (stop && stop())
     {
-        throw Error(Failure::Cancelled, "Dependency preparation was cancelled");
+        throw Error(Failure::Cancelled, cancellation_reason);
     }
 }
 
-std::string detail::inventory(const fs::path &directory, bool installed, std::stop_token stop, bool flush)
+std::string detail::inventory(const fs::path &directory, bool installed, const Cancellation &stop, bool flush)
 {
     std::string tree;
     for (const auto &[path, evidence] : inspect_tree(directory, installed, stop, {}, flush))
@@ -440,7 +441,7 @@ std::string detail::inventory(const fs::path &directory, bool installed, std::st
     return tree;
 }
 
-Outcome prepare(const Action &action, const fs::path &root, const Grants &grants, std::stop_token stop)
+Outcome prepare(const Action &action, const fs::path &root, const Grants &grants, const Cancellation &stop)
 {
     try
     {

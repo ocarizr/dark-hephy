@@ -382,7 +382,9 @@ TEST_CLASS(ProvisioningTests)
         std::jthread running([&](std::stop_token stop) {
             try
             {
-                prep::prepare(action, worker.target, grants, stop);
+                bool acknowledged = false;
+                prep::prepare(action, worker.target, grants,
+                              [&] { return stop.stop_requested() && !std::exchange(acknowledged, true); });
                 result.set_exception(
                     std::make_exception_ptr(std::logic_error("Preparation unexpectedly succeeded")));
             }
@@ -424,7 +426,7 @@ TEST_CLASS(ProvisioningTests)
             std::jthread contender([&](std::stop_token stop) {
                 try
                 {
-                    prep::prepare(action, worker.target, grants, stop);
+                    prep::prepare(action, worker.target, grants, [stop] { return stop.stop_requested(); });
                     result.set_exception(
                         std::make_exception_ptr(std::logic_error("Contender unexpectedly succeeded")));
                 }
