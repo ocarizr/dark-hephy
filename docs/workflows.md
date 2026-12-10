@@ -15,6 +15,50 @@ If discovery finds several projects, select one with `darkhephy init --project H
 
 The built-in `package` builds, cooks and archives a Development game for the host desktop using project settings. The CLI prints the archive path. The built-in `preflight` builds the editor, runs Data Validation and runs the Unreal Smoke filter. Use `run validate` or `run test` for the individual operations. The test step retains the Unreal log and native JSON report.
 
+## Inspect workflow dependencies
+
+Give doctor a built-in workflow or pipeline name to inspect the environment it selects.
+
+~~~powershell
+darkhephy doctor validate --engine 'D:/EpicGames/UE/UE_5.7/UE_5.7'
+darkhephy doctor qa_drop --file 'Build.dh' --engine 'D:/EpicGames/UE/UE_5.7/UE_5.7'
+~~~
+
+The engine recipe supplies only the tools and SDKs needed by the selected operations. For example, the validate workflow checks the editor, while packaging also checks the build toolchain, AutomationTool, the bundled .NET SDK and UnrealPak. The recipe is available on Windows x64 for the exact builds in the [Unreal qualification matrix](unreal-package-qualification.md#versioned-default-environment). A custom environment with no `engine.default` ancestor uses only its declared and inherited requirements and can be inspected on any supported CLI host. Selecting an environment has the same effect whether or not the pipeline begins with setup.
+
+For a worker-provisioned tool named compiler and SDK named studio_sdk, set `DARKHEPHY_DEPENDENCY_ROOT` to an absolute directory controlled by the worker operator. Use the following layout. Use `bin/tool` on Linux and macOS and give it execute permission.
+
+~~~text
+WorkerDeps/
+  tool/id-compiler/version.txt
+  tool/id-compiler/bin/tool.exe
+  sdk/id-studio_sdk/version.txt
+  sdk/id-studio_sdk/include/
+~~~
+
+For example, add these declarations to a definition whose engine is already declared.
+
+~~~text
+environment studio {
+  tool compiler { version = "3.2" }
+  sdk studio_sdk { version = "2.4" }
+}
+
+pipeline validate_studio {
+  environment = "studio"
+  validate
+}
+~~~
+
+~~~powershell
+$env:DARKHEPHY_DEPENDENCY_ROOT = 'D:/WorkerDeps'
+darkhephy doctor validate_studio --file 'Build.dh'
+~~~
+
+Place one numeric version in each `version.txt`, such as 3.2.0. The tool entry must be a readable executable and the SDK include directory must be nonempty. The operator records the version of the installed payload. Doctor trusts that metadata, reads the selected entries directly and never searches PATH or invokes a dependency to discover its version. Requirements inherited from the built-in recipe use Unreal's probes, including when a custom environment adds a constraint to one of them.
+
+Each row gives the state, required constraint, detected version when available and the evidence or action to take. Satisfied means the observed files and metadata meet the requirement. Missing means expected payload is absent. Incompatible means the known version falls outside the constraint. Undetectable means the location or evidence cannot establish the requirement. Exit status 0 means all requirements are satisfied, 2 means invalid arguments or selected workflow or recipe declarations, and 3 means some requirements could not be satisfied or the host or installation could not be inspected. The inspection reads files and host metadata without running the workflow, probing artifact stores, installing dependencies or writing results.
+
 ## Publish a verified QA package
 
 Copy [the Harbor example](../examples/project/Build.dh) into your game checkout as `Build.dh`. Update the project path and map IDs to match your game. The example uses two `/Game` map package names, selects both maps, boots into `harbor`, verifies the package strictly and publishes the verified stage to the `qa` directory store.
@@ -26,7 +70,7 @@ For a private local trial, leave `DARKHEPHY_PROFILE` unset and use the sample's 
 ```powershell
 $env:DARKHEPHY_ENGINE_ROOT = 'D:/EpicGames/UE/UE_5.8/UE_5.8'
 darkhephy check
-darkhephy doctor
+darkhephy doctor qa_drop
 darkhephy plan qa_drop --json
 darkhephy run qa_drop
 ```

@@ -81,6 +81,18 @@
   <Type Name="dh::environment::VersionConstraint">
     <Expand><Item Name="Inclusive minimum">minimum_</Item><Item Name="Inclusive maximum">maximum_</Item></Expand>
   </Type>
+  <Type Name="dh::WorkflowEnvironment">
+    <DisplayString>{recipe}</DisplayString>
+    <Expand><Item Name="Capabilities">capabilities</Item></Expand>
+  </Type>
+  <Type Name="dh::environment::Observation">
+    <DisplayString>{state} {detail}</DisplayString>
+    <Expand><Item Name="Detected Version">version</Item></Expand>
+  </Type>
+  <Type Name="dh::environment::Inspection">
+    <DisplayString>{state}</DisplayString>
+    <Expand><Item Name="Required">required</Item><Item Name="Detected">detected</Item></Expand>
+  </Type>
   <Type Name="dh::environment::RecipeId"><DisplayString>{name}</DisplayString></Type>
   <Type Name="dh::environment::Recipe">
     <DisplayString>{id}</DisplayString>

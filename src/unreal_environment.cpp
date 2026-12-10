@@ -16,12 +16,7 @@ constexpr unsigned recipe_version = 1;
 constexpr auto launcher = UnrealDistribution::EpicLauncher;
 constexpr auto win64 = UnrealEnvironmentPlatform::Win64;
 
-constexpr auto msvc = "msvc";
-constexpr auto windows_sdk = "windows_sdk";
-constexpr auto unreal_editor = "unreal_editor";
-constexpr auto unreal_automation_tool = "unreal_automation_tool";
-constexpr auto unreal_dotnet = "unreal_dotnet";
-constexpr auto unreal_pak = "unreal_pak";
+using namespace unreal_requirements;
 
 constexpr Version qualified_windows_sdk{10, 0, 26100, 0};
 constexpr Version msvc_14_52_family{14, 52, 36815};
@@ -31,6 +26,7 @@ constexpr Version bundled_dotnet_8{8, 0, 300};
 
 struct QualifiedBuild
 {
+    QualifiedUnrealBuild build;
     UnrealBuildIdentity identity;
     Version msvc_family;
     std::optional<Version> dotnet_bundle;
@@ -38,13 +34,31 @@ struct QualifiedBuild
 
 // Compiler families come from the AUD-02 UBT configuration and toolset directory pins.
 constexpr QualifiedBuild qualified_builds[]{
-    {{launcher, {5, 3, 2}, 29314046, "27405482"}, {14, 36, 32532}, bundled_dotnet_6},
-    {{launcher, {5, 4, 4}, 35576357, "33043543"}, {14, 38, 33130}, bundled_dotnet_6},
-    {{launcher, {5, 5, 4}, 40574608, "37670630"}, msvc_14_52_family, bundled_dotnet_8},
-    {{launcher, {5, 6, 1}, 44394996, "43139311"}, msvc_14_52_family, bundled_dotnet_8},
-    {{launcher, {5, 7, 4}, 51494982, "47537391"}, {14, 44, 35207}, Version{8, 0, 412}},
-    {{launcher, {5, 8, 4}, 58902052, "55116800"}, msvc_14_50_family, {}},
-    {{launcher, {5, 9, 0}, 60738873, "60738873", 2}, msvc_14_50_family, {}},
+    {QualifiedUnrealBuild::ue53,
+     {launcher, {5, 3, 2}, 29314046, "27405482"},
+     {14, 36, 32532},
+     bundled_dotnet_6},
+    {QualifiedUnrealBuild::ue54,
+     {launcher, {5, 4, 4}, 35576357, "33043543"},
+     {14, 38, 33130},
+     bundled_dotnet_6},
+    {QualifiedUnrealBuild::ue55,
+     {launcher, {5, 5, 4}, 40574608, "37670630"},
+     msvc_14_52_family,
+     bundled_dotnet_8},
+    {QualifiedUnrealBuild::ue56,
+     {launcher, {5, 6, 1}, 44394996, "43139311"},
+     msvc_14_52_family,
+     bundled_dotnet_8},
+    {QualifiedUnrealBuild::ue57,
+     {launcher, {5, 7, 4}, 51494982, "47537391"},
+     {14, 44, 35207},
+     Version{8, 0, 412}},
+    {QualifiedUnrealBuild::ue58, {launcher, {5, 8, 4}, 58902052, "55116800"}, msvc_14_50_family, {}},
+    {QualifiedUnrealBuild::ue59_preview2,
+     {launcher, {5, 9, 0}, 60738873, "60738873", 2},
+     msvc_14_50_family,
+     {}},
 };
 
 std::string_view platform_name(UnrealEnvironmentPlatform platform)
@@ -152,6 +166,60 @@ Recipe default_recipe(const QualifiedBuild &build, std::span<const Capability> c
     return result;
 }
 } // namespace
+
+UnrealBuildIdentity qualified_unreal_identity(QualifiedUnrealBuild build)
+{
+    const auto found = std::ranges::find(qualified_builds, build, &QualifiedBuild::build);
+    if (found == std::end(qualified_builds))
+    {
+        throw std::logic_error("Unknown qualified Unreal build");
+    }
+
+    return found->identity;
+}
+
+bool uses_engine_environment(std::span<const environment::Recipe> catalog, std::string_view selected)
+{
+    // The definition has already validated missing parents and cycles.
+    while (selected != engine_default_environment)
+    {
+        const auto found =
+            std::ranges::find_if(catalog, [&](const auto &recipe) { return recipe.id.name == selected; });
+        if (found == catalog.end() || !found->parent)
+        {
+            return false;
+        }
+
+        selected = found->parent->name;
+    }
+
+    return true;
+}
+
+#ifndef _WIN32
+UnrealEnvironmentPlatform current_unreal_environment_platform()
+{
+#if defined(__APPLE__)
+    return UnrealEnvironmentPlatform::MacOS;
+#elif defined(__linux__)
+    return UnrealEnvironmentPlatform::Linux;
+#else
+    return UnrealEnvironmentPlatform::Unknown;
+#endif
+}
+
+UnrealBuildIdentity identify_unreal_environment(const std::filesystem::path &)
+{
+    throw std::runtime_error("Unreal engine.default requires a Windows x64 host and Win64 target");
+}
+
+environment::Observation observe_unreal_requirement(const std::filesystem::path &,
+                                                    const environment::RequirementId &,
+                                                    const environment::VersionConstraint &)
+{
+    return {environment::ObservationState::undetectable, {}, "Use a Windows x64 host"};
+}
+#endif
 
 UnrealEnvironmentResolution resolve_unreal_environment(const UnrealBuildIdentity &build,
                                                        UnrealEnvironmentPlatform host,

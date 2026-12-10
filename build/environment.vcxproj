@@ -4,6 +4,8 @@
   <ItemGroup>
     <ClInclude Include="../src/environment.hpp" />
     <ClCompile Include="../src/environment.cpp" />
+    <ClCompile Include="../src/dependency_inspection.cpp" />
+    <ClInclude Include="../src/dependency_inspection.hpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

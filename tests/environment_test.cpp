@@ -21,6 +21,25 @@ constexpr env::Version v1{1}, v2{2}, v3{3}, v4{4};
 TEST_CLASS(EnvironmentTests)
 {
   public:
+    TEST_METHOD(InspectionUsesEvidenceAndNeverAssumesAConstrainedVersion)
+    {
+        using env::InspectionState;
+        using env::ObservationState;
+        const auto required = env::VersionConstraint::exact(v2);
+        const auto inspect = [&](ObservationState state, std::optional<env::Version> version) {
+            return env::inspect(required, {state, version, "diagnostic"});
+        };
+        const auto match = inspect(ObservationState::present, v2);
+        Assert::IsTrue(match.state == InspectionState::satisfied && match.required == required);
+        Assert::IsTrue(match.detected.version == v2 && match.detected.detail == "diagnostic");
+        Assert::IsTrue(inspect(ObservationState::present, v1).state == InspectionState::incompatible);
+        Assert::IsTrue(inspect(ObservationState::missing, {}).state == InspectionState::missing);
+        Assert::IsTrue(inspect(ObservationState::undetectable, v2).state == InspectionState::undetectable);
+        Assert::IsTrue(inspect(ObservationState::present, {}).state == InspectionState::undetectable);
+        Assert::IsTrue(env::inspect({}, {ObservationState::present, {}, {}}).state ==
+                       InspectionState::satisfied);
+    }
+
     TEST_METHOD(InclusiveConstraintsIntersectAndAcceptNumericVersions)
     {
         const env::VersionConstraint minimum{v2, {}};

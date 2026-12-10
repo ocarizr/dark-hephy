@@ -30,7 +30,7 @@ When qualifying an additional build, resolve the exact engine identity and check
 
 ## Versioned default environment
 
-The Unreal adapter's `engine.default` recipe version 1 accepts the seven exact identities in the build matrix. It matches the Epic Launcher distribution, version and preview number, changelist, and editor BuildId. The supported pair is a Windows x64 host and a Win64 target. An unknown identity or another host or target produces a diagnostic with the supplied values. The caller supplies those values to the adapter.
+The Unreal adapter's `engine.default` recipe version 1 accepts the seven exact identities in the build matrix. It matches the Epic Launcher distribution, version and preview number, changelist, and editor BuildId. The supported pair is a Windows x64 host and a Win64 target. An unknown identity or another host or target produces a diagnostic. Named doctor identifies the installation from the recorded Build.version, InstalledBuild.txt and UnrealEditor.modules fingerprints.
 
 The `tool msvc` pin is the x64 toolset family selected in the AUD-02 fixture's UBT configuration and verified against the toolset directory in the UAT log. It covers the compiler, linker and static CRT libraries. The `sdk windows_sdk` pin is `10.0.26100.0` for all seven builds. Fixture preflight checks headers, Windows and UCRT libraries, and the resource compiler. These exact pins reproduce tested selections. They establish no minimum supported version or range. The build matrix above lists the compiler versions reported by UBT, which can differ from the family directory. Dark Hephy's own MSBuild v145 toolset is independent of these pins.
 
@@ -48,7 +48,9 @@ The [AUD-02 fixture](../python/tests/test_unreal_package_cli.py) supplies the to
 
 Asset validation and automation tests resolve only the editor. Editor builds resolve AutomationTool, its bundled .NET executable, MSVC and the Windows SDK. Packaging also resolves the editor and UnrealPak. An empty capability set contributes no built-in requirements. Custom declarations that extend `engine.default` inherit the requirements for that capability set. Additional pins compose with inherited requirements, and disjoint constraints report both declaring recipes. A custom declaration without a parent contributes only its own requirements.
 
-This recipe is available through the native Unreal adapter. The CLI still checks declarations offline and rejects a custom environment or `setup` during planning or execution. Host probing, workflow plan integration, provisioning and execution of environment setup are outside this recipe's scope.
+Named doctor uses the recipe for read-only inspection. The CLI checks declarations offline and rejects a custom environment or `setup` during planning or execution. Doctor reads engine binary version resources when available and verifies that the bundled .NET executable and a single SDK payload are present. It observes the SDK version from the bundle's SDK directory. It reads x64 MSVC toolset directories under the active Visual Studio installation and standard Program Files roots, and the Windows SDK root registered under Windows Kits. To inspect a nonstandard worker layout, set DARKHEPHY_MSVC_ROOT to the directory containing the versioned VC/Tools/MSVC families, or DARKHEPHY_WINDOWS_SDK_ROOT to the Windows Kits/10 root. Both overrides require absolute paths.
+
+The result establishes the presence and recorded versions of the observed prerequisites. UBT can choose a different installation based on local configuration. The packaging qualification verifies additional engine fingerprints and package behavior during planning and execution.
 
 ## Native CLI
 

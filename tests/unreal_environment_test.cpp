@@ -1,6 +1,8 @@
 #include "../src/language.hpp"
 #include "../src/unreal_environment.hpp"
 #include <CppUnitTest.h>
+#include <chrono>
+#include <fstream>
 #include <stdexcept>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -72,6 +74,69 @@ TEST_CLASS(UnrealEnvironmentTests)
             Assert::IsTrue(requirements.contains(editor) && requirements.contains(automation_tool) &&
                            requirements.contains(pak));
         }
+    }
+
+    TEST_METHOD(WorkflowInspectionComposesOnlySelectedCapabilitiesAndInheritedRequirements)
+    {
+        const auto definition = dh::parse(
+            "format 1\nengine unreal { project = \"Game.uproject\" }\n"
+            "environment studio { extends = \"engine.default\" sdk studio_sdk { version = \"2\" } }\n"
+            "environment inherited { extends = \"studio\" tool compiler { version = \"3\" } }\n"
+            "pipeline inspect { environment = \"inherited\" setup validate test validate }\n"
+            "pipeline elsewhere { package }\n");
+        const auto selected = dh::workflow_environment(definition, "inspect");
+        Assert::IsTrue(selected.recipe == "inherited");
+        Assert::IsTrue(selected.capabilities ==
+                       std::vector{Capability::AssetValidation, Capability::AutomationTests});
+        const auto result = dh::resolve_unreal_environment(
+            ue58, win64, win64, selected.capabilities, dh::environment_recipes(definition), selected.recipe);
+        const auto &requirements = std::get<ResolvedEnvironment>(result.requirements);
+        Assert::AreEqual(size_t{3}, requirements.size());
+        Assert::IsTrue(requirements.contains(editor));
+        Assert::IsTrue(requirements.contains({RequirementKind::sdk, "studio_sdk"}));
+        Assert::IsTrue(requirements.contains({RequirementKind::tool, "compiler"}));
+    }
+
+    TEST_METHOD(BundledDotnetProbeReadsInstalledSdkVersionWithoutRunningIt)
+    {
+        namespace fs = std::filesystem;
+        using dh::environment::InspectionState;
+        const auto ticks = std::chrono::steady_clock::now().time_since_epoch().count();
+
+        struct Fixture
+        {
+            fs::path root;
+
+            ~Fixture()
+            {
+                std::error_code error;
+                fs::remove_all(root, error);
+            }
+        } fixture{fs::temp_directory_path() / ("darkhephy-dotnet-probe-" + std::to_string(ticks))};
+
+        const auto host = fixture.root / "Engine/Binaries/ThirdParty/DotNet/10.0/win-x64";
+        const auto sdk_directory = host / "sdk/10.0.203";
+        fs::create_directories(sdk_directory);
+        const auto payload = sdk_directory / "dotnet.dll";
+        constexpr Version expected{10, 0, 203};
+        const auto required = VersionConstraint::exact(expected);
+        const auto inspect = [&] {
+            return dh::environment::inspect(required,
+                                            dh::observe_unreal_requirement(fixture.root, dotnet, required));
+        };
+        std::ofstream(host / "dotnet.exe") << "sample host";
+        Assert::IsTrue(inspect().state == InspectionState::missing);
+        std::ofstream(payload) << "sample sdk";
+        const auto satisfied = inspect();
+        Assert::IsTrue(satisfied.state == InspectionState::satisfied &&
+                       satisfied.detected.version == expected);
+        const auto wrong = VersionConstraint::exact({10, 0, 204});
+        Assert::IsTrue(
+            dh::environment::inspect(wrong, dh::observe_unreal_requirement(fixture.root, dotnet, wrong))
+                .state == InspectionState::incompatible);
+        fs::create_directories(host / "sdk/10.0.204");
+        std::ofstream(host / "sdk/10.0.204/dotnet.dll") << "second sdk";
+        Assert::IsTrue(inspect().state == InspectionState::undetectable);
     }
 
     TEST_METHOD(ScopesRequirementsToWorkflowCapabilities)

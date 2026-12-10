@@ -6,6 +6,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -51,6 +52,43 @@ class VersionConstraint
     std::optional<Version> minimum_;
     std::optional<Version> maximum_;
 };
+
+std::optional<Version> parse_version(std::string_view text);
+std::string version_text(Version version);
+std::string version_text(const VersionConstraint &constraint);
+std::string_view kind_name(RequirementKind kind);
+
+enum class ObservationState
+{
+    present,
+    missing,
+    undetectable
+};
+
+enum class InspectionState
+{
+    satisfied,
+    missing,
+    incompatible,
+    undetectable
+};
+
+struct Observation
+{
+    ObservationState state;
+    std::optional<Version> version;
+    std::string detail;
+};
+
+struct Inspection
+{
+    InspectionState state;
+    VersionConstraint required;
+    Observation detected;
+};
+
+Inspection inspect(const VersionConstraint &required, Observation observed);
+std::string_view state_name(InspectionState state);
 
 struct RecipeId
 {
