@@ -692,6 +692,49 @@ def test_standalone_builds_use_exact_targets_and_report_repeat_outputs(
     assert unrelated.is_file()
 
 
+def test_exact_packages_keep_variant_commands_and_outputs_separate(
+    tmp_path, run, runtime_build_fixture
+):
+    _, platform, _, _, define, _ = runtime_build_fixture
+    define(
+        'package { configuration = "development" } '
+        'package { configuration = "shipping" } '
+        'package { configuration = "debuggame" } '
+        'package { role = "client" configuration = "development" } '
+        'package { role = "server" configuration = "shipping" }'
+    )
+    run("run", "qa", "--out", "packages", stderr="")
+    expected = [
+        ("game", "development", "Marina", "Development", []),
+        ("game", "shipping", "Marina", "Shipping", []),
+        ("game", "debuggame", "Marina", "DebugGame", []),
+        ("client", "development", "Breakwater", "Development", ["-client"]),
+        ("server", "shipping", "Lighthouse", "Shipping", ["-server", "-noclient"]),
+    ]
+    native = os.environ["BUILD_FIXTURE_PLATFORM"]
+    for index, (role, config, target, spelling, flags) in enumerate(expected, start=1):
+        step = tmp_path / "packages" / f"step-{index}"
+        result = json.loads((step / "package-result.json").read_text())
+        assert (result["role"], result["configuration"], result["target"]) == (
+            role,
+            config,
+            target,
+        )
+        assert result["platform"] == platform and result["outcome"] == "succeeded"
+        args = json.loads((step / "archive/child.json").read_text())
+        assert f"-target={target}" in args
+        config_flag = "serverconfig" if role == "server" else "clientconfig"
+        platform_flag = "serverplatform" if role == "server" else "platform"
+        assert f"-{config_flag}={spelling}" in args
+        assert f"-{platform_flag}={native}" in args
+        assert [
+            arg for arg in args if arg in ("-client", "-server", "-noclient")
+        ] == flags
+        assert f"-stagingdirectory={step / 'stage'}" in args
+        assert f"-archivedirectory={step / 'archive'}" in args
+        assert (step / "archive/packaged.bin").read_bytes() == b"package"
+
+
 @pytest.mark.parametrize(
     ("mode", "cli_code", "exit_code", "outcome"),
     [
@@ -757,8 +800,19 @@ else:
     assert (tmp_path / "preflight/step-3/index.json").is_file()
 
 
-def test_cancelled_build_stops_before_packaging(
-    tmp_path, runtime_build_fixture, monkeypatch
+@pytest.mark.parametrize(
+    ("step", "fixture_option", "report"),
+    [
+        ("build", "BUILD_FIXTURE_MODE", "build-result.json"),
+        (
+            'package { configuration = "shipping" }',
+            "PACKAGE_FIXTURE_MODE",
+            "package-result.json",
+        ),
+    ],
+)
+def test_cancelled_unreal_step_stops_before_packaging(
+    tmp_path, runtime_build_fixture, monkeypatch, step, fixture_option, report
 ):
     if sys.platform == "win32":
         import ctypes
@@ -767,8 +821,8 @@ def test_cancelled_build_stops_before_packaging(
             pytest.skip("Console required to deliver CTRL_BREAK_EVENT")
 
     _, _, _, _, define, _ = runtime_build_fixture
-    define("build package")
-    monkeypatch.setenv("BUILD_FIXTURE_MODE", "cancel")
+    define(f"{step} package")
+    monkeypatch.setenv(fixture_option, "cancel")
     binary = Path(os.environ["DARKHEPHY_BINARY"]).resolve(strict=True)
     output = tmp_path / "cancelled"
     flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
@@ -797,7 +851,7 @@ def test_cancelled_build_stops_before_packaging(
                 process.kill()
 
     assert process.returncode == 3, (stdout, stderr)
-    result = json.loads((output / "step-1/build-result.json").read_text())
+    result = json.loads((output / "step-1" / report).read_text())
     assert result["outcome"] == "cancelled"
     assert not (output / "step-2").exists()
 
@@ -905,47 +959,86 @@ def test_validation_readiness_checks_the_launch_tools(
 
 
 @pytest.mark.parametrize(
-    "step",
+    ("step", "diagnostic"),
     [
-        'package { configuration = "shipping" }',
-        'package { configuration = "development" }',
+        ('package { configuration = "debug" }', "does not support debug"),
+        ('package { configuration = "test" }', "does not support test"),
+        ('package { configuration = "shipping" }', "target ambiguous"),
     ],
 )
-def test_package_variant_guard_runs_before_any_build_or_setup(
-    tmp_path, run, environment_runtime_worker, step
+def test_invalid_or_ambiguous_package_stops_before_build_or_setup(
+    tmp_path, runtime_build_fixture, step, diagnostic
 ):
-    root, staged, profile, marker, define = environment_runtime_worker
-    define(tool=False, steps=f"setup validate build {step}")
-    sdk = staged / "sdk/id-console"
-    (sdk / "include").mkdir(parents=True)
-    (sdk / "include/fixture.h").write_text("// SDK\n", encoding="ascii")
-    (sdk / "version.txt").write_text("7\n", encoding="ascii")
-    profile.write_text(
-        json.dumps(
-            {
-                "schema": 1,
-                "prepare": {
-                    "sdk": {
-                        "console": {
-                            "version": "7",
-                            "sourceRoot": staged.as_posix(),
-                        }
-                    }
-                },
-            }
-        ),
+    _, _, _, target, define, _ = runtime_build_fixture
+    if diagnostic == "target ambiguous":
+        target("AnotherGame", "Game")
+
+    define(f'setup validate build {{ role = "editor" }} {step}')
+    binary = Path(os.environ["DARKHEPHY_BINARY"]).resolve(strict=True)
+    for command in ("plan", "doctor", "run"):
+        args = ("--out", "results") if command == "run" else ()
+        result = subprocess.run(
+            [binary, command, "qa", *args],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        assert result.returncode == 2
+        assert not result.stdout
+        assert diagnostic in result.stderr
+
+    assert not (tmp_path / "worker").exists()
+    assert not (tmp_path / "results").exists()
+    assert not (tmp_path / "Native & Project/Binaries").exists()
+
+
+@pytest.mark.parametrize(
+    ("mode", "outcome", "exit_code"),
+    [("fail", "failed", 47), ("no-output", "evidence_unavailable", 0)],
+)
+def test_exact_package_failure_keeps_evidence_and_stops_workflow(
+    tmp_path, run, runtime_build_fixture, monkeypatch, mode, outcome, exit_code
+):
+    _, _, _, _, define, _ = runtime_build_fixture
+    define('package { configuration = "shipping" } package')
+    monkeypatch.setenv("PACKAGE_FIXTURE_MODE", mode)
+    run("run", "qa", "--out", "results", code=1)
+    step = tmp_path / "results/step-1"
+    report = json.loads((step / "package-result.json").read_text())
+    assert report["target"] == "Marina" and report["configuration"] == "shipping"
+    assert report["outcome"] == outcome and report["exit_code"] == exit_code
+    assert (step / "uat.stdout.log").is_file()
+    assert not (tmp_path / "results/step-2").exists()
+
+
+def test_explicit_package_cannot_publish_under_legacy_identity(
+    tmp_path, build_variant_fixture
+):
+    definition = tmp_path / "Build.dh"
+    definition.write_text(
+        'format 1 engine unreal { project = "Native & Project/Harbor.uproject" '
+        'scenes = { quay = "/Game/Quay" } } '
+        'pipeline qa { package { configuration = "shipping" scenes = ["quay"] '
+        'strict = true } publish { to = "qa" } } '
+        'store qa { provider = "directory" path = "artifacts/qa" }',
         encoding="utf-8",
     )
-    source = (tmp_path / "Build.dh").read_bytes()
-    byte = source.index(step.encode("utf-8"), source.index(b"setup validate")) + 1
-    diagnostic = (
-        f"byte {byte}: Execution of explicit package variants is not implemented. "
-        "Use plan or doctor to inspect eligibility.\n"
-    )
-    assert run("run", "qa", "--out", "results", code=2, stderr=diagnostic) == ""
-    assert not any(root.iterdir())
-    assert not marker.exists()
-    assert not (tmp_path / "results").exists()
+    expected = "Publishing an explicit package variant is unsupported"
+    for command in ("check", "plan", "doctor", "run"):
+        args = () if command == "check" else ("qa",)
+        binary = Path(os.environ["DARKHEPHY_BINARY"]).resolve(strict=True)
+        result = subprocess.run(
+            [binary, command, *args],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        assert result.returncode == 2
+        assert expected in result.stderr
+
+    assert not (tmp_path / "artifacts").exists()
 
 
 def test_unknown_workflow_is_a_definition_error(project, run):

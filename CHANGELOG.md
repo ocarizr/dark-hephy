@@ -2,6 +2,13 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.2.6
+
+### Added
+
+- Package eligible Unreal Game, Client and Server targets in Development, Shipping and DebugGame for the native platform. Ordinary explicit package steps keep separate staging, archive and command evidence.
+- On qualified Win64 Launcher installations, selected-scene Game packages support strict Pak inventory in all three configurations. Development and DebugGame can verify boot from runtime logs. Verified QA publication continues to use the legacy package identity.
+
 ## 0.2.5
 
 ### Added

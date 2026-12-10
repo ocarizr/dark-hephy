@@ -1,6 +1,7 @@
 #include "unreal.hpp"
 #include "paths.hpp"
 #include "unreal_detail.hpp"
+#include "unreal_target_metadata.hpp"
 #include <algorithm>
 #include <charconv>
 #include <fstream>
@@ -10,8 +11,10 @@
 #include <windows.h>
 #else
 #include <cerrno>
+#include <fcntl.h>
 #include <spawn.h>
 #include <sys/wait.h>
+#include <unistd.h>
 extern char **environ;
 #endif
 namespace fs = std::filesystem;
@@ -152,9 +155,9 @@ int launch(const fs::path &exe, const std::vector<std::string> &args, const Unre
     CloseHandle(process.hProcess);
     return static_cast<int>(code);
 #else
-    if (!log.empty() || timeout_ms != 0)
+    if (timeout_ms != 0)
     {
-        throw std::logic_error("Captured Unreal invocation is unavailable on this host");
+        throw std::logic_error("Timed Unreal invocation is unavailable on this host");
     }
 
     std::vector<std::string> strings{exe.string()};
@@ -194,8 +197,30 @@ int launch(const fs::path &exe, const std::vector<std::string> &args, const Unre
     }
 
     auto *environment = child_environment.empty() ? environ : child_environment.data();
+    posix_spawn_file_actions_t actions;
+    const auto capture = !log.empty();
+    if (capture && posix_spawn_file_actions_init(&actions) != 0)
+    {
+        throw std::runtime_error("Could not initialize Unreal process log");
+    }
+
+    if (capture && (posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, log.c_str(),
+                                                     O_CREAT | O_EXCL | O_WRONLY, 0600) != 0 ||
+                    posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO) != 0))
+    {
+        posix_spawn_file_actions_destroy(&actions);
+        throw std::runtime_error("Could not configure Unreal process log " + log.string());
+    }
+
     pid_t child;
-    if (posix_spawn(&child, exe.c_str(), nullptr, nullptr, argv.data(), environment) != 0)
+    const auto started =
+        posix_spawn(&child, exe.c_str(), capture ? &actions : nullptr, nullptr, argv.data(), environment);
+    if (capture)
+    {
+        posix_spawn_file_actions_destroy(&actions);
+    }
+
+    if (started != 0)
     {
         throw std::runtime_error("Could not start " + exe.string());
     }
@@ -322,17 +347,141 @@ UnrealTools locate(const fs::path &root, HostTarget host)
     return {std::move(editor), std::move(dotnet.front()), std::move(automation), root};
 }
 
+namespace
+{
+constexpr auto package_report_filename = "package-result.json";
+constexpr auto package_log_filename = "uat.stdout.log";
+constexpr auto package_stage_directory = "stage";
+constexpr auto package_archive_directory = "archive";
+constexpr auto uat_saved_directory = "uat-saved";
+constexpr auto uat_logs_directory = "uat-logs";
+
+void validate_package_variant(const build::BuildSpecification &spec, const ResolvedPackageOptions &options)
+{
+    using namespace build;
+    if (spec.configuration != BuildConfiguration::Development &&
+        spec.configuration != BuildConfiguration::Shipping &&
+        spec.configuration != BuildConfiguration::DebugGame)
+    {
+        throw std::invalid_argument("Unreal packaging does not support " +
+                                    std::string(configuration_name(spec.configuration)) + " configuration");
+    }
+
+    if ((!options.scenes.empty() || options.boot || options.strict.value_or(false)) &&
+        (spec.role != BuildRole::Game || spec.platform != TargetPlatform::Windows))
+    {
+        throw std::invalid_argument(
+            "Unreal selected-scene, boot and strict packaging require the Game role on Win64");
+    }
+
+    if (options.boot && spec.configuration == BuildConfiguration::Shipping)
+    {
+        throw std::invalid_argument(
+            "Unreal Shipping boot verification is unsupported because it requires runtime logging");
+    }
+}
+
+bool has_package_files(const fs::path &directory)
+{
+    if (fs::is_directory(directory))
+    {
+        for (const auto &entry : fs::recursive_directory_iterator(directory))
+        {
+            if (entry.is_regular_file() && entry.file_size() > 0)
+            {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+int package_variant(const UnrealTools &tools, const ResolvedBuild &variant, HostTarget host,
+                    const fs::path &project, const fs::path &output, const UnrealProcessContext &process)
+{
+    using artifacts::json_string;
+    const auto stage = output / package_stage_directory;
+    const auto archive = output / package_archive_directory;
+    auto args = unreal_detail::package_variant_arguments(variant, host, project, stage, archive);
+    const auto saved = output / uat_saved_directory;
+    const auto logs = output / uat_logs_directory;
+    args.insert(args.begin(), {utf8(tools.automation), "-WaitForUATMutex",
+                               "uebp_LOCAL_ROOT=" + utf8(tools.root), "uebp_EngineSavedFolder=" + utf8(saved),
+                               "uebp_LogFolder=" + utf8(logs), "uebp_FinalLogFolder=" + utf8(logs)});
+    validate_unreal_package_output(project, output);
+    if (!fs::create_directory(output))
+    {
+        throw std::runtime_error("Package directory already exists: " + utf8(output));
+    }
+
+    fs::create_directory(saved);
+    fs::create_directory(logs);
+    std::optional<int> exit_code;
+    std::string_view outcome = "error";
+    const auto report = [&] {
+        std::ofstream file(output / package_report_filename, std::ios::binary);
+        file.exceptions(std::ios::badbit | std::ios::failbit);
+        const auto &spec = variant.specification;
+        file << "{\"target\":" << json_string(*variant.target)
+             << ",\"role\":" << json_string(build::role_name(spec.role))
+             << ",\"configuration\":" << json_string(build::configuration_name(spec.configuration))
+             << ",\"platform\":" << json_string(build::platform_name(spec.platform))
+             << ",\"native_platform\":" << json_string(unreal_detail::build_platform_name(host))
+             << ",\"stage\":" << json_string(package_stage_directory)
+             << ",\"archive\":" << json_string(package_archive_directory)
+             << ",\"outcome\":" << json_string(outcome);
+        if (exit_code)
+        {
+            file << ",\"exit_code\":" << *exit_code;
+        }
+
+        file << ",\"command\":[" << json_string(utf8(tools.dotnet));
+        for (const auto &arg : args)
+        {
+            file << ',' << json_string(arg);
+        }
+
+        file << "]}\n";
+        file.close();
+    };
+
+    bool complete = false;
+    try
+    {
+        exit_code = unreal_detail::launch(tools.dotnet, args, process, output / package_log_filename);
+        if (process.cancelled && process.cancelled())
+        {
+            throw std::runtime_error("Run cancelled");
+        }
+
+        complete = *exit_code == 0 && has_package_files(stage) && has_package_files(archive);
+        outcome = complete ? "succeeded" : *exit_code == 0 ? "evidence_unavailable" : "failed";
+    }
+    catch (...)
+    {
+        if (process.cancelled && process.cancelled())
+        {
+            outcome = "cancelled";
+        }
+
+        report();
+        throw;
+    }
+
+    report();
+    return complete ? 0 : 1;
+}
+} // namespace
+
 QualifyBuildTarget unreal_build_target_resolver(fs::path root, fs::path project, HostTarget host)
 {
     return [root = std::move(root), project = std::move(project), host,
             discovery = std::optional<UnrealTargetDiscovery>{}](
                const build::BuildSpecification &spec, const ResolvedPackageOptions &package) mutable {
-        using namespace build;
-        if ((!package.scenes.empty() || package.boot || package.strict.value_or(false)) &&
-            (spec.role != BuildRole::Game || spec.configuration != BuildConfiguration::Development))
+        if (spec.operation == build::BuildOperation::Package)
         {
-            throw std::invalid_argument(
-                "Unreal selected-scene, boot and strict packaging require the Game Development variant");
+            validate_package_variant(spec, package);
         }
 
         if (!discovery)
@@ -360,22 +509,66 @@ QualifyBuildTarget unreal_build_target_resolver(fs::path root, fs::path project,
     };
 }
 
+std::vector<std::string> unreal_detail::package_variant_arguments(const ResolvedBuild &variant,
+                                                                  HostTarget host, const fs::path &project,
+                                                                  const fs::path &stage,
+                                                                  const fs::path &archive)
+{
+    using namespace build;
+    const auto &spec = variant.specification;
+    if (spec.operation != BuildOperation::Package ||
+        resolve(spec.operation, {spec.role, spec.configuration, spec.platform}, host) != spec)
+    {
+        throw std::logic_error("Expected a native Unreal package specification");
+    }
+
+    const bool server = spec.role == BuildRole::Server;
+    std::vector<std::string> args{
+        "BuildCookRun",
+        "-project=" + utf8(project),
+        (server ? "-serverplatform=" : "-platform=") + std::string(build_platform_name(host)),
+        (server ? "-serverconfig=" : "-clientconfig=") +
+            std::string(unreal_target_metadata::configuration_label(spec.configuration)),
+        "-build",
+        "-cook",
+        "-stage",
+        "-pak",
+        "-package",
+        "-unattended",
+        "-nop4"};
+    if (variant.target)
+    {
+        args.emplace_back("-target=" + *variant.target);
+    }
+
+    if (server)
+    {
+        args.insert(args.end(), {"-server", "-noclient"});
+    }
+    else if (spec.role == BuildRole::Client)
+    {
+        args.emplace_back("-client");
+    }
+
+    if (!stage.empty())
+    {
+        args.emplace_back("-stagingdirectory=" + utf8(stage));
+    }
+
+    if (!archive.empty())
+    {
+        args.insert(args.end(), {"-archive", "-archivedirectory=" + utf8(archive)});
+    }
+
+    return args;
+}
+
 std::vector<std::string> package_arguments(const std::string &project, const std::string &archive,
                                            HostTarget target)
 {
-    return {"BuildCookRun",
-            "-project=" + project,
-            std::string("-platform=") + unreal_platform(target).name,
-            "-clientconfig=Development",
-            "-build",
-            "-cook",
-            "-stage",
-            "-pak",
-            "-package",
-            "-archive",
-            "-archivedirectory=" + archive,
-            "-unattended",
-            "-nop4"};
+    const ResolvedBuild legacy{build::resolve(build::BuildOperation::Package, {}, target)};
+    return unreal_detail::package_variant_arguments(legacy, target, from_utf8(project), {},
+                                                    from_utf8(archive));
 }
 
 int execute(const UnrealTools &tools, const ResolvedStep &step, HostTarget target, const fs::path &project,
@@ -387,19 +580,31 @@ int execute(const UnrealTools &tools, const ResolvedStep &step, HostTarget targe
         verified->reset();
     }
 
-    if (step.operation == Operation::Package && step.build && step.build->target)
+    if (step.operation == Operation::Package)
     {
-        throw std::invalid_argument("Execution of inspected package variants is not implemented");
-    }
+        const ResolvedBuild legacy{build::resolve(build::BuildOperation::Package, {}, target)};
+        const auto &variant = step.build ? *step.build : legacy;
+        if (!variant.target && variant.specification != legacy.specification)
+        {
+            throw std::invalid_argument("Unreal package variant needs a qualified target");
+        }
 
-    if (!step.package.scenes.empty() || step.package.boot || step.package.strict.value_or(false))
-    {
+        validate_package_variant(variant.specification, step.package);
+        if (!step.package.scenes.empty() || step.package.boot || step.package.strict.value_or(false))
+        {
 #ifdef _WIN32
-        return unreal_detail::package_selected(tools.root, target, step.package, project, output, verified,
-                                               process);
+            return unreal_detail::package_selected(tools.root, target, variant, step.package, project, output,
+                                                   verified, process);
 #else
-        throw std::invalid_argument("Unreal selected packaging requires a qualified installation and mode");
+            throw std::invalid_argument(
+                "Unreal selected packaging requires a qualified installation and mode");
 #endif
+        }
+
+        if (variant.target)
+        {
+            return package_variant(tools, variant, target, project, output, process);
+        }
     }
 
     const auto operation = step.operation;
@@ -458,18 +663,6 @@ int execute(const UnrealTools &tools, const ResolvedStep &step, HostTarget targe
 
     auto args = package_arguments(utf8(project), utf8(output), target);
     args.insert(args.begin(), utf8(tools.automation));
-    auto status = launch(tools.dotnet, args, process);
-    if (status == 0 && fs::is_directory(output))
-    {
-        for (const auto &f : fs::recursive_directory_iterator(output))
-        {
-            if (f.is_regular_file() && f.file_size() > 0)
-            {
-                return 0;
-            }
-        }
-    }
-
-    return 1;
+    return launch(tools.dotnet, args, process) == 0 && has_package_files(output) ? 0 : 1;
 }
 } // namespace dh

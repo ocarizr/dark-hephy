@@ -37,11 +37,29 @@ pipeline compile_editor {
 }
 ~~~
 
-`run` verifies the selected environment before invoking the build. A workflow with an unsupported or ambiguous target, or an explicit package variant, stops before setup and engine execution. A build can precede a legacy package in the same workflow. The package still performs its own existing build and cook.
+`run` verifies the selected environment before invoking the build. A workflow with an unsupported or ambiguous target stops before setup and engine execution. A build can precede a legacy package in the same workflow. The package still performs its own existing build and cook.
 
 Each attempted build step writes `step-N/build-result.json` with the project, engine root, variant, command and outcome. It records the child exit code when available. A successful standalone build links to its UBT manifest and a retained copy of the matching project target receipt. `binaries` lists nonempty project executable and library products confirmed by both documents. `engine_launch` identifies a verified engine executable, such as the stock executable used by a content-only build. Unreal writes products in their normal project locations. On an up-to-date build, UBT supplies a new manifest for the requested variant and the result lists the verified existing binaries. Preflight keeps its default Editor selection through AutomationTool, then validates and runs smoke tests. Its build report records the command outcome even on an installation that supplies no usable manifest.
 
 On Epic Launcher UE 5.8.4 (CL 58902052, BuildId 55116800), a disposable HarborGame C++ project produced `HarborGame.exe` for Game Development, `HarborGame-Win64-DebugGame.exe` for Game DebugGame and `UnrealEditor-HarborGame.dll` for Editor Development. A repeat Game Development build confirmed the existing executable. Client and Server command mapping has deterministic test coverage. The audited Launcher builds lack both roles. [Target discovery matrix](unreal-target-discovery.md#windows-x64-observation)
+
+## Package an Unreal target
+
+A pipeline can build, cook, stage and archive several variants in order.
+
+~~~text
+pipeline desktop_packages {
+  package { configuration = "development" }
+  package { configuration = "shipping" }
+  package { configuration = "debuggame" }
+}
+~~~
+
+Game, Client and Server support Development, Shipping and DebugGame when target discovery qualifies the exact variant. Use `role = "client"` or `role = "server"` when the project and engine provide that role. Editor packaging is invalid. The supplied platform must be native. Named `plan` and `doctor` show the target selected for each step. `run` verifies the environment before engine execution.
+
+An explicit ordinary package archives under `step-N/archive` and retains `step-N/stage`. Its `package-result.json` records the selected target, role, configuration, platform, command, outcome and available exit code. The step also keeps the AutomationTool console and internal logs. A bare package retains its original Game Development behavior and archive layout.
+
+Selected-scene packages use the qualified Win64 Launcher legacy Pak path for the Game role. Development, Shipping and DebugGame can check the selected maps and strict inventory. Development and DebugGame can also verify boot. Shipping boot is rejected in planning because verification requires runtime log evidence. Publish requires a preceding strict package using the legacy Game Development identity with no explicit role, configuration or platform. [Qualification results](unreal-package-qualification.md#configurable-win64-packaging)
 
 ## Inspect workflow dependencies
 
@@ -137,7 +155,7 @@ The run writes `environment.json` under the run output for a custom environment 
 
 Copy [the Harbor example](../examples/project/Build.dh) into your game checkout as `Build.dh`. Update the project path and map IDs to match your game. The example uses two `/Game` map package names, selects both maps, boots into `harbor`, verifies the package strictly and publishes the verified stage to the `qa` directory store.
 
-Provision an exact Epic Launcher build from the [Unreal qualification matrix](unreal-package-qualification.md#build-matrix), spanning 5.3.2 through 5.9 Preview 2, with its Win64 components and matching toolchain. Selected-scene packaging, explicit boot verification and strict inventory are qualified for Win64 Development legacy Pak. The adapter uses an isolated project copy and forces legacy Pak for this path. Other platforms, configurations, distributions and IoStore are outside this qualification.
+Provision an exact Epic Launcher build from the [Unreal qualification matrix](unreal-package-qualification.md#build-matrix), spanning 5.3.2 through 5.9 Preview 2, with its Win64 components and matching toolchain. Verified publication uses the Win64 Game Development legacy Pak identity. The adapter uses an isolated project copy and forces legacy Pak for this path.
 
 For a private local trial, leave `DARKHEPHY_PROFILE` unset and use the sample's relative `artifacts/qa` store. That path resolves beneath the directory containing `Build.dh`. Point the engine variable to the actual installation and run:
 

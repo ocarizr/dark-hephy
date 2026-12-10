@@ -28,6 +28,26 @@ Install both MSVC v143 x64/x86 components side by side and keep the existing Win
 
 When qualifying an additional build, resolve the exact engine identity and check the matching compiler, linker, runtime libraries and SDK before generating fixtures. Pin the compiler and SDK in the disposable project. Run a build-only UBT smoke check for the Win64 Development game target before the first cook, and confirm the selected compiler and SDK in its log. Installation and compiler discovery alone leave runtime qualification pending.
 
+## Configurable Win64 packaging
+
+The 0.2.6 run used Epic Launcher UE 5.8.4 (CL 58902052, editor BuildId 55116800) and a fresh copy of the HarborGame C++ compilation fixture. UBT selected MSVC 14.50.35739 from family 14.50.35717 and Windows SDK 10.0.26100.0. The fixture used its generated maps and native sources. The mixed workflow resolved `HarborGame` for each of the three Game steps and passed the corresponding `-clientconfig` to AutomationTool.
+
+| Step | Win64 Game configuration | Executable under `Windows/HarborGame/Binaries/Win64` | Bytes |
+| --- | --- | --- | ---: |
+| 1 | Development | `HarborGame.exe` | 219,539,456 |
+| 2 | Shipping | `HarborGame-Win64-Shipping.exe` | 100,619,264 |
+| 3 | DebugGame | `HarborGame-Win64-DebugGame.exe` | 219,558,912 |
+
+All three AutomationTool invocations returned 0. Each staged executable had the same SHA-256 as its archived counterpart. The run retained `stage`, `archive`, `package-result.json` and AutomationTool logs under each separate step directory. The local evidence root is `D:/b6-qual/final`.
+
+The strict selected-scene Shipping and DebugGame packages both shipped 136 package IDs with no missing or unexpected entries. DebugGame booted `/Game/Maps/Requested` as the first world started for play using the staged configuration-specific executable. Shipping inventory ran without boot. A Shipping boot request with a leading setup step failed in planning with exit 2 and created no run output. The selected cases retained inventory, UAT, Pak and boot evidence where applicable under `D:/b6-qual/ship` and `D:/b6-qual/dbg`.
+
+The DebugGame negative control forced `/Game/Maps/Contamination/Unrelated` to cook. It still verified boot into the requested map, found that single unexpected package and stopped the workflow with exit 1 before the next package. The control's logs and failed inventory are under `D:/b6-bad/fail`.
+
+The legacy Development case verified strict inventory and boot, then published twice to the same receipt under the existing `unreal-win64-development-legacy-pak` identity. Its run output is `D:/b6-qual/legacy` and its store is `D:/b6-qual/qa`.
+
+Deterministic fixtures cover Client and Server target, role, configuration and platform arguments. The audited Launcher matrices lack those roles. Real Client and Server packaging, Linux and macOS packaging, source-engine qualification and Lyra qualification remain unverified. Explicit variants cannot publish through the legacy QA artifact identity. Scene selection and inventory verification require a qualified Win64 Launcher Game package using legacy Pak.
+
 ## Versioned default environment
 
 The Unreal adapter's `engine.default` recipe version 2 accepts the seven exact identities in the build matrix. It matches the Epic Launcher distribution, version and preview number, changelist, and editor BuildId. The supported pair is a Windows x64 host and a Win64 target. An unknown identity or another host or target produces a diagnostic. Named doctor identifies the installation from the recorded Build.version, InstalledBuild.txt and UnrealEditor.modules fingerprints.

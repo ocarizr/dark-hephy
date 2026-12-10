@@ -177,7 +177,7 @@ TEST_CLASS(UnrealTests)
             [] { dh::locate("absent-unreal-fixture", dh::current_host_target()); });
     }
 
-    TEST_METHOD(RejectsStrictSelectionForExactShippingVariant)
+    TEST_METHOD(RejectsBootForExactShippingVariant)
     {
         using namespace dh::build;
         const auto host = dh::current_host_target();
@@ -190,12 +190,36 @@ TEST_CLASS(UnrealTests)
         try
         {
             qualify(spec, options);
-            Assert::Fail(L"Expected selected packaging to reject the Shipping variant");
+            Assert::Fail(L"Expected boot verification to reject Shipping");
         }
         catch (const std::invalid_argument &error)
         {
-            Assert::IsTrue(std::string_view(error.what()).find("require the Game Development variant") !=
+            Assert::IsTrue(std::string_view(error.what()).find("Shipping boot verification is unsupported") !=
                            std::string_view::npos);
+        }
+    }
+
+    TEST_METHOD(RejectsSelectedClientAndServerBeforeDiscovery)
+    {
+        using namespace dh::build;
+        constexpr auto host = dh::HostTarget::Windows;
+        const auto qualify = dh::unreal_build_target_resolver({}, {}, host);
+        dh::ResolvedPackageOptions options;
+        options.scenes.push_back({"harbor", "/Game/Harbor", {}});
+        options.strict = true;
+        for (const auto role : {BuildRole::Client, BuildRole::Server})
+        {
+            const auto spec = resolve(BuildOperation::Package, {role, BuildConfiguration::Development}, host);
+            try
+            {
+                qualify(spec, options);
+                Assert::Fail(L"Expected selected packaging to require a Game target");
+            }
+            catch (const std::invalid_argument &error)
+            {
+                Assert::IsTrue(std::string_view(error.what()).find("require the Game role on Win64") !=
+                               std::string_view::npos);
+            }
         }
     }
 
