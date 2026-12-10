@@ -23,7 +23,23 @@
       <Item Name="Engine">engine_resource</Item>
       <Item Name="Host Target">host_target</Item>
       <Item Name="Steps">resolved_steps</Item>
+      <Item Name="Environment">environment_plan</Item>
     </Expand>
+  </Type>
+  <Type Name="dh::EnvironmentPlan">
+    <DisplayString>{recipe} ({status})</DisplayString>
+    <Expand><Item Name="Reason">reason</Item><Item Name="Requirements">requirements</Item><Item Name="Setup Actions">actions</Item></Expand>
+  </Type>
+  <Type Name="dh::PlannedDependency">
+    <DisplayString>{dependency.id} ({disposition})</DisplayString>
+    <Expand><Item Name="Inspection">dependency.inspection</Item><Item Name="From Engine">dependency.from_engine</Item><Item Name="Reason">reason</Item></Expand>
+  </Type>
+  <Type Name="dh::StagedActivation">
+    <DisplayString>{id} {version}</DisplayString>
+    <Expand><Item Name="Staged Source">source</Item><Item Name="Destination">destination</Item></Expand>
+  </Type>
+  <Type Name="dh::HostProfile">
+    <Expand><Item Name="Effects">effects</Item><Item Name="Allowed Store Roots">allowed_roots</Item><Item Name="Preparation Grants">preparation</Item></Expand>
   </Type>
   <Type Name="dh::ResolvedStep">
     <DisplayString>{operation}</DisplayString>

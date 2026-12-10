@@ -7,12 +7,19 @@ namespace dh
 {
 inline constexpr std::string_view definition_format_version = "1";
 
-struct PublicationProfile
+struct StagedDependencyGrant
+{
+    environment::Version version;
+    std::string source_root;
+};
+
+struct HostProfile
 {
     std::set<std::string, std::less<>> effects;
     std::map<std::string, std::string, std::less<>> allowed_roots;
+    std::map<environment::RequirementId, StagedDependencyGrant> preparation;
 };
 
-PublicationProfile parse_publication_profile(std::string_view text);
+HostProfile parse_host_profile(std::string_view text);
 Definition parse(std::string_view text);
 } // namespace dh

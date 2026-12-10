@@ -132,9 +132,9 @@ class Reader
         return result;
     }
 
-    PublicationProfile profile()
+    HostProfile profile()
     {
-        PublicationProfile result;
+        HostProfile result;
         const auto fields = json_object([&](const std::string &key) {
             if (key == "schema")
             {
@@ -176,6 +176,10 @@ class Reader
                     result.allowed_roots.emplace(name, std::move(root));
                 });
             }
+            else if (key == "prepare")
+            {
+                preparation_grants(result);
+            }
             else if (key == "source")
             {
                 quoted();
@@ -210,6 +214,51 @@ class Reader
     std::string_view input;
     size_t offset;
     bool allow_comments;
+
+    void preparation_grants(HostProfile &profile)
+    {
+        using environment::RequirementKind;
+        json_object([&](const std::string &key) {
+            const auto kind = key == environment::kind_name(RequirementKind::tool) ? RequirementKind::tool
+                              : key == environment::kind_name(RequirementKind::sdk)
+                                  ? RequirementKind::sdk
+                                  : RequirementKind::runtime;
+            if (kind == RequirementKind::runtime)
+            {
+                fail("unknown profile preparation kind: " + key);
+            }
+
+            json_object([&](const std::string &name) {
+                std::optional<environment::Version> version;
+                std::string root;
+                json_object([&](const std::string &field) {
+                    if (field == "version")
+                    {
+                        version = environment::parse_version(quoted());
+                        if (!version)
+                        {
+                            fail("preparation grant requires a numeric version");
+                        }
+                    }
+                    else if (field == "sourceRoot")
+                    {
+                        root = quoted();
+                    }
+                    else
+                    {
+                        fail("unknown profile preparation field: " + field);
+                    }
+                });
+                if (!version || root.empty())
+                {
+                    fail("preparation grant requires version and sourceRoot");
+                }
+
+                profile.preparation.emplace(environment::RequirementId{kind, name},
+                                            StagedDependencyGrant{*version, std::move(root)});
+            });
+        });
+    }
 
     bool consume_comma()
     {
@@ -662,7 +711,7 @@ class Reader
 
 namespace dh
 {
-PublicationProfile parse_publication_profile(std::string_view text)
+HostProfile parse_host_profile(std::string_view text)
 {
     return syntax::Reader(text, false).profile();
 }

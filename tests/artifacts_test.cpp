@@ -127,7 +127,8 @@ pipeline both {
                   "{\"schema\":1,\"effects\":[" + std::string(effects) + "],\"stores\":{" + stores + "}}");
         };
         const auto resolve = [&](const dh::ResolvedPlan *plan, bool running = false) {
-            return dh::cli::publication_destinations(fixture.root, file, profile_path.c_str(), plan, running);
+            dh::cli::OperatorProfile operator_profile(profile_path.c_str());
+            return dh::cli::publication_destinations(fixture.root, file, operator_profile, plan, running);
         };
 
         set_profile(R"("read","write_scratch","publish")", false);

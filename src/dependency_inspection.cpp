@@ -33,6 +33,12 @@ std::filesystem::path worker_dependency_root()
     return root ? std::filesystem::path(root) : std::filesystem::path{};
 }
 
+std::filesystem::path dependency_installation(const std::filesystem::path &root,
+                                              const environment::RequirementId &id)
+{
+    return root / environment::kind_name(id.kind) / from_utf8("id-" + id.name);
+}
+
 environment::Observation observe_custom_requirement(const std::filesystem::path &root,
                                                     const environment::RequirementId &id)
 {
@@ -46,7 +52,7 @@ environment::Observation observe_custom_requirement(const std::filesystem::path 
                     " to an absolute worker dependency directory"};
     }
 
-    const auto installation = root / environment::kind_name(id.kind) / from_utf8("id-" + id.name);
+    const auto installation = dependency_installation(root, id);
     const auto manifest = installation / "version.txt";
     try
     {

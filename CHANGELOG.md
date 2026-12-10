@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.1.19
+
+### Added
+
+- Preview custom environments and setup-only pipelines with `darkhephy plan NAME`. Text and JSON show inspected dependencies, blockers and ordered preparation actions for matching operator-authorized staged payloads. Planning stays read-only.
+
 ## 0.1.18
 
 ### Added

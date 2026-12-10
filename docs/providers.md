@@ -91,6 +91,25 @@ The host profile is operator-owned, outside the game checkout. Its schema maps e
 
 Provider settings never override pipeline semantics invisibly. A profile may locate a tool or deny an effect. A profile-selected test harness, target mapping or cache impacting the result must appear in the plan/provenance. Missing permissions, credentials or capabilities identify the binding and operation without exposing secret material.
 
+### Environment preparation grants
+
+An operator can add a `prepare` object to the existing schema 1 profile. Keys under `prepare` are `tool` and `sdk`. Each grant names one declared dependency and specifies one exact numeric `version` and an absolute `sourceRoot`. The example authorizes preparation of compiler 3.2 for any selected workflow that requires that exact tool and declares setup.
+
+~~~json
+{
+  "schema": 1,
+  "prepare": {
+    "tool": {
+      "compiler": { "version": "3.2", "sourceRoot": "D:/WorkerStaging" }
+    }
+  }
+}
+~~~
+
+The staged source uses the [worker dependency layout](workflows.md#inspect-workflow-dependencies). In this example it is `D:/WorkerStaging/tool/id-compiler`. The operator creates `DARKHEPHY_DEPENDENCY_ROOT` ahead of time and the planner requires the destination dependency directory to be absent. A grant covers reading that named staged entry and writing only its matching entry beneath the configured dependency root. The planner verifies the staged payload and version through the same read-only probe used for installed custom dependencies. A matching grant with missing, unreadable, or incompatible staged data leaves the requirement blocked.
+
+Keep the profile and roots under operator control. An omitted grant denies preparation, and a legacy profile with no `prepare` field continues to work for publication. Preparation grants are independent of publication effects and store roots. The planner consults the grants only for matching missing custom requirements in the selected workflow. [Preview environment setup](workflows.md#preview-environment-setup)
+
 ### Planned v1 operator profile
 
 The service account sets `DARKHEPHY_PROFILE` to an absolute path it controls. Without an explicit profile, use the installed built-ins, the current worktree, the engine's project association, scratch storage and local directory stores under the project. On an untrusted CI worker the provisioner must supply a restricted profile. The job's launcher owns the environment and profile file permissions. A field in a game definition cannot select another profile or elevate its permissions.

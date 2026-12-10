@@ -59,6 +59,32 @@ Place one numeric version in each `version.txt`, such as 3.2.0. The tool entry m
 
 Each row gives the state, required constraint, detected version when available and the evidence or action to take. Satisfied means the observed files and metadata meet the requirement. Missing means expected payload is absent. Incompatible means the known version falls outside the constraint. Undetectable means the location or evidence cannot establish the requirement. Exit status 0 means all requirements are satisfied, 2 means invalid arguments or selected workflow or recipe declarations, and 3 means some requirements could not be satisfied or the host or installation could not be inspected. The inspection reads files and host metadata without running the workflow, probing artifact stores, installing dependencies or writing results.
 
+## Preview environment setup
+
+Choose an environment to inspect its dependencies while planning. Add `setup` as the first operation to ask for preparation of missing requirements. A setup-only pipeline previews preparation without adding any engine operations. With no setup, a missing requirement blocks the plan even if the operator has granted preparation.
+
+~~~text
+pipeline prepare_studio {
+  environment = "studio"
+  setup
+}
+~~~
+
+~~~powershell
+$env:DARKHEPHY_DEPENDENCY_ROOT = 'D:/WorkerDeps'
+$env:DARKHEPHY_PROFILE = 'D:/WorkerConfig/profile.json'
+darkhephy plan prepare_studio
+darkhephy plan prepare_studio --json
+~~~
+
+The plan reuses installed dependencies that satisfy their constraints. With a setup step, it can propose `activate_staged_dependency` for a missing custom tool or SDK if an [operator profile grant](providers.md#environment-preparation-grants) matches its exact version and a separate staging root contains a matching payload. Each action reports its read source and write destination. An existing incomplete destination, incompatible installation, missing staged payload, or absent grant blocks that requirement. Unverified versions remain undetectable. Unreal recipe prerequisites and strict package capabilities still require their existing qualification and installed dependencies.
+
+Environment status is `ready` when all requirements are satisfied, `preparable` when all remaining requirements have actions, `blocked` when any requirement has a known blocker or denial, and `unknown` when evidence is incomplete and there is no known blocker. Exit status is 0 for ready or preparable plans and for legacy offline previews, 2 for invalid arguments, bindings, capabilities or profile configuration, and 3 for blocked or unknown environments. Workflows that use only `engine.default` without setup keep the existing offline preview when the Unreal recipe cannot be resolved. An offline preview omits the environment report and carries no dependency-readiness result.
+
+Text and JSON present requirements in kind and name order, and setup actions follow that same order. JSON adds `environment` with the selected `recipe`, `status`, any recipe-level `reason`, and `requirements`. Requirement rows include `kind`, `name`, `inspection`, `disposition`, `detail`, `required_version`, and `detected_version` or a planning `reason` when available. A setup step includes `setup.actions`, which is empty when every requirement is reused or no action is available. A blocked plan can still show actions for other requirements.
+
+Planning reads metadata and directory state. It starts no dependency or game process and creates no files. Setup actions describe possible effects for operator review. This release provides no downloads, installers, activation implementation, or runtime execution for custom environments or setup.
+
 ## Publish a verified QA package
 
 Copy [the Harbor example](../examples/project/Build.dh) into your game checkout as `Build.dh`. Update the project path and map IDs to match your game. The example uses two `/Game` map package names, selects both maps, boots into `harbor`, verifies the package strictly and publishes the verified stage to the `qa` directory store.
@@ -98,7 +124,7 @@ Pass `--file PATH` to `check`, `doctor`, `plan` or `run` to use a definition oth
 | Command | What it does |
 | --- | --- |
 | `darkhephy check` | Validates the whole definition, scene and publish bindings, and authorization and paths for every declared store. It needs no installed engine or game assets. Paths may require filesystem access. |
-| `darkhephy plan NAME` | Resolves the named workflow and its capabilities without executing steps. Bare previews work without Unreal. For selected scenes, planning inspects the engine supplied by `DARKHEPHY_ENGINE_ROOT`. It resolves only stores used by the selected workflow and prints the destination for each publish. |
+| `darkhephy plan NAME` | Resolves the named workflow, capabilities, and available environment evidence without executing steps. Bare previews work without Unreal. For selected scenes, planning inspects the engine supplied by `DARKHEPHY_ENGINE_ROOT`. It resolves only stores used by the selected workflow and prints the destination for each publish. |
 | `darkhephy run NAME` | Resolves the same workflow, locates the project and engine tools, and executes the steps in order. It stops at the first failure. |
 
 `darkhephy plan NAME --json` prints a single object with `workflow`, `engine_provider`, `host_target` and ordered `steps`. Each step has `operation` and `required_capabilities`. A package step includes `package` when it has options. Its `scenes` array and `boot` object use `name` and `asset_id` strings. Its `strict` field is a boolean. Omitted fields stay absent. Publish steps include a `publish` object with the write effect, directory provider, store name, resolved path and one-based `package_step`. A preview checks the requested capabilities and destination policy. The package inventory and store commit are verified during execution.
