@@ -2456,7 +2456,7 @@ def test_installer_preview_requires_explicit_grant_and_never_launches(
 def test_source_override_reports_checkout_and_partial_tools(
     tmp_path, run, monkeypatch, build_variant_fixture
 ):
-    fallback, _, write, _, define, _ = build_variant_fixture
+    fallback, platform, write, _, define, _ = build_variant_fixture
     define("validate")
     source = tmp_path / "Source Engine"
     version = source / "Engine/Build/Build.version"
@@ -2476,11 +2476,17 @@ def test_source_override_reports_checkout_and_partial_tools(
     initial = run("doctor", "--engine", source, code=3, stderr="")
     assert "source checkout" in initial
     assert revision in initial
-    for tool in (
-        "UE5.sln",
-        "Engine/Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.dll",
-    ):
-        write(source / tool)
+    project_files = {
+        "windows": "UE5.sln",
+        "linux": "Makefile",
+        "macos": "UE5.xcworkspace",
+    }[platform]
+    if platform == "macos":
+        (source / project_files).mkdir()
+    else:
+        write(source / project_files)
+
+    write(source / "Engine/Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.dll")
 
     before = {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*")}
     for command in ("plan", "doctor"):
@@ -2494,7 +2500,7 @@ def test_source_override_reports_checkout_and_partial_tools(
         assert engine["changelist"] == 0
         assert engine["source_revision"] == revision
         assert engine["build_tool"]
-        assert engine["project_files"]
+        assert Path(engine["project_files"]) == source / project_files
         assert not engine["editor_command"]
         assert not engine["automation_tool"]
         assert "UnrealEditor-Cmd" in report["environment"]["reason"]

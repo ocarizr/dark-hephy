@@ -413,7 +413,8 @@ std::string missing_tools(const std::vector<std::string> &missing)
 
 UnrealEngineLifecycle inspect_lifecycle(const fs::path &root, HostTarget host, const NativePlatform &platform)
 {
-    UnrealEngineLifecycle evidence{.root = root};
+    UnrealEngineLifecycle evidence;
+    evidence.root = root;
     try
     {
         const auto version = metadata::read(root / build_version);
@@ -575,7 +576,8 @@ UnrealEngineLifecycle inspect_lifecycle(const fs::path &root, HostTarget host, c
 
 EngineEvidence inspect_engine(const fs::path &root, HostTarget host, const NativePlatform &platform)
 {
-    EngineEvidence evidence{.lifecycle = inspect_lifecycle(root, host, platform)};
+    EngineEvidence evidence;
+    evidence.lifecycle = inspect_lifecycle(root, host, platform);
     evidence.blocker = evidence.lifecycle.metadata_blocker;
     if (evidence.lifecycle.distribution == UnrealBuildDistribution::Installed)
     {

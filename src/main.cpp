@@ -1556,13 +1556,14 @@ int dispatch(const Options &o)
             engine = inspect_unreal_engine(require_engine_root(o), host);
             if (o.command != Command::Run && !o.engine.empty() && !engine->metadata_blocker.empty())
             {
-                return EnvironmentInspection{.unresolved_recipe = engine->metadata_blocker};
+                return EnvironmentInspection{.requirements = {},
+                                             .unresolved_recipe = engine->metadata_blocker};
             }
 
             const auto blocker = source_operation_blocker(*engine, selected.steps);
             if (!blocker.empty())
             {
-                return EnvironmentInspection{.unresolved_recipe = blocker};
+                return EnvironmentInspection{.requirements = {}, .unresolved_recipe = blocker};
             }
         }
 
