@@ -16,8 +16,8 @@ std::vector<Step> workflow_steps(const Definition &file, std::string_view name)
 
     for (const auto &operation : operations)
     {
-        if (operation.operation != Operation::Publish && operation.allowed_in_pipeline &&
-            operation.spelling == name)
+        if (operation.spelling == name &&
+            std::ranges::find(builtin_workflows, name) != std::end(builtin_workflows))
         {
             return {{operation.operation}};
         }
@@ -25,10 +25,83 @@ std::vector<Step> workflow_steps(const Definition &file, std::string_view name)
 
     if (auto entry = file.pipelines.find(name); entry != file.pipelines.end())
     {
-        return entry->second;
+        return entry->second.steps;
     }
 
     throw std::invalid_argument("Unknown workflow: " + std::string(name));
+}
+
+const char *requirement_kind_name(environment::RequirementKind kind)
+{
+    switch (kind)
+    {
+    case environment::RequirementKind::tool:
+        return "tool";
+    case environment::RequirementKind::sdk:
+        return "sdk";
+    case environment::RequirementKind::runtime:
+        return "runtime";
+    }
+
+    throw std::logic_error("Unknown environment requirement kind");
+}
+
+void validate_environment_declarations(const Definition &file)
+{
+    std::vector<environment::Recipe> catalog;
+    catalog.reserve(file.environments.size());
+    for (const auto &[name, declaration] : file.environments)
+    {
+        environment::Recipe recipe{{name}, {}, {}, {}, {}};
+        // The engine default has no concrete recipe in this release.
+        if (declaration.parent && declaration.parent->value.name != engine_default_environment)
+        {
+            recipe.parent = declaration.parent->value;
+        }
+
+        for (const auto &[id, requirement] : declaration.requirements)
+        {
+            recipe.requirements.push_back(
+                {id, environment::VersionConstraint::exact(requirement.version.value)});
+        }
+
+        catalog.push_back(std::move(recipe));
+    }
+
+    for (const auto &recipe : catalog)
+    {
+        const auto result = environment::resolve(catalog, std::span(&recipe.id, 1));
+        if (const auto *reference = std::get_if<environment::RecipeConflict>(&result))
+        {
+            // Duplicate names are rejected by the parser and cannot enter the definition map.
+            const auto &path = reference->path;
+            const auto &parent = *file.environments.at(path.at(path.size() - 2).name).parent;
+            if (reference->issue == environment::RecipeIssue::missing)
+            {
+                throw std::invalid_argument(
+                    at_source(parent.source, "unknown parent environment '" + parent.value.name + "'"));
+            }
+
+            std::string message = "environment inheritance cycle: " + path.front().name;
+            for (const auto &node : std::span(path).subspan(1))
+            {
+                message += " -> " + node.name;
+            }
+
+            throw std::invalid_argument(at_source(parent.source, message));
+        }
+
+        if (const auto *conflict = std::get_if<environment::VersionConflict>(&result))
+        {
+            const auto &first = conflict->first.recipe.name;
+            const auto &second = conflict->second.recipe.name;
+            const auto &requirement = file.environments.at(second).requirements.at(conflict->id);
+            const auto message = std::string("conflicting versions for ") +
+                                 requirement_kind_name(conflict->id.kind) + " '" + conflict->id.name +
+                                 "' in environments '" + first + "' and '" + second + "'";
+            throw std::invalid_argument(at_source(requirement.version.source, message));
+        }
+    }
 }
 
 Capability operation_capability(Operation operation)
@@ -44,6 +117,7 @@ Capability operation_capability(Operation operation)
     case Operation::Package:
         return Capability::DevelopmentPackage;
     case Operation::Publish:
+    case Operation::Setup:
         break;
     }
 
@@ -229,9 +303,19 @@ void validate_bindings(const Definition &file)
         }
     }
 
-    for (const auto &[name, steps] : file.pipelines)
+    validate_environment_declarations(file);
+    for (const auto &[name, pipeline] : file.pipelines)
     {
+        const auto selected = pipeline.selected_environment();
+        if (selected != engine_default_environment && !file.environments.contains(selected))
+        {
+            throw std::invalid_argument(at_source(pipeline.environment->source,
+                                                  "unknown environment '" + std::string(selected) + "'"));
+        }
+
+        const auto &steps = pipeline.steps;
         size_t package_step = 0;
+        bool has_setup = false;
         for (size_t index = 0; index < steps.size(); ++index)
         {
             const auto &step = steps[index];
@@ -244,7 +328,46 @@ void validate_bindings(const Definition &file)
             {
                 bind_publish(file, step, package_step ? &steps[package_step - 1] : nullptr, package_step);
             }
+            else if (step.operation == Operation::Setup)
+            {
+                if (has_setup)
+                {
+                    throw std::invalid_argument(at_source(step.source, "setup may appear only once"));
+                }
+
+                if (index != 0)
+                {
+                    throw std::invalid_argument(at_source(step.source, "setup must be the first operation"));
+                }
+
+                has_setup = true;
+            }
         }
+    }
+}
+
+void require_supported_environment(const Definition &file, std::string_view name)
+{
+    const auto entry = file.pipelines.find(name);
+    if (entry == file.pipelines.end())
+    {
+        return;
+    }
+
+    const auto &pipeline = entry->second;
+    const auto setup = std::ranges::find(pipeline.steps, Operation::Setup, &Step::operation);
+    if (setup != pipeline.steps.end())
+    {
+        throw std::invalid_argument(
+            at_source(setup->source, "setup is recognized but cannot run in this release"));
+    }
+
+    const auto selected = pipeline.selected_environment();
+    if (selected != engine_default_environment)
+    {
+        throw std::invalid_argument(at_source(pipeline.environment->source,
+                                              "custom environment '" + std::string(selected) +
+                                                  "' is recognized but cannot be used in this release"));
     }
 }
 
@@ -278,6 +401,7 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
 {
     const auto &adapter = resolve_adapter(adapters, file.engine.provider);
     validate_bindings(file);
+    require_supported_environment(file, name);
     ResolvedPlan result(name, file.engine, target);
     const auto steps = workflow_steps(file, name);
     size_t package_step = 0;

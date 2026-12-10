@@ -1,6 +1,7 @@
 #include "language.hpp"
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <set>
 #include <stdexcept>
 #include <utility>
@@ -31,6 +32,20 @@ enum class PublishField
     To,
 };
 
+enum class EnvironmentMember
+{
+    Extends,
+    Tool,
+    Sdk,
+};
+
+enum class RequirementField
+{
+    Version,
+};
+
+inline constexpr std::string_view pipeline_environment_field = "environment";
+
 template <typename Field> struct FieldSpec
 {
     Field field;
@@ -45,6 +60,11 @@ constexpr FieldSpec<PackageField> package_fields[]{
 constexpr FieldSpec<StoreField> store_fields[]{{StoreField::Provider, "provider"},
                                                {StoreField::Path, "path"}};
 constexpr FieldSpec<PublishField> publish_fields[]{{PublishField::To, "to"}};
+
+constexpr FieldSpec<EnvironmentMember> environment_members[]{{EnvironmentMember::Extends, "extends"},
+                                                             {EnvironmentMember::Tool, "tool"},
+                                                             {EnvironmentMember::Sdk, "sdk"}};
+constexpr FieldSpec<RequirementField> requirement_fields[]{{RequirementField::Version, "version"}};
 
 class Reader
 {
@@ -77,6 +97,17 @@ class Reader
 
                 result.stores.emplace(std::move(name), store());
             }
+            else if (declaration == pipeline_environment_field)
+            {
+                const auto start = location();
+                auto name = word();
+                if (result.environments.contains(name))
+                {
+                    fail("duplicate environment '" + name + "'", start);
+                }
+
+                result.environments.emplace(std::move(name), environment_declaration(start));
+            }
             else if (declaration == "pipeline")
             {
                 auto name = word();
@@ -86,37 +117,7 @@ class Reader
                     fail("duplicate or reserved workflow name");
                 }
 
-                expect("{");
-                auto &steps = result.pipelines[name];
-                while (!remaining().starts_with("}"))
-                {
-                    const auto start = location();
-                    const auto spelling = word();
-                    const auto operation = std::ranges::find(operations, spelling, &OperationSpec::spelling);
-                    if (operation == std::end(operations) || !operation->allowed_in_pipeline)
-                    {
-                        fail("unsupported operation: " + spelling, start);
-                    }
-
-                    Step step{operation->operation};
-                    if (step.operation == Operation::Package && remaining().starts_with("{"))
-                    {
-                        step.package = package();
-                    }
-                    else if (step.operation == Operation::Publish)
-                    {
-                        step.publish_to = publish();
-                    }
-
-                    steps.push_back(std::move(step));
-                }
-
-                if (steps.empty())
-                {
-                    fail("empty pipeline");
-                }
-
-                expect("}");
+                result.pipelines.emplace(std::move(name), pipeline());
             }
             else
             {
@@ -279,6 +280,157 @@ class Reader
 
         expect("=");
         return match->field;
+    }
+
+    Pipeline pipeline()
+    {
+        Pipeline result;
+        expect("{");
+        while (!remaining().starts_with("}"))
+        {
+            const auto start = location();
+            const auto spelling = word();
+            if (spelling == pipeline_environment_field)
+            {
+                if (result.environment)
+                {
+                    fail("duplicate field: " + spelling, start);
+                }
+
+                expect("=");
+                result.environment = environment_reference();
+                continue;
+            }
+
+            const auto operation = std::ranges::find(operations, spelling, &OperationSpec::spelling);
+            if (operation == std::end(operations) || !operation->allowed_in_pipeline)
+            {
+                fail("unsupported operation: " + spelling, start);
+            }
+
+            Step step{operation->operation, {}, {}, start};
+            if (step.operation == Operation::Package && remaining().starts_with("{"))
+            {
+                step.package = package();
+            }
+            else if (step.operation == Operation::Publish)
+            {
+                step.publish_to = publish();
+            }
+            else if (step.operation == Operation::Setup && remaining().starts_with("{"))
+            {
+                fail("setup is a bare operation");
+            }
+
+            result.steps.push_back(std::move(step));
+        }
+
+        if (result.steps.empty())
+        {
+            fail("empty pipeline");
+        }
+
+        expect("}");
+        return result;
+    }
+
+    EnvironmentReference environment_reference()
+    {
+        const auto start = location();
+        return {{quoted()}, start};
+    }
+
+    EnvironmentDeclaration environment_declaration(SourceLocation source)
+    {
+        EnvironmentDeclaration result{source, {}, {}};
+        expect("{");
+        while (!remaining().starts_with("}"))
+        {
+            const auto start = location();
+            const auto spelling = word();
+            const auto member =
+                std::ranges::find(environment_members, spelling, &FieldSpec<EnvironmentMember>::spelling);
+            if (member == std::end(environment_members))
+            {
+                fail("unknown environment member: " + spelling, start);
+            }
+
+            if (member->field == EnvironmentMember::Extends)
+            {
+                if (result.parent)
+                {
+                    fail("duplicate field: " + spelling, start);
+                }
+
+                expect("=");
+                result.parent = environment_reference();
+                continue;
+            }
+
+            const auto kind = member->field == EnvironmentMember::Tool ? environment::RequirementKind::tool
+                                                                       : environment::RequirementKind::sdk;
+            const auto name_source = location();
+            environment::RequirementId id{kind, word()};
+            if (result.requirements.contains(id))
+            {
+                fail("duplicate " + spelling + " requirement '" + id.name + "'", name_source);
+            }
+
+            result.requirements.emplace(std::move(id),
+                                        EnvironmentRequirement{name_source, requirement_version()});
+        }
+
+        expect("}");
+        return result;
+    }
+
+    Located<environment::Version> requirement_version()
+    {
+        expect("{");
+        std::set<RequirementField> seen;
+        std::optional<Located<environment::Version>> version;
+        while (!remaining().starts_with("}"))
+        {
+            read_field(requirement_fields, seen);
+            version = numeric_version();
+        }
+
+        if (!version)
+        {
+            fail("missing required field: version");
+        }
+
+        expect("}");
+        return *version;
+    }
+
+    Located<environment::Version> numeric_version()
+    {
+        const auto start = location();
+        const auto spelling = quoted();
+        std::string_view remaining_components = spelling;
+        environment::Version version{};
+        std::uint32_t *const components[]{&version.major, &version.minor, &version.patch, &version.revision};
+        for (auto *component : components)
+        {
+            const auto separator = remaining_components.find('.');
+            const auto digits = remaining_components.substr(0, separator);
+            const auto end = digits.data() + digits.size();
+            const auto [next, error] = std::from_chars(digits.data(), end, *component);
+            if (error != std::errc{} || next != end)
+            {
+                break;
+            }
+
+            if (separator == std::string_view::npos)
+            {
+                return {version, start};
+            }
+
+            remaining_components.remove_prefix(separator + 1);
+        }
+
+        fail("expected a version with one to four unsigned 32-bit decimal components", start);
     }
 
     EngineResource engine()

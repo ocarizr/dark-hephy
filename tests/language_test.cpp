@@ -17,7 +17,11 @@ TEST_CLASS(LanguageTests)
             dh::parse(R"(format 1 engine studio { project = "Game" } pipeline qa { validate package })");
         Assert::IsTrue(studio.engine.provider == "studio");
         Assert::IsTrue(unreal.engine.project == "My Game/Game.uproject");
-        Assert::IsTrue(studio.pipelines == unreal.pipelines);
+        const auto &unreal_steps = unreal.pipelines.at("qa").steps;
+        const auto &studio_steps = studio.pipelines.at("qa").steps;
+        Assert::AreEqual(unreal_steps.size(), studio_steps.size());
+        Assert::IsTrue(unreal_steps.at(0).operation == studio_steps.at(0).operation);
+        Assert::IsTrue(unreal_steps.at(1).operation == studio_steps.at(1).operation);
     }
 
     TEST_METHOD(RejectsUnknownEdition)
@@ -31,7 +35,40 @@ TEST_CLASS(LanguageTests)
 pipeline custom { package { scenes = ["night", "harbor"] strict = true boot = "harbor" } package }
 engine unreal { scenes = { harbor = "/Game/Harbor" night = "/Game/Night" } project = "Game.uproject" }
 )");
-        Assert::AreEqual(size_t{2}, file.pipelines.at("custom").size());
+        Assert::AreEqual(size_t{2}, file.pipelines.at("custom").steps.size());
+    }
+
+    TEST_METHOD(ParsesTypedEnvironmentRequirementsAndSelectionWithSources)
+    {
+        constexpr std::string_view source = R"(format 1
+pipeline qa {
+    setup
+    environment = "studio"
+}
+environment studio {
+    extends = "engine.default"
+    tool kit { version = "3.13.2" }
+    sdk kit { version = "4294967295.0.2.4" }
+}
+engine unreal { project = "Game.uproject" }
+)";
+        const auto file = dh::parse(source);
+        const auto &pipeline = file.pipelines.at("qa");
+        const auto &studio = file.environments.at("studio");
+        Assert::IsTrue(pipeline.selected_environment() == "studio");
+        Assert::IsTrue(dh::Pipeline{}.selected_environment() == dh::engine_default_environment);
+        Assert::AreEqual(source.find("\"studio\"") + 1, pipeline.environment->source.byte);
+        Assert::IsTrue(pipeline.steps.at(0).operation == dh::Operation::Setup);
+        Assert::AreEqual(source.find("setup") + 1, pipeline.steps.at(0).source.byte);
+        Assert::AreEqual(source.find("studio {") + 1, studio.source.byte);
+        Assert::IsTrue(studio.parent->value.name == dh::engine_default_environment);
+        Assert::AreEqual(source.find("\"engine.default\"") + 1, studio.parent->source.byte);
+        const auto &tool = studio.requirements.at({dh::environment::RequirementKind::tool, "kit"});
+        const auto &sdk = studio.requirements.at({dh::environment::RequirementKind::sdk, "kit"});
+        Assert::AreEqual(source.find("kit {") + 1, tool.source.byte);
+        Assert::AreEqual(source.find("\"3.13.2\"") + 1, tool.version.source.byte);
+        Assert::IsTrue(tool.version.value == dh::environment::Version{3, 13, 2});
+        Assert::IsTrue(sdk.version.value == dh::environment::Version{4294967295u, 0, 2, 4});
     }
 
     TEST_METHOD(RejectsEmptyPipeline)

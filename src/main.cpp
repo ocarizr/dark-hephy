@@ -558,9 +558,10 @@ int dispatch(const Options &o)
     auto adapter = dh::unreal_adapter;
     const auto pipeline = file.pipelines.find(o.name);
     if (file.engine.provider == dh::unreal_provider && pipeline != file.pipelines.end() &&
-        std::any_of(pipeline->second.begin(), pipeline->second.end(),
+        std::any_of(pipeline->second.steps.begin(), pipeline->second.steps.end(),
                     [](const auto &step) { return step.package.scenes.has_value(); }))
     {
+        dh::require_supported_environment(file, o.name);
         const auto root = engine_root(o);
         if (!root.empty())
         {

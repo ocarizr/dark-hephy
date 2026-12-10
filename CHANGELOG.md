@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.1.16
+
+### Added
+
+- Declare and inherit custom tool and SDK version requirements in format-1 definitions. Pipelines can select an environment and begin with a bare `setup` operation. `check` validates the declarations offline. `plan` and `run` report an error for pipelines that select a custom environment or request setup.
+
 ## 0.1.15
 
 ### Added

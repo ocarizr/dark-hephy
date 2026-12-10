@@ -1,6 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <AutoVisualizer xmlns="http://schemas.microsoft.com/vstudio/debugger/natvis/2010">
-  <Type Name="dh::Definition"><DisplayString>{engine.provider} project {engine.project}</DisplayString><Expand><Item Name="Engine">engine</Item><Item Name="Pipelines">pipelines</Item><Item Name="Stores">stores</Item></Expand></Type>
+  <Type Name="dh::Definition"><DisplayString>{engine.provider} project {engine.project}</DisplayString><Expand><Item Name="Engine">engine</Item><Item Name="Pipelines">pipelines</Item><Item Name="Stores">stores</Item><Item Name="Environments">environments</Item></Expand></Type>
+  <Type Name="dh::Pipeline">
+    <Expand><Item Name="Environment Selection">environment</Item><Item Name="Steps">steps</Item></Expand>
+  </Type>
+  <Type Name="dh::EnvironmentDeclaration">
+    <DisplayString>Environment at byte {source.byte}</DisplayString>
+    <Expand><Item Name="Source">source</Item><Item Name="Parent">parent</Item><Item Name="Requirements">requirements</Item></Expand>
+  </Type>
+  <Type Name="dh::EnvironmentRequirement">
+    <DisplayString>{version.value} at byte {source.byte}</DisplayString>
+    <Expand><Item Name="Source">source</Item><Item Name="Version">version.value</Item><Item Name="Version Source">version.source</Item></Expand>
+  </Type>
   <Type Name="dh::EngineAdapter">
     <DisplayString>{provider}</DisplayString>
     <Expand><Item Name="Provider">provider</Item><Item Name="Capabilities">capabilities</Item></Expand>

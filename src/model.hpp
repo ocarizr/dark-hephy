@@ -1,4 +1,5 @@
 #pragma once
+#include "environment.hpp"
 #include <cstddef>
 #include <map>
 #include <optional>
@@ -15,6 +16,7 @@ enum class Operation
     Test,
     Package,
     Publish,
+    Setup,
 };
 
 struct OperationSpec
@@ -29,9 +31,11 @@ inline constexpr OperationSpec validate_operation{Operation::Validate, "validate
 inline constexpr OperationSpec test_operation{Operation::Test, "test", true};
 inline constexpr OperationSpec package_operation{Operation::Package, "package", true};
 inline constexpr OperationSpec publish_operation{Operation::Publish, "publish", true};
+inline constexpr OperationSpec setup_operation{Operation::Setup, "setup", true};
 inline constexpr std::string_view directory_provider = "directory";
 inline constexpr OperationSpec operations[]{build_editor_operation, validate_operation, test_operation,
-                                            package_operation, publish_operation};
+                                            package_operation,      publish_operation,  setup_operation};
+inline constexpr std::string_view engine_default_environment = "engine.default";
 
 inline constexpr std::string_view preflight_workflow = "preflight";
 inline constexpr std::string_view validate_workflow = validate_operation.spelling;
@@ -79,7 +83,34 @@ struct Step
     Operation operation;
     PackageOptions package{};
     std::optional<Located<std::string>> publish_to{};
+    SourceLocation source{};
     bool operator==(const Step &) const = default;
+};
+
+struct EnvironmentRequirement
+{
+    SourceLocation source;
+    Located<environment::Version> version;
+};
+
+using EnvironmentReference = Located<environment::RecipeId>;
+
+struct EnvironmentDeclaration
+{
+    SourceLocation source;
+    std::optional<EnvironmentReference> parent;
+    std::map<environment::RequirementId, EnvironmentRequirement> requirements;
+};
+
+struct Pipeline
+{
+    std::vector<Step> steps;
+    std::optional<EnvironmentReference> environment{};
+
+    std::string_view selected_environment() const
+    {
+        return environment ? std::string_view(environment->value.name) : engine_default_environment;
+    }
 };
 
 struct EngineResource
@@ -98,7 +129,8 @@ struct StoreResource
 struct Definition
 {
     EngineResource engine;
-    std::map<std::string, std::vector<Step>, std::less<>> pipelines;
+    std::map<std::string, Pipeline, std::less<>> pipelines;
     std::map<std::string, StoreResource, std::less<>> stores{};
+    std::map<std::string, EnvironmentDeclaration, std::less<>> environments{};
 };
 } // namespace dh

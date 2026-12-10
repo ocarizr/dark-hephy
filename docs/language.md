@@ -8,7 +8,11 @@
 file        = "format", "1", declaration, { declaration }, EOF ;
 declaration = "engine", name, object
             | "store", name, object
-            | "pipeline", name, "{", step, { step }, "}" ;
+            | "environment", name, "{", { environment_member }, "}"
+            | "pipeline", name, "{", { selection }, step, { selection | step }, "}" ;
+environment_member = "extends", "=", string
+                   | ( "tool" | "sdk" ), name, "{", "version", "=", string, "}" ;
+selection   = "environment", "=", string ;
 step        = qualified, [ object ] ;
 object      = "{", { name, "=", value }, "}" ;
 value       = string | "true" | "false" | integer | array | object ;
@@ -23,7 +27,7 @@ nonzero     = "1" … "9" ;
 
 Whitespace and `#` line comments may appear between tokens. Strings use JSON double-quoted string escapes, including Unicode escapes, with valid Unicode scalar values after decoding. Newlines inside a string must be escaped. Integers fit signed 64 bits. Arrays have one element type as specified by the field. Object fields can appear in any order. Duplicate keys, trailing commas, unknown fields, overflow, invalid UTF-8 and unsupported editions are errors. A BOM at file start and CRLF or LF line endings are accepted. Declaration order has no effect on reference lookup. Steps execute in written order.
 
-Exactly one engine selects an adapter by registered ID. Store and pipeline names are each unique in their own namespace. Built-in workflow names are reserved for pipeline declarations. A step names an operation, never another pipeline. Edition 1 has no includes, interpolation, implicit environment expansion, loops, user functions or shell evaluation. The diagnostic for an unfamiliar qualified step names the missing provider or capability. Schema changes that would reinterpret a valid edition-1 file require an explicit new edition.
+Exactly one engine selects an adapter by registered ID. Environment, store and pipeline names are each unique in their own namespace. Built-in workflow names are reserved for pipeline declarations. A step names an operation, never another pipeline. Edition 1 has no includes, interpolation, implicit environment expansion, loops, user functions or shell evaluation. The diagnostic for an unfamiliar qualified step names the missing provider or capability. Schema changes that would reinterpret a valid edition-1 file require an explicit new edition.
 
 ## Resources and bindings
 
@@ -31,9 +35,39 @@ Exactly one engine selects an adapter by registered ID. Store and pipeline names
 | --- | --- | --- |
 | `engine unreal` | `project` required string, `scenes` and `suites` optional maps of logical names to strings, `bake_scenes` optional array of scene names | Paths resolve from the definition's directory. Scene and suite values are adapter-specific. An omitted smoke binding uses the adapter's documented smoke selection. |
 | `store name` | `provider` required string and fields declared by that provider | Built-in `directory` requires `path`. Writes outside the project require a separately provisioned allowed root. Remote services use a named credential binding from host policy. |
-| `pipeline name` | One or more operation invocations | Each name binds to a versioned catalog entry. An operation can consume prior typed output or synthesize prerequisites under its contract. |
+| `environment name` | Optional `extends`, zero or more `tool` and `sdk` blocks | Inherit version requirements from a named environment or the symbolic engine default. |
+| `pipeline name` | Optional `environment` selection and one or more operation invocations | Each name binds to a versioned catalog entry. An operation can consume prior typed output or synthesize prerequisites under its contract. |
 
 Internal paths use forward slashes. A logical scene or suite resolves in the active engine resource. A scene list must be nonempty and contain distinct known names. An explicit `boot` scene must belong to the selected set. Unknown references carry a diagnostic at the offending string, including the available names. Binding values can change with the engine while pipeline steps remain stable.
+
+### Environment declarations
+
+```text
+environment studio {
+    extends = "engine.default"
+    tool python {
+        version = "3.13.2"
+    }
+    sdk studio_sdk {
+        version = "2.4.0"
+    }
+}
+
+pipeline build {
+    environment = "studio"
+    setup
+    validate
+    package
+}
+```
+
+A pipeline selects `engine.default` when it omits `environment`. It can also select that name explicitly or reference a custom environment declared elsewhere in the file. A custom declaration can omit `extends` to declare only its own requirements. References can point forward, and inheritance must be acyclic.
+
+Each tool or SDK requires one exact numeric `version` string with one to four unsigned 32-bit decimal components. Omitted trailing components are zero, so `"3.13"` and `"3.13.0"` are equivalent. Each tool or SDK name can appear once per kind within an environment. A requirement inherited from a custom parent must agree with any local pin of the same kind and name.
+
+Environment selection applies to the entire pipeline, independently of setup. A pipeline can include one bare `setup` as its first operation. A setup-only pipeline is valid. The `environment` field can appear anywhere inside the pipeline and does not count as an operation.
+
+`darkhephy check` accepts these declarations and checks references, setup placement and conflicts among custom version pins offline. `engine.default` is symbolic in this release, so checks against engine-supplied requirements are deferred. `plan` and `run` reject pipelines that select a custom environment or include `setup` before engine discovery or workflow execution. Pipelines using the implicit or explicit engine default without setup continue to use the existing planning and execution behavior.
 
 ### Package scene selection in the current CLI
 
