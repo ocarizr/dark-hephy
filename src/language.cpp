@@ -1,7 +1,6 @@
 #include "language.hpp"
 #include <algorithm>
 #include <cctype>
-#include <charconv>
 #include <set>
 #include <stdexcept>
 #include <utility>
@@ -408,26 +407,9 @@ class Reader
     {
         const auto start = location();
         const auto spelling = quoted();
-        std::string_view remaining_components = spelling;
-        environment::Version version{};
-        std::uint32_t *const components[]{&version.major, &version.minor, &version.patch, &version.revision};
-        for (auto *component : components)
+        if (const auto version = environment::parse_version(spelling))
         {
-            const auto separator = remaining_components.find('.');
-            const auto digits = remaining_components.substr(0, separator);
-            const auto end = digits.data() + digits.size();
-            const auto [next, error] = std::from_chars(digits.data(), end, *component);
-            if (error != std::errc{} || next != end)
-            {
-                break;
-            }
-
-            if (separator == std::string_view::npos)
-            {
-                return {version, start};
-            }
-
-            remaining_components.remove_prefix(separator + 1);
+            return {*version, start};
         }
 
         fail("expected a version with one to four unsigned 32-bit decimal components", start);

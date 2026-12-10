@@ -1,6 +1,7 @@
 #pragma once
 
 #include "workflow.hpp"
+#include <filesystem>
 
 namespace dh
 {
@@ -29,6 +30,38 @@ struct UnrealBuildIdentity
     std::optional<std::uint32_t> preview{};
     bool operator==(const UnrealBuildIdentity &) const = default;
 };
+
+namespace unreal_requirements
+{
+inline constexpr auto msvc = "msvc";
+inline constexpr auto windows_sdk = "windows_sdk";
+inline constexpr auto unreal_editor = "unreal_editor";
+inline constexpr auto unreal_automation_tool = "unreal_automation_tool";
+inline constexpr auto unreal_dotnet = "unreal_dotnet";
+inline constexpr auto unreal_pak = "unreal_pak";
+} // namespace unreal_requirements
+
+enum class QualifiedUnrealBuild
+{
+    ue53,
+    ue54,
+    ue55,
+    ue56,
+    ue57,
+    ue58,
+    ue59_preview2
+};
+
+UnrealBuildIdentity qualified_unreal_identity(QualifiedUnrealBuild build);
+UnrealEnvironmentPlatform current_unreal_environment_platform();
+UnrealBuildIdentity identify_unreal_environment(const std::filesystem::path &root);
+
+// The caller first validates the selected recipe and its parent chain.
+bool uses_engine_environment(std::span<const environment::Recipe> catalog, std::string_view selected);
+
+environment::Observation observe_unreal_requirement(const std::filesystem::path &root,
+                                                    const environment::RequirementId &id,
+                                                    const environment::VersionConstraint &required);
 
 struct UnrealEnvironmentResolution
 {

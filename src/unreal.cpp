@@ -129,8 +129,7 @@ int launch(const fs::path &exe, const std::vector<std::string> &args, const fs::
 
 std::string utf8(const fs::path &path)
 {
-    auto s = path.u8string();
-    return {s.begin(), s.end()};
+    return dh::path_utf8(path);
 }
 } // namespace dh::unreal_detail
 

@@ -1,5 +1,6 @@
 #include "unreal.hpp"
 #include "unreal_detail.hpp"
+#include "unreal_environment.hpp"
 #ifdef _WIN32
 #include "paths.hpp"
 #include <algorithm>
@@ -35,6 +36,7 @@ enum class NullRhiShaderModel
 
 struct SelectedPackageBuild
 {
+    dh::QualifiedUnrealBuild build;
     std::string_view label;
     std::span<const BuildFingerprint> fingerprints;
     std::string_view startup_project;
@@ -184,20 +186,24 @@ constexpr BuildFingerprint ue59_preview2_files[] = {
 constexpr auto empty_startup_project = R"({"FileVersion":3,"DisableEnginePluginsByDefault":true})";
 
 constexpr SelectedPackageBuild qualified_builds[] = {
-    {"Epic Launcher Unreal 5.3.2 CL 29314046 / BuildId 27405482", ue53_files, empty_startup_project,
-     "-DPCVars=cook.displaymode=4", NullRhiShaderModel::EngineDefault, dh::PakListingFormat::LegacyMount},
-    {"Epic Launcher Unreal 5.4.4 CL 35576357 / BuildId 33043543", ue54_files, empty_startup_project,
-     "-DPCVars=cook.displaymode=4", NullRhiShaderModel::EngineDefault, dh::PakListingFormat::LegacyMount},
+    {dh::QualifiedUnrealBuild::ue53, "Epic Launcher Unreal 5.3.2 CL 29314046 / BuildId 27405482", ue53_files,
+     empty_startup_project, "-DPCVars=cook.displaymode=4", NullRhiShaderModel::EngineDefault,
+     dh::PakListingFormat::LegacyMount},
+    {dh::QualifiedUnrealBuild::ue54, "Epic Launcher Unreal 5.4.4 CL 35576357 / BuildId 33043543", ue54_files,
+     empty_startup_project, "-DPCVars=cook.displaymode=4", NullRhiShaderModel::EngineDefault,
+     dh::PakListingFormat::LegacyMount},
     // Avoid the Nanite teardown crash in the 5.5 NullRHI SM6 boot probe.
-    {"Epic Launcher Unreal 5.5.4 CL 40574608 / BuildId 37670630", ue55_files, empty_startup_project,
-     "-DPCVars=cook.displaymode=4", NullRhiShaderModel::SM5},
-    {"Epic Launcher Unreal 5.6.1 CL 44394996 / BuildId 43139311", ue56_files, empty_startup_project,
-     "-DPCVars=cook.displaymode=4"},
-    {"Epic Launcher Unreal 5.7.4 CL 51494982 / BuildId 47537391", ue57_files, empty_startup_project,
-     "-DPCVars=cook.displaymode=4"},
-    {"Epic Launcher Unreal 5.8.4 CL 58902052 / BuildId 55116800", ue58_files, empty_startup_project},
+    {dh::QualifiedUnrealBuild::ue55, "Epic Launcher Unreal 5.5.4 CL 40574608 / BuildId 37670630", ue55_files,
+     empty_startup_project, "-DPCVars=cook.displaymode=4", NullRhiShaderModel::SM5},
+    {dh::QualifiedUnrealBuild::ue56, "Epic Launcher Unreal 5.6.1 CL 44394996 / BuildId 43139311", ue56_files,
+     empty_startup_project, "-DPCVars=cook.displaymode=4"},
+    {dh::QualifiedUnrealBuild::ue57, "Epic Launcher Unreal 5.7.4 CL 51494982 / BuildId 47537391", ue57_files,
+     empty_startup_project, "-DPCVars=cook.displaymode=4"},
+    {dh::QualifiedUnrealBuild::ue58, "Epic Launcher Unreal 5.8.4 CL 58902052 / BuildId 55116800", ue58_files,
+     empty_startup_project},
     // The Preview 2 renderer imports GPU particle settings from Cascade.
-    {"Epic Launcher Unreal 5.9.0 Preview 2 CL 60738873 / BuildId 60738873", ue59_preview2_files,
+    {dh::QualifiedUnrealBuild::ue59_preview2,
+     "Epic Launcher Unreal 5.9.0 Preview 2 CL 60738873 / BuildId 60738873", ue59_preview2_files,
      R"({"FileVersion":3,"DisableEnginePluginsByDefault":true,"Plugins":[{"Name":"Cascade","Enabled":true}]})"},
 };
 
@@ -586,6 +592,44 @@ void write_inventory(const fs::path &output, const SelectedPackageBuild &build,
 
 namespace dh
 {
+UnrealBuildIdentity identify_unreal_environment(const fs::path &root)
+{
+    constexpr std::string_view version_file = "Build/Build.version";
+    constexpr std::string_view installed_file = "Build/InstalledBuild.txt";
+    constexpr std::string_view modules_file = "Binaries/Win64/UnrealEditor.modules";
+    const auto engine = root / "Engine";
+    std::string version_digest, installed_digest, modules_digest;
+    try
+    {
+        version_digest = artifacts::measure(engine / version_file).sha256;
+        installed_digest = artifacts::measure(engine / installed_file).sha256;
+        modules_digest = artifacts::measure(engine / modules_file).sha256;
+    }
+    catch (const std::runtime_error &error)
+    {
+        throw std::runtime_error("Cannot identify Unreal engine.default installation: " +
+                                 std::string(error.what()));
+    }
+
+    for (const auto &build : qualified_builds)
+    {
+        const auto matches = [&](std::string_view path, const std::string &digest) {
+            const auto file = std::ranges::find(build.fingerprints, path, &BuildFingerprint::path);
+            return file != build.fingerprints.end() && file->sha256 == digest;
+        };
+        if (matches(version_file, version_digest) && matches(installed_file, installed_digest) &&
+            matches(modules_file, modules_digest))
+        {
+            return qualified_unreal_identity(build.build);
+        }
+    }
+
+    throw std::runtime_error("Unreal engine.default has no qualified recipe for the installation at " +
+                             utf8(root) +
+                             ". Select an exact Epic Launcher build listed in "
+                             "docs/unreal-package-qualification.md.");
+}
+
 EngineAdapter unreal_package_adapter(const fs::path &root, HostTarget target)
 {
     if (selected_package_build(root, target))

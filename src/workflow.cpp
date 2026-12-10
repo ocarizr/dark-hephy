@@ -31,21 +31,6 @@ std::vector<Step> workflow_steps(const Definition &file, std::string_view name)
     throw std::invalid_argument("Unknown workflow: " + std::string(name));
 }
 
-const char *requirement_kind_name(environment::RequirementKind kind)
-{
-    switch (kind)
-    {
-    case environment::RequirementKind::tool:
-        return "tool";
-    case environment::RequirementKind::sdk:
-        return "sdk";
-    case environment::RequirementKind::runtime:
-        return "runtime";
-    }
-
-    throw std::logic_error("Unknown environment requirement kind");
-}
-
 void validate_environment_declarations(const Definition &file)
 {
     auto catalog = environment_recipes(file);
@@ -87,8 +72,8 @@ void validate_environment_declarations(const Definition &file)
             const auto &second = conflict->second.recipe.name;
             const auto &requirement = file.environments.at(second).requirements.at(conflict->id);
             const auto message = std::string("conflicting versions for ") +
-                                 requirement_kind_name(conflict->id.kind) + " '" + conflict->id.name +
-                                 "' in environments '" + first + "' and '" + second + "'";
+                                 std::string(environment::kind_name(conflict->id.kind)) + " '" +
+                                 conflict->id.name + "' in environments '" + first + "' and '" + second + "'";
             throw std::invalid_argument(at_source(requirement.version.source, message));
         }
     }
@@ -112,6 +97,38 @@ Capability operation_capability(Operation operation)
     }
 
     throw std::logic_error("Unknown operation");
+}
+
+struct CapabilityRequirement
+{
+    Capability capability;
+    SourceLocation source{};
+};
+
+std::vector<CapabilityRequirement> step_capabilities(const Step &step)
+{
+    if (step.operation == Operation::Setup || step.operation == Operation::Publish)
+    {
+        return {};
+    }
+
+    std::vector<CapabilityRequirement> result{{operation_capability(step.operation)}};
+    if (step.package.scenes)
+    {
+        result.push_back({Capability::PackageSceneSelection, step.package.scenes->source});
+    }
+
+    if (step.package.boot)
+    {
+        result.push_back({Capability::PackageBootScene, step.package.boot->source});
+    }
+
+    if (step.package.strict && step.package.strict->value)
+    {
+        result.push_back({Capability::StrictPackage, step.package.strict->source});
+    }
+
+    return result;
 }
 
 ResolvedScene bind_scene(const EngineResource &engine, const SceneReference &reference)
@@ -305,6 +322,43 @@ const EngineAdapter &resolve_adapter(std::span<const EngineAdapter> adapters, st
     return *adapter;
 }
 
+namespace
+{
+void validate_workflow_steps(const Definition &file, const std::vector<Step> &steps,
+                             bool validate_publication)
+{
+    size_t package_step = 0;
+    bool has_setup = false;
+    for (size_t index = 0; index < steps.size(); ++index)
+    {
+        const auto &step = steps[index];
+        if (step.operation == Operation::Package)
+        {
+            bind_package(file.engine, step.package);
+            package_step = index + 1;
+        }
+        else if (validate_publication && step.operation == Operation::Publish)
+        {
+            bind_publish(file, step, package_step ? &steps[package_step - 1] : nullptr, package_step);
+        }
+        else if (step.operation == Operation::Setup)
+        {
+            if (has_setup)
+            {
+                throw std::invalid_argument(at_source(step.source, "setup may appear only once"));
+            }
+
+            if (index != 0)
+            {
+                throw std::invalid_argument(at_source(step.source, "setup must be the first operation"));
+            }
+
+            has_setup = true;
+        }
+    }
+}
+} // namespace
+
 void validate_bindings(const Definition &file)
 {
     for (const auto &[name, store] : file.stores)
@@ -327,37 +381,38 @@ void validate_bindings(const Definition &file)
                                                   "unknown environment '" + std::string(selected) + "'"));
         }
 
-        const auto &steps = pipeline.steps;
-        size_t package_step = 0;
-        bool has_setup = false;
-        for (size_t index = 0; index < steps.size(); ++index)
+        validate_workflow_steps(file, pipeline.steps, true);
+    }
+}
+
+WorkflowEnvironment workflow_environment(const Definition &file, std::string_view name)
+{
+    WorkflowEnvironment result{engine_default_environment, {}};
+    const auto steps = workflow_steps(file, name);
+    if (const auto pipeline = file.pipelines.find(name); pipeline != file.pipelines.end())
+    {
+        result.recipe = pipeline->second.selected_environment();
+        if (result.recipe != engine_default_environment && !file.environments.contains(result.recipe))
         {
-            const auto &step = steps[index];
-            if (step.operation == Operation::Package)
-            {
-                bind_package(file.engine, step.package);
-                package_step = index + 1;
-            }
-            else if (step.operation == Operation::Publish)
-            {
-                bind_publish(file, step, package_step ? &steps[package_step - 1] : nullptr, package_step);
-            }
-            else if (step.operation == Operation::Setup)
-            {
-                if (has_setup)
-                {
-                    throw std::invalid_argument(at_source(step.source, "setup may appear only once"));
-                }
+            throw std::invalid_argument(
+                at_source(pipeline->second.environment->source,
+                          "unknown environment '" + std::string(result.recipe) + "'"));
+        }
+    }
 
-                if (index != 0)
-                {
-                    throw std::invalid_argument(at_source(step.source, "setup must be the first operation"));
-                }
-
-                has_setup = true;
+    validate_workflow_steps(file, steps, false);
+    for (const auto &step : steps)
+    {
+        for (const auto &requirement : step_capabilities(step))
+        {
+            if (std::ranges::find(result.capabilities, requirement.capability) == result.capabilities.end())
+            {
+                result.capabilities.push_back(requirement.capability);
             }
         }
     }
+
+    return result;
 }
 
 void require_supported_environment(const Definition &file, std::string_view name)
@@ -442,29 +497,16 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
         {
             resolved.publish = bind_publish(file, step, &steps.at(package_step - 1), package_step);
         }
-        else
+
+        for (const auto &[capability, source] : step_capabilities(step))
         {
-            require(operation_capability(step.operation));
+            require(capability, source);
         }
 
         if (step.operation == Operation::Package)
         {
             package_step = result.resolved_steps.size() + 1;
             resolved.package = bind_package(file.engine, step.package);
-            if (step.package.scenes)
-            {
-                require(Capability::PackageSceneSelection, step.package.scenes->source);
-            }
-
-            if (step.package.boot)
-            {
-                require(Capability::PackageBootScene, step.package.boot->source);
-            }
-
-            if (resolved.package.strict.value_or(false))
-            {
-                require(Capability::StrictPackage, step.package.strict->source);
-            }
         }
 
         if (!missing.empty())

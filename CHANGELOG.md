@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.1.18
+
+### Added
+
+- Use `darkhephy doctor NAME` to inspect the selected workflow's installed dependencies and inherited tool and SDK pins. Reports distinguish satisfied, missing, incompatible and undetectable requirements. Qualified Unreal Win64 recipes use read-only host detection.
+
 ## 0.1.17
 
 ### Added

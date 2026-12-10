@@ -1,12 +1,142 @@
 #include "environment.hpp"
 #include <algorithm>
 #include <cassert>
+#include <charconv>
 #include <set>
 #include <stdexcept>
 #include <utility>
 
 namespace dh::environment
 {
+std::optional<Version> parse_version(std::string_view text)
+{
+    Version version{};
+    std::uint32_t *const components[]{&version.major, &version.minor, &version.patch, &version.revision};
+    for (auto *component : components)
+    {
+        if (text.empty())
+        {
+            return std::nullopt;
+        }
+
+        const auto separator = text.find('.');
+        const auto digits = text.substr(0, separator);
+        const auto end = digits.data() + digits.size();
+        const auto [next, error] = std::from_chars(digits.data(), end, *component);
+        if (error != std::errc{} || next != end)
+        {
+            return std::nullopt;
+        }
+
+        if (separator == std::string_view::npos)
+        {
+            return version;
+        }
+
+        text.remove_prefix(separator + 1);
+    }
+
+    return std::nullopt;
+}
+
+std::string version_text(Version version)
+{
+    auto text = std::to_string(version.major) + "." + std::to_string(version.minor) + "." +
+                std::to_string(version.patch);
+    if (version.revision != 0)
+    {
+        text += "." + std::to_string(version.revision);
+    }
+
+    return text;
+}
+
+std::string version_text(const VersionConstraint &constraint)
+{
+    const auto lower = constraint.minimum();
+    const auto upper = constraint.maximum();
+    if (lower && lower == upper)
+    {
+        return version_text(*lower);
+    }
+
+    if (lower && upper)
+    {
+        return version_text(*lower) + " through " + version_text(*upper);
+    }
+
+    if (lower)
+    {
+        return "at least " + version_text(*lower);
+    }
+
+    if (upper)
+    {
+        return "at most " + version_text(*upper);
+    }
+
+    return "any version";
+}
+
+std::string_view kind_name(RequirementKind kind)
+{
+    switch (kind)
+    {
+    case RequirementKind::tool:
+        return "tool";
+    case RequirementKind::sdk:
+        return "sdk";
+    case RequirementKind::runtime:
+        return "runtime";
+    }
+
+    throw std::logic_error("Unknown environment requirement kind");
+}
+
+Inspection inspect(const VersionConstraint &required, Observation observed)
+{
+    auto state = InspectionState::undetectable;
+    switch (observed.state)
+    {
+    case ObservationState::missing:
+        state = InspectionState::missing;
+        break;
+    case ObservationState::undetectable:
+        break;
+    case ObservationState::present:
+        if (observed.version)
+        {
+            state = required.accepts(*observed.version) ? InspectionState::satisfied
+                                                        : InspectionState::incompatible;
+        }
+        else if (!required.minimum() && !required.maximum())
+        {
+            state = InspectionState::satisfied;
+        }
+
+        break;
+    }
+
+    return {state, required, std::move(observed)};
+}
+
+std::string_view state_name(InspectionState state)
+{
+    switch (state)
+    {
+    case InspectionState::satisfied:
+        return "satisfied";
+    case InspectionState::missing:
+        return "missing";
+    case InspectionState::incompatible:
+        return "incompatible";
+    case InspectionState::undetectable:
+        return "undetectable";
+    }
+
+    throw std::logic_error("Unknown inspection state");
+}
+
 VersionConstraint::VersionConstraint(std::optional<Version> minimum, std::optional<Version> maximum)
     : minimum_(minimum), maximum_(maximum)
 {

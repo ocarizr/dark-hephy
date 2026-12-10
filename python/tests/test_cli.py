@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -425,7 +426,7 @@ def test_invalid_pipeline_is_rejected(project, run, declaration):
 
 def test_help_text(run):
     assert run("--help").splitlines() == [
-        "darkhephy init [--project PATH] | check | doctor | plan NAME [--json] | run NAME [--out NEW_DIR]",
+        "darkhephy init [--project PATH] | check | doctor [NAME] | plan NAME [--json] | run NAME [--out NEW_DIR]",
         "Use --file PATH to select a definition. doctor/run accept --engine UE_ROOT.",
         "Built-in workflows: preflight, validate, test, package",
     ]
@@ -654,3 +655,129 @@ def test_store_rejects_directory_junction(tmp_path, run):
     )
     run("check", code=2)
     assert not (outside / "qa").exists()
+
+
+def test_workflow_doctor_inspects_only_selected_inherited_dependencies(
+    tmp_path, run, monkeypatch
+):
+    definition = tmp_path / "Inspect Build.dh"
+    definition.write_text(
+        'format 1\nengine unreal { project = "Game.uproject" }\n'
+        'environment base { tool compiler { version = "3.2" } }\n'
+        'environment studio { extends = "base" sdk console { version = "7" } }\n'
+        'environment other { tool unrelated { version = "9" } }\n'
+        'pipeline inspect { environment = "studio" setup }\n'
+        'pipeline validate_studio { environment = "studio" validate }\n'
+        'pipeline another { environment = "other" setup }\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Game.uproject").touch()
+    root = tmp_path / "Worker Dependencies"
+    monkeypatch.setenv("DARKHEPHY_DEPENDENCY_ROOT", str(root))
+    monkeypatch.setenv("DARKHEPHY_PROFILE", str(tmp_path / "unreadable-profile"))
+    compiler = root / "tool" / "id-compiler"
+    console = root / "sdk" / "id-console"
+    executable = compiler / "bin" / ("tool.exe" if sys.platform == "win32" else "tool")
+    executable.parent.mkdir(parents=True)
+    shutil.copyfile(sys.executable, executable)
+    executable.chmod(0o755)
+    compiler_version = compiler / "version.txt"
+    compiler_version.write_text("3.2.0\n", encoding="ascii")
+    (console / "include").mkdir(parents=True)
+    (console / "include" / "sdk.h").write_text("// SDK payload\n", encoding="ascii")
+    console_version = console / "version.txt"
+
+    def inspect(workflow, code):
+        return run("doctor", workflow, "--file", definition, code=code, stderr="")
+
+    def snapshot():
+        return {
+            path.relative_to(tmp_path): (path.read_bytes(), path.stat().st_mtime_ns)
+            if path.is_file()
+            else None
+            for path in tmp_path.rglob("*")
+        }
+
+    missing = inspect("inspect", 3)
+    assert "undetectable sdk console" in missing
+    assert "satisfied tool compiler" in missing
+    assert "unrelated" not in missing
+
+    console_version.write_text("8\n", encoding="ascii")
+    incompatible = inspect("inspect", 3)
+    assert "incompatible sdk console" in incompatible
+    assert "required 7.0.0" in incompatible and "detected 8.0.0" in incompatible
+
+    console_version.write_text("preview\n", encoding="ascii")
+    assert "undetectable sdk console" in inspect("inspect", 3)
+
+    console_version.write_text("7\n", encoding="ascii")
+    before = snapshot()
+    assert "satisfied sdk console" in inspect("inspect", 0)
+    assert inspect("validate_studio", 0) == inspect("inspect", 0)
+    assert snapshot() == before
+
+    executable.unlink()
+    assert "missing tool compiler" in inspect("inspect", 3)
+    run(
+        "doctor",
+        "absent",
+        "--file",
+        definition,
+        code=2,
+        stderr="Unknown workflow: absent\n",
+    )
+
+
+def test_workflow_doctor_skips_unrelated_bindings_and_empty_engine_recipe(
+    tmp_path, run, monkeypatch
+):
+    monkeypatch.delenv("DARKHEPHY_ENGINE_ROOT", raising=False)
+    (tmp_path / "Build.dh").write_text(
+        'format 1\nengine unreal { project = "Absent.uproject" }\n'
+        'environment unrelated { extends = "absent" }\n'
+        'store unused { provider = "unavailable" path = "Unused" }\n'
+        "pipeline inspect { setup }\n"
+        'pipeline other { environment = "unrelated" validate }\n',
+        encoding="utf-8",
+    )
+    assert run("doctor", "inspect", stderr="") == "No dependency requirements\n"
+    run(
+        "doctor",
+        "other",
+        code=2,
+        stderr="Unknown environment in: unrelated -> absent\n",
+    )
+    run("check", code=2)
+
+
+def test_workflow_doctor_requires_qualified_installation_for_engine_recipe(
+    tmp_path, run
+):
+    (tmp_path / "Build.dh").write_text(
+        'format 1\nengine unreal { project = "Absent.uproject" }\n', encoding="utf-8"
+    )
+    root = tmp_path / "Unqualified Unreal"
+    build = root / "Engine" / "Build"
+    build.mkdir(parents=True)
+    (build / "Build.version").write_text("{}", encoding="utf-8")
+    (build / "InstalledBuild.txt").touch()
+    modules = root / "Engine" / "Binaries" / "Win64" / "UnrealEditor.modules"
+    modules.parent.mkdir(parents=True)
+    modules.write_text("{}", encoding="utf-8")
+    binary = Path(os.environ["DARKHEPHY_BINARY"]).resolve(strict=True)
+    result = subprocess.run(
+        [binary, "doctor", "validate", "--engine", root],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert result.returncode == 3
+    assert not result.stdout
+    expected = (
+        "has no qualified recipe"
+        if sys.platform == "win32"
+        else "requires a Windows x64 host"
+    )
+    assert expected in result.stderr

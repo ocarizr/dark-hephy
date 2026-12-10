@@ -7,6 +7,7 @@
     <ClCompile Include="../src/unreal.cpp" />
     <ClInclude Include="../src/unreal_environment.hpp" />
     <ClCompile Include="../src/unreal_environment.cpp" />
+    <ClCompile Include="../src/unreal_environment_windows.cpp" />
     <ProjectReference Include="environment.vcxproj"><Project>{670D0A84-F70C-4538-8279-7BE71EB83209}</Project></ProjectReference>
     <ClInclude Include="../src/unreal_detail.hpp" />
     <ClInclude Include="../src/unreal_package.hpp" />

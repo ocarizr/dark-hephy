@@ -1,7 +1,9 @@
 #include "cli_publication.hpp"
+#include "dependency_inspection.hpp"
 #include "language.hpp"
 #include "paths.hpp"
 #include "unreal.hpp"
+#include "unreal_environment.hpp"
 #include "version.hpp"
 #include "workflow.hpp"
 #include <algorithm>
@@ -73,24 +75,31 @@ constexpr OptionSpec out_option{Option::Out, "--out", "NEW_DIR", &Options::out};
 constexpr OptionSpec json_option{Option::Json, "--json", {}, nullptr, &Options::json};
 constexpr OptionSpec option_specs[]{file_option, project_option, engine_option, out_option, json_option};
 
+enum class WorkflowArgument
+{
+    None,
+    Optional,
+    Required,
+};
+
 struct CommandSpec
 {
     Command command;
     std::string_view spelling;
-    bool requires_workflow;
+    WorkflowArgument workflow;
     // All work commands accept --file. These are the command-specific additions.
     std::array<Option, 2> extra_options;
 };
 
-constexpr CommandSpec help_command{Command::Help, "--help", false, {}};
+constexpr CommandSpec help_command{Command::Help, "--help", WorkflowArgument::None, {}};
 constexpr CommandSpec command_specs[]{
-    {Command::Init, "init", false, {Option::Project}},
-    {Command::Check, "check", false, {}},
-    {Command::Doctor, "doctor", false, {Option::Engine}},
-    {Command::Plan, "plan", true, {Option::Json}},
-    {Command::Run, "run", true, {Option::Engine, Option::Out}},
+    {Command::Init, "init", WorkflowArgument::None, {Option::Project}},
+    {Command::Check, "check", WorkflowArgument::None, {}},
+    {Command::Doctor, "doctor", WorkflowArgument::Optional, {Option::Engine}},
+    {Command::Plan, "plan", WorkflowArgument::Required, {Option::Json}},
+    {Command::Run, "run", WorkflowArgument::Required, {Option::Engine, Option::Out}},
     help_command,
-    {Command::Version, "--version", false, {}},
+    {Command::Version, "--version", WorkflowArgument::None, {}},
 };
 
 bool is_standalone(Command command)
@@ -128,9 +137,13 @@ void print_help()
 
         std::cout << separator << command.spelling;
         separator = " | ";
-        if (command.requires_workflow)
+        if (command.workflow == WorkflowArgument::Required)
         {
             std::cout << " NAME";
+        }
+        else if (command.workflow == WorkflowArgument::Optional)
+        {
+            std::cout << " [NAME]";
         }
 
         for (const auto &option : option_specs)
@@ -171,7 +184,7 @@ Options options(int argc, char **argv)
 {
     const auto command = std::ranges::find(command_specs, argc > 1 ? argv[1] : "", &CommandSpec::spelling);
     // Help and version are standalone. Other invocations keep the normal option diagnostics.
-    constexpr CommandSpec unknown{Command::Unknown, "", false, {}};
+    constexpr CommandSpec unknown{Command::Unknown, "", WorkflowArgument::None, {}};
     const auto &spec = command == std::end(command_specs) || (argc != 2 && is_standalone(command->command))
                            ? unknown
                            : *command;
@@ -184,9 +197,11 @@ Options options(int argc, char **argv)
     }
 
     int i = 2;
-    if (spec.requires_workflow)
+    const bool has_optional_name = spec.workflow == WorkflowArgument::Optional && i < argc &&
+                                   !std::string_view(argv[i]).starts_with('-');
+    if (spec.workflow == WorkflowArgument::Required || has_optional_name)
     {
-        if (i == argc || argv[i] == json_option.spelling)
+        if (i == argc || argv[i] == json_option.spelling || std::string_view(argv[i]).empty())
         {
             throw std::invalid_argument("Expected workflow name");
         }
@@ -507,6 +522,121 @@ int run(const Options &o, const dh::ResolvedPlan &plan, const Destinations &dest
     return 0;
 }
 
+const environment::ResolvedEnvironment &require_resolved(const environment::Resolution &resolution)
+{
+    if (const auto *resolved = std::get_if<environment::ResolvedEnvironment>(&resolution))
+    {
+        return *resolved;
+    }
+
+    if (const auto *conflict = std::get_if<environment::VersionConflict>(&resolution))
+    {
+        throw std::invalid_argument(
+            "Conflicting versions for " + std::string(environment::kind_name(conflict->id.kind)) + " '" +
+            conflict->id.name + "' in environments '" + conflict->first.recipe.name + "' (" +
+            environment::version_text(conflict->first.versions) + ") and '" + conflict->second.recipe.name +
+            "' (" + environment::version_text(conflict->second.versions) + ")");
+    }
+
+    if (const auto *recipe = std::get_if<environment::RecipeConflict>(&resolution))
+    {
+        std::string path;
+        for (const auto &entry : recipe->path)
+        {
+            if (!path.empty())
+            {
+                path += " -> ";
+            }
+
+            path += entry.name;
+        }
+
+        const auto issue = recipe->issue == environment::RecipeIssue::cycle
+                               ? "Environment inheritance cycle: "
+                           : recipe->issue == environment::RecipeIssue::missing ? "Unknown environment in: "
+                                                                                : "Duplicate environment: ";
+        throw std::invalid_argument(issue + path);
+    }
+
+    throw std::logic_error("Unexpected refinement in a workflow environment");
+}
+
+int doctor_workflow(const Options &o, const Definition &file)
+{
+    const auto selected = workflow_environment(file, o.name);
+    resolve_adapter(adapters, file.engine.provider);
+    auto catalog = environment_recipes(file);
+    const environment::RecipeId engine_default{std::string(engine_default_environment)};
+    const environment::RecipeId recipe{std::string(selected.recipe)};
+    catalog.push_back({engine_default, {}, {}, {}, {}});
+    auto resolution = environment::resolve(catalog, std::span(&recipe, 1));
+    require_resolved(resolution);
+    catalog.pop_back();
+
+    fs::path engine;
+    if (!selected.capabilities.empty() && uses_engine_environment(catalog, selected.recipe))
+    {
+        const auto platform = current_unreal_environment_platform();
+        if (platform != UnrealEnvironmentPlatform::Win64)
+        {
+            throw std::runtime_error("Unreal engine.default requires a Windows x64 host and Win64 target");
+        }
+
+        engine = engine_root(o);
+        if (engine.empty())
+        {
+            throw std::runtime_error("Set " + std::string(engine_root_environment) + " or pass " +
+                                     option_usage(engine_option));
+        }
+
+        engine = fs::absolute(engine);
+        resolution = resolve_unreal_environment(identify_unreal_environment(engine), platform, platform,
+                                                selected.capabilities, catalog, selected.recipe)
+                         .requirements;
+    }
+
+    const auto &requirements = require_resolved(resolution);
+    if (requirements.empty())
+    {
+        std::cout << "No dependency requirements\n";
+        return 0;
+    }
+
+    bool satisfied = true;
+    for (const auto &[id, requirement] : requirements)
+    {
+        const auto is_unreal = std::ranges::any_of(
+            requirement.sources, [&](const auto &source) { return source.recipe == engine_default; });
+        const auto observe = [&] {
+            if (is_unreal)
+            {
+                return observe_unreal_requirement(engine, id, requirement.versions);
+            }
+
+            return observe_custom_requirement(worker_dependency_root(), id);
+        };
+        const auto result = environment::inspect(requirement.versions, observe());
+        satisfied &= result.state == environment::InspectionState::satisfied;
+        std::cout << environment::state_name(result.state) << ' ' << environment::kind_name(id.kind) << ' '
+                  << id.name << " (required " << environment::version_text(result.required);
+        if (result.detected.version)
+        {
+            std::cout << ", detected " << environment::version_text(*result.detected.version);
+        }
+
+        std::cout << "): " << result.detected.detail;
+        if (!is_unreal && result.state == environment::InspectionState::incompatible)
+        {
+            std::cout << ". Use the required dependency version in " << dependency_root_variable;
+        }
+
+        std::cout << '\n';
+    }
+
+    constexpr auto unsatisfied_dependencies = 3;
+    return satisfied ? 0 : unsatisfied_dependencies;
+}
+
 int dispatch(const Options &o)
 {
     if (o.command == Command::Init)
@@ -530,6 +660,11 @@ int dispatch(const Options &o)
     std::ostringstream source;
     source << stream.rdbuf();
     const auto file = dh::parse(source.str());
+    if (o.command == Command::Doctor && !o.name.empty())
+    {
+        return doctor_workflow(o, file);
+    }
+
     dh::validate_bindings(file);
     const auto base = o.file.parent_path().lexically_normal();
     constexpr auto target = dh::current_host_target();
