@@ -48,24 +48,14 @@ const char *requirement_kind_name(environment::RequirementKind kind)
 
 void validate_environment_declarations(const Definition &file)
 {
-    std::vector<environment::Recipe> catalog;
-    catalog.reserve(file.environments.size());
-    for (const auto &[name, declaration] : file.environments)
+    auto catalog = environment_recipes(file);
+    for (auto &recipe : catalog)
     {
-        environment::Recipe recipe{{name}, {}, {}, {}, {}};
-        // The engine default has no concrete recipe in this release.
-        if (declaration.parent && declaration.parent->value.name != engine_default_environment)
+        // Offline binding leaves the engine-supplied parent for the adapter to resolve.
+        if (recipe.parent && recipe.parent->name == engine_default_environment)
         {
-            recipe.parent = declaration.parent->value;
+            recipe.parent.reset();
         }
-
-        for (const auto &[id, requirement] : declaration.requirements)
-        {
-            recipe.requirements.push_back(
-                {id, environment::VersionConstraint::exact(requirement.version.value)});
-        }
-
-        catalog.push_back(std::move(recipe));
     }
 
     for (const auto &recipe : catalog)
@@ -230,6 +220,30 @@ PublishEffect bind_publish(const Definition &file, const Step &step, const Step 
     return {store->first, store->second.path.value, package_step};
 }
 } // namespace
+
+std::vector<environment::Recipe> environment_recipes(const Definition &file)
+{
+    std::vector<environment::Recipe> catalog;
+    catalog.reserve(file.environments.size());
+    for (const auto &[name, declaration] : file.environments)
+    {
+        environment::Recipe recipe{{name}, {}, {}, {}, {}};
+        if (declaration.parent)
+        {
+            recipe.parent = declaration.parent->value;
+        }
+
+        for (const auto &[id, requirement] : declaration.requirements)
+        {
+            recipe.requirements.push_back(
+                {id, environment::VersionConstraint::exact(requirement.version.value)});
+        }
+
+        catalog.push_back(std::move(recipe));
+    }
+
+    return catalog;
+}
 
 std::string_view operation_name(Operation operation)
 {

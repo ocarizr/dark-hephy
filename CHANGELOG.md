@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.1.17
+
+### Added
+
+- Add capability-scoped Unreal environment recipes for the seven qualified Epic Launcher Win64 builds. The adapter resolves audited prerequisite pins and can compose them with custom declarations. CLI environment execution remains gated.
+
 ## 0.1.16
 
 ### Added

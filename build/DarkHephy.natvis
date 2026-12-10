@@ -48,6 +48,14 @@
     <Expand><Item Name="Value">value</Item><Item Name="Source">source</Item></Expand>
   </Type>
   <Type Name="dh::SourceLocation"><DisplayString>Byte {byte}</DisplayString></Type>
+  <Type Name="dh::UnrealBuildIdentity">
+    <DisplayString>{distribution} Unreal {version} CL {changelist} / BuildId {build_id}</DisplayString>
+    <Expand><Item Name="Distribution">distribution</Item><Item Name="Version">version</Item><Item Name="Changelist">changelist</Item><Item Name="BuildId">build_id</Item><Item Name="Preview">preview</Item></Expand>
+  </Type>
+  <Type Name="dh::UnrealEnvironmentResolution">
+    <DisplayString>Unreal environment recipe v{recipe_version}</DisplayString>
+    <Expand><Item Name="Recipe Version">recipe_version</Item><Item Name="Requirements">requirements</Item></Expand>
+  </Type>
   <Type Name="dh::UnrealTools"><DisplayString>UE editor {editor}</DisplayString><Expand><Item Name="Editor">editor</Item><Item Name="Automation Tool">automation</Item><Item Name="Runtime">dotnet</Item></Expand></Type>
   <Type Name="dh::cli::Options"><DisplayString>{command} {name}</DisplayString><Expand><Item Name="Workflow">name</Item><Item Name="Definition">file</Item><Item Name="Project">project</Item><Item Name="Engine">engine</Item><Item Name="Output">out</Item><Item Name="JSON">json</Item></Expand></Type>
   <Type Name="dh::syntax::Reader"><DisplayString>Definition reader at byte {offset}</DisplayString><Expand><Item Name="Source">input</Item><Item Name="Offset">offset</Item></Expand></Type>

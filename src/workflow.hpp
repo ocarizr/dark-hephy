@@ -45,6 +45,8 @@ struct EngineAdapter
 };
 
 const EngineAdapter &resolve_adapter(std::span<const EngineAdapter> adapters, std::string_view provider);
+// Converts custom declarations, preserving symbolic engine.default parents for adapter resolution.
+std::vector<environment::Recipe> environment_recipes(const Definition &file);
 void validate_bindings(const Definition &file);
 void require_supported_environment(const Definition &file, std::string_view name);
 

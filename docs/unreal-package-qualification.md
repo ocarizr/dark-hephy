@@ -28,6 +28,28 @@ Install both MSVC v143 x64/x86 components side by side and keep the existing Win
 
 When qualifying an additional build, resolve the exact engine identity and check the matching compiler, linker, runtime libraries and SDK before generating fixtures. Pin the compiler and SDK in the disposable project. Run a build-only UBT smoke check for the Win64 Development game target before the first cook, and confirm the selected compiler and SDK in its log. Installation and compiler discovery alone leave runtime qualification pending.
 
+## Versioned default environment
+
+The Unreal adapter's `engine.default` recipe version 1 accepts the seven exact identities in the build matrix. It matches the Epic Launcher distribution, version and preview number, changelist, and editor BuildId. The supported pair is a Windows x64 host and a Win64 target. An unknown identity or another host or target produces a diagnostic with the supplied values. The caller supplies those values to the adapter.
+
+The `tool msvc` pin is the x64 toolset family selected in the AUD-02 fixture's UBT configuration and verified against the toolset directory in the UAT log. It covers the compiler, linker and static CRT libraries. The `sdk windows_sdk` pin is `10.0.26100.0` for all seven builds. Fixture preflight checks headers, Windows and UCRT libraries, and the resource compiler. These exact pins reproduce tested selections. They establish no minimum supported version or range. The build matrix above lists the compiler versions reported by UBT, which can differ from the family directory. Dark Hephy's own MSBuild v145 toolset is independent of these pins.
+
+| Unreal build | UBT MSVC family pin | Bundled .NET SDK directory pin |
+| --- | --- | --- |
+| 5.3.2 | `14.36.32532` | `6.0.302` |
+| 5.4.4 | `14.38.33130` | `6.0.302` |
+| 5.5.4 | `14.52.36815` | `8.0.300` |
+| 5.6.1 | `14.52.36815` | `8.0.300` |
+| 5.7.4 | `14.44.35207` | `8.0.412` |
+| 5.8.4 | `14.50.35717` | Bundle required, exact version unrecorded |
+| 5.9.0 Preview 2 | `14.50.35717` | Bundle required, exact version unrecorded |
+
+The [AUD-02 fixture](../python/tests/test_unreal_package_cli.py) supplies the toolchain pins. The [adapter's qualification fingerprints](../src/unreal_package_windows.cpp) record the older bundled .NET directory versions and the newer AutomationTool scripts' `net10.0` target framework. The latter identifies a framework target without identifying the bundled SDK patch. `unreal_dotnet`, `unreal_editor`, `unreal_automation_tool` and `unreal_pak` refer to tools in the qualified installation. Package verification details such as the Preview 2 Cascade plugin and the 5.5.4 boot shader model are part of the existing selected-package implementation.
+
+Asset validation and automation tests resolve only the editor. Editor builds resolve AutomationTool, its bundled .NET executable, MSVC and the Windows SDK. Packaging also resolves the editor and UnrealPak. An empty capability set contributes no built-in requirements. Custom declarations that extend `engine.default` inherit the requirements for that capability set. Additional pins compose with inherited requirements, and disjoint constraints report both declaring recipes. A custom declaration without a parent contributes only its own requirements.
+
+This recipe is available through the native Unreal adapter. The CLI still checks declarations offline and rejects a custom environment or `setup` during planning or execution. Host probing, workflow plan integration, provisioning and execution of environment setup are outside this recipe's scope.
+
 ## Native CLI
 
 A selected-scene step runs from an invocation-local project copy with fresh cook and staging directories. For a project with native source, the adapter builds the editor target in the copy before collecting source evidence. It passes the selected `/Game` long package names to UAT, forces legacy Pak with `-skipiostore`, and passes `-SkipCookingEditorContent` explicitly. The 5.8.4 UAT log showed that the original fixture's project setting alone omitted the cooker flag. With the explicit flag, the cooker rejected the two example editor packages below. If a boot scene is supplied, the adapter changes `GameDefaultMap` in the copy and launches the staged executable with a fresh user directory and no map argument. The first world started for play must match the requested map. On UE 5.5.4 CL 40574608, the launch also passes `-sm5`. The default NullRHI Shader Model 6 launch reached the map and logged shutdown, then crashed during Nanite resource cleanup in `GPUMessage::FSocket::Reset`. The crash reporter held the process open. The Shader Model 5 launch verifies the same initial world and requires a zero process exit.
