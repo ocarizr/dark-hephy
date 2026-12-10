@@ -544,16 +544,16 @@ void plan_dependencies(EnvironmentPlan &result, const WorkflowEnvironment &selec
             else if (find_preparation)
             {
                 auto preparation = find_preparation(entry.dependency);
-                if (auto *action = std::get_if<StagedActivation>(&preparation))
+                if (auto *action = std::get_if<provisioning::Action>(&preparation))
                 {
                     result.actions.push_back(std::move(*action));
                     entry.disposition = DependencyDisposition::Preparable;
-                    entry.reason = "The operator authorized a matching staged dependency";
+                    entry.reason = "The operator authorized preparation of this exact dependency";
                 }
                 else
                 {
-                    auto &unavailable = std::get<PreparationUnavailable>(preparation);
-                    entry.disposition = unavailable.failure == PreparationFailure::Denied
+                    auto &unavailable = std::get<provisioning::Unavailable>(preparation);
+                    entry.disposition = unavailable.failure == provisioning::Failure::Denied
                                             ? DependencyDisposition::Denied
                                             : DependencyDisposition::Blocked;
                     entry.reason = std::move(unavailable.reason);

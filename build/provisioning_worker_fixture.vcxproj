@@ -1,0 +1,9 @@
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup Label="Globals"><ProjectGuid>{670D0A84-F70C-4538-8279-7BE71EB83214}</ProjectGuid><NativeKind>Application</NativeKind></PropertyGroup>
+  <Import Project="native-common.props" />
+  <ItemGroup>
+    <ClCompile Include="../tests/provisioning_worker_fixture.cpp" />
+    <ProjectReference Include="provisioning.vcxproj"><Project>{670D0A84-F70C-4538-8279-7BE71EB83211}</Project></ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

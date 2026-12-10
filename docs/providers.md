@@ -93,22 +93,48 @@ Provider settings never override pipeline semantics invisibly. A profile may loc
 
 ### Environment preparation grants
 
-An operator can add a `prepare` object to the existing schema 1 profile. Keys under `prepare` are `tool` and `sdk`. Each grant names one declared dependency and specifies one exact numeric `version` and an absolute `sourceRoot`. The example authorizes preparation of compiler 3.2 for any selected workflow that requires that exact tool and declares setup.
+The schema 1 operator profile accepts a `prepare` object with `tool` and `sdk` keys. Each grant covers one dependency name and exact numeric version. Set `DARKHEPHY_PROFILE` to the operator-owned file and `DARKHEPHY_DEPENDENCY_ROOT` to an existing operator-controlled directory. Keep profile, payloads and dependency root out of game-controlled paths. Give the provisioning worker exclusive write access to the dependency directories and protect ancestor paths against modification by game jobs.
 
 ~~~json
 {
   "schema": 1,
   "prepare": {
     "tool": {
-      "compiler": { "version": "3.2", "sourceRoot": "D:/WorkerStaging" }
+      "compiler": { "version": "3.2", "sourceRoot": "D:/WorkerStaging" },
+      "formatter": {
+        "version": "1",
+        "provider": "installer",
+        "payload": "D:/WorkerPayloads/formatter.exe",
+        "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    },
+    "sdk": {
+      "console": {
+        "version": "7",
+        "provider": "archive",
+        "payload": "D:/WorkerPayloads/console.tar",
+        "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
     }
   }
 }
 ~~~
 
-The staged source uses the [worker dependency layout](workflows.md#inspect-workflow-dependencies). In this example it is `D:/WorkerStaging/tool/id-compiler`. The operator creates `DARKHEPHY_DEPENDENCY_ROOT` ahead of time and the planner requires the destination dependency directory to be absent. A grant covers reading that named staged entry and writing only its matching entry beneath the configured dependency root. The planner verifies the staged payload and version through the same read-only probe used for installed custom dependencies. A matching grant with missing, unreadable, or incompatible staged data leaves the requirement blocked.
+Replace the example digests with the lowercase SHA-256 of each independently verified payload. Use absolute paths with forward slashes. Grants remain independent of publish effects. Omitting a grant denies preparation, and profiles without `prepare` continue to support publication.
 
-Keep the profile and roots under operator control. An omitted grant denies preparation, and a legacy profile with no `prepare` field continues to work for publication. Preparation grants are independent of publication effects and store roots. The planner consults the grants only for matching missing custom requirements in the selected workflow. [Preview environment setup](workflows.md#preview-environment-setup)
+| Provider | Accepted payload and approval |
+| --- | --- |
+| Staged directory | A grant with just `version` and `sourceRoot` reads the matching entry in the [worker dependency layout](workflows.md#inspect-workflow-dependencies), for example `D:/WorkerStaging/tool/id-compiler`. Windows previews fingerprint its files and directories. This grant authorizes copy and verification only. |
+| Managed archive | An explicit `archive` grant approves one pinned local uncompressed POSIX USTAR file. Put the dependency's files directly at the archive root with paths such as `version.txt`, `bin/tool.exe` or `include/sdk.h`. The reader supports regular files and directories, UTF-8 names, and ordinary USTAR headers. It rejects escaping names, duplicates, Windows name aliases, links, special entries and extensions such as PAX and GNU long-name headers. The limits are 8 GiB and 100,000 entries. |
+| Unattended installer | An explicit `installer` grant approves one pinned standalone Windows x64 PE executable from a trusted supplier. The executable must run as the non-elevated worker, accept the fixed arguments `--destination <private-directory>`, write the complete worker-layout payload to that directory and exit 0. It receives a private temporary directory, runs detached with a write-restricted token and has a ten-minute limit. It must work as a single process. The job prevents child processes and terminates the installer on cancellation or worker exit. Exit codes requesting reboot are failures. |
+
+Provisioning writes on Windows x64 with a local fixed NTFS dependency root. Keep roots short enough for standard Win32 paths. Linux and macOS can preview existing staged grants and inspect installed custom dependencies. Managed archive and installer grants require Windows x64. The archive provider does not download or invoke extraction software. The installer provider has no shell, MSI handler, arbitrary arguments, interactive setup or privilege elevation. Its token and job restrict execution for trusted installers. Use a dedicated worker account and treat the pinned executable as trusted code. The provider does not provide network or VM isolation.
+
+The Windows library takes a typed proposed action and the current operator grants. It rechecks the requested kind, identity, version, source and destination before materialization. The installer and archive use verified private copies of the payload. Work goes to a reserved directory beside the destination, and the library takes an exclusive per-destination lock. The existing worker inspection contract verifies the private result before publication. A single directory rename commits the verified tree and receipt without replacement. Named NTFS data streams, reparse points and hard links in the tree are rejected.
+
+A retry checks the current grant and source again. If a published receipt matches the grant and the installed file inventory, it reuses the result. It preserves existing directories with missing or mismatched receipts. After failure or interruption, retry with the same grant or a newly verified payload. The next lock holder reclaims owned private staging and proceeds from a clean directory. Keep provider-reserved entries beginning with `.darkhephy-prepare-` under worker control. If a diagnostic names an unrecognized reserved directory, inspect it before moving it out of the worker root.
+
+The CLI exposes the read-only plan preview in this release. Native library callers and the test harness exercise preparation separately from workflow execution. [Preview environment setup](workflows.md#preview-environment-setup)
 
 ### Planned v1 operator profile
 

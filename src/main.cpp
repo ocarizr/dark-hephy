@@ -2,6 +2,7 @@
 #include "dependency_inspection.hpp"
 #include "language.hpp"
 #include "paths.hpp"
+#include "provisioning.hpp"
 #include "unreal.hpp"
 #include "unreal_environment.hpp"
 #include "version.hpp"
@@ -442,9 +443,11 @@ void print_setup(const EnvironmentPlan &plan, bool json)
 
         for (const auto &action : plan.actions)
         {
-            std::cout << "  " << activate_staged_dependency << ' ' << environment::kind_name(action.id.kind)
-                      << ' ' << action.id.name << ' ' << environment::version_text(action.version)
-                      << " (read " << action.source << ", write " << action.destination << ")\n";
+            std::cout << "  " << provisioning::action_name(action.provider) << ' '
+                      << environment::kind_name(action.id.kind) << ' ' << action.id.name << ' '
+                      << environment::version_text(action.version) << " (read " << path_utf8(action.source)
+                      << (provisioning::executes_payload(action.provider) ? ", execute installer" : "")
+                      << ", write " << path_utf8(action.destination) << ")\n";
         }
 
         return;
@@ -455,12 +458,20 @@ void print_setup(const EnvironmentPlan &plan, bool json)
     std::string_view separator;
     for (const auto &action : plan.actions)
     {
-        std::cout << separator << "{\"action\":" << json_string(activate_staged_dependency)
+        std::cout << separator << "{\"action\":" << json_string(provisioning::action_name(action.provider))
                   << ",\"kind\":" << json_string(environment::kind_name(action.id.kind))
                   << ",\"name\":" << json_string(action.id.name)
                   << ",\"version\":" << json_string(environment::version_text(action.version))
-                  << ",\"effects\":[\"read\",\"write\"],\"source\":" << json_string(action.source)
-                  << ",\"destination\":" << json_string(action.destination) << '}';
+                  << ",\"effects\":[\"read\",\"write\""
+                  << (provisioning::executes_payload(action.provider) ? ",\"execute\"" : "")
+                  << "],\"source\":" << json_string(path_utf8(action.source))
+                  << ",\"destination\":" << json_string(path_utf8(action.destination));
+        if (action.provider != provisioning::Provider::StagedDirectory)
+        {
+            std::cout << ",\"sha256\":" << json_string(action.identity);
+        }
+
+        std::cout << '}';
         separator = ",";
     }
 
@@ -755,74 +766,20 @@ EnvironmentInspection inspect_workflow_environment(const Options &o, const Defin
     return evidence;
 }
 
-Preparation find_staged_preparation(const DependencyInspection &dependency, OperatorProfile &operator_profile)
+provisioning::Preview find_preparation(const DependencyInspection &dependency,
+                                       OperatorProfile &operator_profile)
 {
-    using enum PreparationFailure;
-    const auto &[id, inspection, from_engine] = dependency;
-    const auto version = inspection.required.minimum();
-    if (from_engine || !version || inspection.required.maximum() != version)
+    if (dependency.from_engine || !dependency.inspection.required.minimum() ||
+        dependency.inspection.required.minimum() != dependency.inspection.required.maximum())
     {
-        return PreparationUnavailable{Unavailable, "No supported preparation for this requirement"};
+        return provisioning::Unavailable{provisioning::Failure::Unavailable,
+                                         "No supported preparation for this requirement"};
     }
 
     const auto *profile = operator_profile.get();
-    if (!profile)
-    {
-        return PreparationUnavailable{Denied, "The operator profile does not authorize this preparation"};
-    }
-
-    const auto grant = profile->preparation.find(id);
-    if (grant == profile->preparation.end() || grant->second.version != version)
-    {
-        return PreparationUnavailable{Denied, "The operator profile does not authorize this preparation"};
-    }
-
-    const auto root = worker_dependency_root();
-    const auto staged = from_utf8(grant->second.source_root);
-    const auto relative = path_utf8(dependency_installation({}, id));
-    try
-    {
-        if (!staged.is_absolute())
-        {
-            return PreparationUnavailable{Unavailable, "The staged dependency sourceRoot must be absolute"};
-        }
-
-        const auto source = artifacts::resolve_destination(staged, staged, relative);
-        const auto destination = artifacts::resolve_destination(root, root, relative);
-        if (artifacts::contains_path(source, destination) || artifacts::contains_path(destination, source))
-        {
-            return PreparationUnavailable{Unavailable, "The staged dependency and destination overlap"};
-        }
-
-        if (fs::exists(fs::symlink_status(destination)))
-        {
-            return PreparationUnavailable{Unavailable, "The dependency destination already exists"};
-        }
-
-        const auto observed = observe_custom_requirement(staged, id);
-        if (observed.state != environment::ObservationState::present || observed.version != version)
-        {
-            auto reason = "A matching staged dependency is unavailable. " + observed.detail;
-            if (observed.version)
-            {
-                reason += " (staged version " + environment::version_text(*observed.version) + ")";
-            }
-
-            return PreparationUnavailable{Unavailable, std::move(reason)};
-        }
-
-        return StagedActivation{id, *version, path_utf8(source), path_utf8(destination)};
-    }
-    catch (const std::invalid_argument &error)
-    {
-        return PreparationUnavailable{Unavailable,
-                                      "Cannot resolve staged dependency paths. " + std::string(error.what())};
-    }
-    catch (const fs::filesystem_error &error)
-    {
-        return PreparationUnavailable{Unavailable,
-                                      "Cannot resolve staged dependency paths. " + std::string(error.what())};
-    }
+    const provisioning::Grants no_grants;
+    return provisioning::preview(dependency.id, dependency.inspection.required, worker_dependency_root(),
+                                 profile ? profile->preparation : no_grants);
 }
 
 constexpr auto unsatisfied_dependencies = 3;
@@ -949,7 +906,7 @@ int dispatch(const Options &o)
 
     const auto plan = dh::plan(file, o.name, std::span(&adapter, 1), target, inspect,
                                [&](const DependencyInspection &dependency) {
-                                   return find_staged_preparation(dependency, operator_profile);
+                                   return find_preparation(dependency, operator_profile);
                                });
     const auto destinations =
         publication_destinations(base, file, operator_profile, &plan, o.command == Command::Run);

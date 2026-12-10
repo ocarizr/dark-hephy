@@ -1,5 +1,6 @@
 #pragma once
 #include "model.hpp"
+#include "provisioning_types.hpp"
 #include <functional>
 #include <span>
 
@@ -123,31 +124,8 @@ struct EnvironmentInspection
     std::string unresolved_recipe;
 };
 
-inline constexpr std::string_view activate_staged_dependency = "activate_staged_dependency";
-
-struct StagedActivation
-{
-    environment::RequirementId id;
-    environment::Version version;
-    std::string source;
-    std::string destination;
-};
-
-enum class PreparationFailure
-{
-    Unavailable,
-    Denied,
-};
-
-struct PreparationUnavailable
-{
-    PreparationFailure failure;
-    std::string reason;
-};
-
-using Preparation = std::variant<StagedActivation, PreparationUnavailable>;
 using InspectEnvironment = std::function<std::optional<EnvironmentInspection>(const WorkflowEnvironment &)>;
-using FindPreparation = std::function<Preparation(const DependencyInspection &)>;
+using FindPreparation = std::function<provisioning::Preview(const DependencyInspection &)>;
 
 struct PlannedDependency
 {
@@ -162,7 +140,7 @@ struct EnvironmentPlan
     EnvironmentPlanStatus status = EnvironmentPlanStatus::Uninspected;
     std::string reason;
     std::vector<PlannedDependency> requirements;
-    std::vector<StagedActivation> actions;
+    std::vector<provisioning::Action> actions;
 };
 
 std::string_view status_name(EnvironmentPlanStatus status);

@@ -1,0 +1,11 @@
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup Label="Globals"><ProjectGuid>{670D0A84-F70C-4538-8279-7BE71EB83212}</ProjectGuid><NativeKind>DynamicLibrary</NativeKind><ProjectSubType>NativeUnitTestProject</ProjectSubType></PropertyGroup>
+  <Import Project="native-common.props" />
+  <ItemGroup>
+    <ClCompile Include="../tests/provisioning_test.cpp" />
+    <ProjectReference Include="provisioning.vcxproj"><Project>{670D0A84-F70C-4538-8279-7BE71EB83211}</Project></ProjectReference>
+    <ProjectReference Include="provisioning_fixture.vcxproj"><Project>{670D0A84-F70C-4538-8279-7BE71EB83213}</Project><LinkLibraryDependencies>false</LinkLibraryDependencies></ProjectReference>
+    <ProjectReference Include="provisioning_worker_fixture.vcxproj"><Project>{670D0A84-F70C-4538-8279-7BE71EB83214}</Project><LinkLibraryDependencies>false</LinkLibraryDependencies></ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

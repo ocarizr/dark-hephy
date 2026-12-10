@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.1.20
+
+### Added
+
+- Prepare exact-version custom tools and SDKs through the Windows Provisioning library. It activates staged directories, extracts pinned USTAR archives and runs explicitly approved unattended installers. Setup previews report provider effects without writing or running a payload.
+
 ## 0.1.19
 
 ### Added

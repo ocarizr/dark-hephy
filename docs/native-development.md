@@ -25,7 +25,7 @@ The Unix driver invokes `clang++` on its host (Apple Clang on macOS) and accepts
 
 ## Development checks
 
-Start a behavior change with a failing test in the domain that owns it. Use the CLI contract test when the behavior crosses domains. Make the smallest implementation pass, refactor, then run the native MSTest suites and the pytest CLI contracts again. The parser binds operation spellings, the workflow library resolves ordered steps against an adapter's declared capabilities, the Unreal adapter owns tool discovery, native invocations and evidence, and the artifact store owns verified publication. The CLI composes those libraries and passes the resolved plan to execution.
+Start a behavior change with a failing test in the domain that owns it. Use the CLI contract test when the behavior crosses domains. Make the smallest implementation pass, refactor, then run the native MSTest suites and the pytest CLI contracts again. The parser binds operation spellings, the workflow library resolves ordered steps against an adapter's declared capabilities, the Unreal adapter owns tool discovery, native invocations and evidence, the artifact store owns verified publication, and the Provisioning library owns preparation of operator-authorized custom dependencies. The CLI composes those libraries and passes the resolved plan to execution.
 
 In Developer PowerShell for VS 2026:
 
@@ -39,7 +39,7 @@ python -m pytest python
 
 The shared MSVC settings enable level-four warnings as errors, standards-conforming preprocessing, the standard C++ version macro and STL hardening across all libraries. Use the x64 native tools environment and add `/p:EnableASAN=true` to a separate Release build to run MSVC AddressSanitizer. The native Unix driver accepts `-p:Sanitize=true`. Visual Studio loads the shared Natvis definitions for pipeline definitions, tool paths, command options and parser position.
 
-Each Windows domain test project produces a Microsoft Native Unit Test DLL discoverable in Visual Studio Test Explorer. Linux and macOS exercise their native binaries through the same pytest CLI suite. Keep Python tooling, dependencies and tests under the root python directory. CI upgrades pytest from PyPI on each run.
+Each Windows domain test project produces a Microsoft Native Unit Test DLL discoverable in Visual Studio Test Explorer. The provisioning suite launches two controlled fixtures in isolated worker roots. Run it from a non-elevated account on local NTFS. Linux and macOS exercise their native binaries through the same pytest CLI suite. Keep Python tooling, dependencies and tests under the root python directory. CI upgrades pytest from PyPI on each run.
 
 EditorConfig covers encoding, line endings and indentation. clang-tidy checks native code during CI. PRs and pushes to main run native builds and tests on all three hosts plus formatting, static analysis and ASan. Each squash commit on main publishes those three tested binaries with checksums. See the [contribution and release workflow](../CONTRIBUTING.md) for version selection, merge checks and release retries.
 

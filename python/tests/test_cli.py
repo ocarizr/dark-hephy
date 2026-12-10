@@ -1,11 +1,13 @@
 """Black-box checks against the native executable selected by DARKHEPHY_BINARY."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 
 import pytest
 
@@ -1035,3 +1037,96 @@ def test_setup_preserves_unreal_qualification(tmp_path, run, monkeypatch):
     assert [step["operation"] for step in report["steps"]] == ["setup", "validate"]
     assert run("plan", "strict_drop", "--json", code=2) == ""
     assert run("plan", "validate", stderr="") == "validate\n"
+
+
+def test_plan_previews_pinned_archive_without_touching_worker(
+    tmp_path, run, environment_plan_worker
+):
+    root, staged, profile, payload, _ = environment_plan_worker
+    payload(root, "tool", "formatter", "1")
+    payload(staged, "sdk", "console", "7")
+    archive = tmp_path / "Console SDK.tar"
+    with tarfile.open(archive, "w", format=tarfile.USTAR_FORMAT) as package:
+        for child in (staged / "sdk/id-console").iterdir():
+            package.add(child, arcname=child.name)
+
+    binding = {
+        "version": "7",
+        "provider": "archive",
+        "payload": archive.as_posix(),
+        "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+    }
+    profile.write_text(
+        json.dumps({"schema": 1, "prepare": {"sdk": {"console": binding}}}),
+        encoding="utf-8",
+    )
+    contents = sorted(root.rglob("*"))
+    if sys.platform != "win32":
+        report = json.loads(run("plan", "prepare", "--json", code=3, stderr=""))
+        assert (
+            "require Windows x64" in report["environment"]["requirements"][-1]["reason"]
+        )
+        assert report["steps"][0]["setup"]["actions"] == []
+    else:
+        report = json.loads(run("plan", "prepare", "--json", stderr=""))
+        assert report["environment"]["status"] == "preparable"
+        [action] = report["steps"][0]["setup"]["actions"]
+        assert action["action"] == "extract_managed_archive"
+        assert action["effects"] == ["read", "write"]
+        assert action["sha256"] == binding["sha256"]
+        assert Path(action["source"]) == archive
+        assert Path(action["destination"]) == root / "sdk/id-console"
+        archive.write_bytes(archive.read_bytes() + b"changed")
+        blocked = json.loads(run("plan", "prepare", "--json", code=3, stderr=""))
+        assert "SHA-256" in blocked["environment"]["requirements"][-1]["reason"]
+        assert blocked["steps"][0]["setup"]["actions"] == []
+
+    assert contents == sorted(root.rglob("*"))
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows x64 installer provider")
+def test_installer_preview_requires_explicit_grant_and_never_launches(
+    tmp_path, run, environment_plan_worker
+):
+    root, staged, profile, payload, grants = environment_plan_worker
+    payload(root, "tool", "formatter", "1")
+    payload(staged, "sdk", "console", "7")
+    grants()
+    before = sorted(root.rglob("*"))
+    [legacy] = json.loads(run("plan", "prepare", "--json", stderr=""))["steps"][0][
+        "setup"
+    ]["actions"]
+    assert legacy["action"] == "activate_staged_dependency"
+    assert "execute" not in legacy["effects"]
+    installer = tmp_path / "Pinned Installer.exe"
+    shutil.copyfile(sys.executable, installer)
+    binding = {
+        "version": "7",
+        "provider": "installer",
+        "payload": installer.as_posix(),
+        "sha256": hashlib.sha256(installer.read_bytes()).hexdigest(),
+    }
+
+    def set_binding():
+        profile.write_text(
+            json.dumps({"schema": 1, "prepare": {"sdk": {"console": binding}}}),
+            encoding="utf-8",
+        )
+
+    set_binding()
+    [action] = json.loads(run("plan", "prepare", "--json", stderr=""))["steps"][0][
+        "setup"
+    ]["actions"]
+    assert action["action"] == "run_unattended_installer"
+    assert action["effects"] == ["read", "write", "execute"]
+    assert action["sha256"] == binding["sha256"]
+    assert Path(action["source"]) == installer
+    run("run", "prepare", code=2)
+    binding["sourceRoot"] = staged.as_posix()
+    set_binding()
+    run("plan", "prepare", code=2)
+    del binding["sourceRoot"]
+    binding["args"] = "--arbitrary"
+    set_binding()
+    run("plan", "prepare", code=2)
+    assert before == sorted(root.rglob("*"))
