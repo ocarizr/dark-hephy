@@ -132,17 +132,17 @@ TEST_CLASS(WorkflowTests)
                                    {.inspect = inspect, .qualify_build = qualify});
         Assert::IsTrue(plan.steps()[1].build->target == "ClientTarget");
         Assert::IsTrue(plan.steps()[2].build->target == "ServerTarget");
-        bool performed = false;
-        Assert::ExpectException<std::invalid_argument>([&] {
-            dh::execute_plan(
-                plan,
-                [&](const auto &, size_t) {
-                    performed = true;
-                    return 0;
-                },
-                [&](const auto &) { performed = true; });
-        });
-        Assert::IsFalse(performed);
+        bool verified = false;
+        std::vector<size_t> executed;
+        Assert::AreEqual(19, dh::execute_plan(
+                                 plan,
+                                 [&](const auto &step, size_t index) {
+                                     Assert::IsTrue(verified);
+                                     executed.push_back(index);
+                                     return step.operation == dh::Operation::Package ? 19 : 0;
+                                 },
+                                 [&](const auto &) { verified = true; }));
+        Assert::IsTrue(executed == std::vector<size_t>{2, 3});
     }
 
     TEST_METHOD(ChangingOnlyEngineResourcePreservesPortableStepsAndExecutionOrder)

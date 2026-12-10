@@ -19,10 +19,15 @@ std::vector<std::filesystem::path> bundled_dotnet_hosts(const std::filesystem::p
 int launch(const std::filesystem::path &exe, const std::vector<std::string> &args,
            const UnrealProcessContext &context, const std::filesystem::path &log = {},
            unsigned timeout_ms = 0);
+std::vector<std::string> package_variant_arguments(const ResolvedBuild &build, HostTarget host,
+                                                   const std::filesystem::path &project,
+                                                   const std::filesystem::path &stage,
+                                                   const std::filesystem::path &archive = {});
 #ifdef _WIN32
 int package_selected(const std::filesystem::path &engine_root, HostTarget target,
-                     const ResolvedPackageOptions &options, const std::filesystem::path &source,
-                     const std::filesystem::path &output, std::optional<artifacts::VerifiedProduct> *verified,
+                     const ResolvedBuild &variant, const ResolvedPackageOptions &options,
+                     const std::filesystem::path &source, const std::filesystem::path &output,
+                     std::optional<artifacts::VerifiedProduct> *verified,
                      const UnrealProcessContext &context);
 #endif
 } // namespace dh::unreal_detail

@@ -221,6 +221,12 @@ ResolvedPackageOptions bind_package(const EngineResource &engine, const PackageO
     return result;
 }
 
+bool has_explicit_build_request(const Step &step)
+{
+    return step.operation == Operation::Build || step.build.role || step.build.configuration ||
+           step.build.platform;
+}
+
 PublishEffect bind_publish(const Definition &file, const Step &step, const Step *package, size_t package_step)
 {
     if (!step.publish_to)
@@ -239,6 +245,12 @@ PublishEffect bind_publish(const Definition &file, const Step &step, const Step 
     {
         throw std::invalid_argument(
             at_source(to.source, "publish requires the nearest preceding package to use strict = true"));
+    }
+
+    if (has_explicit_build_request(*package))
+    {
+        throw std::invalid_argument(
+            at_source(to.source, "Publishing an explicit package variant is unsupported"));
     }
 
     return {store->first, store->second.path.value, package_step};
@@ -333,12 +345,6 @@ const EngineAdapter &resolve_adapter(std::span<const EngineAdapter> adapters, st
 
 namespace
 {
-bool has_explicit_build_request(const Step &step)
-{
-    return step.operation == Operation::Build || step.build.role || step.build.configuration ||
-           step.build.platform;
-}
-
 build::BuildSpecification bind_build_request(const Step &step, HostTarget host)
 {
     const auto &request = step.build;
@@ -651,19 +657,6 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
         result.environment_plan.recipe = recipe;
     }
 
-    if (options.reject_explicit_packages)
-    {
-        for (const auto &step : steps)
-        {
-            if (step.operation == Operation::Package && has_explicit_build_request(step))
-            {
-                throw std::invalid_argument(
-                    at_source(step.source, "Execution of explicit package variants is not implemented. "
-                                           "Use plan or doctor to inspect eligibility."));
-            }
-        }
-    }
-
     size_t package_step = 0;
     for (const auto &step : steps)
     {
@@ -748,19 +741,11 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
 int execute_plan(const ResolvedPlan &plan, const std::function<int(const ResolvedStep &, size_t)> &perform,
                  const VerifyEnvironment &verify)
 {
-    const auto has_operation = [&](Operation operation) {
-        return std::ranges::any_of(plan.steps(), [&](const auto &step) {
-            return step.operation == operation && step.build && step.build->target;
-        });
-    };
-    if (has_operation(Operation::Package))
-    {
-        throw std::invalid_argument("Execution of inspected package variants is not implemented");
-    }
-
+    const bool qualified =
+        std::ranges::any_of(plan.steps(), [](const auto &step) { return step.build && step.build->target; });
     const auto &environment = plan.environment();
     const bool setup = !plan.steps().empty() && plan.steps().front().operation == Operation::Setup;
-    if (setup || has_operation(Operation::Build) || environment.recipe != engine_default_environment)
+    if (setup || qualified || environment.recipe != engine_default_environment)
     {
         if (!verify || (environment.status != EnvironmentPlanStatus::Ready &&
                         environment.status != EnvironmentPlanStatus::Preparable))

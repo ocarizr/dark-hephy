@@ -1356,8 +1356,7 @@ int dispatch(const Options &o)
         return evidence;
     };
 
-    PlanningOptions planning{
-        .inspect = inspect, .qualify_build = qualify, .reject_explicit_packages = o.command == Command::Run};
+    PlanningOptions planning{.inspect = inspect, .qualify_build = qualify};
     if (named_doctor)
     {
         planning.scope = PlanningScope::Workflow;

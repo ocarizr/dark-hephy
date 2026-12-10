@@ -1,6 +1,7 @@
 #include "unreal.hpp"
 #include "unreal_detail.hpp"
 #include "unreal_environment.hpp"
+#include "unreal_target_metadata.hpp"
 #ifdef _WIN32
 #include "paths.hpp"
 #include <algorithm>
@@ -20,6 +21,10 @@ using dh::artifacts::json_string;
 using dh::unreal_detail::launch;
 using dh::unreal_detail::utf8;
 
+constexpr auto stage_directory = "stage";
+constexpr auto windows_game_stage = "Windows";
+constexpr auto staged_binaries_directory = "Binaries/Win64";
+constexpr auto legacy_product_type = "unreal-win64-development-legacy-pak";
 constexpr const char *project_inputs[]{"Config",    "Content", "Source",       "Plugins",  "Build",
                                        "Platforms", "Shaders", "Localization", "Binaries", "Restricted"};
 
@@ -529,16 +534,70 @@ void inspect_stage(const dh::UnrealTools &tools, const fs::path &output, const f
     }
 }
 
+struct StagedGame
+{
+    fs::path executable;
+    std::optional<std::string> project_argument{};
+};
+
+StagedGame staged_game(const fs::path &stage, const fs::path &project, const dh::ResolvedBuild &variant)
+{
+    using namespace dh::build;
+    const auto name = variant.target.value_or(utf8(project.stem()));
+    const auto configuration = variant.specification.configuration;
+    auto binary = name;
+    if (configuration != BuildConfiguration::Development)
+    {
+        binary += "-Win64-" + std::string(dh::unreal_target_metadata::configuration_label(configuration));
+    }
+
+    const auto platform_root = stage / windows_game_stage;
+    const auto filename = dh::from_utf8(binary + ".exe");
+    const auto project_game = platform_root / project.stem() / staged_binaries_directory / filename;
+    if (!variant.target || name != "UnrealGame")
+    {
+        return {project_game};
+    }
+
+    const auto engine_game = platform_root / "Engine" / staged_binaries_directory / filename;
+    const bool project_executable = fs::is_regular_file(project_game);
+    const bool engine_executable = fs::is_regular_file(engine_game);
+    if (project_executable == engine_executable)
+    {
+        throw std::runtime_error("Expected one staged executable for " + binary);
+    }
+
+    // The stock game needs the same relative project argument as the Windows bootstrapper.
+    auto argument = fs::path("../../..") / project.stem() / project.filename();
+    return {project_executable ? project_game : engine_game, utf8(argument.make_preferred())};
+}
+
 void write_inventory(const fs::path &output, const SelectedPackageBuild &build,
+                     const dh::ResolvedBuild &variant, const fs::path &boot_executable,
                      const dh::ExpectedPackages &expected, const StageInventory &inventory,
                      const dh::PackageComparison &comparison, std::string_view status,
                      std::optional<bool> booted, const std::vector<std::string> &errors)
 {
+    const auto &spec = variant.specification;
+    const auto config = dh::unreal_target_metadata::configuration_label(spec.configuration);
     std::ostringstream report;
     report << "{\n\"schema\":1,\n\"status\":" << json_string(status)
            << ",\n\"engine\":" << json_string(build.label)
-           << ",\n\"mode\":\"Windows x64 / Win64 Development legacy Pak\",\n\"boot_verified\":"
-           << (booted ? (*booted ? "true" : "false") : "null") << ",\n\"files\":{";
+           << ",\n\"mode\":" << json_string("Windows x64 / Win64 " + std::string(config) + " legacy Pak")
+           << ",\n\"role\":" << json_string(dh::build::role_name(spec.role))
+           << ",\n\"configuration\":" << json_string(dh::build::configuration_name(spec.configuration))
+           << ",\n\"platform\":" << json_string(dh::build::platform_name(spec.platform));
+    if (variant.target)
+    {
+        report << ",\n\"target\":" << json_string(*variant.target);
+    }
+
+    if (!boot_executable.empty())
+    {
+        report << ",\n\"boot_executable\":" << json_string(stage_path(boot_executable));
+    }
+
+    report << ",\n\"boot_verified\":" << (booted ? (*booted ? "true" : "false") : "null") << ",\n\"files\":{";
     std::string_view separator;
     for (const auto &[path, digest] : inventory.files)
     {
@@ -680,8 +739,8 @@ void validate_unreal_package_output(const fs::path &project, const fs::path &out
 
 namespace dh::unreal_detail
 {
-int package_selected(const fs::path &engine_root, HostTarget target, const ResolvedPackageOptions &options,
-                     const fs::path &source, const fs::path &output,
+int package_selected(const fs::path &engine_root, HostTarget target, const ResolvedBuild &variant,
+                     const ResolvedPackageOptions &options, const fs::path &source, const fs::path &output,
                      std::optional<dh::artifacts::VerifiedProduct> *verified,
                      const UnrealProcessContext &process)
 {
@@ -700,7 +759,8 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
     const bool strict = options.strict.value_or(false);
     std::optional<bool> booted = options.boot ? std::optional(false) : std::nullopt;
     std::vector<std::string> errors;
-    const auto stage = output / "stage";
+    const auto stage = output / stage_directory;
+    fs::path boot_executable;
     try
     {
         if (options.scenes.empty())
@@ -756,17 +816,16 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
             }
         }
 
-        invoke_uat(tools, output, "uat",
-                   {"BuildCookRun", "-project=" + utf8(project), "-noP4", "-unattended", "-platform=Win64",
-                    "-clientconfig=Development", "-build", "-unrealexe=" + utf8(tools.editor), "-cook",
-                    "-map=" + maps, "-stage", "-pak", "-skipiostore", "-package", "-SkipCookingEditorContent",
-                    "-stagingdirectory=" + utf8(stage)},
-                   process);
+        auto args = package_variant_arguments(variant, target, project, stage);
+        args.insert(args.end(), {"-unrealexe=" + utf8(tools.editor), "-map=" + maps, "-skipiostore",
+                                 "-SkipCookingEditorContent"});
+        invoke_uat(tools, output, "uat", std::move(args), process);
     }
     catch (const std::exception &e)
     {
         errors.emplace_back(e.what());
-        write_inventory(output, *build, expected, inventory, comparison, "failed", booted, errors);
+        write_inventory(output, *build, variant, boot_executable, expected, inventory, comparison, "failed",
+                        booted, errors);
         return 1;
     }
 
@@ -800,9 +859,14 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
     {
         try
         {
-            const auto game =
-                stage / "Windows" / source.stem() / "Binaries/Win64" / dh::from_utf8(project_name + ".exe");
-            require_plain_path(game);
+            const auto game = staged_game(stage, source, variant);
+            require_plain_path(game.executable);
+            if (!fs::is_regular_file(game.executable) || fs::file_size(game.executable) == 0)
+            {
+                throw std::runtime_error("Missing staged game executable: " + utf8(game.executable));
+            }
+
+            boot_executable = game.executable.lexically_relative(stage);
             const auto log = output / "boot.game.log";
             const auto user_dir = output / "boot-user";
             create_fresh_directory(user_dir);
@@ -820,7 +884,12 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
                 boot_args.emplace_back("-sm5");
             }
 
-            invoke(output, "boot", game, boot_args, process, 120000);
+            if (game.project_argument)
+            {
+                boot_args.insert(boot_args.begin(), *game.project_argument);
+            }
+
+            invoke(output, "boot", game.executable, boot_args, process, 120000);
             booted = dh::package_booted(read_evidence(log), options.boot->asset_id);
             if (!*booted)
             {
@@ -834,12 +903,12 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
     }
 
     const bool ok = errors.empty() && comparison.missing.empty() && (!strict || comparison.verified());
-    write_inventory(output, *build, expected, inventory, comparison,
+    write_inventory(output, *build, variant, boot_executable, expected, inventory, comparison,
                     ok ? (strict ? "verified" : "selection-checked") : "failed", booted, errors);
-    if (ok && strict && verified)
+    if (ok && strict && verified && !variant.target)
     {
-        verified->emplace(dh::artifacts::VerifiedProduct{"unreal-win64-development-legacy-pak", stage,
-                                                         std::move(inventory.files)});
+        verified->emplace(
+            dh::artifacts::VerifiedProduct{legacy_product_type, stage, std::move(inventory.files)});
     }
 
     return ok ? 0 : 1;

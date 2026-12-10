@@ -9,14 +9,51 @@ import time
 from xml.sax.saxutils import escape
 
 
-args = sys.argv[1:]
+args = [
+    arg
+    for arg in sys.argv[1:]
+    if arg != "-WaitForUATMutex" and not arg.startswith("uebp_")
+]
 if args[0] == "BuildCookRun":
     archive = next(
         arg.split("=", 1)[1] for arg in args if arg.startswith("-archivedirectory=")
     )
     output = Path(archive)
+    stage = next(
+        (arg.split("=", 1)[1] for arg in args if arg.startswith("-stagingdirectory=")),
+        None,
+    )
+    if stage:
+        mode = os.environ.get("PACKAGE_FIXTURE_MODE")
+        if mode == "fail":
+            sys.exit(47)
+
+        if mode == "no-output":
+            sys.exit(0)
+
+        staged = Path(stage)
+        if mode == "cancel":
+            project = Path(
+                next(
+                    arg.split("=", 1)[1] for arg in args if arg.startswith("-project=")
+                )
+            )
+            (staged.parent / "child.json").write_text(
+                json.dumps(args), encoding="utf-8"
+            )
+            gate = project.parent / "release"
+            deadline = time.monotonic() + 10
+            while not gate.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+
+        staged.mkdir()
+        (staged / "packaged.bin").write_bytes(b"package")
+
     output.mkdir()
     (output / "packaged.bin").write_bytes(b"package")
+    if stage:
+        (output / "child.json").write_text(json.dumps(args), encoding="utf-8")
+
     sys.exit(0)
 
 project = Path(
