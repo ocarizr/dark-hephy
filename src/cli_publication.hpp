@@ -16,9 +16,51 @@ inline constexpr auto state_directory = ".darkhephy";
 
 using Destinations = std::map<std::string, fs::path, std::less<>>;
 
+inline constexpr auto profile_environment = "DARKHEPHY_PROFILE";
+
+class OperatorProfile
+{
+  public:
+    explicit OperatorProfile(const char *path) : profile_path(path)
+    {
+    }
+
+    const HostProfile *get()
+    {
+        if (!profile_path)
+        {
+            return nullptr;
+        }
+
+        if (!profile)
+        {
+            const auto path = from_utf8(profile_path);
+            if (!path.is_absolute())
+            {
+                throw std::invalid_argument("DARKHEPHY_PROFILE must be an absolute file path");
+            }
+
+            std::ifstream stream(path, std::ios::binary);
+            if (!stream)
+            {
+                throw std::invalid_argument("Cannot open the operator profile");
+            }
+
+            const std::string source{std::istreambuf_iterator<char>(stream), {}};
+            profile = parse_host_profile(source);
+        }
+
+        return &*profile;
+    }
+
+  private:
+    const char *profile_path;
+    std::optional<HostProfile> profile;
+};
+
 inline Destinations publication_destinations(const fs::path &base, const Definition &file,
-                                             const char *profile_path, const ResolvedPlan *plan = nullptr,
-                                             bool running = false)
+                                             OperatorProfile &operator_profile,
+                                             const ResolvedPlan *plan = nullptr, bool running = false)
 {
     // An explicit check has no selected workflow and inspects every declared store.
     std::set<std::string> names;
@@ -45,28 +87,12 @@ inline Destinations publication_destinations(const fs::path &base, const Definit
         return {};
     }
 
-    std::optional<PublicationProfile> profile;
-    if (profile_path)
+    const auto *profile = operator_profile.get();
+    if (profile && running &&
+        (!profile->effects.contains("read") || !profile->effects.contains("write_scratch")))
     {
-        const auto path = from_utf8(profile_path);
-        if (!path.is_absolute())
-        {
-            throw std::invalid_argument("DARKHEPHY_PROFILE must be an absolute file path");
-        }
-
-        std::ifstream stream(path, std::ios::binary);
-        if (!stream)
-        {
-            throw std::invalid_argument("Cannot open the operator publication profile");
-        }
-
-        const std::string source{std::istreambuf_iterator<char>(stream), {}};
-        profile = parse_publication_profile(source);
-        if (running && (!profile->effects.contains("read") || !profile->effects.contains("write_scratch")))
-        {
-            throw std::invalid_argument(
-                "Publishing workflows require read and write_scratch in the operator profile");
-        }
+        throw std::invalid_argument(
+            "Publishing workflows require read and write_scratch in the operator profile");
     }
 
     Destinations result;

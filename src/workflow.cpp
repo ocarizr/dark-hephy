@@ -401,6 +401,7 @@ WorkflowEnvironment workflow_environment(const Definition &file, std::string_vie
     }
 
     validate_workflow_steps(file, steps, false);
+    result.setup = !steps.empty() && steps.front().operation == Operation::Setup;
     for (const auto &step : steps)
     {
         for (const auto &requirement : step_capabilities(step))
@@ -465,13 +466,138 @@ const std::vector<ResolvedStep> &ResolvedPlan::steps() const
     return resolved_steps;
 }
 
+const EnvironmentPlan &ResolvedPlan::environment() const
+{
+    return environment_plan;
+}
+
+std::string_view status_name(EnvironmentPlanStatus status)
+{
+    switch (status)
+    {
+    case EnvironmentPlanStatus::Uninspected:
+        return "uninspected";
+    case EnvironmentPlanStatus::Ready:
+        return "ready";
+    case EnvironmentPlanStatus::Preparable:
+        return "preparable";
+    case EnvironmentPlanStatus::Blocked:
+        return "blocked";
+    case EnvironmentPlanStatus::Unknown:
+        return "unknown";
+    }
+
+    throw std::logic_error("Unknown environment plan status");
+}
+
+std::string_view disposition_name(DependencyDisposition disposition)
+{
+    switch (disposition)
+    {
+    case DependencyDisposition::Reused:
+        return "reused";
+    case DependencyDisposition::Preparable:
+        return "preparable";
+    case DependencyDisposition::Blocked:
+        return "blocked";
+    case DependencyDisposition::Denied:
+        return "denied";
+    case DependencyDisposition::Unknown:
+        return "unknown";
+    }
+
+    throw std::logic_error("Unknown dependency disposition");
+}
+
+namespace
+{
+void plan_dependencies(EnvironmentPlan &result, const WorkflowEnvironment &selected,
+                       EnvironmentInspection evidence, const FindPreparation &find_preparation)
+{
+    result.reason = std::move(evidence.unresolved_recipe);
+    bool unknown = !result.reason.empty();
+    bool blocked = false;
+    std::ranges::sort(evidence.requirements, {}, &DependencyInspection::id);
+    for (auto &dependency : evidence.requirements)
+    {
+        PlannedDependency entry{std::move(dependency), DependencyDisposition::Blocked, {}};
+        switch (entry.dependency.inspection.state)
+        {
+        case environment::InspectionState::satisfied:
+            entry.disposition = DependencyDisposition::Reused;
+            break;
+        case environment::InspectionState::undetectable:
+            entry.disposition = DependencyDisposition::Unknown;
+            break;
+        case environment::InspectionState::incompatible:
+            entry.reason = "The installed version needs manual correction";
+            break;
+        case environment::InspectionState::missing:
+            if (!selected.setup)
+            {
+                entry.reason = "The workflow has no setup step";
+            }
+            else if (!result.reason.empty())
+            {
+                entry.reason = "Resolve the selected recipe before planning preparation";
+            }
+            else if (find_preparation)
+            {
+                auto preparation = find_preparation(entry.dependency);
+                if (auto *action = std::get_if<StagedActivation>(&preparation))
+                {
+                    result.actions.push_back(std::move(*action));
+                    entry.disposition = DependencyDisposition::Preparable;
+                    entry.reason = "The operator authorized a matching staged dependency";
+                }
+                else
+                {
+                    auto &unavailable = std::get<PreparationUnavailable>(preparation);
+                    entry.disposition = unavailable.failure == PreparationFailure::Denied
+                                            ? DependencyDisposition::Denied
+                                            : DependencyDisposition::Blocked;
+                    entry.reason = std::move(unavailable.reason);
+                }
+            }
+            else
+            {
+                entry.reason = "No supported preparation is available";
+            }
+
+            break;
+        }
+
+        unknown |= entry.disposition == DependencyDisposition::Unknown;
+        blocked |= entry.disposition == DependencyDisposition::Blocked ||
+                   entry.disposition == DependencyDisposition::Denied;
+        result.requirements.push_back(std::move(entry));
+    }
+
+    if (blocked)
+    {
+        result.status = EnvironmentPlanStatus::Blocked;
+    }
+    else if (unknown)
+    {
+        result.status = EnvironmentPlanStatus::Unknown;
+    }
+    else
+    {
+        result.status =
+            result.actions.empty() ? EnvironmentPlanStatus::Ready : EnvironmentPlanStatus::Preparable;
+    }
+}
+} // namespace
+
 ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const EngineAdapter> adapters,
-                  HostTarget target)
+                  HostTarget target, const InspectEnvironment &inspect,
+                  const FindPreparation &find_preparation)
 {
     const auto &adapter = resolve_adapter(adapters, file.engine.provider);
     validate_bindings(file);
-    require_supported_environment(file, name);
+    const auto selected = workflow_environment(file, name);
     ResolvedPlan result(name, file.engine, target);
+    result.environment_plan.recipe = selected.recipe;
     const auto steps = workflow_steps(file, name);
     size_t package_step = 0;
     for (const auto &step : steps)
@@ -517,11 +643,26 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
         result.resolved_steps.push_back(std::move(resolved));
     }
 
+    if (inspect)
+    {
+        if (auto evidence = inspect(selected))
+        {
+            plan_dependencies(result.environment_plan, selected, std::move(*evidence), find_preparation);
+        }
+    }
+
     return result;
 }
 
 int execute_plan(const ResolvedPlan &plan, const std::function<int(const ResolvedStep &, size_t)> &perform)
 {
+    if (plan.environment().recipe != engine_default_environment ||
+        std::ranges::any_of(plan.steps(),
+                            [](const auto &step) { return step.operation == Operation::Setup; }))
+    {
+        throw std::invalid_argument("Setup and custom environments cannot run in this release");
+    }
+
     size_t index = 0;
     for (const auto &step : plan.steps())
     {

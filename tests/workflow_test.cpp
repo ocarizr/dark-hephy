@@ -88,7 +88,7 @@ TEST_CLASS(WorkflowTests)
         Assert::AreEqual(size_t{0}, started);
     }
 
-    TEST_METHOD(EnvironmentBindingsAcceptCompatibleInheritedPinsAndRejectUnsupportedPlans)
+    TEST_METHOD(EnvironmentBindingsAcceptCompatibleInheritedPinsAndGuardExecution)
     {
         const auto file = dh::parse(R"(format 1
 pipeline default_qa { environment = "engine.default" validate }
@@ -101,12 +101,67 @@ engine unreal { project = "Game.uproject" }
         dh::validate_bindings(file);
         const auto legacy = dh::plan(file, "default_qa", adapters, dh::HostTarget::Windows);
         Assert::IsTrue(legacy.steps().at(0).operation == dh::Operation::Validate);
-        Assert::ExpectException<std::invalid_argument>(
-            [&] { dh::plan(file, "custom_qa", adapters, dh::HostTarget::Windows); });
-        Assert::ExpectException<std::invalid_argument>(
-            [&] { dh::plan(file, "prepare", adapters, dh::HostTarget::Windows); });
+        for (const auto name : {"custom_qa", "prepare"})
+        {
+            const auto preview = dh::plan(file, name, adapters, dh::HostTarget::Windows);
+            Assert::IsTrue(preview.environment().status == dh::EnvironmentPlanStatus::Uninspected);
+            size_t started = 0;
+            Assert::ExpectException<std::invalid_argument>([&] {
+                dh::execute_plan(preview, [&](const dh::ResolvedStep &, size_t) {
+                    ++started;
+                    return 0;
+                });
+            });
+            Assert::AreEqual(size_t{0}, started);
+        }
+
         Assert::ExpectException<std::invalid_argument>(
             [&] { dh::plan(file, "setup", adapters, dh::HostTarget::Windows); });
+    }
+
+    TEST_METHOD(PreparationRequiresSetupAndOnlyDefersMissingDependencies)
+    {
+        using enum dh::environment::RequirementKind;
+        using enum dh::environment::ObservationState;
+        const auto file = dh::parse(R"(format 1
+engine unreal { project = "Game.uproject" }
+environment studio { }
+pipeline check_studio { environment = "studio" validate }
+pipeline setup_studio { environment = "studio" setup }
+)");
+        const dh::environment::Version version{1, 2};
+        const auto required = dh::environment::VersionConstraint::exact(version);
+        const auto inspect = [&](const dh::WorkflowEnvironment &selected) {
+            Assert::IsTrue(selected.recipe == "studio");
+            return dh::EnvironmentInspection{
+                {{{sdk, "missing"}, dh::environment::inspect(required, {missing, {}, "Missing"}), false},
+                 {{tool, "installed"},
+                  dh::environment::inspect(required, {present, version, "Installed"}),
+                  false}},
+                {}};
+        };
+
+        size_t preparation_requests = 0;
+        const auto prepare = [&](const dh::DependencyInspection &dependency) -> dh::Preparation {
+            Assert::IsTrue(dependency.id.name == "missing");
+            ++preparation_requests;
+            return dh::StagedActivation{dependency.id, version, "stage", "active"};
+        };
+
+        const auto blocked =
+            dh::plan(file, "check_studio", adapters, dh::HostTarget::Windows, inspect, prepare);
+        Assert::IsTrue(blocked.environment().status == dh::EnvironmentPlanStatus::Blocked);
+        Assert::IsTrue(blocked.environment().actions.empty());
+        Assert::AreEqual(size_t{0}, preparation_requests);
+
+        const auto preparable =
+            dh::plan(file, "setup_studio", adapters, dh::HostTarget::Windows, inspect, prepare);
+        const auto &environment = preparable.environment();
+        Assert::IsTrue(environment.status == dh::EnvironmentPlanStatus::Preparable);
+        Assert::AreEqual(size_t{1}, preparation_requests);
+        Assert::IsTrue(environment.requirements.at(0).disposition == dh::DependencyDisposition::Reused);
+        Assert::IsTrue(environment.requirements.at(1).disposition == dh::DependencyDisposition::Preparable);
+        Assert::IsTrue(environment.actions.at(0).id == environment.requirements.at(1).dependency.id);
     }
 
     TEST_METHOD(UnknownWorkflowFails)

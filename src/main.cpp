@@ -343,18 +343,135 @@ void print_package_options(const dh::ResolvedPackageOptions &options)
     std::cout << '}';
 }
 
-constexpr auto profile_environment = "DARKHEPHY_PROFILE";
-
 std::string path_utf8(const fs::path &path)
 {
     const auto bytes = path.generic_u8string();
     return {bytes.begin(), bytes.end()};
 }
 
+void print_dependency(const DependencyInspection &dependency)
+{
+    const auto &id = dependency.id;
+    const auto &result = dependency.inspection;
+    std::cout << environment::state_name(result.state) << ' ' << environment::kind_name(id.kind) << ' '
+              << id.name << " (required " << environment::version_text(result.required);
+    if (result.detected.version)
+    {
+        std::cout << ", detected " << environment::version_text(*result.detected.version);
+    }
+
+    std::cout << "): " << result.detected.detail;
+}
+
+void print_environment(const EnvironmentPlan &plan, bool json)
+{
+    if (plan.status == EnvironmentPlanStatus::Uninspected)
+    {
+        return;
+    }
+
+    if (!json)
+    {
+        std::cout << "environment " << plan.recipe << " (" << status_name(plan.status) << ")\n";
+        if (!plan.reason.empty())
+        {
+            std::cout << "  " << plan.reason << '\n';
+        }
+
+        for (const auto &entry : plan.requirements)
+        {
+            std::cout << "  " << disposition_name(entry.disposition) << ' ';
+            print_dependency(entry.dependency);
+            if (!entry.reason.empty())
+            {
+                std::cout << ". " << entry.reason;
+            }
+
+            std::cout << '\n';
+        }
+
+        return;
+    }
+
+    using artifacts::json_string;
+    std::cout << ",\"environment\":{\"recipe\":" << json_string(plan.recipe)
+              << ",\"status\":" << json_string(status_name(plan.status));
+    if (!plan.reason.empty())
+    {
+        std::cout << ",\"reason\":" << json_string(plan.reason);
+    }
+
+    std::cout << ",\"requirements\":[";
+    std::string_view separator;
+    for (const auto &entry : plan.requirements)
+    {
+        const auto &id = entry.dependency.id;
+        const auto &inspection = entry.dependency.inspection;
+        std::cout << separator << "{\"kind\":" << json_string(environment::kind_name(id.kind))
+                  << ",\"name\":" << json_string(id.name)
+                  << ",\"required_version\":" << json_string(environment::version_text(inspection.required))
+                  << ",\"inspection\":" << json_string(environment::state_name(inspection.state))
+                  << ",\"disposition\":" << json_string(disposition_name(entry.disposition))
+                  << ",\"detail\":" << json_string(inspection.detected.detail);
+        if (inspection.detected.version)
+        {
+            std::cout << ",\"detected_version\":"
+                      << json_string(environment::version_text(*inspection.detected.version));
+        }
+
+        if (!entry.reason.empty())
+        {
+            std::cout << ",\"reason\":" << json_string(entry.reason);
+        }
+
+        std::cout << '}';
+        separator = ",";
+    }
+
+    std::cout << "]}";
+}
+
+void print_setup(const EnvironmentPlan &plan, bool json)
+{
+    if (!json)
+    {
+        if (plan.status == EnvironmentPlanStatus::Ready)
+        {
+            std::cout << "  No preparation needed\n";
+        }
+
+        for (const auto &action : plan.actions)
+        {
+            std::cout << "  " << activate_staged_dependency << ' ' << environment::kind_name(action.id.kind)
+                      << ' ' << action.id.name << ' ' << environment::version_text(action.version)
+                      << " (read " << action.source << ", write " << action.destination << ")\n";
+        }
+
+        return;
+    }
+
+    using artifacts::json_string;
+    std::cout << ",\"setup\":{\"actions\":[";
+    std::string_view separator;
+    for (const auto &action : plan.actions)
+    {
+        std::cout << separator << "{\"action\":" << json_string(activate_staged_dependency)
+                  << ",\"kind\":" << json_string(environment::kind_name(action.id.kind))
+                  << ",\"name\":" << json_string(action.id.name)
+                  << ",\"version\":" << json_string(environment::version_text(action.version))
+                  << ",\"effects\":[\"read\",\"write\"],\"source\":" << json_string(action.source)
+                  << ",\"destination\":" << json_string(action.destination) << '}';
+        separator = ",";
+    }
+
+    std::cout << "]}";
+}
+
 void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, bool json)
 {
     if (!json)
     {
+        print_environment(plan.environment(), false);
         for (const auto &step : plan.steps())
         {
             std::cout << dh::operation_name(step.operation);
@@ -366,6 +483,10 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
             }
 
             std::cout << '\n';
+            if (step.operation == Operation::Setup)
+            {
+                print_setup(plan.environment(), false);
+            }
         }
 
         return;
@@ -373,7 +494,9 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
 
     std::cout << "{\"workflow\":" << std::quoted(plan.workflow())
               << ",\"engine_provider\":" << std::quoted(plan.engine().provider)
-              << ",\"host_target\":" << std::quoted(dh::host_target_name(plan.target())) << ",\"steps\":[";
+              << ",\"host_target\":" << std::quoted(dh::host_target_name(plan.target()));
+    print_environment(plan.environment(), true);
+    std::cout << ",\"steps\":[";
     std::string_view separator;
     for (const auto &step : plan.steps())
     {
@@ -399,6 +522,11 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
                       << dh::artifacts::json_string(effect.store)
                       << ",\"path\":" << dh::artifacts::json_string(path_utf8(destinations.at(effect.store)))
                       << ",\"package_step\":" << effect.package_step << '}';
+        }
+
+        if (step.operation == Operation::Setup)
+        {
+            print_setup(plan.environment(), true);
         }
 
         std::cout << '}';
@@ -561,10 +689,9 @@ const environment::ResolvedEnvironment &require_resolved(const environment::Reso
     throw std::logic_error("Unexpected refinement in a workflow environment");
 }
 
-int doctor_workflow(const Options &o, const Definition &file)
+EnvironmentInspection inspect_workflow_environment(const Options &o, const Definition &file,
+                                                   const WorkflowEnvironment &selected, bool preview)
 {
-    const auto selected = workflow_environment(file, o.name);
-    resolve_adapter(adapters, file.engine.provider);
     auto catalog = environment_recipes(file);
     const environment::RecipeId engine_default{std::string(engine_default_environment)};
     const environment::RecipeId recipe{std::string(selected.recipe)};
@@ -573,53 +700,151 @@ int doctor_workflow(const Options &o, const Definition &file)
     require_resolved(resolution);
     catalog.pop_back();
 
+    EnvironmentInspection evidence;
     fs::path engine;
     if (!selected.capabilities.empty() && uses_engine_environment(catalog, selected.recipe))
     {
-        const auto platform = current_unreal_environment_platform();
-        if (platform != UnrealEnvironmentPlatform::Win64)
+        try
         {
-            throw std::runtime_error("Unreal engine.default requires a Windows x64 host and Win64 target");
-        }
+            const auto platform = current_unreal_environment_platform();
+            if (platform != UnrealEnvironmentPlatform::Win64)
+            {
+                throw std::runtime_error(
+                    "Unreal engine.default requires a Windows x64 host and Win64 target");
+            }
 
-        engine = engine_root(o);
-        if (engine.empty())
+            engine = engine_root(o);
+            if (engine.empty())
+            {
+                auto message = "Set " + std::string(engine_root_environment);
+                if (!preview)
+                {
+                    message += " or pass " + option_usage(engine_option);
+                }
+
+                throw std::runtime_error(message);
+            }
+
+            engine = fs::absolute(engine);
+            resolution = resolve_unreal_environment(identify_unreal_environment(engine), platform, platform,
+                                                    selected.capabilities, catalog, selected.recipe)
+                             .requirements;
+        }
+        catch (const std::exception &error)
         {
-            throw std::runtime_error("Set " + std::string(engine_root_environment) + " or pass " +
-                                     option_usage(engine_option));
-        }
+            if (!preview)
+            {
+                throw;
+            }
 
-        engine = fs::absolute(engine);
-        resolution = resolve_unreal_environment(identify_unreal_environment(engine), platform, platform,
-                                                selected.capabilities, catalog, selected.recipe)
-                         .requirements;
+            evidence.unresolved_recipe = error.what();
+        }
     }
 
-    const auto &requirements = require_resolved(resolution);
-    if (requirements.empty())
+    const auto root = worker_dependency_root();
+    for (const auto &[id, requirement] : require_resolved(resolution))
+    {
+        const auto from_engine = std::ranges::any_of(
+            requirement.sources, [&](const auto &source) { return source.recipe == engine_default; });
+        auto observation = from_engine ? observe_unreal_requirement(engine, id, requirement.versions)
+                                       : observe_custom_requirement(root, id);
+        evidence.requirements.push_back(
+            {id, environment::inspect(requirement.versions, std::move(observation)), from_engine});
+    }
+
+    return evidence;
+}
+
+Preparation find_staged_preparation(const DependencyInspection &dependency, OperatorProfile &operator_profile)
+{
+    using enum PreparationFailure;
+    const auto &[id, inspection, from_engine] = dependency;
+    const auto version = inspection.required.minimum();
+    if (from_engine || !version || inspection.required.maximum() != version)
+    {
+        return PreparationUnavailable{Unavailable, "No supported preparation for this requirement"};
+    }
+
+    const auto *profile = operator_profile.get();
+    if (!profile)
+    {
+        return PreparationUnavailable{Denied, "The operator profile does not authorize this preparation"};
+    }
+
+    const auto grant = profile->preparation.find(id);
+    if (grant == profile->preparation.end() || grant->second.version != version)
+    {
+        return PreparationUnavailable{Denied, "The operator profile does not authorize this preparation"};
+    }
+
+    const auto root = worker_dependency_root();
+    const auto staged = from_utf8(grant->second.source_root);
+    const auto relative = path_utf8(dependency_installation({}, id));
+    try
+    {
+        if (!staged.is_absolute())
+        {
+            return PreparationUnavailable{Unavailable, "The staged dependency sourceRoot must be absolute"};
+        }
+
+        const auto source = artifacts::resolve_destination(staged, staged, relative);
+        const auto destination = artifacts::resolve_destination(root, root, relative);
+        if (artifacts::contains_path(source, destination) || artifacts::contains_path(destination, source))
+        {
+            return PreparationUnavailable{Unavailable, "The staged dependency and destination overlap"};
+        }
+
+        if (fs::exists(fs::symlink_status(destination)))
+        {
+            return PreparationUnavailable{Unavailable, "The dependency destination already exists"};
+        }
+
+        const auto observed = observe_custom_requirement(staged, id);
+        if (observed.state != environment::ObservationState::present || observed.version != version)
+        {
+            auto reason = "A matching staged dependency is unavailable. " + observed.detail;
+            if (observed.version)
+            {
+                reason += " (staged version " + environment::version_text(*observed.version) + ")";
+            }
+
+            return PreparationUnavailable{Unavailable, std::move(reason)};
+        }
+
+        return StagedActivation{id, *version, path_utf8(source), path_utf8(destination)};
+    }
+    catch (const std::invalid_argument &error)
+    {
+        return PreparationUnavailable{Unavailable,
+                                      "Cannot resolve staged dependency paths. " + std::string(error.what())};
+    }
+    catch (const fs::filesystem_error &error)
+    {
+        return PreparationUnavailable{Unavailable,
+                                      "Cannot resolve staged dependency paths. " + std::string(error.what())};
+    }
+}
+
+constexpr auto unsatisfied_dependencies = 3;
+
+int doctor_workflow(const Options &o, const Definition &file)
+{
+    const auto selected = workflow_environment(file, o.name);
+    resolve_adapter(adapters, file.engine.provider);
+    const auto evidence = inspect_workflow_environment(o, file, selected, false);
+    if (evidence.requirements.empty())
     {
         std::cout << "No dependency requirements\n";
         return 0;
     }
 
     bool satisfied = true;
-    for (const auto &[id, requirement] : requirements)
+    for (const auto &dependency : evidence.requirements)
     {
-        const auto is_unreal = std::ranges::any_of(
-            requirement.sources, [&](const auto &source) { return source.recipe == engine_default; });
-        auto observation = is_unreal ? observe_unreal_requirement(engine, id, requirement.versions)
-                                     : observe_custom_requirement(worker_dependency_root(), id);
-        const auto result = environment::inspect(requirement.versions, std::move(observation));
-        satisfied &= result.state == environment::InspectionState::satisfied;
-        std::cout << environment::state_name(result.state) << ' ' << environment::kind_name(id.kind) << ' '
-                  << id.name << " (required " << environment::version_text(result.required);
-        if (result.detected.version)
-        {
-            std::cout << ", detected " << environment::version_text(*result.detected.version);
-        }
-
-        std::cout << "): " << result.detected.detail;
-        if (!is_unreal && result.state == environment::InspectionState::incompatible)
+        const auto state = dependency.inspection.state;
+        satisfied &= state == environment::InspectionState::satisfied;
+        print_dependency(dependency);
+        if (!dependency.from_engine && state == environment::InspectionState::incompatible)
         {
             std::cout << ". Use the required dependency version in " << dependency_root_variable;
         }
@@ -627,7 +852,6 @@ int doctor_workflow(const Options &o, const Definition &file)
         std::cout << '\n';
     }
 
-    constexpr auto unsatisfied_dependencies = 3;
     return satisfied ? 0 : unsatisfied_dependencies;
 }
 
@@ -660,13 +884,14 @@ int dispatch(const Options &o)
     }
 
     dh::validate_bindings(file);
+    OperatorProfile operator_profile(std::getenv(profile_environment));
     const auto base = o.file.parent_path().lexically_normal();
     constexpr auto target = dh::current_host_target();
     if (o.command == Command::Check || o.command == Command::Doctor)
     {
         if (o.command == Command::Check)
         {
-            publication_destinations(base, file, std::getenv(profile_environment));
+            publication_destinations(base, file, operator_profile);
         }
 
         dh::resolve_adapter(adapters, file.engine.provider);
@@ -684,13 +909,17 @@ int dispatch(const Options &o)
         return 0;
     }
 
+    if (o.command == Command::Run)
+    {
+        dh::require_supported_environment(file, o.name);
+    }
+
     auto adapter = dh::unreal_adapter;
     const auto pipeline = file.pipelines.find(o.name);
     if (file.engine.provider == dh::unreal_provider && pipeline != file.pipelines.end() &&
         std::any_of(pipeline->second.steps.begin(), pipeline->second.steps.end(),
                     [](const auto &step) { return step.package.scenes.has_value(); }))
     {
-        dh::require_supported_environment(file, o.name);
         const auto root = engine_root(o);
         if (!root.empty())
         {
@@ -698,13 +927,39 @@ int dispatch(const Options &o)
         }
     }
 
-    const auto plan = dh::plan(file, o.name, std::span(&adapter, 1), target);
-    const auto destinations = publication_destinations(base, file, std::getenv(profile_environment), &plan,
-                                                       o.command == Command::Run);
+    InspectEnvironment inspect;
+    if (o.command == Command::Plan)
+    {
+        inspect = [&](const WorkflowEnvironment &selected) -> std::optional<EnvironmentInspection> {
+            const auto legacy = !selected.setup && selected.recipe == engine_default_environment;
+            if (legacy && engine_root(o).empty())
+            {
+                return std::nullopt;
+            }
+
+            auto evidence = inspect_workflow_environment(o, file, selected, true);
+            if (legacy && !evidence.unresolved_recipe.empty())
+            {
+                return std::nullopt;
+            }
+
+            return evidence;
+        };
+    }
+
+    const auto plan = dh::plan(file, o.name, std::span(&adapter, 1), target, inspect,
+                               [&](const DependencyInspection &dependency) {
+                                   return find_staged_preparation(dependency, operator_profile);
+                               });
+    const auto destinations =
+        publication_destinations(base, file, operator_profile, &plan, o.command == Command::Run);
     if (o.command == Command::Plan)
     {
         print_plan(plan, destinations, o.json);
-        return 0;
+        const auto status = plan.environment().status;
+        return status == EnvironmentPlanStatus::Blocked || status == EnvironmentPlanStatus::Unknown
+                   ? unsatisfied_dependencies
+                   : 0;
     }
 
     return run(o, plan, destinations);

@@ -52,6 +52,7 @@ struct WorkflowEnvironment
 {
     std::string_view recipe;
     std::vector<Capability> capabilities;
+    bool setup = false;
 };
 
 WorkflowEnvironment workflow_environment(const Definition &file, std::string_view workflow);
@@ -91,6 +92,82 @@ struct ResolvedStep
     bool operator==(const ResolvedStep &) const = default;
 };
 
+enum class EnvironmentPlanStatus
+{
+    Uninspected,
+    Ready,
+    Preparable,
+    Blocked,
+    Unknown,
+};
+
+enum class DependencyDisposition
+{
+    Reused,
+    Preparable,
+    Blocked,
+    Denied,
+    Unknown,
+};
+
+struct DependencyInspection
+{
+    environment::RequirementId id;
+    environment::Inspection inspection;
+    bool from_engine;
+};
+
+struct EnvironmentInspection
+{
+    std::vector<DependencyInspection> requirements;
+    std::string unresolved_recipe;
+};
+
+inline constexpr std::string_view activate_staged_dependency = "activate_staged_dependency";
+
+struct StagedActivation
+{
+    environment::RequirementId id;
+    environment::Version version;
+    std::string source;
+    std::string destination;
+};
+
+enum class PreparationFailure
+{
+    Unavailable,
+    Denied,
+};
+
+struct PreparationUnavailable
+{
+    PreparationFailure failure;
+    std::string reason;
+};
+
+using Preparation = std::variant<StagedActivation, PreparationUnavailable>;
+using InspectEnvironment = std::function<std::optional<EnvironmentInspection>(const WorkflowEnvironment &)>;
+using FindPreparation = std::function<Preparation(const DependencyInspection &)>;
+
+struct PlannedDependency
+{
+    DependencyInspection dependency;
+    DependencyDisposition disposition;
+    std::string reason;
+};
+
+struct EnvironmentPlan
+{
+    std::string recipe;
+    EnvironmentPlanStatus status = EnvironmentPlanStatus::Uninspected;
+    std::string reason;
+    std::vector<PlannedDependency> requirements;
+    std::vector<StagedActivation> actions;
+};
+
+std::string_view status_name(EnvironmentPlanStatus status);
+std::string_view disposition_name(DependencyDisposition disposition);
+
 class ResolvedPlan
 {
   public:
@@ -98,19 +175,22 @@ class ResolvedPlan
     const EngineResource &engine() const;
     HostTarget target() const;
     const std::vector<ResolvedStep> &steps() const;
+    const EnvironmentPlan &environment() const;
 
   private:
     ResolvedPlan(std::string_view workflow, const EngineResource &engine, HostTarget target);
-    friend ResolvedPlan plan(const Definition &, std::string_view, std::span<const EngineAdapter>,
-                             HostTarget);
+    friend ResolvedPlan plan(const Definition &, std::string_view, std::span<const EngineAdapter>, HostTarget,
+                             const InspectEnvironment &, const FindPreparation &);
 
     std::string workflow_name;
     EngineResource engine_resource;
     HostTarget host_target;
     std::vector<ResolvedStep> resolved_steps;
+    EnvironmentPlan environment_plan{};
 };
 
 ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const EngineAdapter> adapters,
-                  HostTarget target);
+                  HostTarget target, const InspectEnvironment &inspect = {},
+                  const FindPreparation &find_preparation = {});
 int execute_plan(const ResolvedPlan &plan, const std::function<int(const ResolvedStep &, size_t)> &perform);
 } // namespace dh
