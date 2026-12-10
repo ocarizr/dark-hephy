@@ -43,3 +43,5 @@ Build the MSBuild Release solution and run the opt-in test. Set the root to the 
 $env:DARKHEPHY_QUALIFY_TARGETS_ROOT = 'D:/EpicGames/UE'
 vstest.console.exe out/windows-x64/Release/unreal_test.dll /Settings:build/tests.runsettings /TestCaseFilter:FullyQualifiedName~ReadsExactAud02InstallationsWhenRequested
 ```
+
+The [HarborGame fixture reproduction](unreal-fixture-reproduction.md) provides versioned project rules and isolated discovery variants for new runs.

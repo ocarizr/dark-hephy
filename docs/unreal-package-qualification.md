@@ -2,6 +2,8 @@
 
 The qualification uses a Windows x64 host, Win64 Development, legacy Pak storage, a clean cook for each case and a NullRHI game launch. A pass applies to the exact engine build, distribution, host, target and storage mode. The original qualification fixture and observations remain below the native CLI reproduction.
 
+[Reproduce the current HarborGame native fixture](unreal-fixture-reproduction.md) from checked-in sources and generated maps.
+
 ## Build matrix
 
 | Epic Launcher engine | Editor BuildId | Win64 Development legacy Pak result |
