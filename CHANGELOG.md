@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.3.5
+
+### Added
+
+- Qualify strict selected-scene Win64 Game legacy Pak packages on Epic Launcher Unreal Engine 5.9.0 final, CL and editor BuildId 61469031. Verify first-world boot for Development and DebugGame, check Shipping inventory without boot, and publish each verified configuration to a directory QA store.
+
 ## 0.3.4
 
 ### Changed

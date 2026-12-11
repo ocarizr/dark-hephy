@@ -68,6 +68,12 @@ def qualification_share():
 
 def committed_drop(store, staged_digests, product_type, identity=None):
     (drop,) = [path for path in store.iterdir() if (path / "receipt.json").is_file()]
+
+    verify_committed_drop(drop, staged_digests, product_type, identity)
+    return drop
+
+
+def verify_committed_drop(drop, staged_digests, product_type, identity=None):
     receipt = read_json(drop / "receipt.json")
     manifest = receipt["manifest"]
     key = hashlib.sha256(
@@ -88,7 +94,7 @@ def committed_drop(store, staged_digests, product_type, identity=None):
         (drop / "files" / name).stat().st_size == entry["bytes"]
         for name, entry in files.items()
     )
-    return drop
+    return receipt
 
 
 @pytest.mark.parametrize("destination", ["local", "mounted"])
@@ -486,7 +492,7 @@ def test_win64_environment_through_cli(build: LauncherBuild):
         ("test", EDITOR_REQUIREMENTS),
         ("preflight", BUILD_REQUIREMENTS),
         ("package", PACKAGE_REQUIREMENTS),
-        *((("selected_package", PACKAGE_REQUIREMENTS),) if build != UE59 else ()),
+        ("selected_package", PACKAGE_REQUIREMENTS),
         ("empty_setup", set()),
     ):
         plan = json.loads(cli("plan", workflow, "--json"))
@@ -519,7 +525,6 @@ def test_win64_environment_through_cli(build: LauncherBuild):
         assert all(name in doctor for name in names)
 
     if build == UE59:
-        cli("plan", "selected_package", "--json", status=2)
         assert snapshot() == before
         return
 
