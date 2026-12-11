@@ -269,7 +269,7 @@ def test_format_two_accepts_documented_variants(
             "scenes = [@night, @harbor]",
             "scenes = [@night, @qa]",
             "@qa]",
-            "unknown scene",
+            "expected a scene reference, but 'qa' is declared as store",
         ),
         (
             "scenes = [@night, @harbor]",
@@ -291,11 +291,16 @@ def test_format_two_accepts_documented_variants(
             "to = @qa",
             "to = @engine.default",
             "@engine.default }",
-            "expected a store reference",
+            "expected a store reference, but 'engine.default' is a built-in environment",
         ),
         ("to = @qa", "to = @qa to = @qa", "to = @qa }", "duplicate field"),
         ("to = @qa", "", "}\n}", "missing required field: to"),
-        ("to = @qa", "to = @missing", "@missing", "unknown store"),
+        (
+            "to = @qa",
+            "to = @missing",
+            "@missing",
+            "unknown store 'missing'; available stores: @qa",
+        ),
         (
             "extends = @engine.default",
             "extends = @studio",
@@ -332,6 +337,34 @@ def test_format_two_reports_invalid_token(
 
 
 @pytest.mark.parametrize(
+    "command", [("check",), ("plan", "qa"), ("doctor", "qa"), ("run", "qa")]
+)
+def test_format_two_rejects_wrong_kind_parent_before_work(tmp_path, run, command):
+    prefix = (
+        "\ufeff# Québec 🗺\r\nformat 2\r\n"
+        'engine unreal { project = "Absent.uproject" }\r\n'
+        "environment selected { extends = "
+    )
+    (tmp_path / "Build.dh").write_bytes(
+        (
+            prefix + "@qa }\r\n"
+            "pipeline qa { environment = @selected setup build { role = editor } }\r\n"
+            'store qa { provider = directory path = "artifacts" }\r\n'
+        ).encode()
+    )
+    run(
+        *command,
+        code=2,
+        stderr=(
+            f"byte {len(prefix.encode()) + 1}: expected an environment reference, "
+            "but 'qa' is declared as store, pipeline; "
+            "available environments: @engine.default, @selected\n"
+        ),
+    )
+    assert list(tmp_path.iterdir()) == [tmp_path / "Build.dh"]
+
+
+@pytest.mark.parametrize(
     ("extra", "anchor", "diagnostic"),
     [
         (
@@ -353,6 +386,83 @@ def test_format_two_duplicate_declaration_locations(
     (tmp_path / "Build.dh").write_bytes((prefix + extra).encode())
     byte = len(prefix.encode()) + extra.index(anchor) + 1
     run("check", code=2, stderr=f"byte {byte}: {diagnostic}\n")
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "diagnostic"),
+    [
+        (
+            "environment entry { extends = @outer }\n"
+            "environment outer { extends = @inner }\n"
+            "environment inner { extends = ",
+            "@outer }",
+            "environment inheritance cycle: outer -> inner -> outer",
+        ),
+        (
+            "environment achild { extends = @zbase tool python { version = ",
+            '"2" } }\nenvironment zbase { tool python { version = "1" } }',
+            "conflicting versions for tool 'python' in environments 'zbase' and 'achild'",
+        ),
+        (
+            "pipeline qa { environment = ",
+            '@harbor validate }\nstore harbor { provider = directory path = "qa" }',
+            "expected an environment reference, but 'harbor' is declared as scene, store; "
+            "available environments: @engine.default",
+        ),
+        (
+            "environment child { extends = ",
+            "@missing }\nenvironment parent { }\npipeline missing_hint { validate }",
+            "unknown environment 'missing'; available environments: @engine.default, @child, @parent",
+        ),
+        ("store qa { provider = directory ", "}", "missing required field: path"),
+        ('store qa { path = "artifacts" ', "}", "missing required field: provider"),
+        (
+            "environment tooling { tool python { ",
+            "} }",
+            "missing required field: version",
+        ),
+        (
+            "pipeline qa { validate }\npipeline ",
+            "qa { test }",
+            "duplicate or reserved workflow name",
+        ),
+        (
+            "environment base {}\nenvironment ",
+            "base {}",
+            "duplicate environment 'base'",
+        ),
+        (
+            'environment base { sdk kit { version = "1" } sdk ',
+            'kit { version = "1.0" } }',
+            "duplicate sdk requirement 'kit'",
+        ),
+        (
+            "pipeline qa { package { ",
+            "unlisted = @harbor } }",
+            "unknown field: unlisted",
+        ),
+        ("pipeline qa { build { ", "scenes } }", "unknown field: scenes"),
+    ],
+)
+def test_format_two_declaration_and_reference_anchors(
+    tmp_path, run, before, after, diagnostic
+):
+    prefix = ("\ufeffformat 2\r\n# Québec 🗺\r\n" + SCENE_ENGINE + before).encode()
+    (tmp_path / "Build.dh").write_bytes(prefix + after.encode())
+    run("check", code=2, stderr=f"byte {len(prefix) + 1}: {diagnostic}\n")
+
+
+def test_format_two_accepts_forward_parent_and_normalized_inherited_pins(tmp_path, run):
+    (tmp_path / "Build.dh").write_text(
+        "format 2\npipeline harbor { validate environment = @harbor }\n"
+        'environment harbor { extends = @parent tool toolchain { version = "1" } '
+        'sdk toolchain { version = "2" } }\n'
+        'environment parent { extends = @engine.default tool toolchain { version = "1.0.0" } }\n'
+        + SCENE_ENGINE
+        + 'store harbor { provider = directory path = "qa" }\n',
+        encoding="utf-8",
+    )
+    assert run("check") == "Definition valid\n"
 
 
 @pytest.mark.parametrize(

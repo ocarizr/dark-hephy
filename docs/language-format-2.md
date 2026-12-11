@@ -1,6 +1,6 @@
 # The .dh language, edition 2
 
-This is the specification for format 2. Dark Hephy 0.3.2 adds CLI support for format 2 literals and explicit references. Format 2 uses the existing workflow binding and validation. Cross-namespace reference diagnostics are pending. The [edition 1 guide](language.md) documents the existing syntax.
+This is the specification for format 2. Dark Hephy 0.3.2 added CLI support for format 2 literals and explicit references. Dark Hephy 0.3.3 adds namespace-aware binding and reference diagnostics for format 2. The [edition 1 guide](language.md) documents the existing syntax.
 
 ## Edition selection
 

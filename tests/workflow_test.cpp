@@ -147,6 +147,31 @@ store qa { provider = directory path = "artifacts/qa" })"};
         }
     }
 
+    TEST_METHOD(FormatTwoReportsEveryKindFoundAtTheReference)
+    {
+        const std::string source = R"(format 2
+pipeline qa { package { scenes = [@shared] } }
+pipeline shared { validate }
+store shared { provider = directory path = "artifacts" }
+environment shared {}
+engine unreal { project = "Game.uproject" scenes = { harbor = "/Game/Maps/Harbor" } }
+)";
+        const auto expected = "byte " + std::to_string(source.find("@shared") + 1) +
+                              ": expected a scene reference, but 'shared' is declared as store, environment, "
+                              "pipeline; available scenes: @harbor";
+        try
+        {
+            dh::validate_bindings(dh::parse(source), dh::HostTarget::Windows);
+        }
+        catch (const std::invalid_argument &error)
+        {
+            Assert::AreEqual(expected.c_str(), error.what());
+            return;
+        }
+
+        Assert::Fail(L"Expected the wrong-kind scene reference to fail");
+    }
+
     TEST_METHOD(BuildBindingsUseTheSuppliedHost)
     {
         const auto file = dh::parse(
