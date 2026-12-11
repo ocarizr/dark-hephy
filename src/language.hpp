@@ -1,6 +1,7 @@
 #pragma once
 #include "model.hpp"
 #include "provisioning_types.hpp"
+#include <functional>
 #include <set>
 #include <string_view>
 
@@ -8,13 +9,50 @@ namespace dh
 {
 inline constexpr std::string_view definition_format_version = "1";
 
+struct SecretGrant
+{
+    std::string definition;
+    std::string workflow;
+    std::string step;
+    std::string scope;
+    std::string identifier;
+    std::string version;
+    std::string identity;
+    std::string consumer;
+    bool operator==(const SecretGrant &) const = default;
+};
+
+struct ApprovedSecretStore
+{
+    SecretProvider provider{};
+    std::map<std::string, SecretGrant, std::less<>> grants;
+};
+
+struct SecretAccess
+{
+    std::string python;
+    std::string worker;
+    std::map<std::string, ApprovedSecretStore, std::less<>> stores;
+};
+
 struct HostProfile
 {
     std::set<std::string, std::less<>> effects;
     std::map<std::string, std::string, std::less<>> allowed_roots;
     provisioning::Grants preparation;
+    std::optional<SecretAccess> secrets;
 };
 
 HostProfile parse_host_profile(std::string_view text);
-Definition parse(std::string_view text, const std::filesystem::path &entry_file = {});
+
+struct Inputs
+{
+    std::map<std::string, std::string, std::less<>> explicit_values{};
+    std::function<std::optional<std::string>(std::string_view)> environment{};
+    bool structural = false;
+};
+
+void add_input(Inputs &inputs, std::string_view assignment);
+Definition parse(std::string_view text, const std::filesystem::path &entry_file = {},
+                 const Inputs &inputs = {});
 } // namespace dh

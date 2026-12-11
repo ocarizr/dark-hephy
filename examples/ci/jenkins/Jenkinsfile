@@ -1,12 +1,19 @@
 pipeline {
     agent { label 'darkhephy-ue5-win64' }
 
+    parameters {
+        choice(name: 'DARKHEPHY_INPUT_STUDIO_RECIPE',
+               choices: ['@studio', '@engine.default'],
+               description: 'Include the studio SDK, or use the engine environment only')
+    }
+
     stages {
         stage('Validate assets') {
             steps {
                 powershell '''
                     $ErrorActionPreference = 'Stop'
-                    darkhephy run studio_validate --out reports/run
+                    $recipeInput = 'recipe=' + $env:DARKHEPHY_INPUT_STUDIO_RECIPE
+                    & darkhephy run studio_validate --out reports/run --input $recipeInput
                     exit $LASTEXITCODE
                 '''
             }

@@ -69,6 +69,14 @@ struct ResolvedBuild
     bool operator==(const ResolvedBuild &) const = default;
 };
 
+struct SecretBinding
+{
+    std::string name;
+    std::string store;
+    SecretProvider provider;
+    bool operator==(const SecretBinding &) const = default;
+};
+
 struct ResolvedStep
 {
     Operation operation;
@@ -76,6 +84,7 @@ struct ResolvedStep
     ResolvedPackageOptions package{};
     std::optional<PublishEffect> publish{};
     std::optional<ResolvedBuild> build{};
+    std::optional<SecretBinding> secret{};
     bool operator==(const ResolvedStep &) const = default;
 };
 

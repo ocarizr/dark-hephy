@@ -7,8 +7,14 @@ environment studio {
   sdk studio_sdk { version = "2.4" }
 }
 
+parameter recipe {
+  type = environment
+  source = env("DARKHEPHY_INPUT_STUDIO_RECIPE")
+  default = @studio
+}
+
 pipeline studio_validate {
-  environment = @studio
+  environment = $recipe
   validate
 }
 

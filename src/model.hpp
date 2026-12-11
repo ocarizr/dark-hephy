@@ -22,6 +22,7 @@ enum class Operation
     Package,
     Publish,
     Setup,
+    ConsumeSecret,
 };
 
 struct OperationSpec
@@ -38,10 +39,11 @@ inline constexpr OperationSpec test_operation{Operation::Test, "test", true};
 inline constexpr OperationSpec package_operation{Operation::Package, "package", true};
 inline constexpr OperationSpec publish_operation{Operation::Publish, "publish", true};
 inline constexpr OperationSpec setup_operation{Operation::Setup, "setup", true};
+inline constexpr OperationSpec consume_secret_operation{Operation::ConsumeSecret, "consume_secret", true};
 inline constexpr std::string_view directory_provider = "directory";
-inline constexpr OperationSpec operations[]{build_editor_operation, build_operation,   validate_operation,
-                                            test_operation,         package_operation, publish_operation,
-                                            setup_operation};
+inline constexpr OperationSpec operations[]{
+    build_editor_operation, build_operation,   validate_operation, test_operation,
+    package_operation,      publish_operation, setup_operation,    consume_secret_operation};
 inline constexpr std::string_view engine_default_environment = "engine.default";
 
 inline constexpr std::string_view preflight_workflow = "preflight";
@@ -66,6 +68,7 @@ enum class SourceToken
     String,
     Reference,
     VariableReference,
+    UnboundInput,
     Boolean,
     Integer,
     Array,
@@ -99,6 +102,16 @@ template <typename T> struct Located
     bool operator==(const Located &) const = default;
 };
 
+inline bool unbound(SourceLocation source)
+{
+    return source.token == SourceToken::UnboundInput;
+}
+
+template <typename T> bool bound(const std::optional<Located<T>> &field)
+{
+    return field && !unbound(field->source);
+}
+
 struct VariableSource
 {
     SourceLocation span;
@@ -131,8 +144,14 @@ struct ResourceValue
     std::string name;
 };
 
-using VariableValue = std::variant<std::string, bool, std::int64_t, build::BuildRole,
-                                   build::BuildConfiguration, build::TargetPlatform, ResourceValue>;
+struct UnboundInput
+{
+    ValueType type;
+};
+
+using VariableValue =
+    std::variant<std::string, bool, std::int64_t, build::BuildRole, build::BuildConfiguration,
+                 build::TargetPlatform, ResourceValue, UnboundInput>;
 
 struct Variable
 {
@@ -142,6 +161,7 @@ struct Variable
     bool exported = false;
     std::optional<ValueType> declared_type{};
     std::optional<Located<std::string>> resource_literal{};
+    std::optional<Located<std::string>> environment_source{};
 };
 
 using VariableScope = std::map<std::string, Variable, std::less<>>;
@@ -172,6 +192,7 @@ struct Step
     std::optional<Located<std::string>> publish_to{};
     SourceLocation source{};
     BuildRequest build{};
+    std::optional<Located<std::string>> secret_input{};
     bool operator==(const Step &) const = default;
 };
 
@@ -217,6 +238,21 @@ struct StoreResource
     Located<std::string> path;
 };
 
+enum class SecretProvider
+{
+    AzureKeyVault,
+    AwsSecretsManager,
+};
+
+inline constexpr std::string_view azure_key_vault_provider = "azure_key_vault";
+inline constexpr std::string_view aws_secrets_manager_provider = "aws_secrets_manager";
+
+inline std::string_view secret_provider_name(SecretProvider provider)
+{
+    return provider == SecretProvider::AzureKeyVault ? azure_key_vault_provider
+                                                     : aws_secrets_manager_provider;
+}
+
 struct Definition
 {
     EngineResource engine;
@@ -226,5 +262,8 @@ struct Definition
     DefinitionEdition edition = DefinitionEdition::Format1;
     VariableScope globals{};
     std::map<std::filesystem::path, VariableScope> modules{};
+    std::map<std::string, Located<SecretProvider>, std::less<>> secret_stores{};
+    std::map<std::string, Located<std::string>, std::less<>> secret_inputs{};
+    bool has_unbound_inputs = false;
 };
 } // namespace dh

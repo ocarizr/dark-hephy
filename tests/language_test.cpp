@@ -165,6 +165,38 @@ let later = development
         Assert::AreEqual(source.find("$destination") + 1, pipeline.steps.at(1).publish_to->source.byte);
     }
 
+    TEST_METHOD(ExternalInputsFollowDeclaredPrecedence)
+    {
+        using namespace dh;
+        constexpr auto source = R"(format 2
+parameter flavor { type = configuration source = env("BUILD_FLAVOR") default = development }
+parameter target { type = string }
+let actual = $target
+engine unreal { project = "Game.uproject" }
+pipeline sample { build { configuration = $flavor target = $actual } }
+)";
+        const auto read = [](std::string_view name) -> std::optional<std::string> {
+            return name == "BUILD_FLAVOR" ? std::optional<std::string>{"shipping"} : std::nullopt;
+        };
+        const auto file = parse(source, {}, {.explicit_values = {{"target", "Harbor"}}, .environment = read});
+        const auto &step = file.pipelines.at("sample").steps.at(0);
+        Assert::IsTrue(step.build.configuration->value == build::BuildConfiguration::Shipping);
+        Assert::IsTrue(step.build.target->value == "Harbor");
+        const auto overridden =
+            parse(source, {},
+                  {.explicit_values = {{"flavor", "debug"}, {"target", "Harbor"}}, .environment = read});
+        Assert::IsTrue(overridden.pipelines.at("sample").steps.at(0).build.configuration->value ==
+                       build::BuildConfiguration::Debug);
+        Assert::ExpectException<std::invalid_argument>([&] { parse(source, {}, {.environment = read}); });
+        Assert::ExpectException<std::invalid_argument>([&] {
+            parse(source, {},
+                  {.explicit_values = {{"flavor", "unknown"}, {"target", "Harbor"}}, .environment = read});
+        });
+        const auto structural = parse(source, {}, {.structural = true});
+        Assert::IsTrue(structural.pipelines.at("sample").steps.at(0).build.target->source.token ==
+                       SourceToken::UnboundInput);
+    }
+
     TEST_METHOD(BindsEachModulesPrivateHelperAndReusesCanonicalImports)
     {
         constexpr std::string_view first_source = R"(format 2

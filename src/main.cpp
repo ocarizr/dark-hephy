@@ -1,4 +1,5 @@
 #include "cli_publication.hpp"
+#include "cli_secret.hpp"
 #include "dependency_inspection.hpp"
 #include "language.hpp"
 #include "paths.hpp"
@@ -49,6 +50,7 @@ enum class Option
     Engine,
     Out,
     Json,
+    Input,
 };
 
 constexpr auto executable_name = "darkhephy";
@@ -68,6 +70,7 @@ struct Options
     std::string name;
     fs::path file = default_definition, project, engine, out;
     bool json = false;
+    Inputs inputs;
 };
 
 struct OptionSpec
@@ -84,7 +87,9 @@ constexpr OptionSpec project_option{Option::Project, "--project", "PATH", &Optio
 constexpr OptionSpec engine_option{Option::Engine, "--engine", "UE_ROOT", &Options::engine};
 constexpr OptionSpec out_option{Option::Out, "--out", "NEW_DIR", &Options::out};
 constexpr OptionSpec json_option{Option::Json, "--json", {}, nullptr, &Options::json};
-constexpr OptionSpec option_specs[]{file_option, project_option, engine_option, out_option, json_option};
+constexpr OptionSpec input_option{Option::Input, "--input", "NAME=VALUE", nullptr};
+constexpr OptionSpec option_specs[]{file_option, project_option, engine_option,
+                                    out_option,  json_option,    input_option};
 
 enum class WorkflowArgument
 {
@@ -99,16 +104,16 @@ struct CommandSpec
     std::string_view spelling;
     WorkflowArgument workflow;
     // All work commands accept --file. These are the command-specific additions.
-    std::array<Option, 2> extra_options;
+    std::array<Option, 3> extra_options;
 };
 
 constexpr CommandSpec help_command{Command::Help, "--help", WorkflowArgument::None, {}};
 constexpr CommandSpec command_specs[]{
     {Command::Init, "init", WorkflowArgument::None, {Option::Project}},
-    {Command::Check, "check", WorkflowArgument::None, {}},
-    {Command::Doctor, "doctor", WorkflowArgument::Optional, {Option::Engine, Option::Json}},
-    {Command::Plan, "plan", WorkflowArgument::Required, {Option::Engine, Option::Json}},
-    {Command::Run, "run", WorkflowArgument::Required, {Option::Engine, Option::Out}},
+    {Command::Check, "check", WorkflowArgument::None, {Option::Input}},
+    {Command::Doctor, "doctor", WorkflowArgument::Optional, {Option::Engine, Option::Json, Option::Input}},
+    {Command::Plan, "plan", WorkflowArgument::Required, {Option::Engine, Option::Json, Option::Input}},
+    {Command::Run, "run", WorkflowArgument::Required, {Option::Engine, Option::Out, Option::Input}},
     help_command,
     {Command::Version, "--version", WorkflowArgument::None, {}},
 };
@@ -163,6 +168,10 @@ void print_help()
                 accepts(command, option.option))
             {
                 std::cout << " [" << option_usage(option) << ']';
+                if (option.option == Option::Input)
+                {
+                    std::cout << "...";
+                }
             }
         }
     }
@@ -228,7 +237,7 @@ Options options(int argc, char **argv)
         const bool known = option != std::end(option_specs);
         const bool flag = known && option->flag;
         if ((!flag && (i == argc || argv[i] == json_option.spelling)) ||
-            (known && !seen.insert(option->option).second))
+            (known && option->option != Option::Input && !seen.insert(option->option).second))
         {
             throw std::invalid_argument("Missing value or repeated option: " + std::string(key));
         }
@@ -241,6 +250,10 @@ Options options(int argc, char **argv)
         if (flag)
         {
             o.*(option->flag) = true;
+        }
+        else if (option->option == Option::Input)
+        {
+            add_input(o.inputs, argv[i++]);
         }
         else
         {
@@ -1442,6 +1455,11 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
     const auto perform = [&](const ResolvedStep &step, size_t index) {
         stop_if_cancelled();
         const auto name = dh::operation_name(step.operation);
+        if (step.secret)
+        {
+            return consume_secret(operator_profile, o.file, plan.workflow(), index, *step.secret, process);
+        }
+
         auto product = out / (step_directory_prefix + std::to_string(index));
         if (step.publish)
         {
@@ -1548,6 +1566,63 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
     return 0;
 }
 
+std::optional<std::string> public_environment(std::string_view name)
+{
+#ifdef _WIN32
+    const auto key = from_utf8(name).wstring();
+    for (;;)
+    {
+        SetLastError(ERROR_SUCCESS);
+        const auto size = GetEnvironmentVariableW(key.c_str(), nullptr, 0);
+        if (size == 0)
+        {
+            const auto error = GetLastError();
+            if (error == ERROR_ENVVAR_NOT_FOUND)
+            {
+                return {};
+            }
+
+            if (error == ERROR_SUCCESS)
+            {
+                return std::string{};
+            }
+
+            throw std::runtime_error("Cannot read public environment input");
+        }
+
+        std::wstring text(size, L'\0');
+        SetLastError(ERROR_SUCCESS);
+        const auto length = GetEnvironmentVariableW(key.c_str(), text.data(), size);
+        if (length == 0)
+        {
+            const auto error = GetLastError();
+            if (error == ERROR_ENVVAR_NOT_FOUND)
+            {
+                return {};
+            }
+
+            if (error != ERROR_SUCCESS)
+            {
+                throw std::runtime_error("Cannot read public environment input");
+            }
+        }
+
+        if (length < size)
+        {
+            text.resize(length);
+            return path_utf8(text);
+        }
+    }
+#else
+    if (const auto *text = std::getenv(std::string(name).c_str()))
+    {
+        return std::string(text);
+    }
+
+    return {};
+#endif
+}
+
 int dispatch(const Options &o)
 {
     if (o.command == Command::Init)
@@ -1570,7 +1645,10 @@ int dispatch(const Options &o)
 
     std::ostringstream source;
     source << stream.rdbuf();
-    const auto file = dh::parse(source.str(), o.file);
+    auto inputs = o.inputs;
+    inputs.environment = public_environment;
+    inputs.structural = o.command == Command::Check;
+    const auto file = dh::parse(source.str(), o.file, inputs);
     const bool named_doctor = o.command == Command::Doctor && !o.name.empty();
     OperatorProfile operator_profile(std::getenv(profile_environment));
     const auto base = o.file.parent_path().lexically_normal();
@@ -1728,10 +1806,31 @@ int dispatch(const Options &o)
 }
 } // namespace dh::cli
 
+#ifdef _WIN32
+int wmain(int argc, wchar_t **wide_argv)
+#else
 int main(int argc, char **argv)
+#endif
 {
     try
     {
+#ifdef _WIN32
+        std::vector<std::string> utf8_arguments;
+        utf8_arguments.reserve(static_cast<size_t>(argc));
+        for (int index = 0; index < argc; ++index)
+        {
+            utf8_arguments.push_back(dh::path_utf8(wide_argv[index]));
+        }
+
+        std::vector<char *> pointers;
+        pointers.reserve(utf8_arguments.size());
+        for (auto &argument : utf8_arguments)
+        {
+            pointers.push_back(argument.data());
+        }
+
+        auto **argv = pointers.data();
+#endif
         const auto options = dh::cli::options(argc, argv);
         switch (options.command)
         {

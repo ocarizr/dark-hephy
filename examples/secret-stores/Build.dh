@@ -1,0 +1,12 @@
+format 2
+
+engine unreal { project = "Harbor/Harbor.uproject" }
+
+secret release_token { store = @release_keys }
+secret signing_token { store = @signing_keys }
+
+pipeline validate_release_access { consume_secret { input = @release_token } }
+pipeline validate_signing_access { consume_secret { input = @signing_token } }
+
+secret_store release_keys { provider = azure_key_vault }
+secret_store signing_keys { provider = aws_secrets_manager }

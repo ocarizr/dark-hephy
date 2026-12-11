@@ -1,8 +1,8 @@
 # CI reference jobs
 
-The Jenkins, Horde, TeamCity and CircleCI examples run `studio_validate` from the [example build definition](../examples/ci/Build.dh) on Windows x64. Copy the format 2 definition to the game checkout as `Build.dh` and update the project path and SDK pin. All four wrappers use the same CLI command. The job validates assets using a qualified installed Unreal editor and a custom SDK already prepared by the worker operator.
+The Jenkins, Horde, TeamCity and CircleCI examples run `studio_validate` from the [example build definition](../examples/ci/Build.dh) on Windows x64. Copy the format 2 definition to the game checkout as `Build.dh` and update the project path and SDK pin. All four wrappers use the same CLI command and expose a typed environment recipe choice. The job validates assets using a qualified installed Unreal editor and a custom SDK already prepared by the worker operator.
 
-Install Dark Hephy 0.3.4 or later on the agent and put the CLI on PATH, or use the explicit bundle path in the Horde example. Configure `DARKHEPHY_ENGINE_ROOT` and `DARKHEPHY_DEPENDENCY_ROOT` in the agent service environment. Populate `sdk/id-studio_sdk/version.txt` with `2.4` and put the SDK headers under `sdk/id-studio_sdk/include/`. Use a fresh game checkout and a new run output path for each execution. Keep the dependency root and operator policy outside game-controlled paths.
+Install Dark Hephy 0.3.9 or later on the agent and put the CLI on PATH, or use the explicit bundle path in the Horde example. Configure `DARKHEPHY_ENGINE_ROOT` and `DARKHEPHY_DEPENDENCY_ROOT` in the agent service environment. Populate `sdk/id-studio_sdk/version.txt` with `2.4` and put the SDK headers under `sdk/id-studio_sdk/include/`. Use a fresh game checkout and a new run output path for each execution. Keep the dependency root and operator policy outside game-controlled paths.
 
 Verify the agent under its service account before enabling the job.
 
@@ -34,7 +34,22 @@ Use `studio_setup` in place of `studio_validate` if this agent should prepare a 
 
 Retain the console output and `reports/run/environment.json` when present. A rejection before the CLI claims the output directory appears only in console output. The current smoke-test workflow retains native Unreal JSON and its log in the step directory. The [GitLab design example](../examples/ci/gitlab/gitlab-ci.yml) still targets the planned v1 report contract.
 
-The shared Windows CLI invocation is exercised by the [environment qualification](environment-qualification.md). Agent registration, plugin versions, credential bindings, scheduling and artifact retention need validation on each CI service. Hydrate LFS assets before invoking Dark Hephy and supply secrets through CI-managed bindings. [Jenkins Pipeline steps](https://www.jenkins.io/doc/pipeline/steps/workflow-durable-task-step/) · [BuildGraph tasks](https://dev.epicgames.com/documentation/unreal-engine/buildgraph-script-tasks-reference-for-unreal-engine) · [TeamCity Kotlin DSL](https://www.jetbrains.com/help/teamcity/kotlin-dsl.html) · [CircleCI configuration](https://circleci.com/docs/reference/configuration-reference/)
+The shared Windows CLI invocation is exercised by the [environment qualification](environment-qualification.md). Agent registration, plugin versions, credential bindings, scheduling and artifact retention need validation on each CI service. Hydrate LFS assets before invoking Dark Hephy. Use the [secret store worker](secret-stores.md) for a workflow that consumes a cloud secret. [Jenkins Pipeline steps](https://www.jenkins.io/doc/pipeline/steps/workflow-durable-task-step/) · [BuildGraph tasks](https://dev.epicgames.com/documentation/unreal-engine/buildgraph-script-tasks-reference-for-unreal-engine) · [TeamCity Kotlin DSL](https://www.jetbrains.com/help/teamcity/kotlin-dsl.html) · [CircleCI configuration](https://circleci.com/docs/reference/configuration-reference/)
+
+## Trigger inputs
+
+The `recipe` parameter accepts `@studio` for the pinned SDK or `@engine.default` for the engine environment. Select a value in the trigger form or use the API parameters for your CI installation. The definition defaults to `@studio`. Apply the same trigger values to workflow `doctor`, `plan` and `run`.
+
+| CI | Trigger mapping |
+| --- | --- |
+| Jenkins | Declarative choice `DARKHEPHY_INPUT_STUDIO_RECIPE` is exported to the agent environment. A static PowerShell script builds one `recipe=VALUE` argument and passes it after `--input`. |
+| Horde | The template list emits fixed `-Set:Recipe=studio` or `-Set:Recipe=engine` arguments. BuildGraph constrains the option and maps it to a fixed resource reference in the Spawn argv. |
+| TeamCity | The select build parameter `env.DARKHEPHY_INPUT_STUDIO_RECIPE` is placed in the process environment. The job script stays static. |
+| CircleCI | The pipeline enum `recipe` sets the job's `DARKHEPHY_INPUT_STUDIO_RECIPE` variable, for example `{"parameters":{"recipe":"@engine.default"}}` in an API trigger. |
+
+Pass each `NAME=VALUE` as a single argument. In a POSIX shell use `--input "label=$LABEL"`. In PowerShell 7.3 or later, use native argument passing with `--input ('label=' + $env:LABEL)`. Prefer an explicitly declared environment binding when a runner's shell has legacy native quoting. Keep the command, executable, workflow name and switch names fixed in the wrapper. Avoid inserting trigger text into Groovy, PowerShell, BuildGraph or other command source. Jenkins uses a literal PowerShell body, Horde maps only fixed choices, and TeamCity and CircleCI pass their values as environment data. [Jenkins parameter and quoting rules](https://www.jenkins.io/doc/book/pipeline/jenkinsfile/#string-interpolation) · [Horde job parameters](https://dev.epicgames.com/documentation/unreal-engine/horde-build-automation-for-unreal-engine) · [BuildGraph options](https://dev.epicgames.com/documentation/unreal-engine/how-to-use-buildgraph-for-unreal-engine) · [TeamCity build parameters](https://www.jetbrains.com/help/teamcity/configuring-build-parameters.html) · [CircleCI pipeline parameters](https://circleci.com/docs/guides/orchestrate/pipeline-variables/)
+
+Local tests exercise the CLI argument and environment contracts for all four wrapper configurations. The tests require no scheduled jobs, enrolled agents or CI service calls.
 
 ## Packaging and publication
 

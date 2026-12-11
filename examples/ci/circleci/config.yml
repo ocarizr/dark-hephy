@@ -1,9 +1,17 @@
 version: 2.1
 
+parameters:
+  recipe:
+    type: enum
+    enum: ["@studio", "@engine.default"]
+    default: "@studio"
+
 jobs:
   validate:
     machine: true
     resource_class: studio/ue5-win64
+    environment:
+      DARKHEPHY_INPUT_STUDIO_RECIPE: "<< pipeline.parameters.recipe >>"
     steps:
       - checkout
       - run:

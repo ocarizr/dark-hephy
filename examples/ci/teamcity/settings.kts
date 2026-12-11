@@ -14,6 +14,11 @@ project {
         requirements {
             equals("darkhephy.engine", "ue5-win64")
         }
+        params {
+            select("env.DARKHEPHY_INPUT_STUDIO_RECIPE", "@studio",
+                label = "Environment recipe",
+                options = listOf("@studio", "@engine.default"))
+        }
         steps {
             script {
                 name = "Validate assets"
