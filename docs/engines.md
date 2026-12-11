@@ -43,7 +43,7 @@ The provisioner must supply a clean disposable copy including a local developer'
 
 The Unreal adapter resolves exact target variants through a read-only discovery interface. The [target discovery matrix](unreal-target-discovery.md) records the project and engine evidence, the seven audited Win64 installations and the Client and Server blockers.
 
-See [Win64 Unreal package inventory qualification](unreal-package-qualification.md) for the standalone package evidence fixture, per-build observations and rerun procedure.
+See the [current build and package matrix](build-qualification.md) for the exact observed variants, including source compilation and Launcher packaging. The [Win64 Unreal inventory qualification](unreal-package-qualification.md) covers the inventory fixture and rerun procedure.
 
 First certification fixture is one **pinned UE 5.6 patch/build ID** with a small C++ game, editor target, two maps sharing a dependency, an unrelated map, a deliberately broken asset, a static-lighting level and a smoke test. Record the exact patch, source/installed distribution, toolchain and SDKs in the fixture manifest before claiming support. Certify Win64 on Windows first, then Linux on Linux and macOS on macOS. Each cell requires a native CLI run and an engine package smoke test. A newer engine minor must pass the same evidence gate. Editor-only validation can be available on a host that lacks a game target SDK.
 

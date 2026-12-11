@@ -63,6 +63,19 @@ Run the deterministic CLI fixture cases with `python -m pytest python/tests/test
 
 Use the same Win64 Launcher prerequisites above and run `python -m pytest python/tests/test_unreal_native_qualification.py -k named_harbor_target_on_launcher -s -rs` to build and strictly stage `HarborAlternate` Development from the ambiguous fixture. The probe checks the UBT target receipt, the UAT target argument, the strict staged executable digest and a separate ordinary package archive.
 
+## BLD-08 ordinary Shipping on Launcher final
+
+Use UE 5.9.0 final CL and BuildId 61469031 on a provisioned Windows x64 worker with MSVC family 14.50.35717, Windows SDK 10.0.26100.0 and the bundled .NET SDK. Use the native CLI and a short disposable scratch directory that already exists.
+
+~~~powershell
+$env:DARKHEPHY_BINARY = (Resolve-Path out/windows-x64/Release/darkhephy.exe).Path
+$env:DARKHEPHY_QUALIFY_UE59 = 'D:/EpicGames/UE/UE_5.9/UE_5.9'
+$env:DARKHEPHY_QUALIFICATION_OUT = 'C:/BuildScratch'
+python -m pytest python/tests/test_unreal_native_qualification.py -k harbor_shipping_on_launcher_final -s -rs
+~~~
+
+The probe builds HarborGameEditor, generates fixture maps and runs UAT through a named ordinary Shipping package. It checks the selected installation, exact target receipt and matching staged and archived executable digests. [Milestone 3 matrix](build-qualification.md)
+
 ## BLD-03D source compilation
 
 Use a provisioned UE 5.9.0 source checkout at official release revision `3eff67728f3af055923319b71972e86b39cc77bd`, CL 0. Run Epic's `Setup.bat` and `GenerateProjectFiles.bat` for that checkout before enabling the probes. Check for its bundled .NET, Win64 registration and built UBT, a supported MSVC x64 toolchain, Windows SDK 10.0.26100.0 and sufficient memory and scratch space. Use the CLI from the [native build](native-development.md). An editor executable and AutomationTool are optional for this compilation exercise. The engine supplies their independent lifecycle observations.

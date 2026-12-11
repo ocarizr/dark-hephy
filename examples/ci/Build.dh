@@ -17,3 +17,14 @@ pipeline studio_setup {
   setup
   validate
 }
+
+pipeline studio_build {
+  environment = "studio"
+  build { role = "editor" }
+  build { configuration = "debuggame" }
+}
+
+pipeline studio_ship {
+  environment = "studio"
+  package { configuration = "shipping" }
+}

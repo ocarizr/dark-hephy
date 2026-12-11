@@ -175,6 +175,70 @@ def test_harbor_game_on_launcher():
         assert bool(inventory.get("boot_verified")) == (configuration != "Shipping")
 
 
+def test_harbor_shipping_on_launcher_final():
+    engine, work = qualification_paths("DARKHEPHY_QUALIFY_UE59")
+    version = read_json(engine / "Engine/Build/Build.version")
+    modules = read_json(engine / "Engine/Binaries/Win64/UnrealEditor.modules")
+    assert tuple(version[key] for key in VERSION_KEYS) == (5, 9, 0, 61469031)
+    assert modules["BuildId"] == "61469031"
+    assert (engine / "Engine/Build/InstalledBuild.txt").is_file()
+    write_json(
+        work / "engine.json", {"version": version, "build_id": modules["BuildId"]}
+    )
+
+    descriptor = materialize(work / "p", engine=engine)
+    (work / "Build.dh").write_text(
+        f'format 1 engine unreal {{ project = "p/{descriptor.name}" }}\n'
+        'pipeline editor { build { role = "editor" } }\n'
+        'pipeline shipping { package { configuration = "shipping" target = "HarborGame" } }\n',
+        encoding="utf-8",
+    )
+    run_cli(engine, work, "editor", "run", "editor", "--out", "b")
+    generate_maps(descriptor, engine, work / "m")
+    run_cli(engine, work, "plan", "plan", "shipping", "--json")
+    run_cli(engine, work, "doctor", "doctor", "shipping", "--json")
+    run_cli(engine, work, "shipping", "run", "shipping", "--out", "q")
+
+    step = work / "q/step-1"
+    result = read_json(step / "package-result.json")
+    assert (result["outcome"], result["exit_code"]) == ("succeeded", 0)
+    assert result["identity"] == {
+        "engine": "unreal",
+        "role": "game",
+        "configuration": "shipping",
+        "platform": "windows",
+        "architecture": "x64",
+        "target": "HarborGame",
+    }
+    assert {"-clientconfig=Shipping", "-target=HarborGame", "-archive"} <= set(
+        result["command"]
+    )
+    executable = Path("Windows/HarborGame/Binaries/Win64/HarborGame-Win64-Shipping.exe")
+    staged = step / result["stage"] / executable
+    archived = step / result["archive"] / executable
+    receipt = read_json(Path(result["source_receipt"]))
+    assert (receipt["TargetName"], receipt["TargetType"]) == ("HarborGame", "Game")
+    assert (receipt["Platform"], receipt["Configuration"]) == ("Win64", "Shipping")
+    assert tuple(receipt["Version"][key] for key in VERSION_KEYS) == (5, 9, 0, 61469031)
+    for report_name in ("plan", "doctor"):
+        lifecycle = read_json(work / f"{report_name}.stdout.log")["engine_lifecycle"]
+        assert lifecycle["distribution"] == "installed"
+        assert lifecycle["changelist"] == 61469031
+        assert lifecycle["editor_build_id"] == modules["BuildId"]
+
+    assert staged.stat().st_size > 0
+    assert staged.stat().st_size == archived.stat().st_size
+    assert digest(staged) == digest(archived)
+    write_json(
+        work / "shipping-evidence.json",
+        {
+            "identity": result["identity"],
+            "bytes": staged.stat().st_size,
+            "sha256": digest(staged),
+        },
+    )
+
+
 def test_named_harbor_target_on_launcher():
     engine, work = qualification_paths("DARKHEPHY_QUALIFY_HARBOR_LAUNCHER")
     descriptor = materialize(work / "p", Variant.AMBIGUOUS, engine=engine)

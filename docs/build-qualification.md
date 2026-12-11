@@ -1,0 +1,65 @@
+# Milestone 3 build targets and configurations qualification
+
+**Release candidate 0.3.0 · Windows x64 · December 10, 2026**
+
+**Verdict** — Release the qualified Win64 build and package workflows. The evidence covers standalone Development compilation, native Game DebugGame compilation and packaging, and ordinary Game Shipping on two Launcher releases. Strict inventory, boot and publication retain their existing qualification boundaries. BLD-08 reuses the merged engine runs where the shipped implementation and fixture still match.
+
+## Launcher matrix
+
+Metadata means the read-only installed platform matrix and receipts qualified the exact variant. On all seven rows, the Win64 x64 matrix admitted Game Development, DebugGame and Shipping for native and stock projects and Editor Development and DebugGame for compilation. It omitted Client and Server. Readiness refers to the named CLI's selected toolchain and prerequisite inspection. Execution cells name the configurations exercised with real tools.
+
+| Epic Launcher UE | CL / Editor BuildId | Metadata and workflow readiness | Standalone Dark Hephy compilation | Ordinary Game package | Strict Game inventory, boot and publication |
+| --- | --- | --- | --- | --- | --- |
+| 5.3.2 | 29314046 / 27405482 | Pass | — | — | Development inventory and boot passed |
+| 5.4.4 | 35576357 / 33043543 | Pass | — | — | Development inventory and boot passed |
+| 5.5.4 | 40574608 / 37670630 | Pass | — | — | Development inventory and boot passed with NullRHI SM5 |
+| 5.6.1 | 44394996 / 43139311 | Pass | — | — | Development inventory and boot passed |
+| 5.7.4 | 51494982 / 47537391 | Pass | — | — | Development inventory and boot passed |
+| 5.8.4 | 58902052 / 55116800 | Pass | Game Development and DebugGame, Editor Development, named Game Development | Development, DebugGame, Shipping, named Development | All three inventories passed. Development and DebugGame boot passed. Mixed Development and Shipping local publication passed. |
+| 5.9.0 final | 61469031 / 61469031 | Pass for ordinary workflows | Editor Development for the Shipping fixture | Named Game Shipping passed | Scene selection and strict inventory rejected before setup. No boot or publication qualification. |
+
+An em dash marks combinations without separate execution evidence in this matrix. Exact preconditions and historical inventory results are in the [Unreal target discovery](unreal-target-discovery.md), [environment qualification](environment-qualification.md) and [package inventory qualification](unreal-package-qualification.md) guides.
+
+The 5.9.0 final run used a disposable copy of the checked-in HarborGame C++ fixture. Dark Hephy compiled HarborGameEditor, generated maps with the matching editor commandlet, and ran an ordinary project-default package with explicit target HarborGame and Shipping configuration. UAT returned zero after build, cook, stage and archive. UBT reported MSVC 14.50.35739 from family 14.50.35717 and Windows SDK 10.0.26100.0. The Win64 x64 Game Shipping receipt reported CL and BuildId 61469031. The staged and archived HarborGame-Win64-Shipping.exe matched in size and SHA-256. The opt-in test verifies those outputs alongside named doctor and plan. [Fixture reproduction](unreal-fixture-reproduction.md#bld-08-ordinary-shipping-on-launcher-final)
+
+## UE 5.9.0 source matrix
+
+The checked-out Epic release was revision `3eff67728f3af055923319b71972e86b39cc77bd`, CL 0, with built UBT and a bundled .NET host. Dark Hephy used a standalone custom environment on the provisioned host. The Win64 Development runs produced matching UBT manifests, target receipts and x64 PE products. [BLD-03D source receipts and reproduction](unreal-fixture-reproduction.md#bld-03d-source-compilation)
+
+| Project and selected target | Dark Hephy Win64 Development | Other evidence |
+| --- | --- | --- |
+| HarborGame | Game compiled | Project executable |
+| HarborGameEditor | Editor compiled | Runtime, editor and Harbor Signals modules. Editor BuildId `de2c7735-5a39-4643-ab7e-bac6bf461b37`. |
+| HarborGameClient | Client compiled | Ordinary package stops in plan, named doctor and run with exit 2. |
+| HarborGameServer | Server compiled | Ordinary package stops in plan, named doctor and run with exit 2. |
+| HarborTool | Program compiled | Engine-side target receipt and project-side Program executable. |
+| LyraEditor | Explicit named build rejected before output creation | Direct Epic Build.bat/UBT build passed with matching Editor receipt and Lyra DLLs. Lyra's `Platforms` and unresolved rules block Dark Hephy discovery. |
+
+The source lifecycle now reports `editor_available`, including both editor paths, but lacks `Engine/Binaries/DotNET/AutomationTool/AutomationTool.dll`. Both Client and Server package requests diagnose that file before setup or output creation. Selecting `engine.default` with this checkout independently reports exit 3 and an unknown environment because `Engine/Build/InstalledBuild.txt` is absent. The same explicitly selected checkout is ready for Editor compilation using the standalone custom recipe. Engine selection remains explicit throughout. No source packaging, runtime boot or publication is inferred from compilation.
+
+## Delivered code and evidence
+
+| Work item | Delivered contract | Qualification evidence |
+| --- | --- | --- |
+| BLD-01 · `0d51103` | Typed build role, configuration, platform, architecture and variant identity in `src/build.*` | Native build-domain tests for defaults, constraints and identities. |
+| BLD-02 · `e4c0718` | Format 1 build and package fields and offline diagnostics in `src/language.cpp` and `src/workflow.cpp` | Parser and CLI suites cover valid values, defaults, source locations and invalid fields. |
+| BLD-03 · `464fbc6` | Read-only native rules and installed stock targets in `src/unreal_targets.cpp` | Native and content-only capability probe on all seven exact Launcher builds plus deterministic refusal controls. |
+| BLD-03A · `429ffce` | Versioned native, content-only, ambiguous, missing, invalid and Program fixtures | Checked-in Harbor materialization, generated maps and 5.8.4 Editor automation cases. |
+| BLD-03B · `461f3f4` | Exact named selection, named package launch evidence and Program receipts | HarborAlternate Development compiled, strictly staged and ordinarily archived on 5.8.4. Wrong, conflicting and unresolved names fail in deterministic controls. |
+| BLD-03C · `e910a8f` | Source lifecycle and final Launcher identity with independent compile and package prerequisites | Current 5.9.0 final recognized, strict request rejected, source lifecycle and explicit root observed. |
+| BLD-03D · `816f86d` | Harbor and Lyra opt-in source qualification | Five real Harbor Development roles through Dark Hephy, plus separate direct UBT and Dark Hephy refusal receipts for Lyra. |
+| BLD-04 · `4b0479c` | Exact workflow planning and selected environment inspection | Named plan and doctor agree on target, role and readiness. M2-02 worker readiness checks scope dependencies to the chosen workflow and show blocked, preparable and ready transitions with explicit setup. |
+| BLD-05 · `41aab40` | UBT standalone runs, manifests and verified receipts in `src/unreal_build.cpp` | HarborGame and HarborGameEditor compiled on 5.8.4. Game DebugGame produced its configuration-specific executable. Repeated Development build verified existing products. The preflight order and compatibility path are covered by CLI tests. |
+| BLD-06 · `b156144` | Per-variant ordinary packaging, scoped strict evaluation and unchanged bare Development path | Real Development, DebugGame and Shipping on 5.8.4. DebugGame booted the requested first world. The forced unrelated map rejected the inventory before the next step. Ordinary Shipping passed on 5.9.0 final. |
+| BLD-07 · `3f39e23` | Bind verified products to the nearest strict package and key drops by identity and payload | One 5.8.4 store accepted distinct Development and Shipping identities. Two publishes per configuration replayed to the same respective receipt. The legacy Development key/replay control and deterministic historical receipt coverage passed. |
+
+Named Launcher controls reject Client and Server, Editor package and Shipping boot with exit 2 before run or binary output. Deterministic tests also cover incompatible platforms, Program packaging, wrong receipts, ordered failure, invalid environment grants, and publication integrity. Explicit package outputs stay in per-step stage and archive directories. The verified store identity includes engine, build fingerprint, role, configuration, target, platform and architecture, plus the hashed file evidence in its receipt. Ordinary package reports carry the variant and command, with exact installation identity in named plan/doctor and the engine's target receipt. [Publication controls](unreal-package-qualification.md#configuration-aware-publication)
+
+## Follow-ups and boundaries
+
+1. **Source Client and Server packaging.** On a separately authorized worker with the same provisioned source revision, build and inspect AutomationTool, select a standalone environment with the required SDK and compiler dependencies, then run ordinary Win64 Development packages for the exact Client and Server targets. Verify UAT stage, archive and target receipts before claiming execution support.
+2. **Lyra discovery.** Qualify read-only evidence for UE platform extensions and target rules that require evaluation. Preserve the existing fail-closed behavior until exact-role and ambiguity controls pass. Retest Dark Hephy on a disposable Lyra copy.
+3. **Strict 5.9.0 final.** Qualify the final editor, UAT, cooker and UnrealPak fingerprints with clean and contaminated inventories and a Development or DebugGame boot and publication replay. Strict capability stays disabled for this build.
+4. **Other combinations.** Linux and macOS Unreal execution, Shipping boot, and unexercised role/configuration combinations have no real execution qualification here. The local checks cover the shared CI CLI contracts on Windows. Agent setup and report retention on individual CI services need their own runs.
+
+Compact BLD-08 receipts are retained locally in `out/bld08-evidence`. Reproduction commands and earlier evidence locations are linked in the relevant rows above.
