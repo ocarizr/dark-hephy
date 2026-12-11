@@ -6,6 +6,7 @@ public class HarborTool : ModuleRules
     {
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         CppStandard = CppStandardVersion.Cpp20;
-        PrivateDependencyModuleNames.AddRange(new[] { "Core", "Launch" });
+        PrivateIncludePathModuleNames.Add("Launch");
+        PrivateDependencyModuleNames.AddRange(new[] { "Core", "Projects" });
     }
 }

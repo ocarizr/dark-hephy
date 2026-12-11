@@ -2,6 +2,16 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.2.11
+
+### Added
+
+- Extend opt-in UE 5.9.0 source compilation qualification with exact target and engine identity checks, build receipts and Win64 binary verification. Include the separate HarborTool Program build and distinguish Dark Hephy's Lyra target discovery from the external UBT probe.
+
+### Fixed
+
+- Build the HarborTool console fixture with Unreal's program entry-point headers and its standalone module dependencies.
+
 ## 0.2.10
 
 ### Added

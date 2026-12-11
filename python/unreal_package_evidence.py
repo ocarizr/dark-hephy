@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+from time import perf_counter
 
 
 REQUESTED = "/Game/Maps/Requested"
@@ -145,6 +146,7 @@ def expected_packages(source):
 def invoke(work, name, argv, *, env=None, timeout=3600):
     args = [str(arg) for arg in argv]
     write_json(work / f"{name}.argv.json", {"argv": args, "cwd": str(work)})
+    started = perf_counter()
     with (work / f"{name}.stdout.log").open("wb") as stdout:
         result = subprocess.run(
             args,
@@ -155,7 +157,10 @@ def invoke(work, name, argv, *, env=None, timeout=3600):
             timeout=timeout,
         )
 
-    write_json(work / f"{name}.exit.json", {"returncode": result.returncode})
+    write_json(
+        work / f"{name}.exit.json",
+        {"returncode": result.returncode, "elapsed_seconds": perf_counter() - started},
+    )
     result.check_returncode()
 
 
