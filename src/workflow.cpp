@@ -336,12 +336,14 @@ std::string_view host_target_name(HostTarget target)
     throw std::logic_error("Unknown host target");
 }
 
-const EngineAdapter &resolve_adapter(std::span<const EngineAdapter> adapters, std::string_view provider)
+const EngineAdapter &resolve_adapter(std::span<const EngineAdapter> adapters, std::string_view provider,
+                                     SourceLocation source)
 {
     const auto adapter = std::ranges::find(adapters, provider, &EngineAdapter::provider);
     if (adapter == adapters.end())
     {
-        throw std::invalid_argument("Engine adapter unavailable: " + std::string(provider));
+        throw std::invalid_argument(
+            at_source(source, "Engine adapter unavailable: " + std::string(provider)));
     }
 
     return *adapter;
@@ -641,7 +643,7 @@ void plan_dependencies(EnvironmentPlan &result, const WorkflowEnvironment &selec
 ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const EngineAdapter> adapters,
                   HostTarget host, const PlanningOptions &options)
 {
-    const auto &adapter = resolve_adapter(adapters, file.engine.provider);
+    const auto &adapter = resolve_adapter(adapters, file.engine.provider, file.engine.provider_source);
     const auto steps = workflow_steps(file, name);
     ResolvedPlan result(name, file.engine, host);
     result.environment_plan.recipe = engine_default_environment;

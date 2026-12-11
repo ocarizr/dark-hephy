@@ -2,7 +2,7 @@
 
 `Build.dh` is a project-owned, UTF-8 text format defined by Dark Hephy. This page describes the v1 language design. The sections on scene selection and verified publication describe current CLI behavior. CI wrappers may use their host's native format. The build file itself has a dedicated parser and a mandatory edition header.
 
-The [format 2 specification](language-format-2.md) defines a new edition for future implementation. The 0.3.1 CLI still uses format 1.
+The [format 2 specification](language-format-2.md) describes the syntax accepted by Dark Hephy 0.3.2 alongside format 1.
 
 ## Grammar
 
@@ -146,4 +146,4 @@ The default target is the host desktop (`windows`, `linux` or `macos`). The plan
 
 ## v1 compatibility fixtures
 
-A valid file can place the store after a pipeline that refers to it. `pipeline check { validate test }` runs those steps in that order. `engine unreal { project = "a" project = "b" }` fails at the second key. `pipeline qa { publish { to = "qa" } }` with a valid store still fails because there is no package input. `format 2` fails before edition-1 parsing. The formatter retains comments and the order of steps. Formatting twice must produce identical bytes. The CLI and editor share these fixtures.
+A valid file can place the store after a pipeline that refers to it. `pipeline check { validate test }` runs those steps in that order. `engine unreal { project = "a" project = "b" }` fails at the second key. `pipeline qa { publish { to = "qa" } }` with a valid store still fails because there is no package input. The formatter retains comments and the order of steps. Formatting twice must produce identical bytes. The CLI and editor share these fixtures.

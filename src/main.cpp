@@ -1499,7 +1499,7 @@ int dispatch(const Options &o)
             publication_destinations(base, file, operator_profile);
         }
 
-        dh::resolve_adapter(adapters, file.engine.provider);
+        dh::resolve_adapter(adapters, file.engine.provider, file.engine.provider_source);
         if (o.command == Command::Check)
         {
             std::cout << "Definition valid\n";

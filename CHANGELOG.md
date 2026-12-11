@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.3.2
+
+### Added
+
+- Read format 2 definitions through the CLI. Use bare enum and provider IDs and explicit resource references such as `@qa` and `@engine.default`. Format 1 definitions retain their existing syntax and defaults.
+
 ## 0.3.1
 
 ### Added

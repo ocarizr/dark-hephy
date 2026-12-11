@@ -74,6 +74,79 @@ TEST_CLASS(WorkflowTests)
         const auto custom = dh::plan(file, "build", adapters, dh::HostTarget::Windows);
         Assert::IsTrue(custom.steps().front().operation == dh::Operation::Validate);
     }
+
+    TEST_METHOD(HarborEditionsResolveTheSameWorkflow)
+    {
+        using namespace dh::build;
+        constexpr dh::Capability capabilities[]{
+            dh::Capability::Compilation, dh::Capability::Packaging, dh::Capability::PackageSceneSelection,
+            dh::Capability::PackageBootScene, dh::Capability::StrictPackage};
+        const dh::EngineAdapter harbor_adapter{dh::unreal_provider, capabilities};
+        constexpr std::string_view resources = R"(
+engine unreal {
+    project = "HarborGame/HarborGame.uproject"
+    scenes = { harbor = "/Game/Maps/Harbor" night = "/Game/Maps/Night" }
+})";
+        constexpr std::string_view examples[]{
+            R"(format 1
+pipeline qa_drop {
+    environment = "studio"
+    build { role = "editor" }
+    package { role = "game" configuration = "development" target = "HarborGame"
+        scenes = ["night", "harbor"] boot = "harbor" strict = true }
+    publish { to = "qa" }
+}
+environment studio { extends = "engine.default" tool python { version = "3.13.2" } }
+store qa { provider = "directory" path = "artifacts/qa" })",
+            R"(format 2
+pipeline qa_drop {
+    environment = @studio
+    build { role = editor }
+    package { role = game configuration = development target = "HarborGame"
+        scenes = [@night, @harbor] boot = @harbor strict = true }
+    publish { to = @qa }
+}
+environment studio { extends = @engine.default tool python { version = "3.13.2" } }
+store qa { provider = directory path = "artifacts/qa" })"};
+        for (const auto example : examples)
+        {
+            const auto file = dh::parse(std::string(example) + std::string(resources));
+            const auto qualify = [](const BuildSpecification &spec, const dh::ResolvedPackageOptions &) {
+                return spec.target.value_or("HarborEditor");
+            };
+            const auto plan = dh::plan(file, "qa_drop", std::span(&harbor_adapter, 1),
+                                       dh::HostTarget::Windows, {.qualify_build = qualify});
+            const auto &steps = plan.steps();
+            Assert::IsTrue(plan.engine().project == "HarborGame/HarborGame.uproject");
+            Assert::IsTrue(plan.environment().recipe == "studio");
+            const auto &studio = file.environments.at("studio");
+            Assert::IsTrue(studio.parent->value.name == dh::engine_default_environment);
+            Assert::IsTrue(
+                studio.requirements.at({dh::environment::RequirementKind::tool, "python"}).version.value ==
+                dh::environment::Version{3, 13, 2});
+            Assert::AreEqual(size_t{3}, steps.size());
+            Assert::IsTrue(steps[0].build->specification ==
+                           BuildSpecification{BuildOperation::Build, BuildRole::Editor,
+                                              BuildConfiguration::Development, TargetPlatform::Windows});
+            Assert::IsTrue(steps[1].build->specification ==
+                           BuildSpecification{BuildOperation::Package, BuildRole::Game,
+                                              BuildConfiguration::Development, TargetPlatform::Windows,
+                                              "HarborGame"});
+            Assert::IsTrue(steps[1].build->target == "HarborGame");
+            const auto &package = steps[1].package;
+            Assert::IsTrue(package.strict.value_or(false));
+            Assert::AreEqual(size_t{2}, package.scenes.size());
+            Assert::IsTrue(package.scenes[0].name == "night" &&
+                           package.scenes[0].asset_id == "/Game/Maps/Night");
+            Assert::IsTrue(package.scenes[1].name == "harbor" &&
+                           package.scenes[1].asset_id == "/Game/Maps/Harbor");
+            Assert::IsTrue(package.boot->name == "harbor");
+            Assert::IsTrue(steps[2].publish->store == "qa" && steps[2].publish->path == "artifacts/qa");
+            Assert::AreEqual(size_t{2}, steps[2].publish->package_step);
+            Assert::IsTrue(steps[2].publish->identity == steps[1].build->identity("unreal"));
+        }
+    }
+
     TEST_METHOD(BuildBindingsUseTheSuppliedHost)
     {
         const auto file = dh::parse(

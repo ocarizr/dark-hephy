@@ -50,9 +50,31 @@ inline constexpr std::string_view reserved_lightbake_workflow = "lightbake";
 inline constexpr std::string_view builtin_workflows[]{preflight_workflow, validate_workflow, test_workflow,
                                                       package_workflow, build_workflow};
 
+enum class DefinitionEdition
+{
+    Format1,
+    Format2,
+};
+
+enum class SourceToken
+{
+    Unspecified,
+    Identifier,
+    String,
+    Reference,
+    Boolean,
+    Integer,
+    Array,
+    Object,
+    End,
+    Other,
+};
+
 struct SourceLocation
 {
     size_t byte = 0;
+    size_t length = 0;
+    SourceToken token = SourceToken::Unspecified;
     bool operator==(const SourceLocation &) const = default;
 };
 
@@ -133,6 +155,8 @@ struct EngineResource
     std::string provider;
     std::string project;
     std::map<std::string, Located<std::string>, std::less<>> scenes{};
+    SourceLocation provider_source{};
+    SourceLocation project_source{};
 };
 
 struct StoreResource
@@ -147,5 +171,6 @@ struct Definition
     std::map<std::string, Pipeline, std::less<>> pipelines;
     std::map<std::string, StoreResource, std::less<>> stores{};
     std::map<std::string, EnvironmentDeclaration, std::less<>> environments{};
+    DefinitionEdition edition = DefinitionEdition::Format1;
 };
 } // namespace dh
