@@ -2,6 +2,19 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.4.0
+
+### Added
+
+- Write format 2 workflows with immutable global and pipeline-local bindings, local modules with private helpers and explicit exports, and typed defaults for public parameters and resource references.
+- Override public inputs with repeatable CLI and CI arguments or a declared environment source. Effective values resolve once per invocation in CLI/CI, environment, default order. Interpolate public scalar values into compatible strings, including artifact destinations. Validate resolved values and authorized destinations before workflow execution.
+- Pass an exact version of an Azure Key Vault or AWS Secrets Manager text secret to its operator-approved consumer. The secret value travels in the consumer process environment and stays out of commands, plans, receipts and captured logs.
+- Run the same typed Harbor QA pipeline locally and through the Jenkins, Horde, TeamCity and CircleCI worker examples. The qualification verified strict Win64 HarborGame Development and Shipping inventory and replayable directory publication on Epic Launcher Unreal Engine 5.9.0 final, CL and editor BuildId 61469031. Both runs omit boot. The worker qualification uses disposable local CI harnesses and the provider contracts use offline canaries and SDK mocks. See the [Milestone 4 acceptance matrix](docs/var05-acceptance.md).
+
+### Changed
+
+- The new Harbor QA examples are opt-in. Studio Validation keeps its existing recipe inputs. Existing format 1 and earlier format 2 definitions keep their syntax and behavior.
+
 ## 0.3.10
 
 ### Added

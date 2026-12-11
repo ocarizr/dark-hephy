@@ -2,13 +2,29 @@ pipeline {
     agent { label 'darkhephy-ue5-win64' }
 
     parameters {
+        booleanParam(name: 'HARBOR_QA', defaultValue: false, description: 'Package and publish Harbor Game to QA')
+        choice(name: 'DARKHEPHY_QA_FLAVOR', choices: ['default', 'development', 'shipping'],
+               description: 'Harbor Game configuration')
+        string(name: 'DARKHEPHY_INPUT_QA_BRANCH', defaultValue: 'local', description: 'Public QA branch slug')
+        string(name: 'DARKHEPHY_QA_BUILD_NUMBER', defaultValue: '1', description: 'Public QA build number')
         choice(name: 'DARKHEPHY_INPUT_STUDIO_RECIPE',
                choices: ['@studio', '@engine.default'],
                description: 'Include the studio SDK, or use the engine environment only')
     }
 
     stages {
+        stage('Harbor QA') {
+            when { expression { params.HARBOR_QA } }
+            steps {
+                powershell '''
+                    $ErrorActionPreference = 'Stop'
+                    & ./typed-qa/Invoke-HarborQa.ps1
+                    exit $LASTEXITCODE
+                '''
+            }
+        }
         stage('Validate assets') {
+            when { expression { !params.HARBOR_QA } }
             steps {
                 powershell '''
                     $ErrorActionPreference = 'Stop'
@@ -21,7 +37,7 @@ pipeline {
     }
     post {
         always {
-            archiveArtifacts artifacts: 'reports/**', allowEmptyArchive: true
+            archiveArtifacts artifacts: 'reports/run/**,reports/typed-qa/*.json,reports/typed-qa/*.log', allowEmptyArchive: true
         }
     }
 }

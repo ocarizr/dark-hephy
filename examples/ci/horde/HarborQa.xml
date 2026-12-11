@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<BuildGraph xmlns="http://www.epicgames.com/BuildGraph">
+  <Option Name="Flavor" Restrict="\A(default|development|shipping)\z" DefaultValue="default"
+          Description="Harbor Game configuration" />
+  <Option Name="QaBranch" Restrict="\A[a-z0-9][a-z0-9_-]{0,47}\z" DefaultValue="local"
+          Description="Public QA branch slug" />
+  <Option Name="QaBuildNumber" Restrict="\A[1-9][0-9]{0,17}\z" DefaultValue="1"
+          Description="Public QA build number" />
+  <Option Name="QaWorkspace" DefaultValue="$(RootDir)"
+          Description="Operator-selected synced workspace when separate from the graph engine" />
+  <EnvVar Name="SystemRoot" />
+  <Agent Name="Harbor QA Agent" Type="DarkHephyWin">
+    <Node Name="DarkHephyHarborQa">
+      <Spawn Exe="$(SystemRoot)/System32/WindowsPowerShell/v1.0/powershell.exe"
+             WorkingDir="$(QaWorkspace)"
+             Arguments="-NoProfile -NonInteractive -File &quot;$(QaWorkspace)/typed-qa/Invoke-HarborQa.ps1&quot; -Binary &quot;$(QaWorkspace)/Build/Tools/darkhephy.exe&quot;"
+             Environment="DARKHEPHY_QA_FLAVOR=$(Flavor);DARKHEPHY_INPUT_QA_BRANCH=$(QaBranch);DARKHEPHY_QA_BUILD_NUMBER=$(QaBuildNumber)"
+             ErrorLevel="1" />
+    </Node>
+  </Agent>
+</BuildGraph>

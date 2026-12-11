@@ -1,6 +1,6 @@
 # CI reference jobs
 
-The Jenkins, Horde, TeamCity and CircleCI examples run `studio_validate` from the [example build definition](../examples/ci/Build.dh) on Windows x64. Copy the format 2 definition to the game checkout as `Build.dh` and update the project path and SDK pin. All four wrappers use the same CLI command and expose a typed environment recipe choice. The job validates assets using a qualified installed Unreal editor and a custom SDK already prepared by the worker operator.
+The Jenkins, Horde, TeamCity and CircleCI validation examples run `studio_validate` from the [example build definition](../examples/ci/Build.dh) on Windows x64. Copy the format 2 definition to the game checkout as `Build.dh` and update the project path and SDK pin. All four wrappers use the same CLI command and expose a typed environment recipe choice. The job validates assets using a qualified installed Unreal editor and a custom SDK already prepared by the worker operator.
 
 Install Dark Hephy 0.3.9 or later on the agent and put the CLI on PATH, or use the explicit bundle path in the Horde example. Configure `DARKHEPHY_ENGINE_ROOT` and `DARKHEPHY_DEPENDENCY_ROOT` in the agent service environment. Populate `sdk/id-studio_sdk/version.txt` with `2.4` and put the SDK headers under `sdk/id-studio_sdk/include/`. Use a fresh game checkout and a new run output path for each execution. Keep the dependency root and operator policy outside game-controlled paths.
 
@@ -67,3 +67,33 @@ darkhephy run studio_ship --out reports/shipping
 ~~~
 
 Retain `environment.json` and each `build-result.json` with its UBT evidence for compilation. For ordinary Shipping retain `package-result.json`, the UAT log and the archive. This package uses the game's packaging settings. Select a strict QA pipeline separately when the worker and project meet the [strict packaging requirements](build-qualification.md). Shipping boot verification is unavailable.
+
+## Typed Harbor QA
+
+Use the same [Harbor QA definition, module and worker script](../examples/ci/typed-qa/) on all four workers. Copy the `typed-qa` directory into the worker checkout and put the QA project at `typed-qa/p/HarborGame.uproject` with the declared map. Use an installed engine and Win64 toolchain from the [strict packaging matrix](build-qualification.md). Set `DARKHEPHY_ENGINE_ROOT` and `DARKHEPHY_PROFILE` in the worker environment. Give the operator-owned profile the `read`, `write_scratch` and `publish` effects and a named `qa` directory grant. Point its `allowedRoot` at the absolute QA root under the disposable workspace. No cloud secret, SDK recipe or production store is needed.
+
+Select `default` for the definition's imported Development configuration or select `development` or `shipping` explicitly. The worker passes an explicit flavor and the build number as typed CLI inputs and supplies the public branch slug through the declared `DARKHEPHY_INPUT_QA_BRANCH`. Use a lowercase slug such as `release` and a positive decimal public build number. The definition publishes to `typed-qa/qa/<branch>/<build_number>`. Both configurations use strict Win64 Game inventory and two publication steps that replay the same verified stage. They omit boot.
+
+| Entry | Harbor QA trigger |
+| --- | --- |
+| Jenkins | Enable `HARBOR_QA` and set `DARKHEPHY_QA_FLAVOR`, `DARKHEPHY_INPUT_QA_BRANCH` and `DARKHEPHY_QA_BUILD_NUMBER`. With the switch off, the existing Studio Validation stage runs. |
+| Horde | Install the [Harbor QA job template](../examples/ci/horde/harbor-qa-template.json) and put [HarborQa.xml](../examples/ci/horde/HarborQa.xml) at `Build/Graph/HarborQa.xml`. Put the CLI at `Build/Tools/darkhephy.exe`. Select the configuration and enter the branch and build number. For a worker where the graph engine lives outside the synced game root, set the operator-owned `QaWorkspace` option to the synced root. Run the outer BuildGraph from a different AutomationTool installation path than the selected retail packaging engine so the nested UAT can acquire its own mutex. |
+| TeamCity | Run the separate `DarkHephy_HarborQa` build type. Set its flavor, branch and build number fields. The command-line script calls Windows PowerShell. |
+| CircleCI | Set `harbor_qa` to true and supply the public parameters. An API parameter object is `{"harbor_qa":true,"qa_flavor":"shipping","qa_branch":"release","qa_build_number":"42"}`. The default workflow remains Studio Validation. |
+
+Run the same worker script from a local checkout with the CLI on PATH.
+
+~~~powershell
+powershell.exe -NoProfile -NonInteractive -File ./typed-qa/Invoke-HarborQa.ps1 -Flavor default -Branch local -BuildNumber 1
+~~~
+
+For direct CLI use, the worker script's three commands are equivalent to the following Shipping example. Repeat the same declared environment and explicit arguments in each command.
+
+~~~powershell
+$env:DARKHEPHY_INPUT_QA_BRANCH = 'release'
+darkhephy doctor harbor_qa --file typed-qa/Build.dh --input flavor=shipping --input build_number=42 --json
+darkhephy plan harbor_qa --file typed-qa/Build.dh --input flavor=shipping --input build_number=42 --json
+darkhephy run harbor_qa --file typed-qa/Build.dh --input flavor=shipping --input build_number=42 --out reports/typed-qa/run
+~~~
+
+Use a fresh disposable checkout for each worker run. Collect the top-level plan, doctor and run reports under `reports/typed-qa` and retain the store receipt. Keep staged game files out of CI report archives. The [VAR-05 acceptance matrix](var05-acceptance.md) lists the worker layers exercised, commands and evidence.

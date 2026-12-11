@@ -202,6 +202,10 @@ Copy [Build.dh](../examples/typed-parameters/Build.dh) and [defaults.dh](../exam
 
 Run `darkhephy check`. On a qualified Win64 Launcher installation, run `darkhephy plan qa_drop --engine UE_ROOT --json` and `darkhephy run qa_drop --engine UE_ROOT`. Supply your actual engine root. The example publishes to the relative `artifacts/qa` store under the definition directory. The usual adapter qualification and operator authorization rules apply.
 
+### Share one typed pipeline across workers
+
+The [Harbor QA worker example](ci.md#typed-harbor-qa) uses an imported configuration default, a pipeline-local target binding, a typed store reference and a destination rendered from a declared environment input and an integer CLI input. Both Development and Shipping use the same named pipeline. Supply the same public inputs to named doctor, plan and run.
+
 ### Publish to a branch and build directory
 
 Copy the [interpolated drop definition](../examples/interpolated-drop/Build.dh) above a Harbor project with the declared map, or adjust the project path and map for your project. The directory store resolves `artifacts/${branch}/${build_number}` relative to the definition. Set `DARKHEPHY_INPUT_BRANCH` on the worker or use `--input branch=preview`. The example defaults to branch `local` and build number `1`.
