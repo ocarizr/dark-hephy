@@ -1,0 +1,221 @@
+# The .dh language, edition 2
+
+This is the specification for format 2. Dark Hephy 0.3.1 publishes this specification. The CLI still parses format 1 and rejects format 2. The [edition 1 guide](language.md) documents the existing syntax.
+
+## Edition selection
+
+A definition starts with a mandatory `format 1` or `format 2` header after any initial BOM, whitespace and comments. The header selects the grammar for the whole file. A reader must reject a missing, malformed or unsupported header at the header, before processing declarations. Readers that implement format 2 must continue to interpret format 1 with its existing parser, binding rules and defaults. There is no edition inference or fallback. Changing the header alone does not migrate a file. The [Harbor definitions](#equivalent-harbor-definitions) show the required value changes.
+
+The format 2 field set and workflow behavior below are based on the shipped 0.3.0 parser, model and CLI binding. Format 2 changes the spelling of typed values while retaining workflow defaults and validation. Paths, version pins, asset IDs and exact engine target names remain strings. Closed enum members and registered provider IDs are bare identifiers. References to resources declared in the definition use `@`.
+
+## Grammar
+
+In this EBNF, quoted text denotes literal source text. Lexical productions begin at `identifier`.
+
+```ebnf
+file          = "format", "2", declaration, { declaration }, EOF ;
+declaration   = engine | store | environment | pipeline ;
+engine        = "engine", identifier, "{", { engine_field }, "}" ;
+engine_field  = "project", "=", string
+              | "scenes", "=", "{", { identifier, "=", string }, "}" ;
+store         = "store", identifier, "{", { store_field }, "}" ;
+store_field   = "provider", "=", identifier | "path", "=", string ;
+environment   = "environment", identifier, "{", { env_member }, "}" ;
+env_member    = "extends", "=", reference
+              | ( "tool" | "sdk" ), identifier, "{", "version", "=", string, "}" ;
+pipeline      = "pipeline", identifier, "{", { selection }, step,
+                { selection | step }, "}" ;
+selection     = "environment", "=", reference ;
+step          = "setup" | "validate" | "test"
+              | "build", [ "{", { build_field }, "}" ]
+              | "package", [ "{", { build_field | package_field }, "}" ]
+              | "publish", "{", "to", "=", reference, "}" ;
+build_field   = ( "role" | "configuration" | "platform" ), "=", identifier
+              | "target", "=", string ;
+package_field = "scenes", "=", ref_array | "boot", "=", reference
+              | "strict", "=", boolean ;
+ref_array     = "[", [ reference, { ",", reference } ], "]" ;
+
+identifier    = lower, { lower | digit | "_" } ;
+reference     = "@", ( identifier | "engine.default" ) ;
+boolean       = "true" | "false" ;
+integer       = [ "-" ], ( "0" | nonzero, { digit } ) ;
+lower         = "a" … "z" ;
+digit         = "0" | nonzero ;
+nonzero       = "1" … "9" ;
+string        = '"', { string_char | escape }, '"' ;
+escape        = "\", ( '"' | "\" | "/" | "${" ) ;
+```
+
+The input must be UTF-8 with valid Unicode scalar values. An optional UTF-8 BOM is permitted at the beginning of the file. ASCII space, tab, LF, CRLF and `#` comments through the end of a line may separate tokens. Whitespace and comments cannot occur inside a lexical token. Identifiers and numeric tokens use maximal matching and require a boundary before an adjacent identifier character. Tokens and names are case-sensitive. A reference is a single token. `@engine.default` is the only dotted reference. Fields and scene map entries are separated by token boundaries, with commas used only between array elements. Trailing commas are errors. A supplied scene list must contain at least one element. An empty list is diagnosed at its opening bracket.
+
+A `string_char` is an unescaped Unicode scalar other than a double quote, backslash or U+0000 through U+001F. A raw dollar immediately followed by a source `{` is also excluded. The `\"`, `\\` and `\/` escapes decode to double quote, backslash and slash. Strings cannot span lines, and other escapes, including JSON `\n` and `\u`, are errors. Integer literals are base 10 and must fit signed 64 bits. There is no unary plus, separator or leading zero on a multi-digit integer. No field in this edition's catalog takes an integer. The edition number is a header token, and a version pin such as `"3.13.2"` is a string. A boolean field accepts only bare `true` or `false`. Bare identifiers in enum and provider positions are interpreted only in the field's domain. An identifier spelling such as `test` is allowed in a declaration name where the namespace permits it.
+
+### Reserved variables and interpolation
+
+Outside strings, `$name` with an identifier after the dollar is reserved for the variables milestone and must be rejected. Interpolation uses the reserved opener `${` inside strings. Reject any unescaped occurrence of that opener in format 2, even if it has no closing brace. The reserved syntax does not define variable scopes, expansion rules or interpolation expressions.
+
+Write `\${` to include the two literal characters dollar and opening brace in a string. Recognize escapes and the reserved opener in a single left-to-right scan of the source. An escaped opener contributes literal characters, and decoded text is never rescanned for markers. In a string, a dollar without an immediately following opening brace is ordinary text.
+
+| Source string | Result |
+| --- | --- |
+| `"out/\${build}"` | Literal text `out/${build}` |
+| `"out/\\\${build}"` | Literal text `out/\${build}` with one backslash |
+| `"out/$build"` | Literal text `out/$build` |
+| `"out/${build}"` | Error at `$`. Write `"out/\${build}"` for literal text. |
+| `"out/\\${build}"` | Error at `$`. The first two backslashes form the backslash escape. |
+
+## Declarations and field types
+
+A valid file contains exactly one engine, and may contain any number of stores, environments and pipelines. A declaration introduces its name without `@`. For example, `store qa` introduces a store, `scenes = { harbor = ... }` introduces a scene alias, and `publish { to = @qa }` uses the store. The name after `engine` selects a registered adapter and introduces no referenceable alias. A step names an operation in the shipped catalog.
+
+| Declaration or field | Format 2 type and rule | 0.3.0 format 1 spelling and retained default |
+| --- | --- | --- |
+| `engine <provider>` | Required bare registered engine adapter ID. The shipped CLI registers `unreal`. | Same spelling. |
+| `engine.project` | Required nonempty string. Relative project paths resolve from the definition directory. | Same spelling. |
+| `engine.scenes` | Optional object. Each key declares a scene alias and each value is a quoted adapter asset ID. | Same spelling. Omitted or empty gives no aliases. |
+| `store <name>.provider` | Required bare registered store provider ID. The shipped CLI recognizes `directory`. | Quoted `"directory"`. |
+| `store <name>.path` | Required nonempty string for `directory`. Relative paths resolve from the definition directory. | Same spelling. Operator policy still governs allowed destinations. |
+| `environment <name>.extends` | Optional environment reference, including `@engine.default`. | Quoted environment name or `"engine.default"`. Omitted means no parent. |
+| `environment <name>.tool <name>`, `environment <name>.sdk <name>` | Zero or more named requirements. Each block requires one quoted `version` with one to four dot-separated unsigned 32-bit decimal components. | Same spelling. Omitted trailing components are zero, so `"3.13"` and `"3.13.0"` pin the same version. |
+| `pipeline <name>.environment` | Optional environment reference, including `@engine.default`. May appear anywhere in the pipeline and applies to all steps. | Quoted environment name or `"engine.default"`. Omitted selects the engine default. |
+| `pipeline <name>` steps | One or more invocations in written order. | Same order and minimum count. |
+
+The catalog below covers the shipped user-pipeline operations. A bare `build` or `package` is equivalent to one with an empty block.
+
+| Operation or field | Format 2 type and rule | 0.3.0 format 1 spelling and retained default |
+| --- | --- | --- |
+| `setup` | Bare operation. If present, it occurs once as the first step. A setup-only pipeline is valid. | Same spelling and placement. The pipeline's environment applies with or without setup. |
+| `validate`, `test` | Bare operations. The adapter supplies its validation and smoke test behavior. | Same spelling. |
+| `build.role`, `package.role` | Bare enum member `game`, `editor`, `client`, `server` or `program`. Editor and Program are build-only. | Quoted member. Defaults to Game. |
+| `build.configuration`, `package.configuration` | Bare enum member `debug`, `debuggame`, `development`, `test` or `shipping`. Editor builds reject Test and Shipping. | Quoted member. Defaults to Development. |
+| `build.platform`, `package.platform` | Bare enum member `windows`, `linux` or `macos`. An explicit value must match the host desktop platform. | Quoted member. Defaults to the host desktop platform. |
+| `build.target`, `package.target` | Optional quoted exact Unreal target name matching `[A-Za-z_][A-Za-z0-9_]*`. | Same spelling. Omitted selects the target automatically under adapter rules. |
+| `package.scenes` | Optional ordered, nonempty array of distinct scene references. | Array of quoted scene aliases. Omitted delegates selection to project settings. |
+| `package.boot` | Optional scene reference that must also occur in this package's explicit `scenes` array. | Quoted scene alias. Omitted leaves the boot map unoverridden. |
+| `package.strict` | Optional boolean. `true` requires explicit `scenes` and requests verification. | Same spelling. Omitted requests no strict verification. |
+| `publish.to` | Required store reference. Publish consumes the nearest preceding package in the same pipeline, which must have `strict = true`. | Quoted store name. No default. |
+
+Declaration and field order have no effect on binding. Pipeline step order and scene array order are preserved. Built-in workflow lookup is unchanged. `preflight`, `validate`, `test` and `package` are built-in workflow names, and `lightbake` is reserved. A declared pipeline named `build` overrides the built-in one-step Game Development build. Built-in `preflight` runs the internal Editor build, then validation and the adapter smoke test. Built-in `validate`, `test` and `package` each run their corresponding step. There is no implicit `default` workflow.
+
+The 0.3.0 parser and binder cover the fields and steps above. Its definition strings accept the three escapes for double quote, backslash and slash, and interpolation markers in format 1 strings are ordinary text. Its format 1 grammar does not accept scalar integer fields. The broader edition 1 design describes `engine.suites`, `engine.bake_scenes`, `test { suite = ... }`, separate `cook`, `stage` and `bake` operations, qualified adapter step names and other providers. These remain future designs outside this format 2 catalog. `build_editor` is an internal `preflight` operation.
+
+Offline binding checks types, references and build option combinations. Engine target discovery, asset existence, installed capabilities and store destination policy still apply at their existing stages. For example, a valid platform enum spelling does not establish that the adapter can execute on that platform. See the [build qualification matrix](build-qualification.md) and [directory store policy](providers.md#directory-qa-drops).
+
+## Name and type resolution
+
+1. Collect declarations before resolving references, so forward references are valid. A file has separate case-sensitive namespaces for stores, environments and pipelines. The single engine owns a scene namespace. Each environment has separate tool and SDK name namespaces. Registered provider IDs, operation names and enum members have their own domains.
+2. The field determines the expected reference kind. `publish.to` looks in stores, `package.scenes` and `package.boot` look in the engine's scene aliases, and `environment.extends` and `pipeline.environment` look in environments. If a name exists in the expected namespace, it binds there even if another namespace has the same name. If it exists only in other namespaces, report the expected kind and the kinds present. If no declaration matches, report an unknown name and give candidates from the expected namespace when available. Never coerce a string, enum member or provider ID to a reference or fall back to a different kind.
+3. `@engine.default` is a built-in environment reference. It is valid only in environment reference positions and cannot be declared or shadowed. Offline checking treats it as symbolic. The adapter supplies its recipe during planning or execution. Custom environments can extend an environment declared later, but inheritance must be acyclic. A local requirement that repeats an inherited kind and name must pin the same normalized version.
+4. Reject a second engine, duplicate names in the same namespace, duplicate object fields, duplicate scene aliases, duplicate tool or SDK names of the same kind in one environment, and duplicate bound scenes in a selection. A scene and store both named `qa` are legal. Every element of a scene array must individually bind to a scene. An array cannot mix strings with references or silently discard duplicates.
+
+## Diagnostics
+
+A format 2 diagnostic must identify a one-based UTF-8 byte offset in the original file, counting a BOM when present. Point at the first byte of the offending value or reference, at the second declaration name, key or array entry for a duplicate, and at the closing delimiter for a missing required field. For a second engine, point at the second `engine` keyword. For an unknown field, point at its key. Point at the token where invalid syntax becomes detectable, or one byte past the input when the token is missing at EOF. An inheritance-cycle diagnostic points at a parent reference closing the reported cycle and includes the cycle path. Additional line and column information or a span is allowed.
+
+Type errors must give the expected type and the received form. For a reference with the wrong kind, identify the name and the kind or kinds found. Suggested corrections must match the expected kind. Example wording below uses the Harbor declarations.
+
+| Invalid edit | Diagnostic anchor and correction |
+| --- | --- |
+| `publish { to = "qa" }` | At the opening quote. Expected a store reference, got a string. Use `to = @qa`. |
+| `package { configuration = "shipping" }` | At the opening quote. Expected a bare configuration member, got a string. Use `configuration = shipping`. |
+| `publish { to = @harbor }` | At `@harbor`. Expected a store reference, but `harbor` is a scene. Use `to = @qa`. |
+| `store qa { provider = "directory" path = "artifacts/qa" }` | At the opening quote of `"directory"`. Use the registered bare ID `provider = directory`. |
+
+## Equivalent Harbor definitions
+
+Both complete definitions use the same project, map bindings, exact target, environment and directory store. The build step requests Editor Development, and the package requests Game Development with the exact target `HarborGame`. The pipeline omits platform so the native host is selected. It selects `studio`, which extends the engine default with a Python pin. The pipeline preserves the scene order `night`, `harbor` and boots `harbor`. Publish consumes the immediately preceding strict package. The pipeline comes first to exercise forward binding for the environment, store and scene aliases. Running it requires a Harbor project with these maps and targets, a prepared environment and a qualified Win64 Launcher installation with legacy Pak.
+
+### Format 1
+
+```text
+format 1
+
+pipeline qa_drop {
+    environment = "studio"
+    build { role = "editor" }
+    package {
+        role = "game"
+        configuration = "development"
+        target = "HarborGame"
+        scenes = ["night", "harbor"]
+        boot = "harbor"
+        strict = true
+    }
+    publish { to = "qa" }
+}
+
+environment studio {
+    extends = "engine.default"
+    tool python { version = "3.13.2" }
+}
+
+engine unreal {
+    project = "HarborGame/HarborGame.uproject"
+    scenes = {
+        harbor = "/Game/Maps/Harbor"
+        night = "/Game/Maps/Night"
+    }
+}
+
+store qa { provider = "directory" path = "artifacts/qa" }
+```
+
+### Format 2
+
+```text
+format 2
+
+pipeline qa_drop {
+    environment = @studio
+    build { role = editor }
+    package {
+        role = game
+        configuration = development
+        target = "HarborGame"
+        scenes = [@night, @harbor]
+        boot = @harbor
+        strict = true
+    }
+    publish { to = @qa }
+}
+
+environment studio {
+    extends = @engine.default
+    tool python { version = "3.13.2" }
+}
+
+engine unreal {
+    project = "HarborGame/HarborGame.uproject"
+    scenes = {
+        harbor = "/Game/Maps/Harbor"
+        night = "/Game/Maps/Night"
+    }
+}
+
+store qa { provider = directory path = "artifacts/qa" }
+```
+
+## Conformance cases
+
+Use the complete Harbor files as the baseline. Apply each change independently. Format 2 outcomes specify offline parsing and binding, with engine and store execution outside the test.
+
+| Edition and change | Expected result |
+| --- | --- |
+| Format 1 as shown | Accept on 0.3.0 and subsequent readers. Bind `studio`, ordered scenes `night` then `harbor`, boot `harbor` and store `qa`. Publish consumes step 2. |
+| Format 2 as shown | Accept on a format 2 reader with the same bindings and requested build options. The 0.3.0 and 0.3.1 readers reject the header. |
+| Format 2, change `environment = @studio` to `environment = @engine.default`, or omit it | Accept. Select the engine default in either variant. |
+| Format 2, rename scene alias `harbor` and its scene references to `qa` | Accept. `@qa` resolves to the scene in `scenes` and `boot`, and to the store in `publish.to`. |
+| Format 2, set the store path to `"artifacts/\${build}"` | Accept. The decoded path is the literal `artifacts/${build}`. |
+| Format 2, apply any one invalid edit from [Diagnostics](#diagnostics) | Reject at the identified value with the expected field type or reference kind. |
+| Format 2, use `scenes = [@night, "harbor"]` or `scenes = [@night, @qa]` | Reject at the second element. The first variant has a string and the second names a store. |
+| Format 2, use `scenes = [@night, @harbor, @night]` | Reject at the second `@night`. |
+| Format 2, use `scenes = []` or `scenes = [@night]` | Reject the empty list at `[` in the first variant and the boot reference outside the selection in the second. |
+| Format 2, set `to = @missing` or `to = @engine.default` | Reject at the reference. The first name is unknown and the second belongs to the environment kind. |
+| Format 2, add `store qa { provider = directory path = "artifacts/other" }` | Reject at the second store's name. |
+| Format 2, set `extends = @studio` inside `studio` | Reject at `@studio` with the cycle `studio -> studio`. |
+| Format 2, add a bare `package` between the strict package and `publish` | Reject publication at `@qa`. The nearest package is non-strict. |
+| Format 2, set `strict = "true"` or `strict = 1` | Reject at the value. A boolean is required. |
+| Format 2, set `target = HarborGame` or `version = 3` | Reject at the value. A quoted literal is required. |
+| Format 2, set `target = $name` or the store path to `"artifacts/${name}"` | Reject at `$`. The syntax is reserved. |
+| Format 1, apply `to = @qa` or `configuration = development` | Reject under the format 1 grammar, which requires quoted values in both fields. |

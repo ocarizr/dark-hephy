@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.3.1
+
+### Added
+
+- Specify format 2 of the .dh language, including typed values, resource references and equivalent Harbor examples. This release ships the specification only. The CLI continues to accept format 1.
+
 ## 0.3.0
 
 ### Added
