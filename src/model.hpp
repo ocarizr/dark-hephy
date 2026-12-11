@@ -112,7 +112,27 @@ struct VariableReference
     VariableSource source;
 };
 
-using VariableValue = std::variant<std::string, bool, std::int64_t>;
+enum class ValueType
+{
+    String,
+    Boolean,
+    Integer,
+    Role,
+    Configuration,
+    Platform,
+    Store,
+    Environment,
+    Scene,
+};
+
+struct ResourceValue
+{
+    ValueType kind;
+    std::string name;
+};
+
+using VariableValue = std::variant<std::string, bool, std::int64_t, build::BuildRole,
+                                   build::BuildConfiguration, build::TargetPlatform, ResourceValue>;
 
 struct Variable
 {
@@ -120,6 +140,8 @@ struct Variable
     std::optional<VariableReference> reference;
     std::optional<VariableValue> value;
     bool exported = false;
+    std::optional<ValueType> declared_type{};
+    std::optional<Located<std::string>> resource_literal{};
 };
 
 using VariableScope = std::map<std::string, Variable, std::less<>>;

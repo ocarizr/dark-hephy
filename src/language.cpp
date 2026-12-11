@@ -6,9 +6,12 @@
 #include <cstdint>
 #include <deque>
 #include <fstream>
+#include <ranges>
 #include <set>
+#include <span>
 #include <sstream>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 
 namespace dh::syntax
@@ -88,6 +91,25 @@ constexpr FieldSpec<EnvironmentMember> environment_members[]{{EnvironmentMember:
 constexpr FieldSpec<RequirementField> requirement_fields[]{{RequirementField::Version, "version"}};
 
 constexpr std::string_view format_two_version = "2";
+enum class ParameterField
+{
+    Type,
+    Default,
+};
+
+constexpr FieldSpec<ParameterField> parameter_fields[]{{ParameterField::Type, "type"},
+                                                       {ParameterField::Default, "default"}};
+constexpr FieldSpec<ValueType> value_types[]{{ValueType::String, "string"},
+                                             {ValueType::Boolean, "boolean"},
+                                             {ValueType::Integer, "integer"},
+                                             {ValueType::Role, "role"},
+                                             {ValueType::Configuration, "configuration"},
+                                             {ValueType::Platform, "platform"},
+                                             {ValueType::Store, "store"},
+                                             {ValueType::Environment, "environment"},
+                                             {ValueType::Scene, "scene"}};
+
+constexpr std::string_view parameter_keyword = "parameter";
 constexpr std::string_view variable_keyword = "let";
 constexpr std::string_view export_keyword = "export";
 constexpr std::string_view import_keyword = "import";
@@ -100,6 +122,63 @@ struct ModuleImport
 };
 
 using Imports = std::map<std::string, ModuleImport, std::less<>>;
+using FieldReads = std::map<size_t, VariableReference>;
+
+std::string_view type_name(ValueType type)
+{
+    return std::ranges::find(value_types, type, &FieldSpec<ValueType>::field)->spelling;
+}
+
+template <typename Value>
+std::optional<Value> enum_member(std::span<const Value> members, std::string_view spelling,
+                                 std::string_view (*name)(Value))
+{
+    const auto match = std::ranges::find(members, spelling, name);
+    return match == members.end() ? std::nullopt : std::optional{*match};
+}
+
+struct BareInitializer
+{
+    std::string spelling;
+};
+
+using Initializer = std::variant<VariableValue, VariableReference, BareInitializer, Located<std::string>>;
+
+ValueType value_type(const VariableValue &value)
+{
+    return std::visit(
+        []<typename T>(const T &item) {
+            if constexpr (std::is_same_v<T, std::string>)
+            {
+                return ValueType::String;
+            }
+            else if constexpr (std::is_same_v<T, bool>)
+            {
+                return ValueType::Boolean;
+            }
+            else if constexpr (std::is_same_v<T, std::int64_t>)
+            {
+                return ValueType::Integer;
+            }
+            else if constexpr (std::is_same_v<T, build::BuildRole>)
+            {
+                return ValueType::Role;
+            }
+            else if constexpr (std::is_same_v<T, build::BuildConfiguration>)
+            {
+                return ValueType::Configuration;
+            }
+            else if constexpr (std::is_same_v<T, build::TargetPlatform>)
+            {
+                return ValueType::Platform;
+            }
+            else
+            {
+                return item.kind;
+            }
+        },
+        value);
+}
 
 std::string variable_diagnostic(const VariableSource &source, std::string_view message)
 {
@@ -235,20 +314,21 @@ class Reader
     {
     }
 
-    dh::Definition read(Imports &imports)
+    dh::Definition read(Imports &imports, FieldReads &reads)
     {
         dh::Definition result;
+        field_reads = &reads;
         result.edition = read_edition();
         while (!remaining().empty())
         {
             const auto declaration_start = location();
             auto declaration = word();
-            if (explicit_values() && declaration == "engine" && !result.engine.project.empty())
+            if (explicit_values() && declaration == "engine" && !result.engine.provider.empty())
             {
                 fail("duplicate engine declaration", declaration_start);
             }
 
-            if (declaration == "engine" && result.engine.project.empty())
+            if (declaration == "engine" && result.engine.provider.empty())
             {
                 result.engine = engine();
             }
@@ -293,6 +373,10 @@ class Reader
             {
                 declare_variable(result.globals);
             }
+            else if (explicit_values() && declaration == parameter_keyword)
+            {
+                declare_parameter(result.globals);
+            }
             else if (explicit_values() && declaration == import_keyword)
             {
                 declare_import(imports);
@@ -308,7 +392,7 @@ class Reader
             }
         }
 
-        if (result.engine.project.empty())
+        if (result.engine.provider.empty())
         {
             fail("missing engine declaration");
         }
@@ -434,6 +518,7 @@ class Reader
     bool allow_comments;
     std::string_view source_file;
     bool diagnose_variable_source = false;
+    FieldReads *field_reads = nullptr;
     bool module_file = false;
     DefinitionEdition edition = DefinitionEdition::Format1;
 
@@ -661,6 +746,11 @@ class Reader
                 continue;
             }
 
+            if (explicit_values() && spelling == parameter_keyword)
+            {
+                variable_error("parameter declarations are only allowed in the entry file", start);
+            }
+
             if (spelling == pipeline_environment_field)
             {
                 if (result.environment)
@@ -708,7 +798,7 @@ class Reader
 
     EnvironmentReference environment_reference()
     {
-        auto name = reference_value("an environment reference");
+        auto name = reference_field("an environment reference");
         return {{std::move(name.value)}, name.source};
     }
 
@@ -779,7 +869,12 @@ class Reader
 
     Located<environment::Version> numeric_version()
     {
-        const auto spelling = string_value();
+        const auto spelling = string_field();
+        if (spelling.source.token == SourceToken::VariableReference)
+        {
+            return {{}, spelling.source};
+        }
+
         if (const auto version = environment::parse_version(spelling.value))
         {
             return {*version, spelling.source};
@@ -801,8 +896,8 @@ class Reader
             switch (read_field(engine_fields, seen))
             {
             case EngineField::Project: {
-                auto project = string_value();
-                if (project.value.empty())
+                auto project = string_field();
+                if (project.value.empty() && project.source.token != SourceToken::VariableReference)
                 {
                     fail("expected a project path", project.source);
                 }
@@ -827,7 +922,7 @@ class Reader
                     }
 
                     expect("=");
-                    result.scenes.emplace(std::move(alias), string_value());
+                    result.scenes.emplace(std::move(alias), string_field());
                 }
 
                 expect("}");
@@ -854,8 +949,8 @@ class Reader
             const auto field = read_field(store_fields, seen);
             auto value = field == StoreField::Provider && explicit_values()
                              ? identifier_value("a bare store provider ID")
-                             : string_value();
-            if (value.value.empty())
+                             : string_field();
+            if (value.value.empty() && value.source.token != SourceToken::VariableReference)
             {
                 fail("expected a nonempty store field", value.source);
             }
@@ -898,7 +993,7 @@ class Reader
         do
         {
             read_field(publish_fields, seen);
-            to = reference_value("a store reference");
+            to = reference_field("a store reference");
         } while (explicit_values() && !remaining().starts_with('}'));
 
         expect("}");
@@ -909,10 +1004,15 @@ class Reader
     Located<Value> build_value(const Value (&values)[N], std::string_view (*name)(Value),
                                std::string_view field)
     {
+        if (const auto source = field_read())
+        {
+            return {{}, *source};
+        }
+
         const auto literal =
             explicit_values() ? identifier_value("a bare " + std::string(field) + " member") : string_value();
-        const auto match = std::ranges::find(values, literal.value, name);
-        if (match == std::end(values))
+        const auto match = enum_member<Value>(values, literal.value, name);
+        if (!match)
         {
             fail("unknown build " + std::string(field) + ": " + literal.value, literal.source);
         }
@@ -954,8 +1054,9 @@ class Reader
                 step.build.platform = build_value(build_platforms, build::platform_name, "platform");
                 break;
             case BuildStepField::Target: {
-                auto target = string_value();
-                if (!build::valid_target_name(target.value))
+                auto target = string_field();
+                if (target.source.token != SourceToken::VariableReference &&
+                    !build::valid_target_name(target.value))
                 {
                     fail("invalid build target name: expected an ASCII identifier", target.source);
                 }
@@ -969,11 +1070,11 @@ class Reader
                 std::vector<SceneReference> scenes;
                 if (!remaining().starts_with("]"))
                 {
-                    scenes.push_back(reference_value("a scene reference"));
+                    scenes.push_back(reference_field("a scene reference"));
                     while (remaining().starts_with(","))
                     {
                         expect(",");
-                        scenes.push_back(reference_value("a scene reference"));
+                        scenes.push_back(reference_field("a scene reference"));
                     }
                 }
 
@@ -984,9 +1085,15 @@ class Reader
                 break;
             }
             case BuildStepField::Boot:
-                step.package.boot = reference_value("a scene reference");
+                step.package.boot = reference_field("a scene reference");
                 break;
             case BuildStepField::Strict: {
+                if (const auto source = field_read())
+                {
+                    step.package.strict = Located<bool>{false, *source};
+                    break;
+                }
+
                 const auto start = location();
                 if (explicit_values() && value_kind() != SourceToken::Boolean)
                 {
@@ -1065,42 +1172,167 @@ class Reader
         return integer;
     }
 
-    void declare_variable(VariableScope &scope, bool exported = false)
+    Located<Initializer> read_initializer()
     {
-        diagnose_variable_source = true;
-        auto name = identifier_value("a variable name");
+        const auto start = location();
+        const auto token = bare_token();
+        switch (value_kind(false))
+        {
+        case SourceToken::VariableReference:
+            return {variable_reference(), start};
+        case SourceToken::String:
+            return {VariableValue{quoted()}, start};
+        case SourceToken::Boolean:
+            offset += token.size();
+            return {VariableValue{token == "true"}, start};
+        case SourceToken::Integer: {
+            const auto integer = integer_literal(token);
+            offset += token.size();
+            return {VariableValue{integer}, start};
+        }
+        case SourceToken::Identifier:
+            return {BareInitializer{identifier_value("an enum member").value}, start};
+        case SourceToken::Reference:
+            return {reference_value("a resource reference"), start};
+        default:
+            wrong_type("a scalar literal or variable reference");
+        }
+    }
+
+    VariableValue enum_initializer(std::string_view spelling, std::optional<ValueType> expected,
+                                   SourceLocation source)
+    {
+        const auto role = enum_member<build::BuildRole>(build_roles, spelling, build::role_name);
+        const auto configuration =
+            enum_member<build::BuildConfiguration>(build_configurations, spelling, build::configuration_name);
+        const auto platform =
+            enum_member<build::TargetPlatform>(build_platforms, spelling, build::platform_name);
+        if (!expected && (role.has_value() + configuration.has_value() + platform.has_value()) > 1)
+        {
+            fail("ambiguous enum initializer '" + std::string(spelling) + "'; use a typed parameter", source);
+        }
+
+        if ((!expected || expected == ValueType::Role) && role)
+        {
+            return *role;
+        }
+
+        if ((!expected || expected == ValueType::Configuration) && configuration)
+        {
+            return *configuration;
+        }
+
+        if ((!expected || expected == ValueType::Platform) && platform)
+        {
+            return *platform;
+        }
+
+        if (expected)
+        {
+            fail("expected " + std::string(type_name(*expected)) + ", got bare identifier '" +
+                     std::string(spelling) + "'",
+                 source);
+        }
+
+        fail("unknown enum initializer '" + std::string(spelling) + "'", source);
+    }
+
+    void set_initializer(Variable &variable, Located<Initializer> initializer)
+    {
+        if (auto *reference = std::get_if<VariableReference>(&initializer.value))
+        {
+            variable.reference = std::move(*reference);
+            return;
+        }
+
+        if (auto *resource = std::get_if<Located<std::string>>(&initializer.value))
+        {
+            variable.resource_literal = std::move(*resource);
+            return;
+        }
+
+        if (const auto *bare = std::get_if<BareInitializer>(&initializer.value))
+        {
+            variable.value = enum_initializer(bare->spelling, variable.declared_type, initializer.source);
+            return;
+        }
+
+        auto &value = std::get<VariableValue>(initializer.value);
+        if (variable.declared_type && value_type(value) != *variable.declared_type)
+        {
+            fail("expected " + std::string(type_name(*variable.declared_type)) + ", got " +
+                     std::string(type_name(value_type(value))),
+                 initializer.source);
+        }
+
+        variable.value = std::move(value);
+    }
+
+    Located<std::string> binding_name(const VariableScope &scope, std::string_view expected)
+    {
+        auto name = identifier_value(expected);
         if (scope.contains(name.value))
         {
             fail("duplicate variable '" + name.value + "'", name.source);
         }
 
+        return name;
+    }
+
+    void declare_variable(VariableScope &scope, bool exported = false)
+    {
+        diagnose_variable_source = true;
+        auto name = binding_name(scope, "a variable name");
         expect("=");
         Variable variable{{name.source, std::string(source_file)}, {}, {}, exported};
-        const auto token = bare_token();
-        if (remaining().starts_with('$'))
+        set_initializer(variable, read_initializer());
+        scope.emplace(std::move(name.value), std::move(variable));
+        diagnose_variable_source = false;
+    }
+
+    void declare_parameter(VariableScope &scope)
+    {
+        diagnose_variable_source = true;
+        auto name = binding_name(scope, "a parameter name");
+        Variable parameter{{name.source, std::string(source_file)}, {}, {}};
+        std::optional<Located<Initializer>> initializer;
+        std::set<ParameterField> seen;
+        expect("{");
+        while (!remaining().starts_with('}'))
         {
-            variable.reference = variable_reference();
-        }
-        else if (remaining().starts_with('"'))
-        {
-            variable.value = quoted();
-        }
-        else if (token == "true" || token == "false")
-        {
-            offset += token.size();
-            variable.value = token == "true";
-        }
-        else if (!token.empty() && (ascii_digit(token.front()) || token.front() == '-'))
-        {
-            variable.value = integer_literal(token);
-            offset += token.size();
-        }
-        else
-        {
-            wrong_type("a string, boolean, integer or variable reference");
+            switch (read_field(parameter_fields, seen))
+            {
+            case ParameterField::Type: {
+                const auto type = identifier_value("a parameter type");
+                const auto match =
+                    std::ranges::find(value_types, type.value, &FieldSpec<ValueType>::spelling);
+                if (match == std::end(value_types))
+                {
+                    fail("unknown parameter type '" + type.value + "'", type.source);
+                }
+
+                parameter.declared_type = match->field;
+                break;
+            }
+            case ParameterField::Default:
+                initializer = read_initializer();
+                break;
+            }
         }
 
-        scope.emplace(std::move(name.value), std::move(variable));
+        if (!parameter.declared_type)
+        {
+            fail("missing required field: type");
+        }
+
+        if (!initializer)
+        {
+            fail("missing required field: default");
+        }
+
+        set_initializer(parameter, std::move(*initializer));
+        expect("}");
+        scope.emplace(std::move(name.value), std::move(parameter));
         diagnose_variable_source = false;
     }
 
@@ -1127,7 +1359,7 @@ class Reader
         diagnose_variable_source = false;
     }
 
-    SourceToken value_kind()
+    SourceToken value_kind(bool validate_integer = true)
     {
         const auto text = remaining();
         if (text.empty())
@@ -1168,7 +1400,10 @@ class Reader
 
         if (!token.empty() && (ascii_digit(token.front()) || token.front() == '-'))
         {
-            integer_literal(token);
+            if (validate_integer)
+            {
+                integer_literal(token);
+            }
 
             return SourceToken::Integer;
         }
@@ -1185,7 +1420,13 @@ class Reader
     {
         const auto start = location();
         const auto kind = value_kind();
-        fail("expected " + std::string(expected) + ", got " + std::string(token_name(kind)), start);
+        const auto message = "expected " + std::string(expected) + ", got " + std::string(token_name(kind));
+        if (kind == SourceToken::VariableReference)
+        {
+            variable_error(message, start);
+        }
+
+        fail(message, start);
     }
 
     Located<std::string> identifier_value(std::string_view expected)
@@ -1206,11 +1447,46 @@ class Reader
         return {std::string(token), span(start, SourceToken::Identifier)};
     }
 
+    std::optional<SourceLocation> field_read()
+    {
+        if (!explicit_values() || !remaining().starts_with('$'))
+        {
+            return std::nullopt;
+        }
+
+        diagnose_variable_source = true;
+        auto reference = variable_reference();
+        diagnose_variable_source = false;
+        const auto source = reference.source.span;
+        field_reads->emplace(source.byte, std::move(reference));
+        return source;
+    }
+
     Located<std::string> string_value()
     {
         const auto start = location();
         auto value = quoted();
         return {std::move(value), span(start, SourceToken::String)};
+    }
+
+    Located<std::string> string_field()
+    {
+        if (const auto source = field_read())
+        {
+            return {{}, *source};
+        }
+
+        return string_value();
+    }
+
+    Located<std::string> reference_field(std::string_view expected)
+    {
+        if (const auto source = field_read())
+        {
+            return {{}, *source};
+        }
+
+        return reference_value(expected);
     }
 
     Located<std::string> reference_value(std::string_view expected)
@@ -1411,8 +1687,114 @@ const VariableValue &external_value(const VariableReference &reference, const Bo
         variable_diagnostic(reference.source, "unknown variable '" + reference.name + "'" + qualifier));
 }
 
-void bind_variables(VariableScope &scope, const BoundImports &imports, const VariableScope *globals = nullptr)
+[[noreturn]] void binding_error(const VariableSource &source, std::string_view message)
 {
+    throw std::invalid_argument(variable_diagnostic(source, message));
+}
+
+void require_type(const VariableValue &value, ValueType expected, const VariableSource &source)
+{
+    const auto actual = value_type(value);
+    if (actual != expected)
+    {
+        auto message =
+            "expected " + std::string(type_name(expected)) + ", got " + std::string(type_name(actual));
+        if (const auto *resource = std::get_if<ResourceValue>(&value))
+        {
+            message += " reference '@" + resource->name + "'";
+        }
+
+        binding_error(source, message);
+    }
+}
+
+constexpr ValueType resource_kinds[]{ValueType::Scene, ValueType::Store, ValueType::Environment};
+
+bool names_resource(const Definition &file, ValueType kind, std::string_view name)
+{
+    switch (kind)
+    {
+    case ValueType::Scene:
+        return file.engine.scenes.contains(name);
+    case ValueType::Store:
+        return file.stores.contains(name);
+    case ValueType::Environment:
+        return name == engine_default_environment || file.environments.contains(name);
+    default:
+        return false;
+    }
+}
+
+ResourceValue bind_resource(const Definition &file, std::string name, std::optional<ValueType> expected,
+                            const VariableSource &source)
+{
+    if (expected && names_resource(file, *expected, name))
+    {
+        return {*expected, std::move(name)};
+    }
+
+    ValueType inferred = ValueType::Scene;
+    std::string kinds;
+    for (const auto kind : resource_kinds)
+    {
+        if (names_resource(file, kind, name))
+        {
+            kinds += kinds.empty() ? "" : ", ";
+            kinds += type_name(kind);
+            inferred = kind;
+        }
+    }
+
+    if (expected)
+    {
+        if (std::ranges::find(resource_kinds, *expected) == std::end(resource_kinds))
+        {
+            binding_error(source, "expected " + std::string(type_name(*expected)) +
+                                      ", got resource reference '@" + name + "'");
+        }
+
+        if (kinds.empty() && !file.pipelines.contains(name))
+        {
+            binding_error(source, "unknown " + std::string(type_name(*expected)) + " '" + name + "'");
+        }
+
+        if (file.pipelines.contains(name))
+        {
+            kinds += kinds.empty() ? "pipeline" : ", pipeline";
+        }
+
+        binding_error(source, "expected " + std::string(type_name(*expected)) + " reference, but '" + name +
+                                  "' is declared as " + kinds);
+    }
+
+    if (kinds.empty())
+    {
+        binding_error(source, "unknown resource reference '@" + name + "'");
+    }
+
+    if (kinds.find(',') != std::string::npos)
+    {
+        binding_error(source, "ambiguous resource initializer '@" + name + "' names " + kinds +
+                                  "; use a typed parameter");
+    }
+
+    return {inferred, std::move(name)};
+}
+
+void bind_variables(const Definition &file, VariableScope &scope, const BoundImports &imports,
+                    const VariableScope *globals = nullptr)
+{
+    for (auto &[name, variable] : scope)
+    {
+        if (variable.resource_literal)
+        {
+            auto &literal = *variable.resource_literal;
+            variable.value = bind_resource(file, std::move(literal.value), variable.declared_type,
+                                           {literal.source, variable.source.file});
+            variable.resource_literal.reset();
+        }
+    }
+
     for (auto current = scope.begin(); current != scope.end(); ++current)
     {
         if (current->second.value)
@@ -1452,9 +1834,146 @@ void bind_variables(VariableScope &scope, const BoundImports &imports, const Var
         }
 
         const auto &value = resolved ? *resolved : *next->second.value;
-        for (const auto variable : chain)
+        for (const auto variable : chain | std::views::reverse)
         {
+            if (const auto expected = variable->second.declared_type)
+            {
+                require_type(value, *expected, variable->second.reference->source);
+            }
+
             variable->second.value = value;
+        }
+    }
+}
+
+class FieldBinder
+{
+  public:
+    FieldBinder(const FieldReads &reads, const BoundImports &imports, const VariableScope &scope,
+                const VariableScope *globals = nullptr)
+        : reads(reads), imports(imports), scope(scope), globals(globals)
+    {
+    }
+
+    template <typename T> void bind(std::optional<Located<T>> &field, ValueType expected) const
+    {
+        if (field)
+        {
+            bind(*field, expected);
+        }
+    }
+
+    template <typename T> void bind(Located<T> &field, ValueType expected) const
+    {
+        if (field.source.token != SourceToken::VariableReference)
+        {
+            return;
+        }
+
+        const auto &reference = reads.at(field.source.byte);
+        const auto local = reference.alias.empty() ? scope.find(reference.name) : scope.end();
+        const auto &value =
+            local != scope.end() ? *local->second.value : external_value(reference, imports, globals);
+        require_type(value, expected, reference.source);
+
+        if constexpr (std::is_same_v<T, environment::RecipeId>)
+        {
+            field.value = {std::get<ResourceValue>(value).name};
+        }
+        else if constexpr (std::is_same_v<T, environment::Version>)
+        {
+            const auto version = environment::parse_version(std::get<std::string>(value));
+            if (!version)
+            {
+                binding_error(reference.source,
+                              "expected a version with one to four unsigned 32-bit decimal components");
+            }
+
+            field.value = *version;
+        }
+        else if constexpr (std::is_same_v<T, std::string>)
+        {
+            field.value = expected == ValueType::String ? std::get<std::string>(value)
+                                                        : std::get<ResourceValue>(value).name;
+        }
+        else
+        {
+            field.value = std::get<T>(value);
+        }
+    }
+
+    void require(SourceLocation source, bool valid, std::string_view message) const
+    {
+        if (source.token == SourceToken::VariableReference && !valid)
+        {
+            binding_error(reads.at(source.byte).source, message);
+        }
+    }
+
+  private:
+    const FieldReads &reads;
+    const BoundImports &imports;
+    const VariableScope &scope;
+    const VariableScope *globals;
+};
+
+void bind_definition_fields(Definition &file, const FieldReads &reads, const BoundImports &imports)
+{
+    const FieldBinder entry(reads, imports, file.globals);
+    if (file.engine.project_source.token == SourceToken::VariableReference)
+    {
+        Located<std::string> project{std::move(file.engine.project), file.engine.project_source};
+        entry.bind(project, ValueType::String);
+        entry.require(project.source, !project.value.empty(), "expected a project path");
+        file.engine.project = std::move(project.value);
+    }
+
+    for (auto &[name, scene] : file.engine.scenes)
+    {
+        entry.bind(scene, ValueType::String);
+    }
+
+    for (auto &[name, store] : file.stores)
+    {
+        entry.bind(store.path, ValueType::String);
+        entry.require(store.path.source, !store.path.value.empty(), "expected a nonempty store field");
+    }
+
+    for (auto &[name, environment] : file.environments)
+    {
+        entry.bind(environment.parent, ValueType::Environment);
+        for (auto &[id, requirement] : environment.requirements)
+        {
+            entry.bind(requirement.version, ValueType::String);
+        }
+    }
+
+    for (auto &[name, pipeline] : file.pipelines)
+    {
+        const FieldBinder fields(reads, imports, pipeline.variables, &file.globals);
+        fields.bind(pipeline.environment, ValueType::Environment);
+        for (auto &step : pipeline.steps)
+        {
+            fields.bind(step.build.role, ValueType::Role);
+            fields.bind(step.build.configuration, ValueType::Configuration);
+            fields.bind(step.build.platform, ValueType::Platform);
+            fields.bind(step.build.target, ValueType::String);
+            if (step.build.target)
+            {
+                fields.require(step.build.target->source, build::valid_target_name(step.build.target->value),
+                               "invalid build target name: expected an ASCII identifier");
+            }
+
+            fields.bind(step.package.boot, ValueType::Scene);
+            fields.bind(step.package.strict, ValueType::Boolean);
+            fields.bind(step.publish_to, ValueType::Store);
+            if (step.package.scenes)
+            {
+                for (auto &scene : step.package.scenes->value)
+                {
+                    fields.bind(scene, ValueType::Scene);
+                }
+            }
         }
     }
 }
@@ -1523,7 +2042,7 @@ BoundImports bind_modules(Definition &definition, Imports entry_imports, const s
         auto &current = pending.back();
         if (current.next == current.imports.end())
         {
-            bind_variables(current.variables, current.bound);
+            bind_variables(definition, current.variables, current.bound);
             if (pending.size() == 1)
             {
                 return std::move(current.bound);
@@ -1571,14 +2090,17 @@ HostProfile parse_host_profile(std::string_view text)
 Definition parse(std::string_view text, const std::filesystem::path &entry_file)
 {
     syntax::Imports imports;
-    auto definition = syntax::Reader(text, true, path_utf8(entry_file)).read(imports);
+    syntax::FieldReads reads;
+    auto definition = syntax::Reader(text, true, path_utf8(entry_file)).read(imports, reads);
     if (definition.edition == DefinitionEdition::Format2)
     {
         const auto imported = syntax::bind_modules(definition, std::move(imports), entry_file);
         for (auto &[name, pipeline] : definition.pipelines)
         {
-            syntax::bind_variables(pipeline.variables, imported, &definition.globals);
+            syntax::bind_variables(definition, pipeline.variables, imported, &definition.globals);
         }
+
+        syntax::bind_definition_fields(definition, reads, imported);
     }
 
     return definition;

@@ -1,6 +1,6 @@
 # The .dh language, edition 2
 
-This is the specification for format 2. Dark Hephy 0.3.2 added CLI support for format 2 literals and explicit references. Dark Hephy 0.3.3 adds namespace-aware binding and reference diagnostics for format 2. The [edition 1 guide](language.md) documents the earlier syntax. Dark Hephy 0.3.4 uses format 2 for new scaffolds, examples and walkthroughs. Dark Hephy 0.3.7 adds [lexically scoped variables and local modules](#variables-and-modules).
+This is the specification for format 2. Dark Hephy 0.3.2 added CLI support for format 2 literals and explicit references. Dark Hephy 0.3.3 adds namespace-aware binding and reference diagnostics for format 2. The [edition 1 guide](language.md) documents the earlier syntax. Dark Hephy 0.3.4 uses format 2 for new scaffolds, examples and walkthroughs. Dark Hephy 0.3.7 adds [lexically scoped variables and local modules](#variables-and-modules). Dark Hephy 0.3.8 adds typed parameter defaults and reads in compatible fields.
 
 ## Edition selection
 
@@ -34,33 +34,39 @@ In this EBNF, quoted text denotes literal source text. Lexical productions begin
 
 ```ebnf
 file          = "format", "2", declaration, { declaration }, EOF ;
-declaration   = engine | store | environment | pipeline | import | variable ;
+declaration   = engine | store | environment | pipeline | import | variable | parameter ;
 module_file   = "format", "2", { import | variable | export }, EOF ;
 import        = "import", string, "as", identifier ;
 variable      = "let", identifier, "=", initializer ;
 export        = "export", variable ;
-initializer   = string | boolean | integer | variable_ref ;
+parameter     = "parameter", identifier, "{", parameter_field, parameter_field, "}" ;
+parameter_field = "type", "=", identifier | "default", "=", initializer ;
+initializer   = string | boolean | integer | identifier | reference | variable_ref ;
+string_value  = string | variable_ref ;
+enum_value    = identifier | variable_ref ;
+ref_value     = reference | variable_ref ;
+bool_value    = boolean | variable_ref ;
 variable_ref  = "$", identifier, [ ".", identifier ] ;
 engine        = "engine", identifier, "{", { engine_field }, "}" ;
-engine_field  = "project", "=", string
-              | "scenes", "=", "{", { identifier, "=", string }, "}" ;
+engine_field  = "project", "=", string_value
+              | "scenes", "=", "{", { identifier, "=", string_value }, "}" ;
 store         = "store", identifier, "{", { store_field }, "}" ;
-store_field   = "provider", "=", identifier | "path", "=", string ;
+store_field   = "provider", "=", identifier | "path", "=", string_value ;
 environment   = "environment", identifier, "{", { env_member }, "}" ;
-env_member    = "extends", "=", reference
-              | ( "tool" | "sdk" ), identifier, "{", "version", "=", string, "}" ;
+env_member    = "extends", "=", ref_value
+              | ( "tool" | "sdk" ), identifier, "{", "version", "=", string_value, "}" ;
 pipeline      = "pipeline", identifier, "{", { selection | variable }, step,
                 { selection | variable | step }, "}" ;
-selection     = "environment", "=", reference ;
+selection     = "environment", "=", ref_value ;
 step          = "setup" | "validate" | "test"
               | "build", [ "{", { build_field }, "}" ]
               | "package", [ "{", { build_field | package_field }, "}" ]
-              | "publish", "{", "to", "=", reference, "}" ;
-build_field   = ( "role" | "configuration" | "platform" ), "=", identifier
-              | "target", "=", string ;
-package_field = "scenes", "=", ref_array | "boot", "=", reference
-              | "strict", "=", boolean ;
-ref_array     = "[", [ reference, { ",", reference } ], "]" ;
+              | "publish", "{", "to", "=", ref_value, "}" ;
+build_field   = ( "role" | "configuration" | "platform" ), "=", enum_value
+              | "target", "=", string_value ;
+package_field = "scenes", "=", ref_array | "boot", "=", ref_value
+              | "strict", "=", bool_value ;
+ref_array     = "[", [ ref_value, { ",", ref_value } ], "]" ;
 
 identifier    = lower, { lower | digit | "_" } ;
 reference     = "@", ( identifier | "engine.default" ) ;
@@ -75,7 +81,7 @@ escape        = "\", ( '"' | "\" | "/" | "${" ) ;
 
 The input must be UTF-8 with valid Unicode scalar values. An optional UTF-8 BOM is permitted at the beginning of the file. ASCII space, tab, LF, CRLF and `#` comments through the end of a line may separate tokens. Whitespace and comments cannot occur inside a lexical token. Identifiers and numeric tokens use maximal matching and require a boundary before an adjacent identifier character. Tokens and names are case-sensitive. A reference is a single token. `@engine.default` is the only dotted reference. Fields and scene map entries are separated by token boundaries, with commas used only between array elements. Trailing commas are errors. A supplied scene list must contain at least one element. An empty list is diagnosed at its opening bracket.
 
-A `string_char` is an unescaped Unicode scalar other than a double quote, backslash or U+0000 through U+001F. A raw dollar immediately followed by a source `{` is also excluded. The `\"`, `\\` and `\/` escapes decode to double quote, backslash and slash. Strings cannot span lines, and other escapes, including JSON `\n` and `\u`, are errors. Integer literals are base 10 and must fit signed 64 bits. There is no unary plus, separator or leading zero on a multi-digit integer. Integer literals are accepted in variable initializers. The edition number is a header token, and a version pin such as `"3.13.2"` is a string. A boolean field accepts only bare `true` or `false`. Bare identifiers in enum and provider positions are interpreted only in the field's domain. An identifier spelling such as `test` is allowed in a declaration name where the namespace permits it.
+A `string_char` is an unescaped Unicode scalar other than a double quote, backslash or U+0000 through U+001F. A raw dollar immediately followed by a source `{` is also excluded. The `\"`, `\\` and `\/` escapes decode to double quote, backslash and slash. Strings cannot span lines, and other escapes, including JSON `\n` and `\u`, are errors. Integer literals are base 10 and must fit signed 64 bits. There is no unary plus, separator or leading zero on a multi-digit integer. Integer literals are accepted in variable initializers and parameter defaults. The edition number is a header token, and a version pin such as `"3.13.2"` is a string. The boolean literals are bare `true` and `false`. Bare identifiers in enum and provider positions are interpreted only in the field's domain. An identifier spelling such as `test` is allowed in a declaration name where the namespace permits it.
 
 ### Reserved interpolation
 
@@ -93,12 +99,12 @@ Write `\${` to include the two literal characters dollar and opening brace in a 
 
 ## Variables and modules
 
-Declare immutable values with `let name = value`. An initializer accepts a string, boolean, signed 64-bit integer, or a single variable reference. Use `$name` for an unqualified reference and `$alias.name` for a module export. Each reference is one token.
+Declare immutable values with `let name = value` or an entry-level parameter. Use `$name` for an unqualified read and `$alias.name` for a module export. Each reference is one token.
 
-- A top-level `let` in the entry file defines a global. A `let` in a pipeline belongs to that pipeline. A pipeline looks up an unqualified name in its locals first, then in the entry globals. Each initializer uses the scope of its declaration, so a global referenced from a pipeline still binds its own initializer in global scope.
+- A top-level `let` in the entry file defines a global. A `let` in a pipeline belongs to that pipeline. A pipeline looks up an unqualified name in its locals first, then in the entry globals. Each initializer uses the scope of its declaration, so a global referenced from a pipeline still binds its own initializer in global scope. Parameters live in the entry's global scope with top-level `let` declarations. A pipeline local can shadow either kind of global.
 - A module begins with `format 2` and contains only top-level `let`, `export let` and `import` declarations. Its unqualified references bind to its own variables. A `let` is private to the module. `export let` makes that variable accessible to importers through the alias they declared.
 - `import "path/to/name.dh" as alias` belongs at the top level of the entry file or a module. The path is local, relative to the importing file's directory. Paths are resolved to canonical files, so distinct aliases for the same file share one module. The alias is visible in its declaring file, including its pipelines if it is the entry file. A module's imports are available to its own initializers.
-- Variables and module aliases have separate case-sensitive namespaces. A variable name must be unique within its own scope, and an import alias must be unique within its file. Variables and imports may be referenced before their declarations. Unknown names and aliases, private access, missing modules and cycles are errors.
+- Variables and module aliases have separate case-sensitive namespaces. A binding name must be unique within its own scope, and an import alias must be unique within its file. Variables and imports may be referenced before their declarations. Unknown names and aliases, private access, missing modules and cycles are errors.
 
 Save these files together and run `darkhephy check` from the directory containing `Build.dh`.
 
@@ -132,11 +138,40 @@ pipeline qa {
 }
 ```
 
-`project_label` and the `qa` pipeline's `chosen_label` bind to `"Development"`. The `smoke` pipeline's `chosen_label` binds to `"Smoke"`. The check resolves and validates every initializer offline, including private helpers and declarations with no references. Variable references are supported only in variable initializers. Workflow field substitution, parameter defaults, CLI and environment inputs, and interpolation are reserved for later work. Existing workflow fields keep their literal types and use `@` for resource references.
+`project_label` and the `qa` pipeline's `chosen_label` bind to `"Development"`. The `smoke` pipeline's `chosen_label` binds to `"Smoke"`. The check resolves and validates every initializer offline, including private helpers and declarations with no references.
+
+## Typed parameters and field reads
+
+```text
+parameter flavor { type = configuration default = development }
+parameter destination { type = store default = @qa }
+```
+
+Each parameter requires exactly one `type` and one `default`, in either order. A missing default is an error at the closing brace, even if the parameter is unused. A default may use a literal, an entry binding such as `$fallback`, or a module export such as `$defaults.flavor`. Forward references are allowed. A cycle involving any combination of parameter defaults and `let` initializers is an error. The resolved default is the parameter's value in this release.
+
+| Type | Literal form |
+| --- | --- |
+| `string` | Quoted text, for example `"HarborGame"` |
+| `boolean` | `true` or `false` |
+| `integer` | Signed 64-bit decimal, for example `-1` |
+| `role`, `configuration`, `platform` | Bare member of the named build enum, for example `game`, `development`, or `windows` |
+| `store`, `environment`, `scene` | A resource reference in the named namespace, for example `@qa` |
+
+A `let` infers its type from its literal or takes the type of the referenced binding. An untyped bare enum initializer must belong to exactly one build enum. An untyped `@name` must identify exactly one resource among stores, environments and scenes in the entry definition. Modules use those same resource namespaces for resource literals and resolve variable names within their own lexical scope. An unknown or ambiguous initializer fails at its literal. Use a typed parameter when a name exists in more than one resource namespace. For example, with both a store and a scene named `qa`, `type = store default = @qa` selects the store. A later read of that parameter retains the store kind in every context. Operation names, pipeline names and provider IDs do not participate in type inference.
+
+A field read must match the field's type. A string holding `"development"` cannot fill a configuration field. A `scene` cannot fill a `store` field. Paths, scene asset IDs, version pins and explicit target names accept strings and retain their validation and path roots. Store and engine provider IDs, declaration names, import paths and other syntax keywords use their literal forms. The current field catalog has no integer fields.
+
+In `package.scenes`, combine literal scene references and scene reads in a single array, for example `[@night, $harbor_scene]`. The array preserves order and rejects duplicate bound scenes. Every entry must be a scene. Array-valued variables, defaults and whole-array substitution are unsupported.
+
+### Package and publish using an imported default
+
+Copy [Build.dh](../examples/typed-parameters/Build.dh) and [defaults.dh](../examples/typed-parameters/defaults.dh) to the same directory above a Harbor project with the two declared maps. Adjust `project_path` and the asset IDs for your project. The imported `development` member supplies `$flavor`. You can use the same bare member as a literal default. The package selects Night then Harbor, boots Harbor and verifies the package using the pipeline-local `$verify`. Publication uses the store default `@qa`.
+
+Run `darkhephy check`. On a qualified Win64 Launcher installation, run `darkhephy plan qa_drop --engine UE_ROOT --json` and `darkhephy run qa_drop --engine UE_ROOT`. Supply your actual engine root. The example publishes to the relative `artifacts/qa` store under the definition directory. The usual adapter qualification and operator authorization rules apply.
 
 ## Declarations and field types
 
-A valid entry file contains exactly one engine and may contain any number of stores, environments and pipelines. A declaration introduces its name without `@`. For example, `store qa` introduces a store, `scenes = { harbor = ... }` introduces a scene alias, and `publish { to = @qa }` uses the store. The name after `engine` selects a registered adapter and introduces no referenceable alias. A step names an operation in the shipped catalog.
+A valid entry file contains exactly one engine and may contain any number of stores, environments, pipelines and parameters. A declaration introduces its name without `@`. For example, `store qa` introduces a store, `scenes = { harbor = ... }` introduces a scene alias, and `publish { to = @qa }` uses the store. The name after `engine` selects a registered adapter and introduces no referenceable alias. A step names an operation in the shipped catalog.
 
 | Declaration or field | Format 2 type and rule | 0.3.0 format 1 spelling and retained default |
 | --- | --- | --- |
@@ -150,7 +185,7 @@ A valid entry file contains exactly one engine and may contain any number of sto
 | `pipeline <name>.environment` | Optional environment reference, including `@engine.default`. May appear anywhere in the pipeline and applies to all steps. | Quoted environment name or `"engine.default"`. Omitted selects the engine default. |
 | `pipeline <name>` steps | One or more invocations in written order. | Same order and minimum count. |
 
-The catalog below covers the shipped user-pipeline operations. A bare `build` or `package` is equivalent to one with an empty block.
+The catalog below covers the shipped user-pipeline operations. The type column shows literal syntax. Compatible values can also come from the field reads described above. A bare `build` or `package` is equivalent to one with an empty block.
 
 | Operation or field | Format 2 type and rule | 0.3.0 format 1 spelling and retained default |
 | --- | --- | --- |
@@ -286,5 +321,6 @@ Use the complete Harbor files as the baseline. Apply each change independently. 
 | Format 2, add a bare `package` between the strict package and `publish` | Reject publication at `@qa`. The nearest package is non-strict. |
 | Format 2, set `strict = "true"` or `strict = 1` | Reject at the value. A boolean is required. |
 | Format 2, set `target = HarborGame` or `version = 3` | Reject at the value. A quoted literal is required. |
-| Format 2, set `target = $name` or the store path to `"artifacts/${name}"` | Reject at `$`. The syntax is reserved. |
+| Format 2, set `target = $name` when `name` is undeclared | Reject at `$` with an unknown binding diagnostic. |
+| Format 2, set the store path to `"artifacts/${name}"` | Reject at `$`. Interpolation is reserved. |
 | Format 1, apply `to = @qa` or `configuration = development` | Reject under the format 1 grammar, which requires quoted values in both fields. |

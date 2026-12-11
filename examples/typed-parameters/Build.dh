@@ -1,0 +1,28 @@
+format 2
+
+import "defaults.dh" as defaults
+parameter flavor { type = configuration default = $defaults.flavor }
+parameter destination { type = store default = @qa }
+parameter harbor_scene { type = scene default = @harbor }
+
+let project_path = "Harbor/Harbor.uproject"
+let qa_path = "artifacts/qa"
+
+engine unreal {
+    project = $project_path
+    scenes = { harbor = "/Game/Maps/Harbor" night = "/Game/Maps/Night" }
+}
+
+store qa { provider = directory path = $qa_path }
+
+pipeline qa_drop {
+    package {
+        configuration = $flavor
+        scenes = [@night, $harbor_scene]
+        boot = $harbor_scene
+        strict = $verify
+    }
+    publish { to = $destination }
+
+    let verify = true
+}
