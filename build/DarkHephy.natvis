@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <AutoVisualizer xmlns="http://schemas.microsoft.com/vstudio/debugger/natvis/2010">
-  <Type Name="dh::Definition"><DisplayString>{engine.provider} project {engine.project}</DisplayString><Expand><Item Name="Engine">engine</Item><Item Name="Pipelines">pipelines</Item><Item Name="Stores">stores</Item><Item Name="Environments">environments</Item></Expand></Type>
+  <Type Name="dh::Definition"><DisplayString>{engine.provider} project {engine.project}</DisplayString><Expand><Item Name="Edition">edition</Item><Item Name="Engine">engine</Item><Item Name="Pipelines">pipelines</Item><Item Name="Stores">stores</Item><Item Name="Environments">environments</Item></Expand></Type>
   <Type Name="dh::Pipeline">
     <Expand><Item Name="Environment Selection">environment</Item><Item Name="Steps">steps</Item></Expand>
   </Type>
@@ -96,7 +96,10 @@
     <DisplayString>{value} at {source}</DisplayString>
     <Expand><Item Name="Value">value</Item><Item Name="Source">source</Item></Expand>
   </Type>
-  <Type Name="dh::SourceLocation"><DisplayString>Byte {byte}</DisplayString></Type>
+  <Type Name="dh::SourceLocation">
+    <DisplayString Condition="length != 0">Byte {byte}, {length} bytes ({token})</DisplayString>
+    <DisplayString>Byte {byte}</DisplayString>
+  </Type>
   <Type Name="dh::UnrealBuildIdentity">
     <DisplayString>{distribution} Unreal {version} CL {changelist} / BuildId {build_id}</DisplayString>
     <Expand><Item Name="Distribution">distribution</Item><Item Name="Version">version</Item><Item Name="Changelist">changelist</Item><Item Name="BuildId">build_id</Item><Item Name="Preview">preview</Item></Expand>
@@ -107,7 +110,7 @@
   </Type>
   <Type Name="dh::UnrealTools"><DisplayString>UE editor {editor}</DisplayString><Expand><Item Name="Editor">editor</Item><Item Name="Automation Tool">automation</Item><Item Name="Runtime">dotnet</Item></Expand></Type>
   <Type Name="dh::cli::Options"><DisplayString>{command} {name}</DisplayString><Expand><Item Name="Workflow">name</Item><Item Name="Definition">file</Item><Item Name="Project">project</Item><Item Name="Engine">engine</Item><Item Name="Output">out</Item><Item Name="JSON">json</Item></Expand></Type>
-  <Type Name="dh::syntax::Reader"><DisplayString>Definition reader at byte {offset}</DisplayString><Expand><Item Name="Source">input</Item><Item Name="Offset">offset</Item></Expand></Type>
+  <Type Name="dh::syntax::Reader"><DisplayString>Definition reader at byte {offset}</DisplayString><Expand><Item Name="Source">input</Item><Item Name="Offset">offset</Item><Item Name="Edition">edition</Item></Expand></Type>
   <Type Name="dh::EngineResource">
     <DisplayString>{provider} {project}</DisplayString>
     <Expand><Item Name="Provider">provider</Item><Item Name="Project">project</Item><Item Name="Scenes">scenes</Item></Expand>

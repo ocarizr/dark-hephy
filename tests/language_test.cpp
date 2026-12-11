@@ -26,7 +26,61 @@ TEST_CLASS(LanguageTests)
 
     TEST_METHOD(RejectsUnknownEdition)
     {
-        Assert::ExpectException<std::invalid_argument>([] { dh::parse("format 2"); });
+        Assert::ExpectException<std::invalid_argument>(
+            [] { dh::parse("format 3 engine unreal { project = \"Game\" }"); });
+    }
+
+    TEST_METHOD(ParsesFormatTwoTypedValuesAndReferenceLocations)
+    {
+        constexpr std::string_view source = "\xef\xbb\xbf"
+                                            R"(# header comment
+format 2
+pipeline qa {
+    environment = @studio
+    build { role = editor configuration = development platform = windows target = "HarborEditor" }
+    package { scenes = [@night, @harbor] boot = @harbor strict = true }
+    publish { to = @qa }
+}
+environment studio { extends = @engine.default tool python { version = "3.13.2" } }
+engine unreal { project = "HarborGame/HarborGame.uproject"
+    scenes = { harbor = "/Game/Maps/Harbor" night = "/Game/Maps/Night" } }
+store qa { provider = directory path = "out/\${build}" }
+)";
+        const auto file = dh::parse(source);
+        const auto &pipeline = file.pipelines.at("qa");
+        const auto &steps = pipeline.steps;
+        Assert::IsTrue(file.edition == dh::DefinitionEdition::Format2);
+        Assert::IsTrue(pipeline.selected_environment() == "studio");
+        Assert::IsTrue(pipeline.environment->source.token == dh::SourceToken::Reference);
+        Assert::AreEqual(size_t{7}, pipeline.environment->source.length);
+        Assert::AreEqual(source.find("@studio") + 1, pipeline.environment->source.byte);
+        Assert::IsTrue(file.environments.at("studio").parent->value.name == dh::engine_default_environment);
+        Assert::IsTrue(steps[0].build.role->value == dh::build::BuildRole::Editor);
+        Assert::IsTrue(steps[0].build.role->source.token == dh::SourceToken::Identifier);
+        Assert::IsTrue(steps[0].build.configuration->value == dh::build::BuildConfiguration::Development);
+        Assert::IsTrue(steps[0].build.platform->value == dh::build::TargetPlatform::Windows);
+        Assert::IsTrue(steps[0].build.target->value == "HarborEditor");
+        Assert::IsTrue(steps[0].build.target->source.token == dh::SourceToken::String);
+        Assert::AreEqual(source.find('[') + 1, steps[1].package.scenes->source.byte);
+        Assert::IsTrue(steps[1].package.scenes->value.at(0).value == "night");
+        Assert::AreEqual(source.find("@night") + 1, steps[1].package.scenes->value.at(0).source.byte);
+        Assert::IsTrue(steps[1].package.boot->value == "harbor");
+        Assert::IsTrue(steps[1].package.strict->value);
+        Assert::IsTrue(steps[2].publish_to->value == "qa");
+        Assert::IsTrue(file.stores.at("qa").provider.value == "directory");
+        Assert::IsTrue(file.stores.at("qa").path.value == "out/${build}");
+    }
+
+    TEST_METHOD(ScansInterpolationEscapesInTheSelectedFormat)
+    {
+        const auto legacy = dh::parse(R"(format 1 engine unreal { project = "\\${name}" })");
+        Assert::IsTrue(legacy.engine.project == R"(\${name})");
+        const auto explicit_format = dh::parse(R"(format 2 engine unreal { project = "\\\${name}/$name" })");
+        Assert::IsTrue(explicit_format.engine.project == R"(\${name}/$name)");
+        Assert::ExpectException<std::invalid_argument>(
+            [] { dh::parse(R"(format 1 engine unreal { project = "\${name}" })"); });
+        Assert::ExpectException<std::invalid_argument>(
+            [] { dh::parse(R"(format 2 engine unreal { project = "\\${name}" })"); });
     }
 
     TEST_METHOD(AcceptsPackageSelectionBeforeEngine)

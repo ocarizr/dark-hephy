@@ -29,7 +29,8 @@ struct EngineAdapter
     std::span<const Capability> capabilities;
 };
 
-const EngineAdapter &resolve_adapter(std::span<const EngineAdapter> adapters, std::string_view provider);
+const EngineAdapter &resolve_adapter(std::span<const EngineAdapter> adapters, std::string_view provider,
+                                     SourceLocation source = {});
 // Converts custom declarations, preserving symbolic engine.default parents for adapter resolution.
 std::vector<environment::Recipe> environment_recipes(const Definition &file);
 
