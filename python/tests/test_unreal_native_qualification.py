@@ -45,12 +45,16 @@ def read_json(path):
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
-def run_cli(engine, work, name, *args):
+def run_cli(engine, work, name, *args, timeout=7200):
     binary = Path(os.environ["DARKHEPHY_BINARY"]).resolve(strict=True)
     environment = os.environ.copy()
     environment.pop("DARKHEPHY_PROFILE", None)
     invoke(
-        work, name, [binary, *args, "--engine", engine], env=environment, timeout=7200
+        work,
+        name,
+        [binary, *args, "--engine", engine],
+        env=environment,
+        timeout=timeout,
     )
 
 
@@ -261,41 +265,211 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def test_harbor_game_on_source_engine():
-    engine, work = qualification_paths("DARKHEPHY_QUALIFY_HARBOR_SOURCE")
+SOURCE_BUILD_TIMEOUT = 6 * 60 * 60
+VERSION_KEYS = ("MajorVersion", "MinorVersion", "PatchVersion", "Changelist")
+PE_HEADER_POINTER = 0x3C
+PE_X64_SIGNATURE = b"PE\x00\x00\x64\x86"
+
+
+def source_identity(engine, work):
     assert not (engine / "Engine/Build/InstalledBuild.txt").exists()
-    assert (
-        engine / "Engine/Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.dll"
-    ).is_file()
-    descriptor = materialize(work / "p")
+    version = read_json(engine / "Engine/Build/Build.version")
+    invoke(work, "source-revision", ["git", "-C", engine, "rev-parse", "HEAD"])
+    revision = (work / "source-revision.stdout.log").read_text().strip()
+    write_json(work / "engine.json", {"version": version, "revision": revision})
+    return version, revision
+
+
+def source_pipeline(work, descriptor, cases):
+    relative = descriptor.relative_to(work).as_posix()
+    pipelines = [
+        f'pipeline {role.lower()} {{ environment = "provisioned" '
+        f'build {{ role = "{role.lower()}" target = "{target}" }} }}'
+        for role, target in cases
+    ]
     (work / "Build.dh").write_text(
-        f'format 1\nengine unreal {{ project = "p/{descriptor.name}" }}\n'
-        "environment provisioned {}\n"
-        'pipeline compile { environment = "provisioned" build build { role = "editor" } '
-        'build { role = "client" } build { role = "server" } }\n',
+        "\n".join(
+            [
+                "format 1",
+                f'engine unreal {{ project = "{relative}" }}',
+                "environment provisioned {}",
+                *pipelines,
+            ]
+        )
+        + "\n",
         encoding="utf-8",
     )
-    run_cli(engine, work, "plan", "plan", "compile", "--json")
-    run_cli(engine, work, "compile", "run", "compile", "--out", "b")
-    for index, suffix in enumerate(("", "Editor", "Client", "Server"), start=1):
-        build = read_json(work / "b" / f"step-{index}" / "build-result.json")
-        assert (build["target"], build["configuration"], build["outcome"]) == (
-            f"HarborGame{suffix}",
-            "development",
-            "succeeded",
+
+
+def verify_source_plan(plan, engine, revision, changelist, role, target):
+    lifecycle = plan["engine_lifecycle"]
+    assert (
+        Path(lifecycle["root"]),
+        lifecycle["distribution"],
+        lifecycle["source_revision"],
+        lifecycle["changelist"],
+    ) == (engine, "source", revision, changelist)
+    assert len(plan["steps"]) == 1
+    assert plan["steps"][0]["operation"] == "build"
+    assert plan["steps"][0]["build"] == {
+        "role": role.lower(),
+        "configuration": "development",
+        "platform": "windows",
+        "target": target,
+    }
+
+
+def source_snapshot(engine, work, phase, version, revision, role, target):
+    pipeline = role.lower()
+    discovery = f"{phase}-discovery-{pipeline}"
+    try:
+        run_cli(engine, work, discovery, "doctor")
+    except subprocess.CalledProcessError as error:
+        # Unnamed doctor also checks the built-in environment, which is optional here.
+        log = (work / f"{discovery}.stdout.log").read_text(encoding="utf-8")
+        if error.returncode != 3 or "Engine source " not in log:
+            raise
+
+    for command in ("doctor", "plan"):
+        name = f"{phase}-{command}-{pipeline}"
+        run_cli(engine, work, name, command, pipeline, "--json")
+        verify_source_plan(
+            read_json(work / f"{name}.stdout.log"),
+            engine,
+            revision,
+            version["Changelist"],
+            role,
+            target,
         )
-        assert build["binaries"]
 
 
-def test_external_lyra_editor_build():
+def verify_source_receipt(receipt, version, role, target):
+    assert (
+        receipt["TargetName"],
+        receipt["TargetType"],
+        receipt["Platform"],
+        receipt["Configuration"],
+        receipt["Architecture"],
+    ) == (target, role, "Win64", "Development", "x64")
+    assert tuple(receipt["Version"][key] for key in VERSION_KEYS) == tuple(
+        version[key] for key in VERSION_KEYS
+    )
+
+
+def verify_source_binaries(paths, expected):
+    assert expected <= {path.name for path in paths}
+    for path in paths:
+        if path.suffix.lower() not in {".exe", ".dll"}:
+            continue
+
+        with path.open("rb") as binary:
+            assert binary.read(2) == b"MZ", path
+            binary.seek(PE_HEADER_POINTER)
+            pe_header = int.from_bytes(binary.read(4), "little")
+            binary.seek(pe_header)
+            assert binary.read(len(PE_X64_SIGNATURE)) == PE_X64_SIGNATURE, path
+
+
+def qualify_source_target(engine, work, descriptor, identity, role, target, expected):
+    version, revision = identity
+    pipeline = role.lower()
+    output = f"build-{pipeline}"
+    source_snapshot(engine, work, "pre", version, revision, role, target)
+    try:
+        run_cli(
+            engine,
+            work,
+            f"run-{pipeline}",
+            "run",
+            pipeline,
+            "--out",
+            output,
+            timeout=SOURCE_BUILD_TIMEOUT,
+        )
+        step = work / output / "step-1"
+        build = read_json(step / "build-result.json")
+        assert (build["target"], build["outcome"], build["exit_code"]) == (
+            target,
+            "succeeded",
+            0,
+        )
+        assert Path(build["engine_root"]) == engine
+        assert Path(build["project"]) == descriptor
+        command = build["command"]
+        assert Path(command[1]) == (
+            engine / "Engine/Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.dll"
+        )
+        assert command[2:5] == [target, "Win64", "Development"]
+        assert Path(command[5].removeprefix("-Project=")) == descriptor
+        assert (step / build["manifest"]).is_file()
+        receipt = read_json(step / build["receipt"])
+        verify_source_receipt(receipt, version, role, target)
+        assert (
+            Path(build["source_receipt"]).parent / receipt["Project"]
+        ).resolve() == descriptor
+        binaries = [Path(item["path"]) for item in build["binaries"]]
+        assert [path.stat().st_size for path in binaries] == [
+            item["size"] for item in build["binaries"]
+        ]
+        verify_source_binaries(binaries, expected)
+    finally:
+        source_snapshot(engine, work, "post", version, revision, role, target)
+
+
+HARBOR_SOURCE_CASES = (
+    ("Game", "HarborGame", {"HarborGame.exe"}),
+    (
+        "Editor",
+        "HarborGameEditor",
+        {
+            "UnrealEditor-HarborGame.dll",
+            "UnrealEditor-HarborGameEditor.dll",
+            "UnrealEditor-HarborSignals.dll",
+        },
+    ),
+    ("Client", "HarborGameClient", {"HarborGameClient.exe"}),
+    ("Server", "HarborGameServer", {"HarborGameServer.exe"}),
+)
+
+
+@pytest.fixture(scope="module")
+def harbor_source():
+    engine, work = qualification_paths("DARKHEPHY_QUALIFY_HARBOR_SOURCE")
+    identity = source_identity(engine, work)
+    descriptor = materialize(work / "p")
+    source_pipeline(
+        work, descriptor, [(role, target) for role, target, _ in HARBOR_SOURCE_CASES]
+    )
+    return engine, work, descriptor, identity
+
+
+@pytest.mark.parametrize(("role", "target", "expected"), HARBOR_SOURCE_CASES)
+def test_harbor_game_on_source_engine(harbor_source, role, target, expected):
+    qualify_source_target(*harbor_source, role, target, expected)
+
+
+def test_harbor_program_on_source_engine():
+    engine, work = qualification_paths("DARKHEPHY_QUALIFY_HARBOR_SOURCE")
+    identity = source_identity(engine, work)
+    descriptor = materialize(work / "p", Variant.PROGRAM)
+    source_pipeline(work, descriptor, [("Program", "HarborTool")])
+    qualify_source_target(
+        engine, work, descriptor, identity, "Program", "HarborTool", {"HarborTool.exe"}
+    )
+
+
+@pytest.fixture(scope="module")
+def lyra_source():
     original = configured_path(
-        "DARKHEPHY_QUALIFY_LYRA_PROJECT", "a clean external Lyra .uproject"
+        "DARKHEPHY_QUALIFY_LYRA_PROJECT", "an external Lyra .uproject"
     )
     engine, work = qualification_paths("DARKHEPHY_QUALIFY_LYRA_ENGINE")
     assert original.is_file() and original.suffix == ".uproject"
     assert not work.is_relative_to(original.parent), (
         "Scratch must be outside the sample tree"
     )
+    identity = source_identity(engine, work)
+    original_digest = digest(original)
     copy = work / "p"
     shutil.copytree(
         original.parent,
@@ -304,12 +478,19 @@ def test_external_lyra_editor_build():
             ".git", ".vs", "Binaries", "Intermediate", "Saved", "DerivedDataCache"
         ),
     )
-    # Use an explicit external UBT target for the sample. DH adds no named-target syntax.
+    descriptor = copy / original.name
+    assert (copy / "Source/LyraEditor.Target.cs").is_file()
+    source_pipeline(work, descriptor, [("Editor", "LyraEditor")])
+    yield engine, work, descriptor, identity
+    assert digest(original) == original_digest
+
+
+def test_external_lyra_editor_build(lyra_source):
+    engine, work, descriptor, (version, _) = lyra_source
     target = "LyraEditor"
-    assert (copy / "Source" / f"{target}.Target.cs").is_file()
     invoke(
         work,
-        "lyra-editor",
+        "direct-lyra-editor",
         [
             "cmd.exe",
             "/d",
@@ -319,16 +500,89 @@ def test_external_lyra_editor_build():
             target,
             "Win64",
             "Development",
-            f"-Project={copy / original.name}",
+            f"-Project={descriptor}",
             "-WaitMutex",
             "-NoHotReload",
         ],
-        timeout=7200,
+        timeout=SOURCE_BUILD_TIMEOUT,
     )
-    receipt = read_json(copy / "Binaries/Win64/LyraEditor.target")
-    assert (receipt["TargetName"], receipt["TargetType"], receipt["Configuration"]) == (
-        target,
+    binaries = descriptor.parent / "Binaries/Win64"
+    receipt = binaries / f"{target}.target"
+    data = read_json(receipt)
+    verify_source_receipt(data, version, "Editor", target)
+    assert (receipt.parent / data["Project"]).resolve() == descriptor
+    shutil.copyfile(receipt, work / "direct-lyra-editor.target")
+    verify_source_binaries(
+        list(binaries.glob("UnrealEditor-*.dll")),
+        {"UnrealEditor-LyraGame.dll", "UnrealEditor-LyraEditor.dll"},
+    )
+
+
+def test_external_lyra_named_target_via_dark_hephy(lyra_source):
+    engine, work, descriptor, identity = lyra_source
+    try:
+        run_cli(engine, work, "named-plan", "plan", "editor", "--json")
+    except subprocess.CalledProcessError as error:
+        diagnostic = "Read-only inspection could not determine all target roles"
+        log = (work / "named-plan.stdout.log").read_text(encoding="utf-8")
+        if error.returncode != 2 or diagnostic not in log:
+            raise
+
+        for command, args in (("doctor", ("--json",)), ("run", ("--out", "editor"))):
+            with pytest.raises(subprocess.CalledProcessError) as blocked:
+                run_cli(engine, work, f"named-{command}", command, "editor", *args)
+
+            assert blocked.value.returncode == 2
+            assert diagnostic in (work / f"named-{command}.stdout.log").read_text(
+                encoding="utf-8"
+            )
+
+        assert not (work / "editor").exists()
+        pytest.skip("Dark Hephy could not determine all target roles in this Lyra copy")
+
+    qualify_source_target(
+        engine,
+        work,
+        descriptor,
+        identity,
         "Editor",
-        "Development",
+        "LyraEditor",
+        {"UnrealEditor-LyraGame.dll", "UnrealEditor-LyraEditor.dll"},
     )
-    assert list((copy / "Binaries/Win64").glob("UnrealEditor-*.dll"))
+
+
+@pytest.mark.parametrize(
+    ("observed_revision", "observed_target", "matches"),
+    [
+        ("official", "HarborGame", True),
+        ("another-revision", "HarborGame", False),
+        ("official", "AnotherTarget", False),
+    ],
+)
+def test_source_plan_verifies_revision_and_target(
+    tmp_path, observed_revision, observed_target, matches
+):
+    plan = {
+        "engine_lifecycle": {
+            "root": tmp_path.as_posix(),
+            "distribution": "source",
+            "source_revision": observed_revision,
+            "changelist": 0,
+        },
+        "steps": [
+            {
+                "operation": "build",
+                "build": {
+                    "role": "game",
+                    "configuration": "development",
+                    "platform": "windows",
+                    "target": observed_target,
+                },
+            },
+        ],
+    }
+    if matches:
+        verify_source_plan(plan, tmp_path, "official", 0, "Game", "HarborGame")
+    else:
+        with pytest.raises(AssertionError):
+            verify_source_plan(plan, tmp_path, "official", 0, "Game", "HarborGame")

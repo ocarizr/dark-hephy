@@ -63,11 +63,54 @@ Run the deterministic CLI fixture cases with `python -m pytest python/tests/test
 
 Use the same Win64 Launcher prerequisites above and run `python -m pytest python/tests/test_unreal_native_qualification.py -k named_harbor_target_on_launcher -s -rs` to build and strictly stage `HarborAlternate` Development from the ambiguous fixture. The probe checks the UBT target receipt, the UAT target argument, the strict staged executable digest and a separate ordinary package archive.
 
-## Source engine and external Lyra
+## BLD-03D source compilation
 
-Each probe explicitly skips when its required opt-in variables are unset. Both use the same Win64 scratch prerequisite as the Launcher test. The HarborGame source-engine test also uses the built Dark Hephy CLI. Provision all external inputs before enabling a probe.
+Use a provisioned UE 5.9.0 source checkout at official release revision `3eff67728f3af055923319b71972e86b39cc77bd`, CL 0. Run Epic's `Setup.bat` and `GenerateProjectFiles.bat` for that checkout before enabling the probes. Check for its bundled .NET, Win64 registration and built UBT, a supported MSVC x64 toolchain, Windows SDK 10.0.26100.0 and sufficient memory and scratch space. Use the CLI from the [native build](native-development.md). An editor executable and AutomationTool are optional for this compilation exercise. The engine supplies their independent lifecycle observations.
 
-- Set `DARKHEPHY_QUALIFY_HARBOR_SOURCE` to a compatible source engine with built UBT, registered Win64 support, bundled .NET, source dependencies, the compatible compiler and SDK, and Game, Editor, Client and Server Development build support. Run pytest against `python/tests/test_unreal_native_qualification.py` with `-k source_engine -s -rs`. The test plans and compiles the four HarborGame roles using a custom environment for the operator-provisioned SDK and checks the resulting build reports. Allow time and disk space for engine build products.
-- Set `DARKHEPHY_QUALIFY_LYRA_PROJECT` to the descriptor of a clean, separately obtained Lyra project with `LyraEditor.Target.cs` and all required content and source dependencies. Set `DARKHEPHY_QUALIFY_LYRA_ENGINE` to its compatible provisioned engine. Keep the scratch root outside the sample tree. Run pytest against the same file with `-k external_lyra -s -rs`. The test copies the project without generated directories, calls Unreal's own build tooling for `LyraEditor Win64 Development`, and checks the target receipt. This is an external UBT probe.
+Use a short local scratch path outside the engine and original sample. Run pytest serially and allow the compiler to reuse intermediate files in the checkout. Cold builds can produce many gigabytes of intermediate output. The harness uses a standalone `provisioned` environment and explicitly passes the source root to Dark Hephy. It captures discovery, doctor and plan along with each independent Win64 Development build and checks the source revision, selected target, UBT receipt and PE products.
 
-Source-engine execution, Lyra, Program compilation, real Client and Server builds and packages, and non-Win64 execution remain unverified for BLD-03A. The alternative named rules and the deliberately invalid variants provide discovery evidence.
+```powershell
+$env:DARKHEPHY_BINARY = (Resolve-Path out/windows-x64/Release/darkhephy.exe).Path
+$env:DARKHEPHY_QUALIFICATION_OUT = '<existing short disposable directory>'
+$env:DARKHEPHY_QUALIFY_HARBOR_SOURCE = '<source engine root>'
+python -m pytest python/tests/test_unreal_native_qualification.py -k source_engine -s -rs
+```
+
+The same selection builds the separate `HarborTool` Program fixture. To reproduce one Harbor case, add its target to the `-k` expression. Each target gets an independent pipeline and keeps its own exit status, elapsed seconds and build evidence.
+
+Use a separately obtained, compatible Lyra sample with its source and plugins present. The probe copies the project without generated directories and preserves the original descriptor. It uses the selected source checkout's `Build.bat` with an explicit `-Project` for the direct UBT probe. A separate Dark Hephy probe requests the exact `LyraEditor` target with `--engine`. When discovery cannot determine all target roles, the latter verifies the diagnostic and that execution stops before creating build output.
+
+```powershell
+$env:DARKHEPHY_QUALIFY_LYRA_PROJECT = '<external Lyra .uproject>'
+$env:DARKHEPHY_QUALIFY_LYRA_ENGINE = $env:DARKHEPHY_QUALIFY_HARBOR_SOURCE
+python -m pytest python/tests/test_unreal_native_qualification.py -k external_lyra -s -rs
+```
+
+The tests print their evidence directories. Preserve the small command logs, build reports, manifests and receipts before removing the disposable project copies. Keep the engine's reusable build products in place.
+
+### Local HarborGame results
+
+On December 10, 2026, the Win64 host used MSVC 14.50.35739 from toolchain family 14.50.35717, Windows SDK 10.0.26100.0, bundled .NET SDK 10.0.203 and ISPC 1.24.0. The host had 20 CPU cores, 63.71 GiB of RAM and a 67.71 GiB commit limit in UBT. It started with about 1.22 TB free on the build volume. One UBT build ran at a time using UBA's local executor.
+
+The initial discovery reported `source`, `partially_prepared` and the exact source revision above. Doctor found `UE5.sln`, UBT and the bundled .NET host. It showed missing editor commands and AutomationTool. Named `doctor` and `plan` each returned exit 0 with a ready standalone recipe and selected the exact target in every row.
+
+| Exact target | UBT actions | Dark Hephy elapsed | Exit | Verified product |
+| --- | ---: | ---: | ---: | --- |
+| `HarborGame` | 610 | 9m 57s | 0 | `HarborGame.exe` (218,631,168 bytes) |
+| `HarborGameEditor` | 2,098 | 24m 19s | 0 | `UnrealEditor-HarborGame.dll`, `UnrealEditor-HarborGameEditor.dll`, `UnrealEditor-HarborSignals.dll` |
+| `HarborGameClient` | 606 | 7m 50s | 0 | `HarborGameClient.exe` (218,543,616 bytes) |
+| `HarborGameServer` | 583 | 7m 25s | 0 | `HarborGameServer.exe` (199,696,384 bytes) |
+
+Dark Hephy paired each UBT manifest with a project receipt for Win64 x64 Development at UE 5.9.0 CL 0. The Editor receipt also identified `UnrealEditor.exe` and `UnrealEditor-Cmd.exe` in the source checkout, with editor BuildId `de2c7735-5a39-4643-ab7e-bac6bf461b37`. The immediate post-Editor lifecycle reported `editor_available` and listed AutomationTool as the remaining package-tool blocker. The built-in `engine.default` recipe still requires an installed engine identity. Named doctor and plan returned exit 0 for all four roles after the builds. All four incremental rechecks passed with Dark Hephy 0.2.11 on the same project copy in 18.25s total.
+
+### Local HarborTool results
+
+The first source build selected the exact Program target, then UBT exited with `RulesError` in 3.65s (Dark Hephy exit 1). Its linked `Launch` dependency pulled in `ApplicationCore`, which the standalone target disables. The fixture now uses `Launch` for its entry-point headers and links `Core` and `Projects`.
+
+The corrected opt-in Program probe passed with Dark Hephy 0.2.11. UBT ran 34 actions and Dark Hephy exited 0 in 22.45s. The engine-side `HarborTool.target` receipt and project-side `HarborTool.exe` (14,434,816 bytes) verified Program Win64 x64 Development at UE 5.9.0 CL 0.
+
+### Local Lyra results
+
+Epic's `Build.bat` ran `LyraEditor Win64 Development` against a disposable copy with an explicit `-Project`. UBT exited 0 after 24m 20s and 2,714 actions. Its `LyraEditor.target` verified the Editor variant, x64 architecture, UE 5.9.0 CL 0 and the same editor BuildId as HarborGameEditor. The copy produced `UnrealEditor-LyraEditor.dll` (364,544 bytes) and `UnrealEditor-LyraGame.dll` (4,945,920 bytes). UBA requeued two ModelingComponents compilation actions after hitting its commit memory threshold. Both actions completed on retry.
+
+Dark Hephy used the same copy and source root for the exact `LyraEditor` request. Named doctor and plan returned exit 2 both before and after the UBT build. The diagnostic listed the project's `Platforms` directory and its target rules as unresolved evidence. `run` returned exit 2 in 0.22s before creating its output directory. The original `.uproject` retained its `5.9` association and the same SHA-256.
