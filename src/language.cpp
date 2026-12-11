@@ -50,13 +50,6 @@ enum class RequirementField
     Version,
 };
 
-enum class ReferenceDomain
-{
-    Environment,
-    Scene,
-    Store,
-};
-
 inline constexpr std::string_view pipeline_environment_field = "environment";
 
 template <typename Field> struct FieldSpec
@@ -546,7 +539,8 @@ class Reader
     }
 
     template <typename Field, size_t N>
-    Field read_field(const FieldSpec<Field> (&catalog)[N], std::set<Field> &seen)
+    Field read_field(const FieldSpec<Field> (&catalog)[N], std::set<Field> &seen,
+                     bool expect_assignment = true)
     {
         const auto start = location();
         const auto name = word();
@@ -561,7 +555,11 @@ class Reader
             fail("duplicate field: " + name, start);
         }
 
-        expect("=");
+        if (expect_assignment)
+        {
+            expect("=");
+        }
+
         return match->field;
     }
 
@@ -620,7 +618,7 @@ class Reader
 
     EnvironmentReference environment_reference()
     {
-        auto name = reference_value(ReferenceDomain::Environment);
+        auto name = reference_value("an environment reference");
         return {{std::move(name.value)}, name.source};
     }
 
@@ -784,6 +782,12 @@ class Reader
 
         if (!seen.contains(StoreField::Provider) || !seen.contains(StoreField::Path))
         {
+            if (explicit_values())
+            {
+                fail(seen.contains(StoreField::Provider) ? "missing required field: path"
+                                                         : "missing required field: provider");
+            }
+
             fail("store requires provider and path");
         }
 
@@ -804,7 +808,7 @@ class Reader
         do
         {
             read_field(publish_fields, seen);
-            to = reference_value(ReferenceDomain::Store);
+            to = reference_value("a store reference");
         } while (explicit_values() && !remaining().starts_with('}'));
 
         expect("}");
@@ -833,13 +837,18 @@ class Reader
         while (!remaining().starts_with("}"))
         {
             const auto field_start = location();
-            const auto field = read_field(build_fields, seen);
+            const auto field = read_field(build_fields, seen, !explicit_values());
             if (step.operation == Operation::Build &&
                 (field == BuildStepField::Scenes || field == BuildStepField::Boot ||
                  field == BuildStepField::Strict))
             {
                 const auto entry = std::ranges::find(build_fields, field, &FieldSpec<BuildStepField>::field);
                 fail("unknown field: " + std::string(entry->spelling), field_start);
+            }
+
+            if (explicit_values())
+            {
+                expect("=");
             }
 
             switch (field)
@@ -870,11 +879,11 @@ class Reader
                 std::vector<SceneReference> scenes;
                 if (!remaining().starts_with("]"))
                 {
-                    scenes.push_back(reference_value(ReferenceDomain::Scene));
+                    scenes.push_back(reference_value("a scene reference"));
                     while (remaining().starts_with(","))
                     {
                         expect(",");
-                        scenes.push_back(reference_value(ReferenceDomain::Scene));
+                        scenes.push_back(reference_value("a scene reference"));
                     }
                 }
 
@@ -885,7 +894,7 @@ class Reader
                 break;
             }
             case BuildStepField::Boot:
-                step.package.boot = reference_value(ReferenceDomain::Scene);
+                step.package.boot = reference_value("a scene reference");
                 break;
             case BuildStepField::Strict: {
                 const auto start = location();
@@ -1016,21 +1025,11 @@ class Reader
         return {std::move(value), span(start, SourceToken::String)};
     }
 
-    Located<std::string> reference_value(ReferenceDomain domain)
+    Located<std::string> reference_value(std::string_view expected)
     {
         if (!explicit_values())
         {
             return string_value();
-        }
-
-        auto expected = "an environment reference";
-        if (domain == ReferenceDomain::Scene)
-        {
-            expected = "a scene reference";
-        }
-        else if (domain == ReferenceDomain::Store)
-        {
-            expected = "a store reference";
         }
 
         const auto start = location();
@@ -1045,11 +1044,6 @@ class Reader
             fail("invalid reference: expected @ followed by a name or " +
                      std::string(engine_default_environment),
                  start);
-        }
-
-        if (domain != ReferenceDomain::Environment && token == engine_default_environment)
-        {
-            fail("expected " + std::string(expected) + ", got the built-in environment reference", start);
         }
 
         offset += 1 + token.size();

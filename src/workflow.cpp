@@ -36,7 +36,89 @@ std::vector<Step> workflow_steps(const Definition &file, std::string_view name)
     throw std::invalid_argument("Unknown workflow: " + std::string(name));
 }
 
-void validate_environment_declarations(const Definition &file)
+struct SymbolKind
+{
+    std::string_view name;
+    std::string_view plural;
+    std::string_view reference_type;
+};
+
+constexpr SymbolKind scene_kind{"scene", "scenes", "a scene reference"};
+constexpr SymbolKind store_kind{"store", "stores", "a store reference"};
+constexpr SymbolKind environment_kind{"environment", "environments", "an environment reference"};
+constexpr std::string_view pipeline_kind = "pipeline";
+
+[[noreturn]] void fail_reference(const Definition &file, const SymbolKind &expected, std::string_view name,
+                                 SourceLocation source, const auto &candidates)
+{
+    const bool engine_default = name == engine_default_environment;
+    const std::pair<std::string_view, bool> matches[]{
+        {scene_kind.name, file.engine.scenes.contains(name)},
+        {store_kind.name, file.stores.contains(name)},
+        {environment_kind.name, engine_default || file.environments.contains(name)},
+        {pipeline_kind, file.pipelines.contains(name)},
+    };
+    std::string kinds;
+    for (const auto &[kind, found] : matches)
+    {
+        if (found)
+        {
+            if (!kinds.empty())
+            {
+                kinds += ", ";
+            }
+
+            kinds += kind;
+        }
+    }
+
+    auto message = kinds.empty()
+                       ? "unknown " + std::string(expected.name) + " '" + std::string(name) + "'"
+                       : "expected " + std::string(expected.reference_type) + ", but '" + std::string(name) +
+                             (engine_default ? "' is a built-in " : "' is declared as ") + kinds;
+    const bool include_default = expected.name == environment_kind.name;
+    if (include_default || !candidates.empty())
+    {
+        message += "; available ";
+        message += expected.plural;
+        message += ':';
+        std::string_view separator = " @";
+        if (include_default)
+        {
+            message += separator;
+            message += engine_default_environment;
+            separator = ", @";
+        }
+
+        for (const auto &candidate : candidates)
+        {
+            message += separator;
+            message += candidate.first;
+            separator = ", @";
+        }
+    }
+
+    throw std::invalid_argument(at_source(source, message));
+}
+
+std::string_view bind_pipeline_environment(const Definition &file, const Pipeline &pipeline)
+{
+    const auto selected = pipeline.selected_environment();
+    if (selected != engine_default_environment && !file.environments.contains(selected))
+    {
+        const auto source = pipeline.environment->source;
+        if (file.edition == DefinitionEdition::Format2)
+        {
+            fail_reference(file, environment_kind, selected, source, file.environments);
+        }
+
+        throw std::invalid_argument(at_source(source, "unknown environment '" + std::string(selected) + "'"));
+    }
+
+    return selected;
+}
+
+std::vector<environment::Recipe> offline_environment_recipes(const Definition &file)
 {
     auto catalog = environment_recipes(file);
     for (auto &recipe : catalog)
@@ -48,39 +130,66 @@ void validate_environment_declarations(const Definition &file)
         }
     }
 
-    for (const auto &recipe : catalog)
+    return catalog;
+}
+
+void validate_environment_recipe(const Definition &file, std::span<const environment::Recipe> catalog,
+                                 const environment::RecipeId &id)
+{
+    const auto result = environment::resolve(catalog, std::span(&id, 1));
+    if (const auto *reference = std::get_if<environment::RecipeConflict>(&result))
     {
-        const auto result = environment::resolve(catalog, std::span(&recipe.id, 1));
-        if (const auto *reference = std::get_if<environment::RecipeConflict>(&result))
+        // Duplicate names are rejected by the parser and cannot enter the definition map.
+        const auto &path = reference->path;
+        const auto &parent = *file.environments.at(path.at(path.size() - 2).name).parent;
+        if (reference->issue == environment::RecipeIssue::missing)
         {
-            // Duplicate names are rejected by the parser and cannot enter the definition map.
-            const auto &path = reference->path;
-            const auto &parent = *file.environments.at(path.at(path.size() - 2).name).parent;
-            if (reference->issue == environment::RecipeIssue::missing)
+            if (file.edition == DefinitionEdition::Format2)
             {
-                throw std::invalid_argument(
-                    at_source(parent.source, "unknown parent environment '" + parent.value.name + "'"));
+                fail_reference(file, environment_kind, parent.value.name, parent.source, file.environments);
             }
 
-            std::string message = "environment inheritance cycle: " + path.front().name;
-            for (const auto &node : std::span(path).subspan(1))
+            throw std::invalid_argument(
+                at_source(parent.source, "unknown parent environment '" + parent.value.name + "'"));
+        }
+
+        const auto start =
+            file.edition == DefinitionEdition::Format2 ? std::ranges::find(path, path.back()) : path.begin();
+        std::string message = "environment inheritance cycle: " + start->name;
+        for (auto node = start + 1; node != path.end(); ++node)
+        {
+            message += " -> " + node->name;
+        }
+
+        throw std::invalid_argument(at_source(parent.source, message));
+    }
+
+    if (const auto *conflict = std::get_if<environment::VersionConflict>(&result))
+    {
+        const auto *inherited = &conflict->first.recipe.name;
+        const auto *local = &conflict->second.recipe.name;
+        if (file.edition == DefinitionEdition::Format2)
+        {
+            // Resolver witnesses are ordered by recipe ID. The first witness on the selected
+            // recipe's parent chain is the local declaration.
+            auto descendant = id.name;
+            while (descendant != *inherited && descendant != *local)
             {
-                message += " -> " + node.name;
+                descendant = file.environments.at(descendant).parent->value.name;
             }
 
-            throw std::invalid_argument(at_source(parent.source, message));
+            if (descendant == *inherited)
+            {
+                std::swap(inherited, local);
+            }
         }
 
-        if (const auto *conflict = std::get_if<environment::VersionConflict>(&result))
-        {
-            const auto &first = conflict->first.recipe.name;
-            const auto &second = conflict->second.recipe.name;
-            const auto &requirement = file.environments.at(second).requirements.at(conflict->id);
-            const auto message = std::string("conflicting versions for ") +
-                                 std::string(environment::kind_name(conflict->id.kind)) + " '" +
-                                 conflict->id.name + "' in environments '" + first + "' and '" + second + "'";
-            throw std::invalid_argument(at_source(requirement.version.source, message));
-        }
+        const auto &requirement = file.environments.at(*local).requirements.at(conflict->id);
+        const auto message = std::string("conflicting versions for ") +
+                             std::string(environment::kind_name(conflict->id.kind)) + " '" +
+                             conflict->id.name + "' in environments '" + *inherited + "' and '" + *local +
+                             "'";
+        throw std::invalid_argument(at_source(requirement.version.source, message));
     }
 }
 
@@ -138,11 +247,17 @@ std::vector<CapabilityRequirement> step_capabilities(const Step &step)
     return result;
 }
 
-ResolvedScene bind_scene(const EngineResource &engine, const SceneReference &reference)
+ResolvedScene bind_scene(const Definition &file, const SceneReference &reference)
 {
+    const auto &engine = file.engine;
     const auto alias = engine.scenes.find(reference.value);
     if (alias == engine.scenes.end())
     {
+        if (file.edition == DefinitionEdition::Format2)
+        {
+            fail_reference(file, scene_kind, reference.value, reference.source, engine.scenes);
+        }
+
         std::string message = "unknown scene: " + reference.value + "; available scenes:";
         std::string_view separator = " ";
         for (const auto &scene : engine.scenes)
@@ -163,7 +278,7 @@ ResolvedScene bind_scene(const EngineResource &engine, const SceneReference &ref
     return {alias->first, alias->second.value, reference.source};
 }
 
-ResolvedPackageOptions bind_package(const EngineResource &engine, const PackageOptions &options)
+ResolvedPackageOptions bind_package(const Definition &file, const PackageOptions &options)
 {
     ResolvedPackageOptions result;
     if (options.scenes)
@@ -180,13 +295,13 @@ ResolvedPackageOptions bind_package(const EngineResource &engine, const PackageO
                 throw std::invalid_argument(at_source(scene.source, "duplicate scene: " + scene.value));
             }
 
-            result.scenes.push_back(bind_scene(engine, scene));
+            result.scenes.push_back(bind_scene(file, scene));
         }
     }
 
     if (options.boot)
     {
-        result.boot = bind_scene(engine, *options.boot);
+        result.boot = bind_scene(file, *options.boot);
         if (std::ranges::find(result.scenes, result.boot->name, &ResolvedScene::name) == result.scenes.end())
         {
             std::string message = "boot scene is outside the selected set: " + result.boot->name;
@@ -238,6 +353,11 @@ auto bind_publish(const Definition &file, const Step &step, const Step *package)
     const auto store = file.stores.find(to.value);
     if (store == file.stores.end())
     {
+        if (file.edition == DefinitionEdition::Format2)
+        {
+            fail_reference(file, store_kind, to.value, to.source, file.stores);
+        }
+
         throw std::invalid_argument(at_source(to.source, "unknown store: " + to.value));
     }
 
@@ -420,7 +540,7 @@ void validate_workflow_steps(const Definition &file, const std::vector<Step> &st
 
         if (step.operation == Operation::Package)
         {
-            bind_package(file.engine, step.package);
+            bind_package(file, step.package);
             package_step = index + 1;
         }
         else if (step.operation == Operation::Publish)
@@ -457,16 +577,15 @@ void validate_bindings(const Definition &file, HostTarget host)
         }
     }
 
-    validate_environment_declarations(file);
+    const auto catalog = offline_environment_recipes(file);
+    for (const auto &recipe : catalog)
+    {
+        validate_environment_recipe(file, catalog, recipe.id);
+    }
+
     for (const auto &[name, pipeline] : file.pipelines)
     {
-        const auto selected = pipeline.selected_environment();
-        if (selected != engine_default_environment && !file.environments.contains(selected))
-        {
-            throw std::invalid_argument(at_source(pipeline.environment->source,
-                                                  "unknown environment '" + std::string(selected) + "'"));
-        }
-
+        bind_pipeline_environment(file, pipeline);
         validate_workflow_steps(file, pipeline.steps, host);
     }
 }
@@ -658,11 +777,11 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
 
     if (const auto pipeline = file.pipelines.find(name); pipeline != file.pipelines.end())
     {
-        const auto recipe = pipeline->second.selected_environment();
-        if (recipe != engine_default_environment && !file.environments.contains(recipe))
+        const auto recipe = bind_pipeline_environment(file, pipeline->second);
+        if (options.scope == PlanningScope::Workflow && file.edition == DefinitionEdition::Format2 &&
+            recipe != engine_default_environment)
         {
-            throw std::invalid_argument(at_source(pipeline->second.environment->source,
-                                                  "unknown environment '" + std::string(recipe) + "'"));
+            validate_environment_recipe(file, offline_environment_recipes(file), {std::string(recipe)});
         }
 
         result.environment_plan.recipe = recipe;
@@ -704,7 +823,7 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
         if (step.operation == Operation::Package)
         {
             package_step = result.resolved_steps.size() + 1;
-            resolved.package = bind_package(file.engine, step.package);
+            resolved.package = bind_package(file, step.package);
         }
 
         if (!missing.empty())

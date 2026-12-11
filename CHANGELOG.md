@@ -2,6 +2,13 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.3.3
+
+### Added
+
+- Bind format 2 references in the namespace selected by each field. Diagnostics point to the original UTF-8 byte, distinguish unknown names from names declared in other namespaces, and list candidates of the expected kind.
+- Report format 2 inheritance cycles at the closing parent reference and conflicting inherited pins at the local version. Offline checks cover environment declarations even when no pipeline selects them.
+
 ## 0.3.2
 
 ### Added
