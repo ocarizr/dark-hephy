@@ -6,7 +6,6 @@
 #include <cstdint>
 #include <deque>
 #include <fstream>
-#include <ranges>
 #include <set>
 #include <span>
 #include <sstream>
@@ -1834,14 +1833,15 @@ void bind_variables(const Definition &file, VariableScope &scope, const BoundImp
         }
 
         const auto &value = resolved ? *resolved : *next->second.value;
-        for (const auto variable : chain | std::views::reverse)
+        for (auto link = chain.rbegin(); link != chain.rend(); ++link)
         {
-            if (const auto expected = variable->second.declared_type)
+            auto &variable = (*link)->second;
+            if (const auto expected = variable.declared_type)
             {
-                require_type(value, *expected, variable->second.reference->source);
+                require_type(value, *expected, variable.reference->source);
             }
 
-            variable->second.value = value;
+            variable.value = value;
         }
     }
 }
