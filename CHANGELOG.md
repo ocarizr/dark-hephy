@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.3.8
+
+### Added
+
+- Define immutable format 2 parameters with typed defaults and use scoped values in compatible fields, including package scene entries and publication destinations. Defaults can read forward declarations and imported module exports.
+
 ## 0.3.7
 
 ### Added

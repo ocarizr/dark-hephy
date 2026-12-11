@@ -132,6 +132,39 @@ pipeline prod { let selected = $count validate }
         Assert::IsTrue(copy.reference->source.file == "Build.dh");
     }
 
+    TEST_METHOD(TypedParametersResolveIntoExistingWorkflowFields)
+    {
+        constexpr std::string_view source = R"(format 2
+parameter flavor { default = $later type = configuration }
+parameter count { type = integer default = -9223372036854775808 }
+let count_copy = $count
+parameter destination { type = store default = @qa }
+parameter level { type = scene default = @qa }
+parameter recipe { type = environment default = @engine.default }
+engine unreal { project = "Game.uproject" scenes = { qa = "/Game/Maps/QA" } }
+store qa { provider = directory path = "out/qa" }
+pipeline drop {
+    environment = $recipe
+    package { configuration = $flavor scenes = [$level] boot = $level strict = $enabled }
+    publish { to = $destination }
+    let enabled = true
+}
+let later = development
+)";
+        const auto file = dh::parse(source, "Build.dh");
+        const auto &pipeline = file.pipelines.at("drop");
+        const auto &package = pipeline.steps.at(0);
+        Assert::IsTrue(pipeline.selected_environment() == "engine.default");
+        Assert::IsTrue(std::get<std::int64_t>(*file.globals.at("count_copy").value) ==
+                       (std::numeric_limits<std::int64_t>::min)());
+        Assert::IsTrue(package.build.configuration->value == dh::build::BuildConfiguration::Development);
+        Assert::IsTrue(package.package.strict->value);
+        Assert::IsTrue(package.package.scenes->value.at(0).value == "qa");
+        Assert::IsTrue(package.package.boot->value == "qa");
+        Assert::IsTrue(pipeline.steps.at(1).publish_to->value == "qa");
+        Assert::AreEqual(source.find("$destination") + 1, pipeline.steps.at(1).publish_to->source.byte);
+    }
+
     TEST_METHOD(BindsEachModulesPrivateHelperAndReusesCanonicalImports)
     {
         constexpr std::string_view first_source = R"(format 2

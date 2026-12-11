@@ -107,7 +107,29 @@ pipeline qa_drop {
     publish { to = @qa }
 }
 environment studio { extends = @engine.default tool python { version = "3.13.2" } }
-store qa { provider = directory path = "artifacts/qa" })"};
+store qa { provider = directory path = "artifacts/qa" })",
+            R"(format 2
+parameter flavor { type = configuration default = $fallback }
+parameter destination { type = store default = @qa }
+parameter first_scene { type = scene default = @night }
+parameter studio_recipe { type = environment default = @studio }
+parameter pin { type = string default = "3.13.2" }
+let fallback = development
+let base = @engine.default
+let output = "artifacts/qa"
+pipeline qa_drop {
+    environment = $studio_recipe
+    build { role = $editor_role }
+    package { role = game configuration = $flavor target = $target
+        scenes = [$first_scene, $second_scene] boot = $second_scene strict = $verify }
+    publish { to = $destination }
+    let target = "HarborGame"
+    let verify = true
+    let second_scene = @harbor
+    let editor_role = editor
+}
+environment studio { extends = $base tool python { version = $pin } }
+store qa { provider = directory path = $output })"};
         for (const auto example : examples)
         {
             const auto file = dh::parse(std::string(example) + std::string(resources));
