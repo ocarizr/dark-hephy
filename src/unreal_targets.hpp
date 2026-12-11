@@ -92,5 +92,6 @@ struct UnrealTargetDiscovery
 // Reads project and engine metadata. Eligibility describes evidence for the exact variant;
 // compilation, SDK and cook/stage verification are separate.
 UnrealTargetDiscovery discover_unreal_targets(const std::filesystem::path &engine_root,
-                                              const std::filesystem::path &project, HostTarget host);
+                                              const std::filesystem::path &project, HostTarget host,
+                                              bool source_setup = false);
 } // namespace dh

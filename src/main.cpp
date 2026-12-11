@@ -56,6 +56,7 @@ constexpr auto default_definition = "Build.dh";
 constexpr auto engine_root_environment = "DARKHEPHY_ENGINE_ROOT";
 constexpr auto run_directory = "runs";
 constexpr auto environment_report_filename = "environment.json";
+constexpr auto source_setup_directory = "source-setup";
 constexpr auto tool_variable_prefix = "DARKHEPHY_TOOL_";
 constexpr auto sdk_variable_prefix = "DARKHEPHY_SDK_";
 constexpr auto step_directory_prefix = "step-";
@@ -463,6 +464,17 @@ void print_setup(const EnvironmentPlan &plan, bool json)
             std::cout << "  No preparation needed\n";
         }
 
+        for (const auto &action : plan.engine_setup)
+        {
+            std::cout << "  prepare " << action.name << " using " << path_utf8(action.source);
+            for (const auto &argument : action.arguments)
+            {
+                std::cout << ' ' << argument;
+            }
+
+            std::cout << '\n';
+        }
+
         for (const auto &action : plan.actions)
         {
             std::cout << "  " << provisioning::action_name(action.provider) << ' '
@@ -478,6 +490,22 @@ void print_setup(const EnvironmentPlan &plan, bool json)
     using artifacts::json_string;
     std::cout << ",\"setup\":{\"actions\":[";
     std::string_view separator;
+    for (const auto &action : plan.engine_setup)
+    {
+        std::cout << separator << "{\"action\":\"source_engine\",\"name\":" << json_string(action.name)
+                  << ",\"effects\":[\"read\",\"write\",\"execute\"],\"source\":"
+                  << json_string(path_utf8(action.source)) << ",\"arguments\":[";
+        std::string_view argument_separator;
+        for (const auto &argument : action.arguments)
+        {
+            std::cout << argument_separator << json_string(argument);
+            argument_separator = ",";
+        }
+
+        std::cout << "]}";
+        separator = ",";
+    }
+
     for (const auto &action : plan.actions)
     {
         std::cout << separator << "{\"action\":" << json_string(provisioning::action_name(action.provider))
@@ -802,6 +830,11 @@ std::string source_operation_blocker(const UnrealEngineLifecycle &engine, std::s
         else if (operation == Operation::Build || operation == Operation::BuildEditor)
         {
             blocker = &engine.compile_blocker;
+            if (operation == Operation::BuildEditor && blocker->empty() && engine.automation_tool.empty())
+            {
+                static const std::string automation = "Build AutomationTool and verify AutomationTool.dll";
+                blocker = &automation;
+            }
         }
         else if (operation == Operation::Validate || operation == Operation::Test)
         {
@@ -817,6 +850,11 @@ std::string source_operation_blocker(const UnrealEngineLifecycle &engine, std::s
 
             result += std::string(operation_name(operation)) + " requires source engine tools. " + *blocker;
         }
+    }
+
+    if (!result.empty() && supports_unreal_source_setup(current_host_target()))
+    {
+        result += ". A pipeline beginning with setup can prepare source tools";
     }
 
     return result;
@@ -893,7 +931,8 @@ const environment::ResolvedEnvironment &require_resolved(const environment::Reso
 }
 
 EnvironmentInspection inspect_workflow_environment(const Options &o, const Definition &file,
-                                                   const WorkflowEnvironment &selected, bool preview)
+                                                   const WorkflowEnvironment &selected, bool preview,
+                                                   bool source_setup = false)
 {
     auto catalog = environment_recipes(file);
     const environment::RecipeId engine_default{std::string(engine_default_environment)};
@@ -906,7 +945,7 @@ EnvironmentInspection inspect_workflow_environment(const Options &o, const Defin
     EnvironmentInspection evidence;
     auto dotnet_scope = UnrealDotnetScope::Host;
     fs::path engine;
-    if (!selected.capabilities.empty() && uses_engine_environment(catalog, selected.recipe))
+    if (!source_setup && !selected.capabilities.empty() && uses_engine_environment(catalog, selected.recipe))
     {
         try
         {
@@ -998,9 +1037,15 @@ int doctor_workflow(const ResolvedPlan &plan, bool json, const UnrealEngineLifec
     {
         std::cout << environment.reason << '\n';
     }
-    else if (environment.requirements.empty())
+    else if (environment.requirements.empty() && environment.engine_setup.empty())
     {
         std::cout << "No dependency requirements\n";
+    }
+
+    if (!environment.engine_setup.empty())
+    {
+        std::cout << "Source engine preparation available during setup\n";
+        print_setup(environment, false);
     }
 
     for (const auto &entry : environment.requirements)
@@ -1145,7 +1190,13 @@ void write_environment_report(const fs::path &out, const EnvironmentPlan &plan,
         separator = ",";
     }
 
-    stream << "],\"requirements\":[";
+    stream << ']';
+    if (!plan.engine_setup.empty() && fs::is_directory(out / source_setup_directory))
+    {
+        stream << ",\"source_setup\":" << json_string(source_setup_directory);
+    }
+
+    stream << ",\"requirements\":[";
     separator = "";
     for (const auto &[id, inspection, from_engine] : report.verification.requirements)
     {
@@ -1290,7 +1341,7 @@ void revalidate_capabilities(const ResolvedPlan &plan, const EngineAdapter &adap
 }
 
 int run(const Options &o, const Definition &file, const ResolvedPlan &plan, const Destinations &destinations,
-        const OperatorProfile &operator_profile)
+        const OperatorProfile &operator_profile, const UnrealEngineLifecycle *source_engine)
 {
     const auto &environment = plan.environment();
     if (environment_unready(environment))
@@ -1310,10 +1361,22 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
 #endif
 
     std::optional<InstalledUnreal> installed;
-    if (std::ranges::any_of(plan.steps(),
-                            [](const auto &step) { return !step.required_capabilities.empty(); }))
+    const bool has_engine_steps = std::ranges::any_of(
+        plan.steps(), [](const auto &step) { return !step.required_capabilities.empty(); });
+    if (has_engine_steps)
     {
-        installed = locate_unreal(o, plan.engine(), plan.host(), plan.steps());
+        if (environment.engine_setup.empty())
+        {
+            installed = locate_unreal(o, plan.engine(), plan.host(), plan.steps());
+        }
+        else
+        {
+            const auto project = unreal_project(o, plan.engine());
+            if (project.extension() != unreal_project_extension || !fs::is_regular_file(project))
+            {
+                throw std::runtime_error("Missing Unreal project: " + path_utf8(project));
+            }
+        }
     }
 
     const auto id = std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
@@ -1428,9 +1491,22 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
             stop_if_cancelled();
             prepare_environment(selected_plan, operator_profile, report);
             stop_if_cancelled();
-            report.verification = inspect_workflow_environment(o, file, plan.environment_selection(), true);
+            const auto selection = plan.environment_selection();
+            report.verification = inspect_workflow_environment(o, file, selection, true, source_engine);
             activate_environment(selected_plan, report.verification, process);
-            if (installed)
+            if (source_engine)
+            {
+                if (!selected_plan.engine_setup.empty())
+                {
+                    std::cout << "Preparing Unreal source engine tools -> " << out / source_setup_directory
+                              << std::endl;
+                }
+
+                prepare_unreal_source(*source_engine, plan.host(), plan.steps(), selected_plan.engine_setup,
+                                      out / source_setup_directory, process);
+            }
+
+            if (has_engine_steps)
             {
                 revalidate_capabilities(plan, workflow_adapter(o, file, plan.host()));
                 installed = locate_unreal(o, plan.engine(), plan.host(), plan.steps());
@@ -1533,12 +1609,16 @@ int dispatch(const Options &o)
 
     const auto adapter = workflow_adapter(o, file, host);
     std::optional<UnrealEngineLifecycle> engine;
+    const auto pipeline = file.pipelines.find(o.name);
+    const bool source_setup_requested = supports_unreal_source_setup(host) &&
+                                        pipeline != file.pipelines.end() && !pipeline->second.steps.empty() &&
+                                        pipeline->second.steps.front().operation == Operation::Setup;
     QualifyBuildTarget discovery;
     const auto qualify = [&](const build::BuildSpecification &spec, const ResolvedPackageOptions &package) {
         if (!discovery)
         {
-            discovery =
-                unreal_build_target_resolver(require_engine_root(o), unreal_project(o, file.engine), host);
+            discovery = unreal_build_target_resolver(require_engine_root(o), unreal_project(o, file.engine),
+                                                     host, source_setup_requested);
         }
 
         return discovery(spec, package);
@@ -1550,8 +1630,9 @@ int dispatch(const Options &o)
         });
         if (legacy_package != selected.steps.end() && !engine_root(o).empty())
         {
-            const auto metadata = discover_unreal_targets(require_engine_root(o),
-                                                          unreal_project(o, file.engine), selected.host);
+            const auto metadata =
+                discover_unreal_targets(require_engine_root(o), unreal_project(o, file.engine), selected.host,
+                                        source_setup_requested);
             const auto decision = metadata.qualify(legacy_package->build->specification);
             if (decision.eligibility == UnrealTargetEligibility::Ambiguous)
             {
@@ -1566,6 +1647,15 @@ int dispatch(const Options &o)
             {
                 return EnvironmentInspection{.requirements = {},
                                              .unresolved_recipe = engine->metadata_blocker};
+            }
+
+            if (source_setup_requested && engine->distribution == UnrealBuildDistribution::SourceBuilt)
+            {
+                auto preparation = inspect_unreal_source_setup(*engine, host, selected.steps);
+                auto evidence = inspect_workflow_environment(o, file, selected, true, true);
+                evidence.unresolved_recipe = std::move(preparation.blocker);
+                evidence.engine_setup = std::move(preparation.actions);
+                return evidence;
             }
 
             const auto blocker = source_operation_blocker(*engine, selected.steps);
@@ -1630,7 +1720,11 @@ int dispatch(const Options &o)
     }
 
     watch_cancellation();
-    return run(o, file, plan, destinations, operator_profile);
+    const auto *source_engine =
+        source_setup_requested && engine && engine->distribution == UnrealBuildDistribution::SourceBuilt
+            ? &*engine
+            : nullptr;
+    return run(o, file, plan, destinations, operator_profile, source_engine);
 }
 } // namespace dh::cli
 

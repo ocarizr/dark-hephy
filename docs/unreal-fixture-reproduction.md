@@ -134,7 +134,7 @@ The initial discovery reported `source`, `partially_prepared` and the exact sour
 | `HarborGameClient` | 606 | 7m 50s | 0 | `HarborGameClient.exe` (218,543,616 bytes) |
 | `HarborGameServer` | 583 | 7m 25s | 0 | `HarborGameServer.exe` (199,696,384 bytes) |
 
-Dark Hephy paired each UBT manifest with a project receipt for Win64 x64 Development at UE 5.9.0 CL 0. The Editor receipt also identified `UnrealEditor.exe` and `UnrealEditor-Cmd.exe` in the source checkout, with editor BuildId `de2c7735-5a39-4643-ab7e-bac6bf461b37`. The immediate post-Editor lifecycle reported `editor_available` and listed AutomationTool as the remaining package-tool blocker. The built-in `engine.default` recipe still requires an installed engine identity. Named doctor and plan returned exit 0 for all four roles after the builds. All four incremental rechecks passed with Dark Hephy 0.2.11 on the same project copy in 18.25s total.
+Dark Hephy paired each UBT manifest with a project receipt for Win64 x64 Development at UE 5.9.0 CL 0. The Editor receipt also identified `UnrealEditor.exe` and `UnrealEditor-Cmd.exe` in the source checkout, with editor BuildId `de2c7735-5a39-4643-ab7e-bac6bf461b37`. The immediate post-Editor lifecycle reported `editor_available` and listed AutomationTool as the remaining package-tool blocker. At the time, the built-in `engine.default` recipe required an installed engine identity. Named doctor and plan returned exit 0 for all four roles after the builds. All four incremental rechecks passed with Dark Hephy 0.2.11 on the same project copy in 18.25s total.
 
 ### Local HarborTool results
 
@@ -160,6 +160,8 @@ Use the provisioned Epic source checkout from BLD-03D at revision `3eff67728f3af
 .\Engine\Build\BatchFiles\Build.bat CrashReportClient Win64 Shipping -WaitMutex
 .\Engine\Build\BatchFiles\RunUAT.bat Turnkey -command=VerifySdk -platform=Win64
 ~~~
+
+These commands reproduce the original UE-02 preparation. For a pipeline-managed run, add a leading `setup` to a named package pipeline and select the same source engine. [Source checkout setup](workflows.md#prepare-a-win64-unreal-source-checkout)
 
 Check each exit code. `RunUAT.bat -List` uses the bundled SDK to build and publish AutomationTool when needed. It then initializes AutomationScripts, including BuildCookRun, Win64 support and Turnkey. The native helper builds and the packaging runs reuse intermediate products in the checkout.
 

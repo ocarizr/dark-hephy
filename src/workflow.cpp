@@ -687,6 +687,11 @@ void plan_dependencies(EnvironmentPlan &result, const WorkflowEnvironment &selec
     result.reason = std::move(evidence.unresolved_recipe);
     bool unknown = !result.reason.empty();
     bool blocked = false;
+    if (selected.setup)
+    {
+        result.engine_setup = std::move(evidence.engine_setup);
+    }
+
     std::ranges::sort(evidence.requirements, {}, &DependencyInspection::id);
     for (auto &dependency : evidence.requirements)
     {
@@ -753,8 +758,9 @@ void plan_dependencies(EnvironmentPlan &result, const WorkflowEnvironment &selec
     }
     else
     {
-        result.status =
-            result.actions.empty() ? EnvironmentPlanStatus::Ready : EnvironmentPlanStatus::Preparable;
+        result.status = result.actions.empty() && result.engine_setup.empty()
+                            ? EnvironmentPlanStatus::Ready
+                            : EnvironmentPlanStatus::Preparable;
     }
 }
 } // namespace

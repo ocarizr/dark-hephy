@@ -37,7 +37,7 @@ The checked-out Epic release was revision `3eff67728f3af055923319b71972e86b39cc7
 | HarborTool | Program compiled | Engine-side target receipt and project-side Program executable. |
 | LyraEditor | Explicit named build rejected before output creation | Direct Epic Build.bat/UBT build passed with matching Editor receipt and Lyra DLLs. Lyra's `Platforms` and unresolved rules block Dark Hephy discovery. |
 
-In BLD-08, both named package workflows stopped before setup or output because the source checkout lacked AutomationTool. UE-02 used the same checkout after Epic's UAT bootstrap and Win64 helper builds. Named doctor and plan returned exit 0 for both exact roles under the standalone custom `provisioned` environment. The built-in `engine.default` recipe requires an installed engine identity.
+In BLD-08, both named package workflows stopped before setup or output because the source checkout lacked AutomationTool. UE-02 used the same checkout after Epic's UAT bootstrap and Win64 helper builds. Named doctor and plan returned exit 0 for both exact roles under the standalone custom `provisioned` environment. Source pipelines with a leading `setup` can instead prepare checkout-local tools with the default environment or a custom environment. [Source checkout setup](workflows.md#prepare-a-win64-unreal-source-checkout)
 
 Both Dark Hephy packages returned exit 0 after AutomationTool completed build, cook, stage and archive. Each run retained a Win64 x64 Development receipt with the expected target name and role, and the binary under `HarborGame/Binaries/Win64` matched independently across stage and archive.
 
@@ -47,6 +47,8 @@ Both Dark Hephy packages returned exit 0 after AutomationTool completed build, c
 | `HarborGameServer` | `WindowsServer` | 204,460,032 | `56594f7da1d594edd342c4d8957a97ae2ba9edc6c7fb59f7ad79334490725893` |
 
 UE-02 used the bundled .NET SDK 10.0.203, MSVC 14.50.35739 from family 14.50.35717, and Windows SDK 10.0.26100.0. The engine revision, UAT and UBT invocations, project receipts, staging manifests, elapsed times and binary hashes are retained on the qualification host in `out/retired-evidence/ue02`. [UE-02 reproduction](unreal-fixture-reproduction.md#ue-02-ordinary-client-and-server-on-590-source)
+
+In the pipeline-managed setup replay, named plan and doctor reported an AutomationTool action while `AutomationTool.dll` was held aside. Setup built and initialized it through Epic's `RunUAT.bat -List`. The following Server package completed all UAT phases with matching 204,458,496-byte stage and archive executables. A subsequent plan reported `ready` with an empty setup action list. The separate replay evidence is under `out/retired-evidence/ue02/source-setup-review-live`.
 
 ## Delivered code and evidence
 

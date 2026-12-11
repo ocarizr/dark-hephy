@@ -71,7 +71,8 @@ std::wstring environment_block(const UnrealProcessContext &context)
 #endif
 
 int launch(const fs::path &exe, const std::vector<std::string> &args, const UnrealProcessContext &context,
-           const fs::path &log, unsigned timeout_ms)
+           const fs::path &log, unsigned timeout_ms, const fs::path &working_directory,
+           std::string_view windows_command_tail)
 {
     if (context.cancelled && context.cancelled())
     {
@@ -104,6 +105,11 @@ int launch(const fs::path &exe, const std::vector<std::string> &args, const Unre
         command += L" " + quote(dh::from_utf8(arg).wstring());
     }
 
+    if (!windows_command_tail.empty())
+    {
+        command += L' ' + from_utf8(windows_command_tail).wstring();
+    }
+
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     HANDLE capture = INVALID_HANDLE_VALUE;
@@ -123,12 +129,12 @@ int launch(const fs::path &exe, const std::vector<std::string> &args, const Unre
         startup.hStdInput = nullptr;
     }
 
-    const auto cwd = log.parent_path();
+    const auto cwd = working_directory.empty() ? log.parent_path() : working_directory;
     PROCESS_INFORMATION process{};
     const auto started = CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, !log.empty(),
                                         environment.empty() ? 0 : CREATE_UNICODE_ENVIRONMENT,
                                         environment.empty() ? nullptr : environment.data(),
-                                        log.empty() ? nullptr : cwd.c_str(), &startup, &process);
+                                        cwd.empty() ? nullptr : cwd.c_str(), &startup, &process);
     if (capture != INVALID_HANDLE_VALUE)
     {
         CloseHandle(capture);
@@ -155,9 +161,9 @@ int launch(const fs::path &exe, const std::vector<std::string> &args, const Unre
     CloseHandle(process.hProcess);
     return static_cast<int>(code);
 #else
-    if (timeout_ms != 0)
+    if (timeout_ms != 0 || !working_directory.empty() || !windows_command_tail.empty())
     {
-        throw std::logic_error("Timed Unreal invocation is unavailable on this host");
+        throw std::logic_error("This Unreal invocation mode is unavailable on this host");
     }
 
     std::vector<std::string> strings{exe.string()};
@@ -598,9 +604,10 @@ int package_variant(const UnrealTools &tools, const ResolvedBuild &variant, Host
 }
 } // namespace
 
-QualifyBuildTarget unreal_build_target_resolver(fs::path root, fs::path project, HostTarget host)
+QualifyBuildTarget unreal_build_target_resolver(fs::path root, fs::path project, HostTarget host,
+                                                bool source_setup)
 {
-    return [root = std::move(root), project = std::move(project), host,
+    return [root = std::move(root), project = std::move(project), host, source_setup,
             discovery = std::optional<UnrealTargetDiscovery>{}](
                const build::BuildSpecification &spec, const ResolvedPackageOptions &package) mutable {
         if (spec.operation == build::BuildOperation::Package)
@@ -610,7 +617,7 @@ QualifyBuildTarget unreal_build_target_resolver(fs::path root, fs::path project,
 
         if (!discovery)
         {
-            discovery = discover_unreal_targets(root, project, host);
+            discovery = discover_unreal_targets(root, project, host, source_setup);
         }
 
         const auto decision = discovery->qualify(spec);
@@ -629,7 +636,17 @@ QualifyBuildTarget unreal_build_target_resolver(fs::path root, fs::path project,
             status = "ambiguous";
         }
 
-        throw std::invalid_argument("Unreal target " + std::string(status) + ": " + decision.diagnostic);
+        auto message = "Unreal target " + std::string(status) + ": " + decision.diagnostic;
+        const auto &engine = discovery->engine;
+        if (!source_setup && supports_unreal_source_setup(host) &&
+            engine.distribution == UnrealBuildDistribution::SourceBuilt &&
+            decision.eligibility == UnrealTargetEligibility::Unknown &&
+            (!engine.compile_blocker.empty() || !engine.package_blocker.empty()))
+        {
+            message += ". A pipeline beginning with setup can prepare source tools";
+        }
+
+        throw std::invalid_argument(message);
     };
 }
 

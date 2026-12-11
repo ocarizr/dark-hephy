@@ -6,6 +6,8 @@ These sections track versions in source. Published builds appear in [GitHub Rele
 
 ### Added
 
+- Plan and prepare missing Unreal source-checkout tools during a leading `setup` step on Windows x64. Named plan and doctor show the checkout commands, and the run verifies the prepared tools before executing the pipeline.
+
 - Qualify ordinary Win64 Development packages for the named HarborGame Client and Server targets on the official Unreal Engine 5.9.0 source release. The opt-in test checks named doctor and plan, AutomationTool completion, exact target receipts and matching staged and archived executables.
 
 ## 0.3.5
