@@ -1,5 +1,6 @@
 #include "../src/language.hpp"
 #include <CppUnitTest.h>
+#include <limits>
 #include <stdexcept>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -69,6 +70,38 @@ store qa { provider = directory path = "out/\${build}" }
         Assert::IsTrue(steps[2].publish_to->value == "qa");
         Assert::IsTrue(file.stores.at("qa").provider.value == "directory");
         Assert::IsTrue(file.stores.at("qa").path.value == "out/${build}");
+    }
+
+    TEST_METHOD(BindsVariablesWithinTheirLexicalScopes)
+    {
+        constexpr std::string_view source = R"(format 2
+let text = "\${literal}"
+let count = -9223372036854775808
+let copy = $count
+engine unreal { project = "Game.uproject" }
+pipeline qa {
+    let selected = $count
+    let inherited = $copy
+    let count = true
+    validate
+}
+pipeline prod { let selected = $count validate }
+)";
+        const auto file = dh::parse(source, "Build.dh");
+        const auto &copy = file.globals.at("copy");
+        const auto &qa = file.pipelines.at("qa").variables;
+        const auto &prod = file.pipelines.at("prod").variables;
+        Assert::IsTrue(std::get<std::string>(*file.globals.at("text").value) == "${literal}");
+        Assert::IsTrue(std::get<std::int64_t>(*copy.value) == (std::numeric_limits<std::int64_t>::min)());
+        Assert::IsTrue(std::get<bool>(*qa.at("selected").value));
+        Assert::IsTrue(std::get<std::int64_t>(*qa.at("inherited").value) ==
+                       (std::numeric_limits<std::int64_t>::min)());
+        Assert::IsTrue(std::get<std::int64_t>(*prod.at("selected").value) ==
+                       (std::numeric_limits<std::int64_t>::min)());
+        Assert::AreEqual(source.find("copy =") + 1, copy.source.span.byte);
+        Assert::AreEqual(source.find("$count") + 1, copy.reference->source.span.byte);
+        Assert::IsTrue(copy.source.file == "Build.dh");
+        Assert::IsTrue(copy.reference->source.file == "Build.dh");
     }
 
     TEST_METHOD(ScansInterpolationEscapesInTheSelectedFormat)

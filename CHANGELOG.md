@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.3.7
+
+### Added
+
+- Check immutable format 2 variables in entry files, pipeline scopes and explicitly imported local modules. `let` initializers accept strings, booleans, signed integers and variable references. Workflow field values are unchanged.
+
 ## 0.3.6
 
 ### Added

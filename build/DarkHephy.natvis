@@ -1,8 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <AutoVisualizer xmlns="http://schemas.microsoft.com/vstudio/debugger/natvis/2010">
-  <Type Name="dh::Definition"><DisplayString>{engine.provider} project {engine.project}</DisplayString><Expand><Item Name="Edition">edition</Item><Item Name="Engine">engine</Item><Item Name="Pipelines">pipelines</Item><Item Name="Stores">stores</Item><Item Name="Environments">environments</Item></Expand></Type>
+  <Type Name="dh::Definition"><DisplayString>{engine.provider} project {engine.project}</DisplayString><Expand><Item Name="Edition">edition</Item><Item Name="Engine">engine</Item><Item Name="Pipelines">pipelines</Item><Item Name="Stores">stores</Item><Item Name="Environments">environments</Item><Item Name="Globals">globals</Item><Item Name="Modules">modules</Item></Expand></Type>
   <Type Name="dh::Pipeline">
-    <Expand><Item Name="Environment Selection">environment</Item><Item Name="Steps">steps</Item></Expand>
+    <Expand><Item Name="Environment Selection">environment</Item><Item Name="Steps">steps</Item><Item Name="Variables">variables</Item></Expand>
+  </Type>
+  <Type Name="dh::Variable">
+    <DisplayString>{value} at {source}</DisplayString>
+    <Expand>
+      <Item Name="Value">value</Item>
+      <Item Name="Source">source</Item>
+      <Item Name="Reference">reference</Item>
+      <Item Name="Exported">exported</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::VariableSource">
+    <DisplayString>{file}, byte {span.byte}</DisplayString>
+    <Expand><Item Name="File">file</Item><Item Name="Span">span</Item></Expand>
   </Type>
   <Type Name="dh::EnvironmentDeclaration">
     <DisplayString>Environment at byte {source.byte}</DisplayString>

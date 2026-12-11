@@ -16,5 +16,5 @@ struct HostProfile
 };
 
 HostProfile parse_host_profile(std::string_view text);
-Definition parse(std::string_view text);
+Definition parse(std::string_view text, const std::filesystem::path &entry_file = {});
 } // namespace dh

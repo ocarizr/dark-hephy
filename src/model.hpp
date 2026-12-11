@@ -2,10 +2,13 @@
 #include "build.hpp"
 #include "environment.hpp"
 #include <cstddef>
+#include <cstdint>
+#include <filesystem>
 #include <map>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace dh
@@ -62,6 +65,7 @@ enum class SourceToken
     Identifier,
     String,
     Reference,
+    VariableReference,
     Boolean,
     Integer,
     Array,
@@ -94,6 +98,31 @@ template <typename T> struct Located
     SourceLocation source;
     bool operator==(const Located &) const = default;
 };
+
+struct VariableSource
+{
+    SourceLocation span;
+    std::string file;
+};
+
+struct VariableReference
+{
+    std::string alias;
+    std::string name;
+    VariableSource source;
+};
+
+using VariableValue = std::variant<std::string, bool, std::int64_t>;
+
+struct Variable
+{
+    VariableSource source;
+    std::optional<VariableReference> reference;
+    std::optional<VariableValue> value;
+    bool exported = false;
+};
+
+using VariableScope = std::map<std::string, Variable, std::less<>>;
 
 using SceneReference = Located<std::string>;
 
@@ -143,6 +172,7 @@ struct Pipeline
 {
     std::vector<Step> steps;
     std::optional<EnvironmentReference> environment{};
+    VariableScope variables{};
 
     std::string_view selected_environment() const
     {
@@ -172,5 +202,7 @@ struct Definition
     std::map<std::string, StoreResource, std::less<>> stores{};
     std::map<std::string, EnvironmentDeclaration, std::less<>> environments{};
     DefinitionEdition edition = DefinitionEdition::Format1;
+    VariableScope globals{};
+    std::map<std::filesystem::path, VariableScope> modules{};
 };
 } // namespace dh
