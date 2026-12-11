@@ -2,6 +2,22 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.3.0
+
+### Added
+
+- Compile Unreal targets independently with format 1 build steps. Select role, configuration, platform and an optional exact target name. Successful standalone builds retain a UBT manifest, matching receipt and verified binary paths.
+- Build, cook, stage and archive Game Development, DebugGame and Shipping variants in one pipeline on qualified workers. Bare Game Development packaging and the existing preflight workflow keep their defaults.
+- Inspect the exact target and workflow-scoped environment in named doctor and plan. Reports identify the engine distribution and available source tools, and unsupported requests stop before setup and engine execution.
+- Publish verified Win64 legacy Pak Game packages in Development, DebugGame and Shipping. Each publish binds to the preceding strict package and uses its full build identity and staged file evidence. Matching receipts replay, including historical Development drops.
+
+### Changed
+
+- Qualify exact target metadata and environment readiness on seven Windows x64 Launcher builds from UE 5.3.2 through UE 5.9.0 final. Real Game DebugGame compilation and packaging passed on UE 5.8.4. Ordinary Game Shipping passed on UE 5.8.4 and UE 5.9.0 final.
+- Qualify Editor Development through Dark Hephy on Launcher UE 5.8.4 and provisioned UE 5.9.0 source. The source fixture also compiled Game, Client, Server and Program in Win64 Development.
+- Keep strict legacy Pak verification on the previously qualified Launcher fingerprints through UE 5.8.4. Shipping supports inventory verification and publication with boot omitted. Source Client and Server packaging remains unverified because the tested checkout lacks AutomationTool. LyraEditor passed direct UBT while Dark Hephy refused unresolved target rules. Linux and macOS Unreal execution remain outside this milestone's qualified scope.
+- Document the evidence matrix, release boundaries and optional compile and Shipping workflows in the Windows CI example. See the [Milestone 3 qualification](https://github.com/ocarizr/dark-hephy/blob/main/docs/build-qualification.md).
+
 ## 0.2.11
 
 ### Added

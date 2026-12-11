@@ -20,6 +20,12 @@ The CLI replans at run time. Selected custom environments and explicit setup add
 
 The run writes `environment.json` for an explicit setup or a custom environment, including preparation outcomes and inspections it reached. A prepared worker can run a custom workflow without setup. The child environment receives selected custom tool and SDK paths in `DARKHEPHY_TOOL_<NAME>` and `DARKHEPHY_SDK_<NAME>`. A failed or cancelled environment phase stops engine work and publication. A later run can reuse each dependency that was committed before the interruption. Engine processes already running can reach the next launch or step boundary before cancellation takes effect. Separate project checkouts are required for independent concurrent engine work. [Workflow guide](workflows.md#run-with-a-selected-environment) · [Qualification](environment-qualification.md)
 
+## Current build and package execution
+
+The language binds each build request to a typed role, configuration, platform and optional target name. Workflow planning resolves the exact variant against read-only Unreal evidence and inspects the requirements of the selected operations. A rejected variant stops before setup, dependent operations and run output creation. Preflight and bare Development packaging retain their original workflows.
+
+Standalone compilation invokes UBT and verifies the manifest and matching target receipt. Ordinary packaging invokes UAT with separate stage and archive paths for explicit variants. Strict packaging runs its independent inventory and optional boot checks and supplies the verified stage to the nearest subsequent bound publish step. Publication checks the resolved variant and the qualified engine build, keys the drop by its verified identity and staged payload, and reuses a compatible receipt on replay. [Qualification matrix](build-qualification.md) · [Workflow commands](workflows.md)
+
 ## Planner and executor
 
 The following planner and executor contract describes the v1.0 design.

@@ -39,3 +39,16 @@ The shared Windows CLI invocation is exercised by the [environment qualification
 ## Packaging and publication
 
 Use `darkhephy run package --out reports/run` for a project-default Development build. To publish a verified Harbor QA drop, select `qa_drop` on a qualified Win64 worker and configure the store and grants in the [QA workflow guide](workflows.md#publish-a-verified-qa-package). Retain the package inventory and console output, which identifies the receipt on successful publication. CI report retention is independent of store publication.
+
+The same build definition has optional `studio_build` and `studio_ship` workflows for a native game. The existing reference jobs select `studio_validate`. On a prepared worker, preview and run the chosen build job with a fresh output path.
+
+~~~powershell
+darkhephy doctor studio_build --json
+darkhephy plan studio_build --json
+darkhephy run studio_build --out reports/build
+darkhephy doctor studio_ship --json
+darkhephy plan studio_ship --json
+darkhephy run studio_ship --out reports/shipping
+~~~
+
+Retain `environment.json` and each `build-result.json` with its UBT evidence for compilation. For ordinary Shipping retain `package-result.json`, the UAT log and the archive. This package uses the game's packaging settings. Select a strict QA pipeline separately when the worker and project meet the [strict packaging requirements](build-qualification.md). Shipping boot verification is unavailable.
