@@ -147,3 +147,31 @@ The corrected opt-in Program probe passed with Dark Hephy 0.2.11. UBT ran 34 act
 Epic's `Build.bat` ran `LyraEditor Win64 Development` against a disposable copy with an explicit `-Project`. UBT exited 0 after 24m 20s and 2,714 actions. Its `LyraEditor.target` verified the Editor variant, x64 architecture, UE 5.9.0 CL 0 and the same editor BuildId as HarborGameEditor. The copy produced `UnrealEditor-LyraEditor.dll` (364,544 bytes) and `UnrealEditor-LyraGame.dll` (4,945,920 bytes). UBA requeued two ModelingComponents compilation actions after hitting its commit memory threshold. Both actions completed on retry.
 
 Dark Hephy used the same copy and source root for the exact `LyraEditor` request. Named doctor and plan returned exit 2 both before and after the UBT build. The diagnostic listed the project's `Platforms` directory and its target rules as unresolved evidence. `run` returned exit 2 in 0.22s before creating its output directory. The original `.uproject` retained its `5.9` association and the same SHA-256.
+
+## UE-02 ordinary Client and Server on 5.9.0 source
+
+Use the provisioned Epic source checkout from BLD-03D at revision `3eff67728f3af055923319b71972e86b39cc77bd` with its Development Editor already built. The Windows qualification host used x64 MSVC family 14.50.35717, Windows SDK 10.0.26100.0 and the checkout's bundled .NET SDK. From that checkout, prepare and check the source tools with Epic's batch entry points. Run one native build at a time.
+
+~~~powershell
+.\Engine\Build\BatchFiles\RunUAT.bat -List
+.\Engine\Build\BatchFiles\Build.bat ShaderCompileWorker Win64 Development -WaitMutex
+.\Engine\Build\BatchFiles\Build.bat UnrealPak Win64 Development -WaitMutex
+.\Engine\Build\BatchFiles\Build.bat BootstrapPackagedGame Win64 Shipping -WaitMutex
+.\Engine\Build\BatchFiles\Build.bat CrashReportClient Win64 Shipping -WaitMutex
+.\Engine\Build\BatchFiles\RunUAT.bat Turnkey -command=VerifySdk -platform=Win64
+~~~
+
+Check each exit code. `RunUAT.bat -List` uses the bundled SDK to build and publish AutomationTool when needed. It then initializes AutomationScripts, including BuildCookRun, Win64 support and Turnkey. The native helper builds and the packaging runs reuse intermediate products in the checkout.
+
+From the Dark Hephy repository, use a native Release build and an existing short scratch directory outside the engine and fixture. Run the probe serially.
+
+~~~powershell
+$env:DARKHEPHY_BINARY = (Resolve-Path out/windows-x64/Release/darkhephy.exe).Path
+$env:DARKHEPHY_QUALIFY_SOURCE_PACKAGE = 'D:/Projects/UnrealEngine'
+$env:DARKHEPHY_QUALIFICATION_OUT = 'D:/dh-ue02'
+python -m pytest python/tests/test_unreal_native_qualification.py -k 'harbor_packages_on_source_engine or source_package_receipt' -s -rs
+~~~
+
+The probe makes a fresh native HarborGame copy, builds its Editor, and generates the fixture maps with the selected editor commandlet. Both format 2 packages use the standalone `provisioned` environment and explicitly select the source engine. Named doctor and plan must admit each exact role and target before either package runs. Each ordinary Win64 Development run verifies BuildCookRun's build, cook, stage and archive completion, checks the project and engine identity in the UAT command and target receipt, and measures the x64 executable independently under the role-specific stage and archive. The receipt controls reject changed roles, names, configurations, architectures, platforms, project or launch paths and engine versions.
+
+Retain the command and exit records, tool fingerprints, named plan and doctor reports, editor build receipt and manifest, UAT logs, target receipts and launch manifests before removing scratch copies. [Source qualification matrix](build-qualification.md#ue-59-source-matrix)

@@ -1317,6 +1317,25 @@ def test_program_build_uses_ubt_and_launch_receipt(
         assert "receipt" not in report
 
 
+@pytest.mark.parametrize(
+    ("role", "target"), [("client", "Breakwater"), ("server", "Lighthouse")]
+)
+def test_named_role_package_rejects_game_receipt(
+    tmp_path, run, runtime_build_fixture, monkeypatch, role, target
+):
+    _, _, _, _, define, _ = runtime_build_fixture
+    define(f'package {{ role = "{role}" target = "{target}" }}')
+    monkeypatch.setenv("PACKAGE_FIXTURE_MODE", "wrong-role")
+    run("run", "qa", "--out", "wrong-role", code=1)
+    path = tmp_path / "wrong-role/step-1/package-result.json"
+    report = json.loads(path.read_text())
+    assert report["exit_code"] == 0
+    assert report["identity"]["role"] == role
+    assert report["identity"]["target"] == target
+    assert report["outcome"] == "evidence_unavailable"
+    assert "does not match the qualified target" in report["reason"]
+
+
 @pytest.mark.parametrize("mode", ["", "wrong-target"])
 def test_named_packages_verify_each_target_receipt(
     tmp_path, run, runtime_build_fixture, monkeypatch, mode

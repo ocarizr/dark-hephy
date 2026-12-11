@@ -408,6 +408,30 @@ public class HarborServerTarget : TargetRules
         Assert::IsTrue(fixture.discover().qualify(package).eligibility == UnrealTargetEligibility::Unknown);
     }
 
+    TEST_METHOD(SourceClientAndServerPackagesRequireAutomationTool)
+    {
+        TargetFixture fixture;
+        fixture.source_built();
+        fixture.target("Breakwater", "Client");
+        fixture.target("Lighthouse", "Server");
+        fixture.target("Workshop", "Editor");
+        const auto prepared = fixture.discover();
+        fs::remove(fixture.root / "EngineRoot/Engine/Binaries/DotNET/AutomationTool/AutomationTool.dll");
+        const auto incomplete = fixture.discover();
+
+        for (const auto role : {BuildRole::Client, BuildRole::Server})
+        {
+            auto package = request(role, BuildConfiguration::Development, BuildOperation::Package);
+            package.target = role == BuildRole::Client ? "Breakwater" : "Lighthouse";
+            Assert::IsTrue(prepared.qualify(package).eligibility == UnrealTargetEligibility::Eligible);
+            const auto result = incomplete.qualify(package);
+            Assert::IsTrue(result.eligibility == UnrealTargetEligibility::Unknown);
+            Assert::IsTrue(result.diagnostic.find("AutomationTool.dll") != std::string::npos);
+            package.operation = BuildOperation::Build;
+            Assert::IsTrue(incomplete.qualify(package).eligibility == UnrealTargetEligibility::Eligible);
+        }
+    }
+
     TEST_METHOD(MissingOrOverriddenMatrixAndMalformedProjectStayUnknown)
     {
         TargetFixture fixture;

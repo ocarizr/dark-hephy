@@ -1,6 +1,6 @@
 # Milestone 3 build targets and configurations qualification
 
-BLD-08 and the preceding engine runs used format 1 definitions. UE-01 exercised strict packaging and publication on Launcher 5.9.0 final with format 2 definitions.
+BLD-08 and the preceding engine runs used format 1 definitions. UE-01 exercised strict packaging and publication on Launcher 5.9.0 final with format 2 definitions. UE-02 used format 2 to qualify ordinary Client and Server packages on the official 5.9.0 source release.
 
 **BLD-08 release candidate 0.3.0 · Windows x64 · December 10, 2026**
 
@@ -32,12 +32,21 @@ The checked-out Epic release was revision `3eff67728f3af055923319b71972e86b39cc7
 | --- | --- | --- |
 | HarborGame | Game compiled | Project executable |
 | HarborGameEditor | Editor compiled | Runtime, editor and Harbor Signals modules. Editor BuildId `de2c7735-5a39-4643-ab7e-bac6bf461b37`. |
-| HarborGameClient | Client compiled | Ordinary package stops in plan, named doctor and run with exit 2. |
-| HarborGameServer | Server compiled | Ordinary package stops in plan, named doctor and run with exit 2. |
+| HarborGameClient | Client compiled | UE-02 ordinary package passed with the executable under WindowsClient. |
+| HarborGameServer | Server compiled | UE-02 ordinary package passed with the executable under WindowsServer. |
 | HarborTool | Program compiled | Engine-side target receipt and project-side Program executable. |
 | LyraEditor | Explicit named build rejected before output creation | Direct Epic Build.bat/UBT build passed with matching Editor receipt and Lyra DLLs. Lyra's `Platforms` and unresolved rules block Dark Hephy discovery. |
 
-The source lifecycle now reports `editor_available`, including both editor paths, but lacks `Engine/Binaries/DotNET/AutomationTool/AutomationTool.dll`. Both Client and Server package requests diagnose that file before setup or output creation. Selecting `engine.default` with this checkout independently reports exit 3 and an unknown environment because `Engine/Build/InstalledBuild.txt` is absent. The same explicitly selected checkout is ready for Editor compilation using the standalone custom recipe. Engine selection remains explicit throughout. No source packaging, runtime boot or publication is inferred from compilation.
+In BLD-08, both named package workflows stopped before setup or output because the source checkout lacked AutomationTool. UE-02 used the same checkout after Epic's UAT bootstrap and Win64 helper builds. Named doctor and plan returned exit 0 for both exact roles under the standalone custom `provisioned` environment. The built-in `engine.default` recipe requires an installed engine identity.
+
+Both Dark Hephy packages returned exit 0 after AutomationTool completed build, cook, stage and archive. Each run retained a Win64 x64 Development receipt with the expected target name and role, and the binary under `HarborGame/Binaries/Win64` matched independently across stage and archive.
+
+| Package target | Role-specific output | Executable bytes | Stage and archive SHA-256 |
+| --- | --- | ---: | --- |
+| `HarborGameClient` | `WindowsClient` | 223,313,408 | `721f8460ec30ab17e6416fc027816259008d1aed4aebbd46965880b3e8671fab` |
+| `HarborGameServer` | `WindowsServer` | 204,460,032 | `56594f7da1d594edd342c4d8957a97ae2ba9edc6c7fb59f7ad79334490725893` |
+
+UE-02 used the bundled .NET SDK 10.0.203, MSVC 14.50.35739 from family 14.50.35717, and Windows SDK 10.0.26100.0. The engine revision, UAT and UBT invocations, project receipts, staging manifests, elapsed times and binary hashes are retained on the qualification host in `out/retired-evidence/ue02`. [UE-02 reproduction](unreal-fixture-reproduction.md#ue-02-ordinary-client-and-server-on-590-source)
 
 ## Delivered code and evidence
 
@@ -61,8 +70,7 @@ Named Launcher controls reject Client and Server, Editor package and Shipping bo
 
 ## Follow-ups and boundaries
 
-1. **Source Client and Server packaging.** On a separately authorized worker with the same provisioned source revision, build and inspect AutomationTool, select a standalone environment with the required SDK and compiler dependencies, then run ordinary Win64 Development packages for the exact Client and Server targets. Verify UAT stage, archive and target receipts before claiming execution support.
-2. **Lyra discovery.** Qualify read-only evidence for UE platform extensions and target rules that require evaluation. Preserve the existing fail-closed behavior until exact-role and ambiguity controls pass. Retest Dark Hephy on a disposable Lyra copy.
-3. **Other combinations.** Linux and macOS Unreal execution, Shipping boot, and unexercised role/configuration combinations have no real execution qualification here. The local checks cover the shared CI CLI contracts on Windows. Agent setup and report retention on individual CI services need their own runs.
+1. **Lyra discovery.** Qualify read-only evidence for UE platform extensions and target rules that require evaluation. Preserve the existing fail-closed behavior until exact-role and ambiguity controls pass. Retest Dark Hephy on a disposable Lyra copy.
+2. **Other combinations.** Open qualification work includes Linux and macOS Unreal execution and other source role and configuration combinations. UE-02 covers ordinary Win64 Development packaging. Strict source inventory, runtime boot and QA publication have separate qualification requirements. The local checks cover the shared CI CLI contracts on Windows. Agent setup and report retention on individual CI services need their own runs.
 
 Compact BLD-08 receipts are retained locally in `out/bld08-evidence`. Reproduction commands and earlier evidence locations are linked in the relevant rows above.

@@ -1,6 +1,6 @@
 # Win64 Unreal package inventory qualification
 
-The qualification uses a Windows x64 host, Win64 Game targets, legacy Pak storage and a clean cook for each case. Development and DebugGame boot checks use NullRHI. Shipping inventory runs omit boot. A pass applies to the exact engine build, distribution, host, target and storage mode. The original qualification fixture and observations remain below the native CLI reproduction.
+The Launcher inventory qualification uses a Windows x64 host, Win64 Game targets, legacy Pak storage and a clean cook for each case. Development and DebugGame boot checks use NullRHI. Shipping inventory runs omit boot. A pass applies to the exact engine build, distribution, host, target and storage mode. The original qualification fixture and observations remain below the native CLI reproduction.
 
 [Reproduce the current HarborGame native fixture](unreal-fixture-reproduction.md) from checked-in sources and generated maps.
 
@@ -48,7 +48,7 @@ The DebugGame negative control forced `/Game/Maps/Contamination/Unrelated` to co
 
 The legacy Development case verified strict inventory and boot, then published twice to the same receipt under the existing `unreal-win64-development-legacy-pak` identity. Its run output is `D:/b6-qual/legacy` and its store is `D:/b6-qual/qa`.
 
-Deterministic fixtures cover Client and Server target, role, configuration and platform arguments. The audited Launcher matrices lack those roles. Real Client and Server packaging, Linux and macOS packaging, and source-engine packaging remain unverified. The [source compilation results](unreal-fixture-reproduction.md#bld-03d-source-compilation) separately cover Harbor and the direct UBT Lyra probe. Scene selection and inventory verification require a qualified Win64 Launcher Game package using legacy Pak.
+Deterministic fixtures cover Client and Server target, role, configuration and platform arguments. The audited Launcher matrices lack those roles. UE-02 qualified both named HarborGame roles through ordinary Win64 Development packaging on the official 5.9.0 source checkout. Linux and macOS packaging remain open qualification work. [UE-02 source results](build-qualification.md#ue-59-source-matrix) The [source compilation results](unreal-fixture-reproduction.md#bld-03d-source-compilation) separately cover Harbor and the direct UBT Lyra probe. Scene selection and inventory verification require a qualified Win64 Launcher Game package using legacy Pak.
 
 ## Configuration-aware publication
 
