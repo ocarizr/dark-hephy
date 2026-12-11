@@ -1,4 +1,4 @@
-format 1
+format 2
 
 engine unreal {
   project = "Harbor/Harbor.uproject"
@@ -11,8 +11,8 @@ pipeline qa_build {
 }
 
 pipeline qa_drop {
-  package { scenes = ["night", "harbor"] boot = "harbor" strict = true }
-  publish { to = "qa" }
+  package { scenes = [@night, @harbor] boot = @harbor strict = true }
+  publish { to = @qa }
 }
 
-store qa { provider = "directory" path = "artifacts/qa" }
+store qa { provider = directory path = "artifacts/qa" }

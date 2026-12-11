@@ -2,6 +2,16 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.3.4
+
+### Changed
+
+- Scaffold format 2 with `darkhephy init` and use format 2 in the shipped project and CI examples, walkthroughs and qualification definitions. Existing format 1 definitions remain supported.
+
+### Added
+
+- Document how to migrate quoted enums and resource names to format 2 while preserving workflow behavior.
+
 ## 0.3.3
 
 ### Added

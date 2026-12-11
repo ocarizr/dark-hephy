@@ -296,9 +296,17 @@ void init(const Options &o)
     }
 
     auto bytes = fs::relative(project, o.file.parent_path()).generic_u8string();
+    std::ostringstream quoted_path;
+    quoted_path << std::quoted(std::string(bytes.begin(), bytes.end()));
+    auto project_literal = quoted_path.str();
+    for (auto marker = project_literal.find("${"); marker != std::string::npos;
+         marker = project_literal.find("${", marker + 3))
+    {
+        project_literal.insert(marker, 1, '\\');
+    }
+
     std::ostringstream definition;
-    definition << "format " << dh::definition_format_version << "\nengine " << dh::unreal_provider
-               << " { project = " << std::quoted(std::string(bytes.begin(), bytes.end())) << " }\n";
+    definition << "format 2\nengine " << dh::unreal_provider << " { project = " << project_literal << " }\n";
     auto data = definition.str();
     dh::parse(data);
 #ifdef _WIN32

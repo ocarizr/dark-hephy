@@ -1,5 +1,7 @@
 # Milestone 3 build targets and configurations qualification
 
+The observed engine runs in this matrix used format 1 definitions. Current reproduction fixtures generate format 2 definitions.
+
 **Release candidate 0.3.0 · Windows x64 · December 10, 2026**
 
 **Verdict** — Release the qualified Win64 build and package workflows. The evidence covers standalone Development compilation, native Game DebugGame compilation and packaging, and ordinary Game Shipping on two Launcher releases. Strict inventory, boot and publication retain their existing qualification boundaries. BLD-08 reuses the merged engine runs where the shipped implementation and fixture still match.

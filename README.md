@@ -16,10 +16,10 @@ darkhephy run preflight
 darkhephy run package
 ```
 
-If the checkout has several games, use `init --project PATH`. A minimal definition and an optional custom workflow look like this:
+If the checkout has several games, use `init --project PATH`. Init writes a minimal format 2 definition. Add a pipeline to create a custom workflow.
 
 ```dh
-format 1
+format 2
 engine unreal { project = "Harbor/Harbor.uproject" }
 pipeline qa { validate package }
 ```
@@ -28,11 +28,13 @@ Run `darkhephy run qa` to execute those steps in order. Built-ins are `preflight
 
 Dark Hephy accepts one Unreal resource, scene aliases, directory stores and ordered pipelines. Bare packages use project settings. The [QA workflow guide](docs/workflows.md#publish-a-verified-qa-package) shows how to select maps, verify the boot map and package inventory, and publish the verified stage. The qualification matrix covers standalone compilation on Launcher and source engines, ordinary Shipping packages on Launcher 5.8.4 and 5.9.0 final, and strict Win64 Game packages on exact Launcher legacy Pak builds through 5.8.4. See the [build and package release matrix](docs/build-qualification.md) for evidence by configuration.
 
+Existing format 1 files continue to work. See [migrating to format 2](docs/language-format-2.md#migrate-from-format-1) to update an existing definition.
+
 ## Build environments
 
 Use `darkhephy doctor NAME` to inspect the selected workflow's dependencies and `darkhephy plan NAME --json` to preview readiness. The built-in Unreal recipe inspects the installed editor, AutomationTool, bundled .NET, UnrealPak, MSVC and Windows SDK as needed for the selected operations on the exact qualified Windows x64 builds. Install those prerequisites outside Dark Hephy.
 
-A custom `environment` can inherit `engine.default` and pin studio tools or SDKs. Use an externally prepared worker, or add `setup` first to allow preparation of missing custom dependencies with exact-version operator grants on Windows x64. Runs verify the selected requirements and give child processes the resolved custom tool and SDK paths. See [worker setup and verification](docs/workflows.md#run-with-a-selected-environment), [CI examples](docs/ci.md) and [qualification evidence](docs/environment-qualification.md).
+A custom `environment` can inherit `@engine.default` and pin studio tools or SDKs. Use an externally prepared worker, or add `setup` first to allow preparation of missing custom dependencies with exact-version operator grants on Windows x64. Runs verify the selected requirements and give child processes the resolved custom tool and SDK paths. See [worker setup and verification](docs/workflows.md#run-with-a-selected-environment), [CI examples](docs/ci.md) and [qualification evidence](docs/environment-qualification.md).
 
 The [v1.0 specification](docs/README.md) also describes planned features, including isolated light bakes, JUnit reporting, workspace leasing and VS Code support. Use a separate game checkout per concurrent run. See [native development](docs/native-development.md) for tests and release procedures.
 

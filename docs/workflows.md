@@ -11,7 +11,7 @@ darkhephy doctor
 darkhephy run package
 ```
 
-If discovery finds several projects, select one with `darkhephy init --project Harbor/Harbor.uproject`. An existing definition is preserved. `doctor` resolves the project, editor and UAT paths. Install the compiler and SDK required by your Unreal build on the workstation or worker. `doctor` and `run` accept `--engine UE_ROOT` to override the environment variable.
+If discovery finds several projects, select one with `darkhephy init --project Harbor/Harbor.uproject`. Init creates a minimal format 2 definition and preserves an existing definition. `doctor` resolves the project, editor and UAT paths. Install the compiler and SDK required by your Unreal build on the workstation or worker. `doctor` and `run` accept `--engine UE_ROOT` to override the environment variable. The examples below use format 2. [Migrate an existing definition](language-format-2.md#migrate-from-format-1).
 
 The built-in `package` builds, cooks and archives a Development game for the host desktop using project settings. The CLI prints the archive path. The built-in `preflight` builds the editor, runs Data Validation and runs the Unreal Smoke filter. Use `run validate` or `run test` for the individual operations. The test step retains the Unreal log and native JSON report.
 
@@ -29,18 +29,18 @@ To compile a specific role, target or configuration, put a build step in a pipel
 
 ~~~text
 pipeline debug_game {
-  build { configuration = "debuggame" }
+  build { configuration = debuggame }
 }
 
 pipeline compile_editor {
-  build { role = "editor" }
+  build { role = editor }
 }
 
 environment provisioned {}
 
 pipeline tools {
-  environment = "provisioned"
-  build { role = "program" target = "HarborTool" }
+  environment = @provisioned
+  build { role = program target = "HarborTool" }
 }
 ~~~
 
@@ -58,13 +58,13 @@ A pipeline can build, cook, stage and archive several variants in order.
 
 ~~~text
 pipeline desktop_packages {
-  package { configuration = "development" }
-  package { configuration = "shipping" }
-  package { configuration = "debuggame" }
+  package { configuration = development }
+  package { configuration = shipping }
+  package { configuration = debuggame }
 }
 ~~~
 
-The package syntax accepts Game, Client and Server in Development, Shipping and DebugGame. Execution requires target and package-tool evidence for the exact variant. Use `role = "client"` or `role = "server"` when the project and engine provide that role. Editor and Program packaging are invalid. Supply `target = "Name"` to disambiguate a role. The name is case-sensitive and the supplied platform must be native. Named `plan` and `doctor` show the target selected for each step. `run` verifies the environment before engine execution.
+The package syntax accepts Game, Client and Server in Development, Shipping and DebugGame. Execution requires target and package-tool evidence for the exact variant. Use `role = client` or `role = server` when the project and engine provide that role. Editor and Program packaging are invalid. Supply `target = "Name"` to disambiguate a role. The name is case-sensitive and the supplied platform must be native. Named `plan` and `doctor` show the target selected for each step. `run` verifies the environment before engine execution.
 
 An explicit ordinary package archives under `step-N/archive` and retains `step-N/stage`. Its `package-result.json` records the selected target, role, configuration, platform, command, outcome and available exit code. A package with an explicit target name also checks that its matching receipt identifies a launch product present in both the stage and archive. The step keeps the AutomationTool console and internal logs. The selected engine identity is available in the named plan and doctor lifecycle reports. A bare package retains its original Game Development behavior and archive layout. Ordinary Win64 Game Shipping passed on Launcher 5.8.4 and 5.9.0 final. Source Client and Server package execution remains unverified. [Build and package matrix](build-qualification.md)
 
@@ -100,7 +100,7 @@ environment studio {
 }
 
 pipeline validate_studio {
-  environment = "studio"
+  environment = @studio
   validate
 }
 ~~~
@@ -120,7 +120,7 @@ Choose an environment to inspect its dependencies while planning. Add `setup` as
 
 ~~~text
 pipeline prepare_studio {
-  environment = "studio"
+  environment = @studio
   setup
 }
 ~~~
@@ -154,7 +154,7 @@ Use a grant for the example SDK `studio_sdk` at version `2.4`. The first run pre
 
 A run uses the planner's ordered actions. It checks environment blockers, engine capabilities, applicable store permissions, and output paths before preparation. A setup-only pipeline can prepare custom tools and SDKs without an installed engine or project file.
 
-A pipeline without setup verifies its selected dependencies and can use workers prepared outside Dark Hephy. It fails on missing, incompatible or unreadable dependencies. Setup can fill in missing custom dependencies with matching operator grants and reuses compatible installations. Existing incomplete or incompatible installations require manual correction. Preparation writes are available on Windows x64 with a local fixed NTFS root. Linux and macOS can run with externally prepared custom dependencies. A pipeline that inherits `engine.default` and has engine work also needs a qualified engine and the installed prerequisites for its operations. Engine acquisition stays with the operator. Pipelines using the implicit or explicit engine default without setup retain their legacy runtime behavior.
+A pipeline without setup verifies its selected dependencies and can use workers prepared outside Dark Hephy. It fails on missing, incompatible or unreadable dependencies. Setup can fill in missing custom dependencies with matching operator grants and reuses compatible installations. Existing incomplete or incompatible installations require manual correction. Preparation writes are available on Windows x64 with a local fixed NTFS root. Linux and macOS can run with externally prepared custom dependencies. A pipeline that inherits `@engine.default` and has engine work also needs a qualified engine and the installed prerequisites for its operations. Engine acquisition stays with the operator. Pipelines using the implicit or explicit engine default without setup retain their legacy runtime behavior.
 
 After preparation, the run inspects its requirements again and checks applicable engine capabilities before starting dependent work. Subsequent workflow child processes receive an absolute executable path in `DARKHEPHY_TOOL_<NAME>` for each selected custom tool and an absolute installation root in `DARKHEPHY_SDK_<NAME>` for each selected custom SDK. Names are uppercased, so the compiler and console entries above become `DARKHEPHY_TOOL_COMPILER` and `DARKHEPHY_SDK_CONSOLE`. Child scripts can invoke the selected tool by its variable and find SDK headers under the SDK root's `include` directory. The same variables apply to externally prepared workers. The CLI inherits the rest of the child environment and leaves the parent's environment and PATH intact.
 

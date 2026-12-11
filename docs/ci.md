@@ -1,8 +1,8 @@
 # CI reference jobs
 
-The Jenkins, Horde, TeamCity and CircleCI examples run `studio_validate` from the [example build definition](../examples/ci/Build.dh) on Windows x64. Copy it to the game checkout as `Build.dh` and update the project path and SDK pin. The job validates assets using a qualified installed Unreal editor and a custom SDK already prepared by the worker operator.
+The Jenkins, Horde, TeamCity and CircleCI examples run `studio_validate` from the [example build definition](../examples/ci/Build.dh) on Windows x64. Copy the format 2 definition to the game checkout as `Build.dh` and update the project path and SDK pin. All four wrappers use the same CLI command. The job validates assets using a qualified installed Unreal editor and a custom SDK already prepared by the worker operator.
 
-Install the pinned Dark Hephy release on the agent and put the CLI on PATH, or use the explicit bundle path in the Horde example. Configure `DARKHEPHY_ENGINE_ROOT` and `DARKHEPHY_DEPENDENCY_ROOT` in the agent service environment. Populate `sdk/id-studio_sdk/version.txt` with `2.4` and put the SDK headers under `sdk/id-studio_sdk/include/`. Use a fresh game checkout and a new run output path for each execution. Keep the dependency root and operator policy outside game-controlled paths.
+Install Dark Hephy 0.3.4 or later on the agent and put the CLI on PATH, or use the explicit bundle path in the Horde example. Configure `DARKHEPHY_ENGINE_ROOT` and `DARKHEPHY_DEPENDENCY_ROOT` in the agent service environment. Populate `sdk/id-studio_sdk/version.txt` with `2.4` and put the SDK headers under `sdk/id-studio_sdk/include/`. Use a fresh game checkout and a new run output path for each execution. Keep the dependency root and operator policy outside game-controlled paths.
 
 Verify the agent under its service account before enabling the job.
 

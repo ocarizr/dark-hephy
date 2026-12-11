@@ -6,7 +6,7 @@ Commands below are the v1.0 design. See the [workflow guide](workflows.md) for t
 
 | Command | Observable behavior |
 | --- | --- |
-| `darkhephy init [--project PATH]` | Writes a minimal edition-1 definition after unambiguous discovery |
+| `darkhephy init [--project PATH]` | Writes a minimal format 2 definition after unambiguous discovery |
 | `darkhephy check` | Parses and type-checks against installed declarative catalogs offline. Checks names and output flow. No engine launch or credential lookup. |
 | `darkhephy doctor` | Performs read-only host, tool, project and provider probes. Prints the detected versions and actionable missing requirements. |
 | `darkhephy plan NAME [--target T] [--json]` | Expands the selected workflow, resolves capabilities and outputs ordered steps and missing prerequisites. May read tool metadata. Prohibits game execution, checkout, writes and network mutation. |
