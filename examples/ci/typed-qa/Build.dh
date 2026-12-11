@@ -1,0 +1,29 @@
+format 2
+
+import "defaults.dh" as defaults
+
+parameter flavor { type = configuration default = $defaults.flavor }
+parameter branch { type = string source = env("DARKHEPHY_INPUT_QA_BRANCH") }
+parameter build_number { type = integer default = 1 }
+parameter destination { type = store default = @qa }
+
+engine unreal {
+    project = "p/HarborGame.uproject"
+    scenes = { quay = "/Game/Maps/Requested" }
+}
+
+store qa { provider = directory path = "qa/${branch}/${build_number}" }
+
+pipeline harbor_qa {
+    let target = $defaults.target
+    package {
+        role = game
+        configuration = $flavor
+        platform = windows
+        target = $target
+        scenes = [@quay]
+        strict = true
+    }
+    publish { to = $destination }
+    publish { to = $destination }
+}

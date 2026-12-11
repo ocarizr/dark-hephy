@@ -1,0 +1,32 @@
+{
+  "id": "darkhephy-harbor-qa",
+  "name": "Dark Hephy Harbor QA",
+  "initialAgentType": "DarkHephyWin",
+  "arguments": [
+    "-Script=Build/Graph/HarborQa.xml",
+    "-Target=DarkHephyHarborQa"
+  ],
+  "parameters": [
+    {
+      "type": "List",
+      "label": "Harbor Game configuration",
+      "items": [
+        {"text": "Definition default", "argumentIfEnabled": "-Set:Flavor=default", "default": true},
+        {"text": "Development", "argumentIfEnabled": "-Set:Flavor=development"},
+        {"text": "Shipping", "argumentIfEnabled": "-Set:Flavor=shipping"}
+      ]
+    },
+    {
+      "type": "Text",
+      "label": "Public QA branch slug",
+      "argument": "-Set:QaBranch=",
+      "default": "local"
+    },
+    {
+      "type": "Text",
+      "label": "Public QA build number",
+      "argument": "-Set:QaBuildNumber=",
+      "default": "1"
+    }
+  ]
+}

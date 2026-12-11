@@ -1,0 +1,5 @@
+format 2
+
+let project_name = "Harbor"
+export let target = "${project_name}Game"
+export let flavor = development

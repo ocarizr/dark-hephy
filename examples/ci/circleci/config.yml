@@ -1,6 +1,19 @@
 version: 2.1
 
 parameters:
+  harbor_qa:
+    type: boolean
+    default: false
+  qa_flavor:
+    type: enum
+    enum: ["default", "development", "shipping"]
+    default: "default"
+  qa_branch:
+    type: string
+    default: "local"
+  qa_build_number:
+    type: string
+    default: "1"
   recipe:
     type: enum
     enum: ["@studio", "@engine.default"]
@@ -24,7 +37,35 @@ jobs:
       - store_artifacts:
           path: reports
 
+  harbor_qa:
+    machine: true
+    resource_class: studio/ue5-win64
+    environment:
+      DARKHEPHY_QA_FLAVOR: "<< pipeline.parameters.qa_flavor >>"
+      DARKHEPHY_INPUT_QA_BRANCH: "<< pipeline.parameters.qa_branch >>"
+      DARKHEPHY_QA_BUILD_NUMBER: "<< pipeline.parameters.qa_build_number >>"
+    steps:
+      - checkout
+      - run:
+          name: Package and publish Harbor Game
+          shell: powershell.exe
+          command: |
+            $ErrorActionPreference = 'Stop'
+            & ./typed-qa/Invoke-HarborQa.ps1
+            exit $LASTEXITCODE
+      - store_artifacts:
+          path: reports/typed-qa/doctor.json
+      - store_artifacts:
+          path: reports/typed-qa/plan.json
+      - store_artifacts:
+          path: reports/typed-qa/run.log
+
 workflows:
+  harbor_qa:
+    when: << pipeline.parameters.harbor_qa >>
+    jobs:
+      - harbor_qa
   validate:
+    unless: << pipeline.parameters.harbor_qa >>
     jobs:
       - validate
