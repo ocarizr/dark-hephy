@@ -1,10 +1,10 @@
 # Milestone 3 build targets and configurations qualification
 
-The observed engine runs in this matrix used format 1 definitions. Current reproduction fixtures generate format 2 definitions.
+BLD-08 and the preceding engine runs used format 1 definitions. UE-01 exercised strict packaging and publication on Launcher 5.9.0 final with format 2 definitions.
 
-**Release candidate 0.3.0 · Windows x64 · December 10, 2026**
+**BLD-08 release candidate 0.3.0 · Windows x64 · December 10, 2026**
 
-**Verdict** — Release the qualified Win64 build and package workflows. The evidence covers standalone Development compilation, native Game DebugGame compilation and packaging, and ordinary Game Shipping on two Launcher releases. Strict inventory, boot and publication retain their existing qualification boundaries. BLD-08 reuses the merged engine runs where the shipped implementation and fixture still match.
+BLD-08 qualified standalone Development compilation, native Game DebugGame compilation and packaging, and ordinary Game Shipping on two Launcher releases. It reused earlier runs where the shipped implementation and fixture still matched. UE-01 extends the strict inventory, boot and publication evidence to Launcher 5.9.0 final.
 
 ## Launcher matrix
 
@@ -18,11 +18,11 @@ Metadata means the read-only installed platform matrix and receipts qualified th
 | 5.6.1 | 44394996 / 43139311 | Pass | — | — | Development inventory and boot passed |
 | 5.7.4 | 51494982 / 47537391 | Pass | — | — | Development inventory and boot passed |
 | 5.8.4 | 58902052 / 55116800 | Pass | Game Development and DebugGame, Editor Development, named Game Development | Development, DebugGame, Shipping, named Development | All three inventories passed. Development and DebugGame boot passed. Mixed Development and Shipping local publication passed. |
-| 5.9.0 final | 61469031 / 61469031 | Pass for ordinary workflows | Editor Development for the Shipping fixture | Named Game Shipping passed | Scene selection and strict inventory rejected before setup. No boot or publication qualification. |
+| 5.9.0 final | 61469031 / 61469031 | Pass for ordinary and strict workflows | Editor Development for the HarborGame fixture | Named Game Shipping passed in BLD-08 | UE-01 verified Development, DebugGame and Shipping inventories and local publication. Development and DebugGame verified first-world boot. |
 
 An em dash marks combinations without separate execution evidence in this matrix. Exact preconditions and historical inventory results are in the [Unreal target discovery](unreal-target-discovery.md), [environment qualification](environment-qualification.md) and [package inventory qualification](unreal-package-qualification.md) guides.
 
-The 5.9.0 final run used a disposable copy of the checked-in HarborGame C++ fixture. Dark Hephy compiled HarborGameEditor, generated maps with the matching editor commandlet, and ran an ordinary project-default package with explicit target HarborGame and Shipping configuration. UAT returned zero after build, cook, stage and archive. UBT reported MSVC 14.50.35739 from family 14.50.35717 and Windows SDK 10.0.26100.0. The Win64 x64 Game Shipping receipt reported CL and BuildId 61469031. The staged and archived HarborGame-Win64-Shipping.exe matched in size and SHA-256. The opt-in test verifies those outputs alongside named doctor and plan. [Fixture reproduction](unreal-fixture-reproduction.md#bld-08-ordinary-shipping-on-launcher-final)
+The historical BLD-08 5.9.0 final run used a disposable copy of the checked-in HarborGame C++ fixture. Dark Hephy compiled HarborGameEditor, generated maps with the matching editor commandlet, and ran an ordinary project-default package with explicit target HarborGame and Shipping configuration. UAT returned zero after build, cook, stage and archive. UBT reported MSVC 14.50.35739 from family 14.50.35717 and Windows SDK 10.0.26100.0. The Win64 x64 Game Shipping receipt reported CL and BuildId 61469031. The staged and archived HarborGame-Win64-Shipping.exe matched in size and SHA-256. The opt-in test verifies those outputs alongside named doctor and plan. [Fixture reproduction](unreal-fixture-reproduction.md#bld-08-ordinary-shipping-on-launcher-final)
 
 ## UE 5.9.0 source matrix
 
@@ -48,7 +48,7 @@ The source lifecycle now reports `editor_available`, including both editor paths
 | BLD-03 · `464fbc6` | Read-only native rules and installed stock targets in `src/unreal_targets.cpp` | Native and content-only capability probe on all seven exact Launcher builds plus deterministic refusal controls. |
 | BLD-03A · `429ffce` | Versioned native, content-only, ambiguous, missing, invalid and Program fixtures | Checked-in Harbor materialization, generated maps and 5.8.4 Editor automation cases. |
 | BLD-03B · `461f3f4` | Exact named selection, named package launch evidence and Program receipts | HarborAlternate Development compiled, strictly staged and ordinarily archived on 5.8.4. Wrong, conflicting and unresolved names fail in deterministic controls. |
-| BLD-03C · `e910a8f` | Source lifecycle and final Launcher identity with independent compile and package prerequisites | Current 5.9.0 final recognized, strict request rejected, source lifecycle and explicit root observed. |
+| BLD-03C · `e910a8f` | Source lifecycle and final Launcher identity with independent compile and package prerequisites | The release recognized 5.9.0 final and rejected strict requests on that build. The probe observed the source lifecycle and explicit root. |
 | BLD-03D · `816f86d` | Harbor and Lyra opt-in source qualification | Five real Harbor Development roles through Dark Hephy, plus separate direct UBT and Dark Hephy refusal receipts for Lyra. |
 | BLD-04 · `4b0479c` | Exact workflow planning and selected environment inspection | Named plan and doctor agree on target, role and readiness. M2-02 worker readiness checks scope dependencies to the chosen workflow and show blocked, preparable and ready transitions with explicit setup. |
 | BLD-05 · `41aab40` | UBT standalone runs, manifests and verified receipts in `src/unreal_build.cpp` | HarborGame and HarborGameEditor compiled on 5.8.4. Game DebugGame produced its configuration-specific executable. Repeated Development build verified existing products. The preflight order and compatibility path are covered by CLI tests. |
@@ -57,11 +57,12 @@ The source lifecycle now reports `editor_available`, including both editor paths
 
 Named Launcher controls reject Client and Server, Editor package and Shipping boot with exit 2 before run or binary output. Deterministic tests also cover incompatible platforms, Program packaging, wrong receipts, ordered failure, invalid environment grants, and publication integrity. Explicit package outputs stay in per-step stage and archive directories. The verified store identity includes engine, build fingerprint, role, configuration, target, platform and architecture, plus the hashed file evidence in its receipt. Ordinary package reports carry the variant and command, with exact installation identity in named plan/doctor and the engine's target receipt. [Publication controls](unreal-package-qualification.md#configuration-aware-publication)
 
+[UE-01 retail strict results and controls](unreal-package-qualification.md#ue-01-launcher-590-final) · [Format 2 reproduction](unreal-fixture-reproduction.md#ue-01-strict-legacy-pak-on-launcher-final)
+
 ## Follow-ups and boundaries
 
 1. **Source Client and Server packaging.** On a separately authorized worker with the same provisioned source revision, build and inspect AutomationTool, select a standalone environment with the required SDK and compiler dependencies, then run ordinary Win64 Development packages for the exact Client and Server targets. Verify UAT stage, archive and target receipts before claiming execution support.
 2. **Lyra discovery.** Qualify read-only evidence for UE platform extensions and target rules that require evaluation. Preserve the existing fail-closed behavior until exact-role and ambiguity controls pass. Retest Dark Hephy on a disposable Lyra copy.
-3. **Strict 5.9.0 final.** Qualify the final editor, UAT, cooker and UnrealPak fingerprints with clean and contaminated inventories and a Development or DebugGame boot and publication replay. Strict capability stays disabled for this build.
-4. **Other combinations.** Linux and macOS Unreal execution, Shipping boot, and unexercised role/configuration combinations have no real execution qualification here. The local checks cover the shared CI CLI contracts on Windows. Agent setup and report retention on individual CI services need their own runs.
+3. **Other combinations.** Linux and macOS Unreal execution, Shipping boot, and unexercised role/configuration combinations have no real execution qualification here. The local checks cover the shared CI CLI contracts on Windows. Agent setup and report retention on individual CI services need their own runs.
 
 Compact BLD-08 receipts are retained locally in `out/bld08-evidence`. Reproduction commands and earlier evidence locations are linked in the relevant rows above.

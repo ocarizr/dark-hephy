@@ -78,6 +78,24 @@ python -m pytest python/tests/test_unreal_native_qualification.py -k harbor_ship
 
 The probe builds HarborGameEditor, generates fixture maps and runs UAT through a named ordinary Shipping package. It checks the selected installation, exact target receipt and matching staged and archived executable digests. [Milestone 3 matrix](build-qualification.md)
 
+## UE-01 strict legacy Pak on Launcher final
+
+Use the same retail UE 5.9.0 final installation and toolchain as in the BLD-08 example. Run the tests serially from a native Release build and set the scratch root to an existing, short local path with space for four disposable cook workspaces, their stages, and the three archived QA payloads.
+
+~~~powershell
+$env:DARKHEPHY_BINARY = (Resolve-Path out/windows-x64/Release/darkhephy.exe).Path
+$env:DARKHEPHY_QUALIFY_UE59 = 'D:/EpicGames/UE/UE_5.9/UE_5.9'
+$env:DARKHEPHY_QUALIFICATION_OUT = 'D:/ue01'
+python -m pytest python/tests/test_unreal_package_cli.py -k 'environment_through_cli and 5.9.0' -s -rs
+python -m pytest python/tests/test_unreal_native_qualification.py -k 'ue59_final' -s -rs
+~~~
+
+The format 2 workflow builds HarborGameEditor and generates the maps with the exact Launcher editor. Each strict package selects the requested map and runs from an isolated copy. Development and DebugGame start that world first with no map override while the source project defaults to the second map. For Shipping, the harness sets the source default to the selected map and requests inventory without boot. The two pipelines publish each verified stage twice to one explicitly granted directory store. The harness checks the schema 2 keys, identities, file sizes and SHA-256 digests against the archived copies. The unrelated map control must fail before publication and preserve the store's files and digests.
+
+The companion probe copies the required fingerprints and read-only platform metadata to a scratch mirror. It runs plan against the exact set, then substitutes the editor command, cooker module, AutomationTool and UnrealPak individually. It also tests Preview 2 metadata, a mismatched editor BuildId, and a missing installed-build marker. Plan, doctor and run must reject each changed set before setup or run output.
+
+Keep `engine.json`, `ue01-result.json`, the CLI and tool invocation and exit receipts, the inventories, the target and QA receipts, and the relevant boot and tool log lines before removing generated projects, stages and catalog payloads. [UE-01 results](unreal-package-qualification.md#ue-01-launcher-590-final)
+
 ## BLD-03D source compilation
 
 Use a provisioned UE 5.9.0 source checkout at official release revision `3eff67728f3af055923319b71972e86b39cc77bd`, CL 0. Run Epic's `Setup.bat` and `GenerateProjectFiles.bat` for that checkout before enabling the probes. Check for its bundled .NET, Win64 registration and built UBT, a supported MSVC x64 toolchain, Windows SDK 10.0.26100.0 and sufficient memory and scratch space. Use the CLI from the [native build](native-development.md). An editor executable and AutomationTool are optional for this compilation exercise. The engine supplies their independent lifecycle observations.

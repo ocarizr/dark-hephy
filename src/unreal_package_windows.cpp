@@ -163,15 +163,37 @@ constexpr BuildFingerprint ue58_files[] = {
      "9fa2254f686132d65d30dcfdca8991885b45d6f37f6cef4dd5f8618bd9902705"},
     {"Config/BaseEngine.ini", "6ca4023652e67d6e2cda2a33bf1373f9fca45c738228654ea37c227d2438258c"},
 };
-// Identity for engine.default environment inspection. Strict packaging uses its own fingerprints.
-constexpr BuildFingerprint ue59_environment_files[] = {
+constexpr BuildFingerprint ue59_files[] = {
     {"Build/Build.version", "1965dacf6d9f44b2d72e594db5dbc3441625f7a8a0ec996ffca9ca4e90bae624"},
     {"Build/InstalledBuild.txt", "09d4639f6caf23345877d7d36016ad256e1c5ced484d4eccf2ba0446d365c1b8"},
     {"Binaries/Win64/UnrealEditor.modules",
      "78e2f2de667138f811f5568ba7935f365381aa679d4001f60981bf37a95ebb3a"},
+    {"Binaries/Win64/UnrealEditor-Cmd.exe",
+     "54813a1029d6cf72e4dbb5306511001a095297ad9ba9ed5a088969ec0320cd60"},
+    {"Binaries/Win64/UnrealEditor-UnrealEd.dll",
+     "2e045b99b7d20da65f7a3a94759452985287f56332326ce515078f936904b56b"},
+    {"Binaries/Win64/UnrealPak.exe", "2ce7509ebfcfddc89647279869fb9cd865ee5aef7d1d8cda7afda3736db7c149"},
+    {"Binaries/DotNET/AutomationTool/AutomationTool.dll",
+     "3ce5db4d37dc6f6da615c7da2a2219d9dfbb0336e295827a5825e59ff696950e"},
+    {"Binaries/DotNET/AutomationTool/AutomationScripts/Scripts/net10.0/AutomationScripts.Automation.dll",
+     "2f2f73c4aed531894126f390d733f8d62cd332dcbc4805640082440d89731aaa"},
+    {"Config/BaseEngine.ini", "6d72fbbe6b677c5a2b4da7ce8253e46edda246f41abb8b95b9265b170eb1b67a"},
+    {"Binaries/ThirdParty/DotNet/10.0/win-x64/dotnet.exe",
+     "b0c217202f18a60ae743f822612e5e6a618396260c2b76a2d5031267b056a6ef"},
+    {"Plugins/FX/Cascade/Cascade.uplugin",
+     "66a64a95685992556d005b0fa67e4acd3d7a3db2526bfdde824eac4b7b272361"},
+    {"Plugins/FX/Cascade/Binaries/Win64/UnrealEditor-CascadeRuntime.dll",
+     "ba03bb59ad9d9399b14f27cbe148b33aa8a508bd1728591bd3de21cb4dad58cf"},
+    {"Plugins/FX/Cascade/Binaries/Win64/UnrealEditor-CascadeVertexFactories.dll",
+     "77fb755f9349a92879b496a9af0cb0e22e63715d2c0ff6de5f03f035378e39a7"},
+    {"Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.dll",
+     "b79a091764bbcc3b86704419dffab3fb926637857e34819befb99594a1e6a48e"},
 };
 
 constexpr auto empty_startup_project = R"({"FileVersion":3,"DisableEnginePluginsByDefault":true})";
+// The modular Cascade renderer settings register their CVars during cooker startup in 5.9.
+constexpr auto cascade_startup_project =
+    R"({"FileVersion":3,"DisableEnginePluginsByDefault":true,"Plugins":[{"Name":"Cascade","Enabled":true}]})";
 
 constexpr SelectedPackageBuild qualified_builds[] = {
     {dh::QualifiedUnrealBuild::ue53, "Epic Launcher Unreal 5.3.2 CL 29314046 / BuildId 27405482", ue53_files,
@@ -189,6 +211,8 @@ constexpr SelectedPackageBuild qualified_builds[] = {
      empty_startup_project, "-DPCVars=cook.displaymode=4"},
     {dh::QualifiedUnrealBuild::ue58, "Epic Launcher Unreal 5.8.4 CL 58902052 / BuildId 55116800", ue58_files,
      empty_startup_project},
+    {dh::QualifiedUnrealBuild::ue59, "Epic Launcher Unreal 5.9.0 CL 61469031 / BuildId 61469031", ue59_files,
+     cascade_startup_project},
 };
 
 const SelectedPackageBuild *selected_package_build(const fs::path &root, dh::HostTarget target)
@@ -745,11 +769,6 @@ UnrealBuildIdentity identify_unreal_environment(const fs::path &root)
         return matches(version_file, version_digest) && matches(installed_file, installed_digest) &&
                matches(modules_file, modules_digest);
     };
-    if (matches_identity(ue59_environment_files))
-    {
-        return qualified_unreal_identity(QualifiedUnrealBuild::ue59);
-    }
-
     for (const auto &build : qualified_builds)
     {
         if (matches_identity(build.fingerprints))
