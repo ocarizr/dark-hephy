@@ -32,8 +32,8 @@ The checked-out Epic release was revision `3eff67728f3af055923319b71972e86b39cc7
 | --- | --- | --- |
 | HarborGame | Game compiled | Project executable |
 | HarborGameEditor | Editor compiled | Runtime, editor and Harbor Signals modules. Editor BuildId `de2c7735-5a39-4643-ab7e-bac6bf461b37`. |
-| HarborGameClient | Client compiled | UE-02 ordinary package passed with the executable under WindowsClient. |
-| HarborGameServer | Server compiled | UE-02 ordinary package passed with the executable under WindowsServer. |
+| HarborGameClient | Client compiled | UE-02 ordinary package passed from the clean source checkout under `WindowsClient`. [Cold run](#ue-02-clean-source-checkout) |
+| HarborGameServer | Server compiled | UE-02 ordinary package passed from the clean source checkout under `WindowsServer`. [Cold run](#ue-02-clean-source-checkout) |
 | HarborTool | Program compiled | Engine-side target receipt and project-side Program executable. |
 | LyraEditor | Explicit named build rejected before output creation | Direct Epic Build.bat/UBT build passed with matching Editor receipt and Lyra DLLs. Lyra's `Platforms` and unresolved rules block Dark Hephy discovery. |
 
@@ -49,6 +49,19 @@ Both Dark Hephy packages returned exit 0 after AutomationTool completed build, c
 UE-02 used the bundled .NET SDK 10.0.203, MSVC 14.50.35739 from family 14.50.35717, and Windows SDK 10.0.26100.0. The engine revision, UAT and UBT invocations, project receipts, staging manifests, elapsed times and binary hashes are retained on the qualification host in `out/retired-evidence/ue02`. [UE-02 reproduction](unreal-fixture-reproduction.md#ue-02-ordinary-client-and-server-on-590-source)
 
 In the pipeline-managed setup replay, named plan and doctor reported an AutomationTool action while `AutomationTool.dll` was held aside. Setup built and initialized it through Epic's `RunUAT.bat -List`. The following Server package completed all UAT phases with matching 204,458,496-byte stage and archive executables. A subsequent plan reported `ready` with an empty setup action list. The separate replay evidence is under `out/retired-evidence/ue02/source-setup-review-live`.
+
+### UE-02 clean source checkout
+
+On December 11, 2026, both named HarborGame pipelines passed ordinary Win64 x64 Development packaging on a fresh linked worktree at revision `3eff67728f3af055923319b71972e86b39cc77bd`, CL 0. The initial Git status and clean preview were empty. The worktree started without the bundled .NET SDK, UBT, AutomationTool, the Editor, ShaderCompileWorker, UnrealPak or the Windows bootstrap executable. The run used a separate copy of Epic's dependency download cache and existing HarborGame fixture maps. The original engine checkout and caches were preserved.
+
+Named plan and doctor reported both pipelines as `preparable` against the clean worktree. The Client pipeline's leading `setup` ran GitDependencies and built the required tools with Epic's checkout-local build scripts. The Development Editor completed 9,644 actions in 2h 49m. **Dark Hephy's setup made `Setup.bat` and `GenerateProjectFiles.bat` unnecessary for this run.** The Server pipeline included its own `setup` step and reused the tools prepared by the Client on the same worktree. Its plan reported `ready` with no pending setup actions.
+
+| Target | Output | Pipeline elapsed | Executable bytes | Matching stage and archive SHA-256 |
+| --- | --- | ---: | ---: | --- |
+| `HarborGameClient` | `WindowsClient` | 3h 17m 33s | 223,294,464 | `cd7713d8d373cfa7d5ed280e4835c7d575687228cc5a22cba16f5592b8a8467d` |
+| `HarborGameServer` | `WindowsServer` | 11m 28s | 204,442,112 | `c25fc41454bb494985455a9cb565e29e5ff93264e7653a238ea14765e1c0aa95` |
+
+Both runs returned exit 0 through UAT build, cook, stage and archive. The qualification verified the named Client and Server receipts and measured the staged and archived executables independently. The cold-start inventory, plans, setup receipts, UAT logs and hashes are retained on the qualification host under `out/retired-evidence/ue02/cold`.
 
 ## Delivered code and evidence
 
