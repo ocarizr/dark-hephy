@@ -866,10 +866,7 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
         std::string maps;
         for (const auto &scene : options.scenes)
         {
-            if (!dh::package_id(scene.asset_id).starts_with("/game/"))
-            {
-                throw std::runtime_error("Selected Unreal scene must be a /Game map: " + scene.asset_id);
-            }
+            dh::require_unreal_game_map(scene.asset_id);
 
             if (!maps.empty())
             {

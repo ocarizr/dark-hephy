@@ -10,6 +10,7 @@
       <Item Name="Value">value</Item>
       <Item Name="Source">source</Item>
       <Item Name="Reference">reference</Item>
+      <Item Name="String Template">string_template</Item>
       <Item Name="Exported">exported</Item>
       <Item Name="Declared Type">declared_type</Item>
       <Item Name="Environment Source">environment_source</Item>

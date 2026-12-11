@@ -1,0 +1,21 @@
+format 2
+
+parameter branch {
+    type = string
+    source = env("DARKHEPHY_INPUT_BRANCH")
+    default = "local"
+}
+
+parameter build_number { type = integer default = 1 }
+
+engine unreal {
+    project = "Harbor/Harbor.uproject"
+    scenes = { harbor = "/Game/Maps/Harbor" }
+}
+
+store qa { provider = directory path = "artifacts/${branch}/${build_number}" }
+
+pipeline qa_drop {
+    package { scenes = [@harbor] strict = true }
+    publish { to = @qa }
+}

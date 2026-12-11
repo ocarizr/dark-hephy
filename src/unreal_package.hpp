@@ -30,6 +30,7 @@ struct PakPackage
 };
 
 std::string package_id(std::string_view name);
+void require_unreal_game_map(std::string_view asset_id);
 ExpectedPackages expected_packages(const PackageGraph &graph, const PackageReasons &selected,
                                    const PackageReasons &startup);
 PackageReasons selected_package_roots(const ResolvedPackageOptions &options);

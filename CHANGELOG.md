@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.3.10
+
+### Added
+
+- Interpolate immutable public values in format 2 string templates, including typed string defaults, module values and artifact destinations. Resolve and validate the effective values before workflow execution.
+
 ## 0.3.9
 
 ### Added

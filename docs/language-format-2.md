@@ -1,6 +1,6 @@
 # The .dh language, edition 2
 
-This is the specification for format 2. Dark Hephy 0.3.2 added CLI support for format 2 literals and explicit references. Dark Hephy 0.3.3 adds namespace-aware binding and reference diagnostics for format 2. The [edition 1 guide](language.md) documents the earlier syntax. Dark Hephy 0.3.4 uses format 2 for new scaffolds, examples and walkthroughs. Dark Hephy 0.3.7 adds [lexically scoped variables and local modules](#variables-and-modules). Dark Hephy 0.3.8 adds typed parameter defaults and reads in compatible fields. Dark Hephy 0.3.9 adds external parameter sources and named secret stores.
+This is the specification for format 2. Dark Hephy 0.3.2 added CLI support for format 2 literals and explicit references. Dark Hephy 0.3.3 adds namespace-aware binding and reference diagnostics for format 2. The [edition 1 guide](language.md) documents the earlier syntax. Dark Hephy 0.3.4 uses format 2 for new scaffolds, examples and walkthroughs. Dark Hephy 0.3.7 adds [lexically scoped variables and local modules](#variables-and-modules). Dark Hephy 0.3.8 adds typed parameter defaults and reads in compatible fields. Dark Hephy 0.3.9 adds external parameter sources and named secret stores. Dark Hephy 0.3.10 adds string templates.
 
 ## Edition selection
 
@@ -46,8 +46,8 @@ parameter_field = "type", "=", identifier | "default", "=", initializer
 secret_store  = "secret_store", identifier, "{", "provider", "=", identifier, "}" ;
 secret        = "secret", identifier, "{", "store", "=", reference, "}" ;
 consume       = "consume_secret", "{", "input", "=", reference, "}" ;
-initializer   = string | boolean | integer | identifier | reference | variable_ref ;
-string_value  = string | variable_ref ;
+initializer   = template | boolean | integer | identifier | reference | variable_ref ;
+string_value  = template | variable_ref ;
 enum_value    = identifier | variable_ref ;
 ref_value     = reference | variable_ref ;
 bool_value    = boolean | variable_ref ;
@@ -81,6 +81,8 @@ lower         = "a" … "z" ;
 digit         = "0" | nonzero ;
 nonzero       = "1" … "9" ;
 string        = '"', { string_char | escape }, '"' ;
+template      = '"', { string_char | escape | placeholder }, '"' ;
+placeholder   = "${", identifier, [ ".", identifier ], "}" ;
 escape        = "\", ( '"' | "\" | "/" | "${" ) ;
 ```
 
@@ -88,19 +90,34 @@ The input must be UTF-8 with valid Unicode scalar values. An optional UTF-8 BOM 
 
 A `string_char` is an unescaped Unicode scalar other than a double quote, backslash or U+0000 through U+001F. A raw dollar immediately followed by a source `{` is also excluded. The `\"`, `\\` and `\/` escapes decode to double quote, backslash and slash. Strings cannot span lines, and other escapes, including JSON `\n` and `\u`, are errors. Integer literals are base 10 and must fit signed 64 bits. There is no unary plus, separator or leading zero on a multi-digit integer. Integer literals are accepted in variable initializers and parameter defaults. The edition number is a header token, and a version pin such as `"3.13.2"` is a string. The boolean literals are bare `true` and `false`. Bare identifiers in enum and provider positions are interpreted only in the field's domain. An identifier spelling such as `test` is allowed in a declaration name where the namespace permits it.
 
-### Reserved interpolation
+### String templates
 
-An unescaped `${` in a format 2 string is an error, even without a closing brace.
+Use `${name}` or `${alias.name}` inside a quoted template to render a public value. Templates are valid in `let` initializers, `string` parameter defaults, and the string-valued fields `engine.project`, `engine.scenes` asset IDs, directory store `path`, environment requirement `version`, and build or package `target`. Imports and `env("NAME")` require literal strings. Provider IDs, resource references and other structural fields use their original grammar. Operator profile values and provider identities have no template evaluation.
 
-Write `\${` to include the two literal characters dollar and opening brace in a string. Recognize escapes and the reserved opener in a single left-to-right scan of the source. An escaped opener contributes literal characters, and decoded text is never rescanned for markers. In a string, a dollar without an immediately following opening brace is ordinary text.
+Each placeholder uses the lexical scope of the template. A pipeline-local name shadows an entry global. A global used from a pipeline still resolves its own placeholders in the entry scope. An imported template uses its declaring module's scope. Qualified reads can access only exports. Forward references work in templates, and placeholders participate in cycle checks, including those in overridden defaults.
 
-| Source string | Result |
+| Public type | Rendered text |
 | --- | --- |
-| `"out/\${build}"` | Literal text `out/${build}` |
-| `"out/\\\${build}"` | Literal text `out/\${build}` with one backslash |
-| `"out/$build"` | Literal text `out/$build` |
-| `"out/${build}"` | Error at `$`. Write `"out/\${build}"` for literal text. |
-| `"out/\\${build}"` | Error at `$`. The first two backslashes form the backslash escape. |
+| `string` | The exact value, including empty text |
+| `boolean` | `true` or `false` |
+| `integer` | Signed base-ten digits with no leading zeros or plus sign |
+| `role`, `configuration`, `platform` | The canonical lowercase domain member, such as `game`, `development`, or `windows` |
+| `store`, `environment`, `scene` | Rejected. Use a typed reference or read in the corresponding field. |
+| Secret input | Rejected. Use an operator-approved `consume_secret` step. |
+
+A template produces a string. Its field validates the resulting text under the existing rules, including target syntax, version pins and directory-store authorization and containment. When `check` lacks a required public input, it still validates the template's syntax, scope and types and defers checks that need the concrete text. Plan, named doctor and run use the effective public input values. Format 2 named doctor JSON includes the authorized path for each selected publication.
+
+Adjacent placeholders are allowed. A placeholder requires a nonempty identifier or a single alias and identifier, with no spaces, and a closing brace. Malformed placeholders and lookup errors point to the original dollar byte, including when the template is in an imported file.
+
+Write `\${` to include a literal dollar and opening brace. Escapes and placeholders are recognized in one left-to-right pass. Decoded escapes and inserted text are never rescanned. A dollar without an immediately following opening brace is ordinary text. The definition never evaluates shell expressions. Text from CLI inputs and explicitly named environment variables can contain marker-shaped text and stays literal when inserted.
+
+| Source string | Result, given `let build = 42` |
+| --- | --- |
+| `"out/\${build}"` | `out/${build}` |
+| `"out/\\\${build}"` | `out/\${build}` |
+| `"out/$build"` | `out/$build` |
+| `"out/${build}"` | `out/42` |
+| `"out/\\${build}"` | `out/\42` |
 
 ## Variables and modules
 
@@ -184,6 +201,18 @@ In `package.scenes`, combine literal scene references and scene reads in a singl
 Copy [Build.dh](../examples/typed-parameters/Build.dh) and [defaults.dh](../examples/typed-parameters/defaults.dh) to the same directory above a Harbor project with the two declared maps. Adjust `project_path` and the asset IDs for your project. The imported `development` member supplies `$flavor`. You can use the same bare member as a literal default. The package selects Night then Harbor, boots Harbor and verifies the package using the pipeline-local `$verify`. Publication uses the store default `@qa`.
 
 Run `darkhephy check`. On a qualified Win64 Launcher installation, run `darkhephy plan qa_drop --engine UE_ROOT --json` and `darkhephy run qa_drop --engine UE_ROOT`. Supply your actual engine root. The example publishes to the relative `artifacts/qa` store under the definition directory. The usual adapter qualification and operator authorization rules apply.
+
+### Publish to a branch and build directory
+
+Copy the [interpolated drop definition](../examples/interpolated-drop/Build.dh) above a Harbor project with the declared map, or adjust the project path and map for your project. The directory store resolves `artifacts/${branch}/${build_number}` relative to the definition. Set `DARKHEPHY_INPUT_BRANCH` on the worker or use `--input branch=preview`. The example defaults to branch `local` and build number `1`.
+
+On a qualified Win64 Launcher installation, use the same inputs and engine root for plan and run. The run verifies the selected scene in the strict package before publishing under `artifacts/preview/42`. The directory still needs to satisfy the operator's store grant when a profile is active.
+
+```text
+darkhephy check --input branch=preview --input build_number=42
+darkhephy plan qa_drop --engine UE_ROOT --input branch=preview --input build_number=42 --json
+darkhephy run qa_drop --engine UE_ROOT --input branch=preview --input build_number=42
+```
 
 ## Secret stores and inputs
 
@@ -342,5 +371,5 @@ Use the complete Harbor files as the baseline. Apply each change independently. 
 | Format 2, set `strict = "true"` or `strict = 1` | Reject at the value. A boolean is required. |
 | Format 2, set `target = HarborGame` or `version = 3` | Reject at the value. A quoted literal is required. |
 | Format 2, set `target = $name` when `name` is undeclared | Reject at `$` with an unknown binding diagnostic. |
-| Format 2, set the store path to `"artifacts/${name}"` | Reject at `$`. Interpolation is reserved. |
+| Format 2, set the store path to `"artifacts/${name}"` | Resolve the scalar binding `name` and validate the resulting path. If it is undeclared, reject at `$`. |
 | Format 1, apply `to = @qa` or `configuration = development` | Reject under the format 1 grammar, which requires quoted values in both fields. |

@@ -128,7 +128,12 @@ struct ModuleImport
 };
 
 using Imports = std::map<std::string, ModuleImport, std::less<>>;
-using FieldReads = std::map<size_t, VariableReference>;
+using FieldReads = std::map<size_t, std::variant<VariableReference, StringTemplate>>;
+
+bool deferred_string(SourceLocation source)
+{
+    return source.token == SourceToken::VariableReference || source.token == SourceToken::StringTemplate;
+}
 
 std::string_view type_name(ValueType type)
 {
@@ -183,7 +188,8 @@ struct BareInitializer
     std::string spelling;
 };
 
-using Initializer = std::variant<VariableValue, VariableReference, BareInitializer, Located<std::string>>;
+using Initializer =
+    std::variant<VariableValue, VariableReference, BareInitializer, Located<std::string>, StringTemplate>;
 
 ValueType value_type(const VariableValue &value)
 {
@@ -278,6 +284,8 @@ std::string_view token_name(SourceToken kind)
         return "a reference";
     case SourceToken::VariableReference:
         return "a variable reference";
+    case SourceToken::StringTemplate:
+        return "a string template";
     case SourceToken::UnboundInput:
         return "an unbound input";
     case SourceToken::Boolean:
@@ -1076,7 +1084,7 @@ class Reader
     Located<environment::Version> numeric_version()
     {
         const auto spelling = string_field();
-        if (spelling.source.token == SourceToken::VariableReference)
+        if (deferred_string(spelling.source))
         {
             return {{}, spelling.source};
         }
@@ -1103,7 +1111,7 @@ class Reader
             {
             case EngineField::Project: {
                 auto project = string_field();
-                if (project.value.empty() && project.source.token != SourceToken::VariableReference)
+                if (project.value.empty() && !deferred_string(project.source))
                 {
                     fail("expected a project path", project.source);
                 }
@@ -1156,7 +1164,7 @@ class Reader
             auto value = field == StoreField::Provider && explicit_values()
                              ? identifier_value("a bare store provider ID")
                              : string_field();
-            if (value.value.empty() && value.source.token != SourceToken::VariableReference)
+            if (value.value.empty() && !deferred_string(value.source))
             {
                 fail("expected a nonempty store field", value.source);
             }
@@ -1261,8 +1269,7 @@ class Reader
                 break;
             case BuildStepField::Target: {
                 auto target = string_field();
-                if (target.source.token != SourceToken::VariableReference &&
-                    !build::valid_target_name(target.value))
+                if (!deferred_string(target.source) && !build::valid_target_name(target.value))
                 {
                     fail("invalid build target name: expected an ASCII identifier", target.source);
                 }
@@ -1340,10 +1347,8 @@ class Reader
         return text.substr(0, length);
     }
 
-    VariableReference variable_reference()
+    VariableReference named_reference(std::string_view token, SourceLocation source, std::string_view error)
     {
-        const auto start = location();
-        const auto token = bare_token().substr(1);
         const auto dot = token.find('.');
         auto name = token;
         std::string_view alias;
@@ -1355,13 +1360,35 @@ class Reader
 
         if (!valid_identifier(name) || (dot != std::string_view::npos && !valid_identifier(alias)))
         {
-            fail("invalid variable reference: expected $name or $alias.name", start);
+            variable_error(std::string(error), source);
         }
 
+        return {std::string(alias), std::string(name), {source, std::string(source_file)}};
+    }
+
+    VariableReference variable_reference()
+    {
+        const auto start = location();
+        const auto token = bare_token().substr(1);
         offset += 1 + token.size();
-        return {std::string(alias),
-                std::string(name),
-                {span(start, SourceToken::VariableReference), std::string(source_file)}};
+        return named_reference(token, span(start, SourceToken::VariableReference),
+                               "invalid variable reference: expected $name or $alias.name");
+    }
+
+    VariableReference interpolation()
+    {
+        const SourceLocation start{offset + 1};
+        offset += interpolation_opener.size();
+        const auto text = input.substr(offset);
+        const auto end = text.find_first_of("}\"\r\n");
+        if (end == std::string_view::npos || text[end] != '}')
+        {
+            variable_error("unclosed interpolation: expected '}'", start);
+        }
+
+        offset += end + 1;
+        return named_reference(text.substr(0, end), span(start, SourceToken::StringTemplate),
+                               "invalid interpolation: expected ${name} or ${alias.name}");
     }
 
     std::int64_t integer_literal(std::string_view token)
@@ -1383,8 +1410,16 @@ class Reader
         {
         case SourceToken::VariableReference:
             return {variable_reference(), start};
-        case SourceToken::String:
-            return {VariableValue{quoted()}, start};
+        case SourceToken::String: {
+            StringTemplate value;
+            value.literal = quoted(&value.interpolations);
+            if (!value.interpolations.empty())
+            {
+                return {std::move(value), start};
+            }
+
+            return {VariableValue{std::move(value.literal)}, start};
+        }
         case SourceToken::Boolean:
             offset += token.size();
             return {VariableValue{token == "true"}, start};
@@ -1450,6 +1485,18 @@ class Reader
         if (auto *reference = std::get_if<VariableReference>(&initializer.value))
         {
             variable.reference = std::move(*reference);
+            return;
+        }
+
+        if (auto *value = std::get_if<StringTemplate>(&initializer.value))
+        {
+            if (variable.declared_type && *variable.declared_type != ValueType::String)
+            {
+                fail("expected " + std::string(type_name(*variable.declared_type)) + ", got string",
+                     initializer.source);
+            }
+
+            variable.string_template = std::move(*value);
             return;
         }
 
@@ -1706,7 +1753,16 @@ class Reader
             return {{}, *source};
         }
 
-        return string_value();
+        const auto start = location();
+        StringTemplate value;
+        value.literal = quoted(&value.interpolations);
+        if (value.interpolations.empty())
+        {
+            return {std::move(value.literal), span(start, SourceToken::String)};
+        }
+
+        field_reads->emplace(start.byte, std::move(value));
+        return {{}, span(start, SourceToken::StringTemplate)};
     }
 
     Located<std::string> reference_field(std::string_view expected)
@@ -1819,7 +1875,7 @@ class Reader
         expect(delimiter);
     }
 
-    std::string quoted()
+    std::string quoted(std::vector<Interpolation> *interpolations = nullptr)
     {
         if (!remaining().starts_with('"'))
         {
@@ -1838,7 +1894,13 @@ class Reader
             const SourceLocation start{offset + 1};
             if (explicit_values() && input.substr(offset).starts_with(interpolation_opener))
             {
-                fail(R"(interpolation syntax is reserved; use \${ for literal text)", start);
+                if (!interpolations)
+                {
+                    variable_error(R"(expected a literal string; use \${ for literal text)", start);
+                }
+
+                interpolations->push_back({value.size(), interpolation()});
+                continue;
             }
 
             char c = input[offset++];
@@ -2055,6 +2117,7 @@ void apply_inputs(Definition &file, const Inputs &inputs)
         }
     }
 
+    std::map<std::string, std::optional<std::string>, std::less<>> environment_values;
     for (auto &[name, variable] : file.globals)
     {
         if (!variable.declared_type)
@@ -2064,30 +2127,39 @@ void apply_inputs(Definition &file, const Inputs &inputs)
 
         const auto type = *variable.declared_type;
         const auto explicit_value = inputs.explicit_values.find(name);
-        std::optional<std::string> environment_value;
-        if (explicit_value == inputs.explicit_values.end() && variable.environment_source &&
-            inputs.environment && !inputs.structural)
+        const bool supplied = explicit_value != inputs.explicit_values.end();
+        const std::string *value = supplied ? &explicit_value->second : nullptr;
+        if (!supplied && variable.environment_source && inputs.environment && !inputs.structural)
         {
-            environment_value = inputs.environment(variable.environment_source->value);
+            const auto &source = variable.environment_source->value;
+            auto [cached, inserted] = environment_values.try_emplace(source);
+            if (inserted)
+            {
+                cached->second = inputs.environment(source);
+            }
+
+            if (cached->second)
+            {
+                value = &*cached->second;
+            }
         }
 
-        if (explicit_value != inputs.explicit_values.end() || environment_value)
+        if (value)
         {
-            const auto &value =
-                explicit_value != inputs.explicit_values.end() ? explicit_value->second : *environment_value;
-            variable.value = external_input(file, type, value);
+            variable.value = external_input(file, type, *value);
             if (!variable.value)
             {
-                binding_error(
-                    variable.source,
-                    "invalid input '" + name + "': expected " + std::string(type_name(type)) +
-                        (environment_value ? " from env(" + variable.environment_source->value + ")" : ""));
+                binding_error(variable.source,
+                              "invalid input '" + name + "': expected " + std::string(type_name(type)) +
+                                  (supplied ? "" : " from env(" + variable.environment_source->value + ")"));
             }
 
             variable.reference.reset();
             variable.resource_literal.reset();
+            variable.string_template.reset();
         }
-        else if (!variable.value && !variable.reference && !variable.resource_literal)
+        else if (!variable.value && !variable.reference && !variable.resource_literal &&
+                 !variable.string_template)
         {
             if (!inputs.structural)
             {
@@ -2100,8 +2172,100 @@ void apply_inputs(Definition &file, const Inputs &inputs)
     }
 }
 
+const VariableValue &lookup_value(const Definition &file, const VariableScope &scope,
+                                  const BoundImports &imports, const VariableScope *globals,
+                                  const VariableReference &reference)
+{
+    if (reference.alias.empty())
+    {
+        if (const auto local = scope.find(reference.name); local != scope.end())
+        {
+            return *local->second.value;
+        }
+
+        if (reference.source.span.token == SourceToken::StringTemplate &&
+            (!globals || !globals->contains(reference.name)) && file.secret_inputs.contains(reference.name))
+        {
+            binding_error(reference.source, "cannot interpolate secret input '" + reference.name + "'");
+        }
+    }
+
+    return external_value(reference, imports, globals);
+}
+
+enum class TemplateBinding
+{
+    Validate,
+    Resolve,
+};
+
+void append_scalar(std::string &text, const VariableValue &value)
+{
+    switch (value_type(value))
+    {
+    case ValueType::String:
+        text += std::get<std::string>(value);
+        break;
+    case ValueType::Boolean:
+        text += std::get<bool>(value) ? "true" : "false";
+        break;
+    case ValueType::Integer:
+        text += std::to_string(std::get<std::int64_t>(value));
+        break;
+    case ValueType::Role:
+        text += build::role_name(std::get<build::BuildRole>(value));
+        break;
+    case ValueType::Configuration:
+        text += build::configuration_name(std::get<build::BuildConfiguration>(value));
+        break;
+    case ValueType::Platform:
+        text += build::platform_name(std::get<build::TargetPlatform>(value));
+        break;
+    default:
+        throw std::logic_error("Expected a public scalar for interpolation");
+    }
+}
+
+VariableValue bind_template(const StringTemplate &value, const Definition &file, const VariableScope &scope,
+                            const BoundImports &imports, const VariableScope *globals, TemplateBinding mode)
+{
+    bool concrete = mode == TemplateBinding::Resolve;
+    std::string result;
+    size_t start = 0;
+    for (const auto &[offset, reference] : value.interpolations)
+    {
+        const auto &substitution = lookup_value(file, scope, imports, globals, reference);
+        const auto type = value_type(substitution);
+        if (std::ranges::find(resource_kinds, type) != std::end(resource_kinds))
+        {
+            binding_error(reference.source, "cannot interpolate " + std::string(type_name(type)) + " '" +
+                                                reference.name + "': expected a public scalar");
+        }
+
+        if (std::holds_alternative<UnboundInput>(substitution))
+        {
+            concrete = false;
+        }
+
+        if (concrete)
+        {
+            result.append(value.literal, start, offset - start);
+            append_scalar(result, substitution);
+            start = offset;
+        }
+    }
+
+    if (!concrete)
+    {
+        return UnboundInput{ValueType::String};
+    }
+
+    result.append(value.literal, start, std::string::npos);
+    return result;
+}
+
 void bind_variables(const Definition &file, VariableScope &scope, const BoundImports &imports,
-                    const VariableScope *globals = nullptr)
+                    const VariableScope *globals = nullptr, TemplateBinding mode = TemplateBinding::Resolve)
 {
     for (auto &[name, variable] : scope)
     {
@@ -2114,6 +2278,23 @@ void bind_variables(const Definition &file, VariableScope &scope, const BoundImp
         }
     }
 
+    struct Frame
+    {
+        VariableScope::iterator binding;
+        size_t next_dependency = 0;
+    };
+
+    const auto dependency = [](const Variable &variable, size_t index) -> const VariableReference * {
+        if (variable.string_template && index < variable.string_template->interpolations.size())
+        {
+            return &variable.string_template->interpolations[index].reference;
+        }
+
+        return index == 0 && variable.reference ? &*variable.reference : nullptr;
+    };
+
+    std::vector<Frame> chain;
+    std::set<const Variable *> visiting;
     for (auto current = scope.begin(); current != scope.end(); ++current)
     {
         if (current->second.value)
@@ -2121,47 +2302,55 @@ void bind_variables(const Definition &file, VariableScope &scope, const BoundImp
             continue;
         }
 
-        std::vector<VariableScope::iterator> chain;
-        std::set<const Variable *> visited;
-        auto next = current;
-        const VariableValue *resolved = nullptr;
-        while (!next->second.value)
+        chain.push_back({current});
+        visiting.insert(&current->second);
+        while (!chain.empty())
         {
-            chain.push_back(next);
-            visited.insert(&next->second);
-            const auto &reference = *next->second.reference;
-            const auto target = reference.alias.empty() ? scope.find(reference.name) : scope.end();
-            if (target == scope.end())
+            auto &frame = chain.back();
+            auto &variable = frame.binding->second;
+            if (const auto *reference = dependency(variable, frame.next_dependency++))
             {
-                resolved = &external_value(reference, imports, globals);
-                break;
-            }
-
-            if (visited.contains(&target->second))
-            {
-                std::string cycle;
-                for (auto link = std::ranges::find(chain, target); link != chain.end(); ++link)
+                const auto target = reference->alias.empty() ? scope.find(reference->name) : scope.end();
+                if (target == scope.end() || target->second.value)
                 {
-                    cycle += (*link)->first + " -> ";
+                    continue;
                 }
 
-                throw std::invalid_argument(variable_diagnostic(
-                    reference.source, "cyclic variable binding: " + cycle + target->first));
+                if (!visiting.insert(&target->second).second)
+                {
+                    std::string cycle;
+                    for (auto link = std::ranges::find(chain, target, &Frame::binding); link != chain.end();
+                         ++link)
+                    {
+                        cycle += link->binding->first + " -> ";
+                    }
+
+                    binding_error(reference->source, "cyclic variable binding: " + cycle + target->first);
+                }
+
+                chain.push_back({target});
+                continue;
             }
 
-            next = target;
-        }
-
-        const auto &value = resolved ? *resolved : *next->second.value;
-        for (auto link = chain.rbegin(); link != chain.rend(); ++link)
-        {
-            auto &variable = (*link)->second;
-            if (const auto expected = variable.declared_type)
+            if (variable.string_template)
             {
-                require_type(value, *expected, variable.reference->source);
+                variable.value =
+                    bind_template(*variable.string_template, file, scope, imports, globals, mode);
+            }
+            else
+            {
+                const auto &reference = *variable.reference;
+                const auto &value = lookup_value(file, scope, imports, globals, reference);
+                if (const auto expected = variable.declared_type)
+                {
+                    require_type(value, *expected, reference.source);
+                }
+
+                variable.value = value;
             }
 
-            variable.value = value;
+            visiting.erase(&variable);
+            chain.pop_back();
         }
     }
 }
@@ -2169,9 +2358,10 @@ void bind_variables(const Definition &file, VariableScope &scope, const BoundImp
 class FieldBinder
 {
   public:
-    FieldBinder(const FieldReads &reads, const BoundImports &imports, const VariableScope &scope,
+    FieldBinder(const Definition &file, const std::string &source_file, const FieldReads &reads,
+                const BoundImports &imports, const VariableScope &scope,
                 const VariableScope *globals = nullptr)
-        : reads(reads), imports(imports), scope(scope), globals(globals)
+        : file(file), source_file(source_file), reads(reads), imports(imports), scope(scope), globals(globals)
     {
     }
 
@@ -2185,16 +2375,23 @@ class FieldBinder
 
     template <typename T> void bind(Located<T> &field, ValueType expected) const
     {
-        if (field.source.token != SourceToken::VariableReference)
+        if (!deferred_string(field.source))
         {
             return;
         }
 
-        const auto &reference = reads.at(field.source.byte);
-        const auto local = reference.alias.empty() ? scope.find(reference.name) : scope.end();
-        const auto &value =
-            local != scope.end() ? *local->second.value : external_value(reference, imports, globals);
-        require_type(value, expected, reference.source);
+        const auto &read = reads.at(field.source.byte);
+        const auto *reference = std::get_if<VariableReference>(&read);
+        const auto source = reference ? reference->source : VariableSource{field.source, source_file};
+        std::optional<VariableValue> expanded;
+        if (!reference)
+        {
+            expanded = bind_template(std::get<StringTemplate>(read), file, scope, imports, globals,
+                                     TemplateBinding::Resolve);
+        }
+
+        const auto &value = reference ? lookup_value(file, scope, imports, globals, *reference) : *expanded;
+        require_type(value, expected, source);
         if (std::holds_alternative<UnboundInput>(value))
         {
             field.source.token = SourceToken::UnboundInput;
@@ -2210,7 +2407,7 @@ class FieldBinder
             const auto version = environment::parse_version(std::get<std::string>(value));
             if (!version)
             {
-                binding_error(reference.source,
+                binding_error(source,
                               "expected a version with one to four unsigned 32-bit decimal components");
             }
 
@@ -2229,23 +2426,26 @@ class FieldBinder
 
     void require(SourceLocation source, bool valid, std::string_view message) const
     {
-        if (source.token == SourceToken::VariableReference && !valid)
+        if (deferred_string(source) && !valid)
         {
-            binding_error(reads.at(source.byte).source, message);
+            binding_error({source, source_file}, message);
         }
     }
 
   private:
+    const Definition &file;
+    const std::string &source_file;
     const FieldReads &reads;
     const BoundImports &imports;
     const VariableScope &scope;
     const VariableScope *globals;
 };
 
-void bind_definition_fields(Definition &file, const FieldReads &reads, const BoundImports &imports)
+void bind_definition_fields(Definition &file, const std::string &source_file, const FieldReads &reads,
+                            const BoundImports &imports)
 {
-    const FieldBinder entry(reads, imports, file.globals);
-    if (file.engine.project_source.token == SourceToken::VariableReference)
+    const FieldBinder entry(file, source_file, reads, imports, file.globals);
+    if (deferred_string(file.engine.project_source))
     {
         Located<std::string> project{std::move(file.engine.project), file.engine.project_source};
         entry.bind(project, ValueType::String);
@@ -2276,7 +2476,7 @@ void bind_definition_fields(Definition &file, const FieldReads &reads, const Bou
 
     for (auto &[name, pipeline] : file.pipelines)
     {
-        const FieldBinder fields(reads, imports, pipeline.variables, &file.globals);
+        const FieldBinder fields(file, source_file, reads, imports, pipeline.variables, &file.globals);
         fields.bind(pipeline.environment, ValueType::Environment);
         for (auto &step : pipeline.steps)
         {
@@ -2432,7 +2632,8 @@ Definition parse(std::string_view text, const std::filesystem::path &entry_file,
 {
     syntax::Imports imports;
     syntax::FieldReads reads;
-    auto definition = syntax::Reader(text, true, path_utf8(entry_file)).read(imports, reads);
+    const auto source_file = path_utf8(entry_file);
+    auto definition = syntax::Reader(text, true, source_file).read(imports, reads);
     for (const auto &[name, store] : definition.secret_inputs)
     {
         if (!definition.secret_stores.contains(store.value))
@@ -2450,7 +2651,8 @@ Definition parse(std::string_view text, const std::filesystem::path &entry_file,
             // Validate the lexical default graph even when a higher-priority input supplies its value.
             auto declarations = definition.globals;
             syntax::apply_inputs(definition, {.structural = true});
-            syntax::bind_variables(definition, definition.globals, imported);
+            syntax::bind_variables(definition, definition.globals, imported, nullptr,
+                                   syntax::TemplateBinding::Validate);
             definition.globals = std::move(declarations);
             definition.has_unbound_inputs = false;
         }
@@ -2462,7 +2664,7 @@ Definition parse(std::string_view text, const std::filesystem::path &entry_file,
             syntax::bind_variables(definition, pipeline.variables, imported, &definition.globals);
         }
 
-        syntax::bind_definition_fields(definition, reads, imported);
+        syntax::bind_definition_fields(definition, source_file, reads, imported);
     }
     else
     {

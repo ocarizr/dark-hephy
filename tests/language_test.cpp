@@ -247,6 +247,39 @@ engine unreal { project = "Game.uproject" }
             [] { dh::parse(R"(format 2 engine unreal { project = "\\${name}" })"); });
     }
 
+    TEST_METHOD(InterpolatesPublicScalarsWithoutRescanningText)
+    {
+        constexpr auto source = R"dh(format 2
+parameter first { type = string source = env("TAG") }
+parameter second { type = string source = env("TAG") }
+parameter number { type = integer default = -9223372036854775808 }
+parameter flag { type = boolean default = false }
+parameter role { type = role default = server }
+parameter config { type = configuration default = debuggame }
+parameter platform { type = platform default = windows }
+let tag = "${first}${second}"
+engine unreal { project = "\\${tag}/\${literal}/${number}/${flag}_${role}_${config}_${platform}" }
+)dh";
+        size_t reads = 0;
+        const auto environment = [&](std::string_view name) -> std::optional<std::string> {
+            Assert::IsTrue(name == "TAG");
+            ++reads;
+            return "${unknown}$(literal)";
+        };
+        const auto file =
+            dh::parse(source, {}, {.explicit_values = {{"second", "${other}"}}, .environment = environment});
+        Assert::AreEqual(size_t{1}, reads);
+        Assert::IsTrue(
+            file.engine.project ==
+            R"(\${unknown}$(literal)${other}/${literal}/-9223372036854775808/false_server_debuggame_windows)");
+
+        reads = 0;
+        const auto repeated = dh::parse(source, {}, {.environment = environment});
+        Assert::AreEqual(size_t{1}, reads);
+        Assert::IsTrue(std::get<std::string>(*repeated.globals.at("tag").value) ==
+                       "${unknown}$(literal)${unknown}$(literal)");
+    }
+
     TEST_METHOD(AcceptsPackageSelectionBeforeEngine)
     {
         const auto file = dh::parse(R"(format 1

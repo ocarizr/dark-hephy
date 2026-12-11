@@ -68,6 +68,7 @@ enum class SourceToken
     String,
     Reference,
     VariableReference,
+    StringTemplate,
     UnboundInput,
     Boolean,
     Integer,
@@ -125,6 +126,18 @@ struct VariableReference
     VariableSource source;
 };
 
+struct Interpolation
+{
+    size_t literal_offset;
+    VariableReference reference;
+};
+
+struct StringTemplate
+{
+    std::string literal;
+    std::vector<Interpolation> interpolations;
+};
+
 enum class ValueType
 {
     String,
@@ -162,6 +175,7 @@ struct Variable
     std::optional<ValueType> declared_type{};
     std::optional<Located<std::string>> resource_literal{};
     std::optional<Located<std::string>> environment_source{};
+    std::optional<StringTemplate> string_template{};
 };
 
 using VariableScope = std::map<std::string, Variable, std::less<>>;

@@ -345,7 +345,6 @@ def test_format_two_accepts_documented_variants(
             "@qa",
             "nearest preceding package",
         ),
-        ('path = "artifacts/qa"', 'path = "artifacts/${name"', "${name", "reserved"),
     ],
 )
 def test_format_two_reports_invalid_token(
@@ -3620,6 +3619,86 @@ pipeline qa {{
 
     assert literal_identity["configuration"] == "development"
     assert literal_identity["target"] == "Marina"
+
+
+@pytest.mark.parametrize(
+    ("environment_value", "override", "target"),
+    [
+        (None, None, "Marina"),
+        ("Harbor", None, "Harbor"),
+        ("Missing", "Marina", "Marina"),
+    ],
+)
+def test_interpolated_package_matches_literal_plan_and_run(
+    tmp_path,
+    run,
+    runtime_build_fixture,
+    monkeypatch,
+    environment_value,
+    override,
+    target,
+):
+    _, platform, write, add_target, _, _ = runtime_build_fixture
+    add_target("Harbor", "Game")
+    monkeypatch.delenv("PACKAGE_FIXTURE_MODE", raising=False)
+    monkeypatch.delenv("FIXTURE_PACKAGE_TARGET", raising=False)
+    if environment_value is not None:
+        monkeypatch.setenv("FIXTURE_PACKAGE_TARGET", environment_value)
+
+    write(
+        tmp_path / "defaults.dh",
+        'format 2\nexport let target = "${helper}"\nlet helper = "Marina"\n',
+    )
+    literal = f"""format 2
+engine unreal {{ project = "Native & Project/Harbor.uproject" }}
+environment inspection {{}}
+pipeline qa {{
+    environment = @inspection
+    package {{ role = game configuration = development platform = {platform} target = "{target}" }}
+}}
+"""
+    interpolated = f"""format 2
+import "defaults.dh" as defaults
+parameter target {{ type = string source = env("FIXTURE_PACKAGE_TARGET") default = "${{defaults.target}}" }}
+let project = "${{directory}}/Harbor.uproject"
+let directory = "Native & Project"
+let workspace = "${{project}}"
+let global_target = "${{target}}"
+let tail = "WrongGlobalTail"
+engine unreal {{ project = "${{workspace}}" }}
+environment inspection {{}}
+pipeline qa {{
+    environment = @inspection
+    package {{ role = game configuration = development platform = {platform} target = "${{prefix}}${{tail}}" }}
+    let prefix = "${{global_target}}"
+    let tail = ""
+    let target = "WrongLocalTarget"
+}}
+"""
+    results = []
+    for label, source in (("literal", literal), ("template", interpolated)):
+        write(tmp_path / "Build.dh", source)
+        inputs = (
+            ("--input", f"target={override}")
+            if label == "template" and override
+            else ()
+        )
+        assert run("check", *inputs, stderr="") == "Definition valid\n"
+        reports = [
+            json.loads(run(command, "qa", "--json", *inputs, stderr=""))
+            for command in ("plan", "doctor")
+        ]
+        run("run", "qa", "--out", label, *inputs, stderr="")
+        step = tmp_path / label / "step-1"
+        packaged = json.loads(
+            (step / "package-result.json").read_text(encoding="utf-8")
+        )
+        assert packaged["outcome"] == "succeeded"
+        assert (step / "archive/packaged.bin").read_bytes() == b"package"
+        results.append((reports, packaged["identity"]))
+
+    assert results[0] == results[1]
+    assert results[0][1]["target"] == target
 
 
 def test_shipped_typed_drop_preserves_store_and_publish_checks(
