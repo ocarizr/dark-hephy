@@ -278,6 +278,8 @@ std::string_view token_name(SourceToken kind)
         return "a reference";
     case SourceToken::VariableReference:
         return "a variable reference";
+    case SourceToken::UnboundInput:
+        return "an unbound input";
     case SourceToken::Boolean:
         return "a boolean";
     case SourceToken::Integer:
