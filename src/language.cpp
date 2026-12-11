@@ -1461,6 +1461,11 @@ void bind_variables(VariableScope &scope, const BoundImports &imports, const Var
 
 struct PendingModule
 {
+    PendingModule(std::filesystem::path path, VariableScope &variables, Imports imports)
+        : path(std::move(path)), variables(variables), imports(std::move(imports))
+    {
+    }
+
     std::filesystem::path path;
     VariableScope &variables;
     Imports imports;

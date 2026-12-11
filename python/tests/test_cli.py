@@ -3137,6 +3137,42 @@ pipeline prod { let chosen = $global let global = -1 validate }
     assert run("check", "--file", "project/Build.dh") == "Definition valid\n"
 
 
+def test_nested_module_aliases_are_private_and_cycles_point_to_the_closing_import(
+    tmp_path, run
+):
+    entry = (
+        b'format 2\nimport "outer.dh" as outer\nlet a = $inner.value\n'
+        b'engine unreal { project = "Game.uproject" }\n'
+    )
+    (tmp_path / "Build.dh").write_bytes(entry)
+    modules = tmp_path / "settings"
+    modules.mkdir()
+    (tmp_path / "outer.dh").write_bytes(
+        b'format 2\nimport "settings/inner.dh" as inner\n'
+    )
+    inner = modules / "inner.dh"
+    inner.write_bytes(b"format 2\nexport let value = true\n")
+    alias_byte = entry.index(b"$inner") + 1
+    run(
+        "check",
+        code=2,
+        stderr=f"{tmp_path.resolve() / 'Build.dh'}: byte {alias_byte}: "
+        "unknown module alias 'inner'\n",
+    )
+
+    content = b'format 2\nimport "../outer.dh" as outer\n'
+    inner.write_bytes(content)
+    closing_byte = content.index(b'"') + 1
+    run(
+        "check",
+        code=2,
+        stderr=(
+            f"{inner.resolve()}: byte {closing_byte}: "
+            f"cyclic module import '{(tmp_path / 'outer.dh').resolve()}'\n"
+        ),
+    )
+
+
 @pytest.mark.parametrize(
     "entry,module,anchor,diagnostic,in_module",
     [

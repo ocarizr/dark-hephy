@@ -1,5 +1,7 @@
 #include "../src/language.hpp"
 #include <CppUnitTest.h>
+#include <chrono>
+#include <fstream>
 #include <limits>
 #include <stdexcept>
 
@@ -7,6 +9,32 @@ using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 
 namespace tests
 {
+namespace
+{
+namespace fs = std::filesystem;
+
+struct ModuleFixture
+{
+    fs::path root =
+        fs::temp_directory_path() /
+        ("darkhephy-module-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+
+    ~ModuleFixture()
+    {
+        std::error_code ignored;
+        fs::remove_all(root, ignored);
+    }
+
+    void write(const fs::path &file, std::string_view text) const
+    {
+        fs::create_directories((root / file).parent_path());
+        std::ofstream stream(root / file, std::ios::binary);
+        stream << text;
+        Assert::IsTrue(stream.good());
+    }
+};
+} // namespace
+
 TEST_CLASS(LanguageTests)
 {
   public:
@@ -102,6 +130,44 @@ pipeline prod { let selected = $count validate }
         Assert::AreEqual(source.find("$count") + 1, copy.reference->source.span.byte);
         Assert::IsTrue(copy.source.file == "Build.dh");
         Assert::IsTrue(copy.reference->source.file == "Build.dh");
+    }
+
+    TEST_METHOD(BindsEachModulesPrivateHelperAndReusesCanonicalImports)
+    {
+        constexpr std::string_view first_source = R"(format 2
+export let label = $helper
+let helper = "first"
+)";
+        constexpr std::string_view entry_source = R"(format 2
+import "settings/first.dh" as first
+import "settings/./first.dh" as repeated
+import "settings/second.dh" as second
+let from_first = $first.label
+let from_repeat = $repeated.label
+let from_second = $second.label
+let helper = "entry"
+engine unreal { project = "Game.uproject" }
+)";
+        const ModuleFixture fixture;
+        const fs::path first = "settings/first.dh";
+        const fs::path entry = "Build.dh";
+        fixture.write(first, first_source);
+        fixture.write("settings/second.dh", R"(format 2 export let label = $helper let helper = "second")");
+        fixture.write(entry, entry_source);
+
+        const auto definition = dh::parse(entry_source, fixture.root / entry);
+        const auto &globals = definition.globals;
+        Assert::AreEqual(size_t{2}, definition.modules.size());
+        Assert::IsTrue(std::get<std::string>(*globals.at("from_first").value) == "first");
+        Assert::IsTrue(std::get<std::string>(*globals.at("from_repeat").value) == "first");
+        Assert::IsTrue(std::get<std::string>(*globals.at("from_second").value) == "second");
+
+        const auto &label = definition.modules.at(fs::canonical(fixture.root / first)).at("label");
+        Assert::IsTrue(label.exported);
+        Assert::AreEqual(first_source.find("label") + 1, label.source.span.byte);
+        Assert::AreEqual(first_source.find("$helper") + 1, label.reference->source.span.byte);
+        Assert::IsTrue(fs::path(label.source.file).filename() == first.filename());
+        Assert::IsTrue(label.reference->source.file == label.source.file);
     }
 
     TEST_METHOD(ScansInterpolationEscapesInTheSelectedFormat)
