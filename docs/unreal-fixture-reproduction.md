@@ -1,5 +1,7 @@
 # Unreal qualification fixtures
 
+The CLI qualification tests write format 2 build definitions into their disposable workspaces. The linked qualification matrices record the edition used for their original runs.
+
 `fixtures/unreal/HarborGame` contains an original native project with one Game, Editor, Client and Server rule each. The runtime and editor modules both depend on the original Harbor Signals plugin. The two small Unreal automation tests exercise that dependency. The content-only packaging baseline still uses its existing generator and stock engine targets.
 
 ## Materialize a project

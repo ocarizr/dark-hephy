@@ -107,6 +107,8 @@ The package step's `inventory.json` lists the normalized expected package IDs, t
 
 ### Opt-in CLI reproduction
 
+The recorded Dark Hephy CLI runs used format 1 definitions. The current tests generate format 2 definitions. The original direct Unreal fixture is documented separately below.
+
 Build the native executable and install the Python test dependencies. Set `DARKHEPHY_QUALIFY_UE53`, `DARKHEPHY_QUALIFY_UE54`, `DARKHEPHY_QUALIFY_UE55`, `DARKHEPHY_QUALIFY_UE56`, `DARKHEPHY_QUALIFY_UE57` and `DARKHEPHY_QUALIFY_UE58` to the installed roots you want to exercise. Check the actual `Build.version` and editor module manifest if a Launcher record points to a former location. Use an existing, short output root so UAT has room for generated subdirectories. Before fixture generation the qualification test verifies the build-specific MSVC x64 compiler, linker, runtime libraries and Windows SDK. It pins those versions in the disposable fixture and verifies the versions UBT actually selected in each UAT log. For 5.3 or 5.4, provision the preferred MSVC family listed in that engine's UBT SDK configuration before attempting a new qualification.
 
 ```powershell

@@ -49,6 +49,38 @@ def test_binary_reports_checked_in_version(run):
     )
 
 
+def test_init_writes_a_format_two_definition(project, run):
+    assert project.read_text(encoding="utf-8").splitlines()[0] == "format 2"
+    assert run("check") == "Definition valid\n"
+
+
+def test_init_escapes_literal_interpolation_openers(tmp_path, run):
+    project = Path("Literal ${one}/Harbor ${two}.uproject")
+    (tmp_path / project.parent).mkdir()
+    (tmp_path / project).write_text("{}", encoding="utf-8")
+    run("init", "--project", project)
+    source = (tmp_path / "Build.dh").read_text(encoding="utf-8")
+    assert r'project = "Literal \${one}/Harbor \${two}.uproject"' in source
+    assert run("check") == "Definition valid\n"
+
+
+@pytest.mark.parametrize(
+    ("sample", "workflow"), [("project", "qa_build"), ("ci", "studio_validate")]
+)
+def test_shipped_format_two_definitions(sample, workflow, tmp_path, run, monkeypatch):
+    monkeypatch.delenv("DARKHEPHY_PROFILE", raising=False)
+    path = Path(__file__).resolve().parents[2] / "examples" / sample / "Build.dh"
+    definition = tmp_path / "Sample Build.dh"
+    shutil.copyfile(path, definition)
+    assert definition.read_text(encoding="utf-8").splitlines()[0] == "format 2"
+    assert run("check", "--file", definition) == "Definition valid\n"
+    if sample == "project":
+        assert run("plan", workflow, "--file", definition) == "validate\npackage\n"
+    else:
+        run("run", workflow, "--file", definition, "--engine", "missing", code=3)
+        assert not (tmp_path / ".darkhephy").exists()
+
+
 def test_init_requires_a_project(run):
     run("init", code=2)
 
@@ -1844,7 +1876,7 @@ def test_explicit_relative_paths_with_spaces(tmp_path, run):
 
     run("init", "--file", definition, "--project", "Project Folder/My Game.uproject")
     assert (tmp_path / definition).read_text(encoding="utf-8") == (
-        'format 1\nengine unreal { project = "My Game.uproject" }\n'
+        'format 2\nengine unreal { project = "My Game.uproject" }\n'
     )
     assert run("check", "--file", definition) == "Definition valid\n"
     assert run("plan", "package", "--file", definition) == "package\n"

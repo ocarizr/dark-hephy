@@ -332,6 +332,34 @@ def release_id(build: LauncherBuild) -> str:
     return ".".join(map(str, build.version[:3]))
 
 
+def write_environment_definition(work):
+    sample = Path(__file__).resolve().parents[2] / "examples/ci/Build.dh"
+    (work / "Build.dh").write_text(
+        sample.read_text(encoding="utf-8").replace(
+            'project = "Harbor/Harbor.uproject"',
+            'project = "Fixture.uproject" scenes = { quay = "/Game/Maps/Quay" }',
+        )
+        + "\npipeline empty_setup { setup }\n"
+        + "pipeline selected_package { package { scenes = [@quay] strict = true } }\n",
+        encoding="utf-8",
+    )
+
+
+def test_generated_environment_definition_uses_format_two(tmp_path):
+    write_environment_definition(tmp_path)
+    source = (tmp_path / "Build.dh").read_text(encoding="utf-8")
+    assert source.startswith("format 2\n")
+    assert 'project = "Fixture.uproject"' in source
+    assert 'quay = "/Game/Maps/Quay"' in source
+    assert "pipeline empty_setup { setup }" in source
+    assert "scenes = [@quay] strict = true" in source
+
+    binary = Path(os.environ["DARKHEPHY_BINARY"]).resolve(strict=True)
+    env = os.environ.copy()
+    env.pop("DARKHEPHY_PROFILE", None)
+    subprocess.run([binary, "check"], cwd=tmp_path, env=env, check=True, timeout=15)
+
+
 @pytest.mark.parametrize("build", (*LAUNCHER_BUILDS, UE59), ids=release_id)
 def test_win64_environment_through_cli(build: LauncherBuild):
     engine_root = os.environ.get(build.variable)
@@ -375,16 +403,7 @@ def test_win64_environment_through_cli(build: LauncherBuild):
         encoding="ascii",
     )
     (work / "temp").mkdir()
-    sample = Path(__file__).resolve().parents[2] / "examples/ci/Build.dh"
-    (work / "Build.dh").write_text(
-        sample.read_text(encoding="utf-8").replace(
-            'project = "Harbor/Harbor.uproject"',
-            'project = "Fixture.uproject" scenes = { quay = "/Game/Maps/Quay" }',
-        )
-        + "\npipeline empty_setup { setup }\n"
-        + 'pipeline selected_package { package { scenes = ["quay"] strict = true } }\n',
-        encoding="utf-8",
-    )
+    write_environment_definition(work)
     dependencies = work / "worker"
     dependencies.mkdir()
     staging = work / "staging"
@@ -655,14 +674,14 @@ def test_win64_scene_inventory_through_cli(build: LauncherBuild, destination: st
     definition = work / "Build.dh"
     store_path = drop.as_posix() if destination == "mounted" else "qa"
     definition.write_text(
-        'format 1\nengine unreal { project = "fixture/Shore.uproject" '
+        'format 2\nengine unreal { project = "fixture/Shore.uproject" '
         f'scenes = {{ quay = "{REQUESTED}" farther = "{SECOND}" }} }}\n'
-        'pipeline exact { package { scenes = ["quay"] boot = "quay" strict = true } '
-        'publish { to = "qa" } publish { to = "qa" } }\n'
-        'pipeline verify { package { scenes = ["quay"] boot = "quay" strict = true } }\n'
-        'pipeline selected { package { scenes = ["quay", "farther"] boot = "quay" strict = false } }\n'
-        'pipeline edges { package package { scenes = ["quay"] strict = true } validate publish { to = "qa" } }\n'
-        f'store qa {{ provider = "directory" path = "{store_path}" }}\n',
+        "pipeline exact { package { scenes = [@quay] boot = @quay strict = true } "
+        "publish { to = @qa } publish { to = @qa } }\n"
+        "pipeline verify { package { scenes = [@quay] boot = @quay strict = true } }\n"
+        "pipeline selected { package { scenes = [@quay, @farther] boot = @quay strict = false } }\n"
+        "pipeline edges { package package { scenes = [@quay] strict = true } validate publish { to = @qa } }\n"
+        f'store qa {{ provider = directory path = "{store_path}" }}\n',
         encoding="utf-8",
     )
 

@@ -1,12 +1,32 @@
 # The .dh language, edition 2
 
-This is the specification for format 2. Dark Hephy 0.3.2 added CLI support for format 2 literals and explicit references. Dark Hephy 0.3.3 adds namespace-aware binding and reference diagnostics for format 2. The [edition 1 guide](language.md) documents the existing syntax.
+This is the specification for format 2. Dark Hephy 0.3.2 added CLI support for format 2 literals and explicit references. Dark Hephy 0.3.3 adds namespace-aware binding and reference diagnostics for format 2. The [edition 1 guide](language.md) documents the earlier syntax. Dark Hephy 0.3.4 uses format 2 for new scaffolds, examples and walkthroughs.
 
 ## Edition selection
 
 A definition starts with a mandatory `format 1` or `format 2` header after any initial BOM, whitespace and comments. The header selects the grammar for the whole file. A reader must reject a missing, malformed or unsupported header at the header, before processing declarations. Readers that implement format 2 must continue to interpret format 1 with its existing parser, binding rules and defaults. There is no edition inference or fallback. Changing the header alone does not migrate a file. The [Harbor definitions](#equivalent-harbor-definitions) show the required value changes.
 
 The format 2 field set and workflow behavior below are based on the shipped 0.3.0 parser, model and CLI binding. Format 2 changes the spelling of typed values while retaining workflow defaults and validation. Paths, version pins, asset IDs and exact engine target names remain strings. Closed enum members and registered provider IDs are bare identifiers. References to resources declared in the definition use `@`.
+
+## Migrate from format 1
+
+Change the header to `format 2` and update the values according to their field type.
+
+| Field or value | Format 1 | Format 2 |
+| --- | --- | --- |
+| Store provider | `provider = "directory"` | `provider = directory` |
+| Build or package enum | `role = "game" configuration = "shipping" platform = "windows"` | `role = game configuration = shipping platform = windows` |
+| Environment inheritance and selection | `extends = "engine.default"` and `environment = "studio"` | `extends = @engine.default` and `environment = @studio` |
+| Package scene selection and boot | `scenes = ["night", "harbor"] boot = "harbor"` | `scenes = [@night, @harbor] boot = @harbor` |
+| Publication destination | `publish { to = "qa" }` | `publish { to = @qa }` |
+| Paths, asset IDs, version pins and exact target names | `target = "HarborGame"` | `target = "HarborGame"` |
+| Booleans | `strict = true` | `strict = true` |
+
+Keep declaration names bare and keep pipeline steps and scene arrays in their original order. Forward references are allowed. The field determines whether a reference names an environment, scene or store. In quoted strings, escape a literal `${` as `\${`. Variables, interpolation and modules are outside the shipped catalog.
+
+Run `darkhephy check`, then compare `darkhephy plan WORKFLOW --json` for both definitions on the same worker. Check the selected environment and target, scene order, boot scene and resolved store path. Use the same definition directory so relative paths resolve to the same locations. The [paired Harbor examples](#equivalent-harbor-definitions) show a complete migration.
+
+Format 1 remains supported with its original syntax and defaults. Use Dark Hephy 0.3.3 or later for the current format 2 binding behavior. Versions 0.3.0 and 0.3.1 only accept format 1. Migrating changes the definition syntax. The [build and package matrix](build-qualification.md) and [directory store policy](providers.md#directory-qa-drops) still govern worker capabilities and publication. Strict inventory and boot require a qualified Win64 legacy Pak workflow, and Shipping supports strict inventory and publication with boot omitted.
 
 ## Grammar
 

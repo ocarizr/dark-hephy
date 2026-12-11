@@ -74,13 +74,13 @@ def test_harbor_game_on_launcher():
 
     descriptor = materialize(work / "p", engine=engine)
     (work / "Build.dh").write_text(
-        f'format 1\nengine unreal {{ project = "p/{descriptor.name}" '
+        f'format 2\nengine unreal {{ project = "p/{descriptor.name}" '
         f'scenes = {{ quay = "{REQUESTED}" }} }}\n'
-        'pipeline compile { build build { role = "editor" } }\n'
+        "pipeline compile { build build { role = editor } }\n"
         "pipeline packages {\n"
-        '  package { configuration = "development" scenes = ["quay"] strict = true boot = "quay" }\n'
-        '  package { configuration = "debuggame" scenes = ["quay"] strict = true boot = "quay" }\n'
-        '  package { configuration = "shipping" scenes = ["quay"] strict = true }\n'
+        "  package { configuration = development scenes = [@quay] strict = true boot = @quay }\n"
+        "  package { configuration = debuggame scenes = [@quay] strict = true boot = @quay }\n"
+        "  package { configuration = shipping scenes = [@quay] strict = true }\n"
         "}\n",
         encoding="utf-8",
     )
@@ -188,9 +188,9 @@ def test_harbor_shipping_on_launcher_final():
 
     descriptor = materialize(work / "p", engine=engine)
     (work / "Build.dh").write_text(
-        f'format 1 engine unreal {{ project = "p/{descriptor.name}" }}\n'
-        'pipeline editor { build { role = "editor" } }\n'
-        'pipeline shipping { package { configuration = "shipping" target = "HarborGame" } }\n',
+        f'format 2 engine unreal {{ project = "p/{descriptor.name}" }}\n'
+        "pipeline editor { build { role = editor } }\n"
+        'pipeline shipping { package { configuration = shipping target = "HarborGame" } }\n',
         encoding="utf-8",
     )
     run_cli(engine, work, "editor", "run", "editor", "--out", "b")
@@ -243,10 +243,10 @@ def test_named_harbor_target_on_launcher():
     engine, work = qualification_paths("DARKHEPHY_QUALIFY_HARBOR_LAUNCHER")
     descriptor = materialize(work / "p", Variant.AMBIGUOUS, engine=engine)
     (work / "Build.dh").write_text(
-        f'format 1 engine unreal {{ project = "p/{descriptor.name}" '
+        f'format 2 engine unreal {{ project = "p/{descriptor.name}" '
         f'scenes = {{ quay = "{REQUESTED}" }} }}\n'
-        'pipeline compile { build { target = "HarborAlternate" } build { role = "editor" } }\n'
-        'pipeline qa { package { target = "HarborAlternate" scenes = ["quay"] strict = true } }\n'
+        'pipeline compile { build { target = "HarborAlternate" } build { role = editor } }\n'
+        'pipeline qa { package { target = "HarborAlternate" scenes = [@quay] strict = true } }\n'
         'pipeline archive { package { target = "HarborAlternate" } }\n',
         encoding="utf-8",
     )
@@ -288,11 +288,11 @@ def test_named_harbor_target_on_launcher():
 @pytest.mark.parametrize(
     ("step", "diagnostic"),
     [
-        ('build { role = "client" }', "the installed engine matrix omits this role"),
-        ('build { role = "server" }', "the installed engine matrix omits this role"),
-        ('package { role = "editor" }', "the editor role cannot be packaged"),
+        ("build { role = client }", "the installed engine matrix omits this role"),
+        ("build { role = server }", "the installed engine matrix omits this role"),
+        ("package { role = editor }", "the editor role cannot be packaged"),
         (
-            'package { configuration = "shipping" scenes = ["quay"] strict = true boot = "quay" }',
+            "package { configuration = shipping scenes = [@quay] strict = true boot = @quay }",
             "shipping boot verification is unsupported",
         ),
     ],
@@ -302,7 +302,7 @@ def test_harbor_launcher_rejects_unsupported_requests(step, diagnostic):
     engine, work = qualification_paths("DARKHEPHY_QUALIFY_HARBOR_LAUNCHER")
     descriptor = materialize(work / "p")
     (work / "Build.dh").write_text(
-        f'format 1\nengine unreal {{ project = "p/{descriptor.name}" '
+        f'format 2\nengine unreal {{ project = "p/{descriptor.name}" '
         f'scenes = {{ quay = "{REQUESTED}" }} }}\n'
         f"pipeline blocked {{ setup {step} }}\n",
         encoding="utf-8",
@@ -347,14 +347,14 @@ def source_identity(engine, work):
 def source_pipeline(work, descriptor, cases):
     relative = descriptor.relative_to(work).as_posix()
     pipelines = [
-        f'pipeline {role.lower()} {{ environment = "provisioned" '
-        f'build {{ role = "{role.lower()}" target = "{target}" }} }}'
+        f"pipeline {role.lower()} {{ environment = @provisioned "
+        f'build {{ role = {role.lower()} target = "{target}" }} }}'
         for role, target in cases
     ]
     (work / "Build.dh").write_text(
         "\n".join(
             [
-                "format 1",
+                "format 2",
                 f'engine unreal {{ project = "{relative}" }}',
                 "environment provisioned {}",
                 *pipelines,

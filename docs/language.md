@@ -2,7 +2,7 @@
 
 `Build.dh` is a project-owned, UTF-8 text format defined by Dark Hephy. This page describes the v1 language design. The sections on scene selection and verified publication describe current CLI behavior. CI wrappers may use their host's native format. The build file itself has a dedicated parser and a mandatory edition header.
 
-The [format 2 specification](language-format-2.md) describes the syntax and binding rules for format 2. Dark Hephy continues to accept format 1.
+Dark Hephy continues to accept format 1. New examples and definitions written by `darkhephy init` use format 2. See the [format 2 specification and migration guide](language-format-2.md#migrate-from-format-1).
 
 ## Grammar
 

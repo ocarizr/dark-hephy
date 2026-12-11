@@ -5,7 +5,7 @@
 A team with an existing Unreal project writes one file and chooses a workflow. On a provisioned machine this is the entire description needed for a development package.
 
 ```dh
-format 1
+format 2
 engine unreal { project = "Harbor/Harbor.uproject" }
 ```
 
@@ -18,7 +18,7 @@ The engine resource supplies the project, resolves the installed editor and impl
 | If you are… | Start here | Decision it covers |
 | --- | --- | --- |
 | Onboarding a game | [Workflows](workflows.md) | Current first package, preflight, tests and QA publication |
-| Writing a build definition | [Language](language.md) | File grammar, resources, operations, defaults and errors |
+| Writing a build definition | [Format 2 language](language-format-2.md) | Current syntax, migration, resources and defaults |
 | Building the CLI or scheduler | [Runtime](runtime.md) | Resolution, plan identity, execution, cancellation and result formats |
 | Implementing an engine | [Engine contract](engines.md) | Portable guarantees, capability negotiation and the UE5 adapter |
 | Connecting studio infrastructure | [Providers](providers.md) | Source control, storage, symbols, DDC, build acceleration and SDK |

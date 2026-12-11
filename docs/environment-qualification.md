@@ -1,5 +1,7 @@
 # Build environment qualification
 
+The observations below were recorded with format 1 definitions. The current reproduction test generates a format 2 definition from the shipped CI sample.
+
 ENV-08 exercised the ENV-01 through ENV-07 implementation from 0.1.21 on a Windows x64 host with the installed Epic Launcher builds below. Dark Hephy was built with Visual Studio 2026 MSBuild and MSVC v145. The fixtures used separate game and dependency roots and disposable grants and payloads. Unreal, MSVC and the Windows SDK were already installed.
 
 Current read-only probes use 5.9.0 final CL and BuildId 61469031 for the 5.9 recipe. The Preview 2 rows below record historical execution. [Current environment pins](unreal-package-qualification.md#versioned-default-environment)
