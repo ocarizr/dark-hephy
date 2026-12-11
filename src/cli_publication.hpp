@@ -104,6 +104,11 @@ inline Destinations publication_destinations(const fs::path &base, const Definit
     for (const auto &name : names)
     {
         const auto &store = file.stores.at(name);
+        if (unbound(store.path.source))
+        {
+            continue;
+        }
+
         auto root = base;
         if (profile)
         {

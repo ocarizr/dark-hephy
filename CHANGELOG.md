@@ -2,6 +2,13 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.3.9
+
+### Added
+
+- Supply typed format 2 parameters through repeatable CLI and CI inputs, explicitly declared environment variables, or defaults. Check definitions offline with required parameters.
+- Declare named Azure Key Vault and AWS Secrets Manager stores and use their text secrets in individual operator-approved consumer steps.
+
 ## 0.3.8
 
 ### Added

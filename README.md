@@ -28,6 +28,8 @@ Run `darkhephy run qa` to execute those steps in order. Built-ins are `preflight
 
 Dark Hephy accepts one Unreal resource, scene aliases, directory stores and ordered pipelines. Bare packages use project settings. The [QA workflow guide](docs/workflows.md#publish-a-verified-qa-package) shows how to select maps, verify the boot map and package inventory, and publish the verified stage. The qualification matrix covers standalone compilation on Launcher and source engines, ordinary Shipping packages on Launcher 5.8.4 and 5.9.0 final, and strict Win64 Game legacy Pak packages on exact Launcher builds through 5.9.0 final. See the [build and package release matrix](docs/build-qualification.md) for evidence by configuration.
 
+Format 2 parameters take [typed CLI, CI and environment inputs](docs/language-format-2.md#typed-parameters-and-field-reads). Workflows can pass a version-pinned cloud secret to an [operator-approved consumer](docs/secret-stores.md).
+
 Existing format 1 files continue to work. See [migrating to format 2](docs/language-format-2.md#migrate-from-format-1) to update an existing definition.
 
 ## Build environments

@@ -72,7 +72,7 @@ std::wstring environment_block(const UnrealProcessContext &context)
 
 int launch(const fs::path &exe, const std::vector<std::string> &args, const UnrealProcessContext &context,
            const fs::path &log, unsigned timeout_ms, const fs::path &working_directory,
-           std::string_view windows_command_tail)
+           std::string_view windows_command_tail, ProcessOutput output)
 {
     if (context.cancelled && context.cancelled())
     {
@@ -112,29 +112,54 @@ int launch(const fs::path &exe, const std::vector<std::string> &args, const Unre
 
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
+    const bool discard = output == ProcessOutput::Discard;
     HANDLE capture = INVALID_HANDLE_VALUE;
-    if (!log.empty())
+    HANDLE input = INVALID_HANDLE_VALUE;
+    if (!log.empty() || discard)
     {
         SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
-        capture = CreateFileW(log.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &attributes, CREATE_NEW,
-                              FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (capture == INVALID_HANDLE_VALUE)
+        if (discard)
         {
-            throw std::runtime_error("Could not create process log " + log.string());
+            capture = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &attributes,
+                                  OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            input = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &attributes,
+                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (capture == INVALID_HANDLE_VALUE || input == INVALID_HANDLE_VALUE)
+            {
+                CloseHandle(capture);
+                CloseHandle(input);
+                throw std::runtime_error("Could not discard private process streams");
+            }
+        }
+        else
+        {
+            capture = CreateFileW(log.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &attributes, CREATE_NEW,
+                                  FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (capture == INVALID_HANDLE_VALUE)
+            {
+                throw std::runtime_error("Could not create process log " + log.string());
+            }
         }
 
         startup.dwFlags = STARTF_USESTDHANDLES;
         startup.hStdOutput = capture;
         startup.hStdError = capture;
-        startup.hStdInput = nullptr;
+        startup.hStdInput = discard ? input : nullptr;
     }
 
     const auto cwd = working_directory.empty() ? log.parent_path() : working_directory;
     PROCESS_INFORMATION process{};
-    const auto started = CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, !log.empty(),
-                                        environment.empty() ? 0 : CREATE_UNICODE_ENVIRONMENT,
-                                        environment.empty() ? nullptr : environment.data(),
-                                        cwd.empty() ? nullptr : cwd.c_str(), &startup, &process);
+    const DWORD flags =
+        (environment.empty() ? 0 : CREATE_UNICODE_ENVIRONMENT) | (discard ? CREATE_NO_WINDOW : 0);
+    const auto started =
+        CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, capture != INVALID_HANDLE_VALUE, flags,
+                       environment.empty() ? nullptr : environment.data(),
+                       cwd.empty() ? nullptr : cwd.c_str(), &startup, &process);
+    if (input != INVALID_HANDLE_VALUE)
+    {
+        CloseHandle(input);
+    }
+
     if (capture != INVALID_HANDLE_VALUE)
     {
         CloseHandle(capture);
@@ -204,15 +229,20 @@ int launch(const fs::path &exe, const std::vector<std::string> &args, const Unre
 
     auto *environment = child_environment.empty() ? environ : child_environment.data();
     posix_spawn_file_actions_t actions;
-    const auto capture = !log.empty();
+    const bool discard = output == ProcessOutput::Discard;
+    const bool capture = !log.empty() || discard;
+    const auto *destination = discard ? "/dev/null" : log.c_str();
+    const auto flags = discard ? O_WRONLY : O_CREAT | O_EXCL | O_WRONLY;
     if (capture && posix_spawn_file_actions_init(&actions) != 0)
     {
         throw std::runtime_error("Could not initialize Unreal process log");
     }
 
-    if (capture && (posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, log.c_str(),
-                                                     O_CREAT | O_EXCL | O_WRONLY, 0600) != 0 ||
-                    posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO) != 0))
+    if (capture &&
+        (posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, destination, flags, 0600) != 0 ||
+         posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO) != 0 ||
+         (discard &&
+          posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0) != 0)))
     {
         posix_spawn_file_actions_destroy(&actions);
         throw std::runtime_error("Could not configure Unreal process log " + log.string());

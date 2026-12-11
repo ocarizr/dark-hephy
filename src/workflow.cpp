@@ -1,5 +1,6 @@
 #include "workflow.hpp"
 #include <algorithm>
+#include <set>
 #include <stdexcept>
 #include <utility>
 
@@ -103,6 +104,11 @@ constexpr std::string_view pipeline_kind = "pipeline";
 
 std::string_view bind_pipeline_environment(const Definition &file, const Pipeline &pipeline)
 {
+    if (pipeline.environment && unbound(pipeline.environment->source))
+    {
+        return engine_default_environment;
+    }
+
     const auto selected = pipeline.selected_environment();
     if (selected != engine_default_environment && !file.environments.contains(selected))
     {
@@ -209,6 +215,7 @@ Capability operation_capability(Operation operation)
         return Capability::Compilation;
     case Operation::Publish:
     case Operation::Setup:
+    case Operation::ConsumeSecret:
         break;
     }
 
@@ -223,7 +230,8 @@ struct CapabilityRequirement
 
 std::vector<CapabilityRequirement> step_capabilities(const Step &step)
 {
-    if (step.operation == Operation::Setup || step.operation == Operation::Publish)
+    if (step.operation == Operation::Setup || step.operation == Operation::Publish ||
+        step.operation == Operation::ConsumeSecret)
     {
         return {};
     }
@@ -290,6 +298,11 @@ ResolvedPackageOptions bind_package(const Definition &file, const PackageOptions
 
         for (const auto &scene : options.scenes->value)
         {
+            if (unbound(scene.source))
+            {
+                continue;
+            }
+
             if (std::ranges::find(result.scenes, scene.value, &ResolvedScene::name) != result.scenes.end())
             {
                 throw std::invalid_argument(at_source(scene.source, "duplicate scene: " + scene.value));
@@ -299,10 +312,14 @@ ResolvedPackageOptions bind_package(const Definition &file, const PackageOptions
         }
     }
 
-    if (options.boot)
+    if (bound(options.boot))
     {
         result.boot = bind_scene(file, *options.boot);
-        if (std::ranges::find(result.scenes, result.boot->name, &ResolvedScene::name) == result.scenes.end())
+        const bool unresolved_scene =
+            options.scenes && std::ranges::any_of(options.scenes->value,
+                                                  [](const auto &scene) { return unbound(scene.source); });
+        if (!unresolved_scene &&
+            std::ranges::find(result.scenes, result.boot->name, &ResolvedScene::name) == result.scenes.end())
         {
             std::string message = "boot scene is outside the selected set: " + result.boot->name;
             message += "; selected scenes:";
@@ -323,7 +340,7 @@ ResolvedPackageOptions bind_package(const Definition &file, const PackageOptions
         }
     }
 
-    if (options.strict)
+    if (bound(options.strict))
     {
         result.strict = options.strict->value;
         if (*result.strict && !options.scenes)
@@ -351,7 +368,7 @@ auto bind_publish(const Definition &file, const Step &step, const Step *package)
 
     const auto &to = *step.publish_to;
     const auto store = file.stores.find(to.value);
-    if (store == file.stores.end())
+    if (!unbound(to.source) && store == file.stores.end())
     {
         if (file.edition == DefinitionEdition::Format2)
         {
@@ -361,7 +378,8 @@ auto bind_publish(const Definition &file, const Step &step, const Step *package)
         throw std::invalid_argument(at_source(to.source, "unknown store: " + to.value));
     }
 
-    if (!package || !package->package.strict || !package->package.strict->value)
+    if (!package || !package->package.strict ||
+        (bound(package->package.strict) && !package->package.strict->value))
     {
         throw std::invalid_argument(
             at_source(to.source, "publish requires the nearest preceding package to use strict = true"));
@@ -388,13 +406,18 @@ std::vector<environment::Recipe> environment_recipes(const Definition &file)
     for (const auto &[name, declaration] : file.environments)
     {
         environment::Recipe recipe{{name}, {}, {}, {}, {}};
-        if (declaration.parent)
+        if (bound(declaration.parent))
         {
             recipe.parent = declaration.parent->value;
         }
 
         for (const auto &[id, requirement] : declaration.requirements)
         {
+            if (unbound(requirement.version.source))
+            {
+                continue;
+            }
+
             recipe.requirements.push_back(
                 {id, environment::VersionConstraint::exact(requirement.version.value)});
         }
@@ -480,22 +503,22 @@ build::BuildSpecification bind_build_request(const Step &step, HostTarget host)
         options.role = build::BuildRole::Editor;
     }
 
-    if (request.role)
+    if (bound(request.role))
     {
         options.role = request.role->value;
     }
 
-    if (request.configuration)
+    if (bound(request.configuration))
     {
         options.configuration = request.configuration->value;
     }
 
-    if (request.platform)
+    if (bound(request.platform))
     {
         options.platform = request.platform->value;
     }
 
-    if (request.target)
+    if (bound(request.target))
     {
         options.target = request.target->value;
     }
@@ -509,15 +532,16 @@ build::BuildSpecification bind_build_request(const Step &step, HostTarget host)
     catch (const std::invalid_argument &error)
     {
         auto source = step.source;
-        if (request.platform && request.platform->value != build::resolve(operation, {}, host).platform)
+        if (bound(request.platform) &&
+            request.platform->value != build::resolve(operation, {}, host).platform)
         {
             source = request.platform->source;
         }
-        else if (packaging && request.role)
+        else if (packaging && bound(request.role))
         {
             source = request.role->source;
         }
-        else if (request.configuration)
+        else if (bound(request.configuration))
         {
             source = request.configuration->source;
         }
@@ -526,10 +550,36 @@ build::BuildSpecification bind_build_request(const Step &step, HostTarget host)
     }
 }
 
+SecretBinding bind_secret(const Definition &file, const Step &step)
+{
+    if (!step.secret_input)
+    {
+        throw std::invalid_argument("consume_secret requires an input reference");
+    }
+
+    const auto &reference = *step.secret_input;
+    const auto secret = file.secret_inputs.find(reference.value);
+    if (secret == file.secret_inputs.end())
+    {
+        throw std::invalid_argument(
+            at_source(reference.source, "unknown secret input '" + reference.value + "'"));
+    }
+
+    const auto store = file.secret_stores.find(secret->second.value);
+    if (store == file.secret_stores.end())
+    {
+        throw std::invalid_argument(
+            at_source(secret->second.source, "unknown secret store '" + secret->second.value + "'"));
+    }
+
+    return {secret->first, store->first, store->second.value};
+}
+
 void validate_workflow_steps(const Definition &file, const std::vector<Step> &steps, HostTarget host)
 {
     size_t package_step = 0;
     bool has_setup = false;
+    std::set<std::string, std::less<>> consumed;
     for (size_t index = 0; index < steps.size(); ++index)
     {
         const auto &step = steps[index];
@@ -546,6 +596,15 @@ void validate_workflow_steps(const Definition &file, const std::vector<Step> &st
         else if (step.operation == Operation::Publish)
         {
             bind_publish(file, step, package_step ? &steps[package_step - 1] : nullptr);
+        }
+        else if (step.operation == Operation::ConsumeSecret)
+        {
+            const auto secret = bind_secret(file, step);
+            if (!consumed.insert(secret.name).second)
+            {
+                throw std::invalid_argument(
+                    at_source(step.source, "secret input may be consumed only once per workflow"));
+            }
         }
         else if (step.operation == Operation::Setup)
         {
@@ -768,6 +827,11 @@ void plan_dependencies(EnvironmentPlan &result, const WorkflowEnvironment &selec
 ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const EngineAdapter> adapters,
                   HostTarget host, const PlanningOptions &options)
 {
+    if (file.has_unbound_inputs)
+    {
+        throw std::invalid_argument("Planning requires bound public inputs");
+    }
+
     const auto &adapter = resolve_adapter(adapters, file.engine.provider, file.engine.provider_source);
     const auto steps = workflow_steps(file, name);
     ResolvedPlan result(name, file.engine, host);
@@ -819,6 +883,11 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
             const auto &package = result.resolved_steps.at(package_step - 1).build.value();
             resolved.publish = PublishEffect{store->first, store->second.path.value, package_step,
                                              package.identity(adapter.provider)};
+        }
+
+        if (step.operation == Operation::ConsumeSecret)
+        {
+            resolved.secret = bind_secret(file, step);
         }
 
         for (const auto &[capability, source] : step_capabilities(step))

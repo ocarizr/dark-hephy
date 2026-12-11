@@ -26,6 +26,26 @@ dh::Definition qa_definition()
 TEST_CLASS(WorkflowTests)
 {
   public:
+    TEST_METHOD(SecretStoresUseTheirOwnNamespaceAndBindOnlyTheSelectedStep)
+    {
+        const auto definition = dh::parse(R"(format 2
+secret azure_token { store = @release }
+secret aws_token { store = @other }
+pipeline azure { consume_secret { input = @azure_token } }
+pipeline aws { consume_secret { input = @aws_token } }
+store release { provider = directory path = "out" }
+secret_store release { provider = azure_key_vault }
+secret_store other { provider = aws_secrets_manager }
+engine unreal { project = "Game.uproject" }
+)");
+        const auto plan = dh::plan(definition, "aws", adapters, dh::current_host_target());
+        const auto &step = plan.steps().at(0);
+        Assert::IsTrue(step.required_capabilities.empty());
+        Assert::IsTrue(step.secret->name == "aws_token");
+        Assert::IsTrue(step.secret->store == "other");
+        Assert::IsTrue(step.secret->provider == dh::SecretProvider::AwsSecretsManager);
+    }
+
     TEST_METHOD(PreflightBuildsValidatesAndTestsInOrder)
     {
         const std::vector<dh::ResolvedStep> expected{

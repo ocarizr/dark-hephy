@@ -1950,7 +1950,10 @@ def test_invalid_pipeline_is_rejected(project, run, declaration):
 
 def test_help_text(run):
     assert run("--help").splitlines() == [
-        "darkhephy init [--project PATH] | check | doctor [NAME] [--json] | plan NAME [--json] | run NAME [--out NEW_DIR]",
+        "darkhephy init [--project PATH] | check [--input NAME=VALUE]..."
+        " | doctor [NAME] [--json] [--input NAME=VALUE]..."
+        " | plan NAME [--json] [--input NAME=VALUE]..."
+        " | run NAME [--out NEW_DIR] [--input NAME=VALUE]...",
         "Use --file PATH to select a definition. doctor/plan/run accept --engine UE_ROOT.",
         "Built-in workflows: preflight, validate, test, package, build",
     ]
@@ -3370,7 +3373,6 @@ def test_variables_require_format_two_and_a_real_pipeline_step(
             "1 }",
             "expected boolean, got integer",
         ),
-        ("parameter p { type = boolean }", "}", "missing required field: default"),
         ("parameter p { default = true }", "}", "missing required field: type"),
         (
             "parameter p { type = other default = true }",

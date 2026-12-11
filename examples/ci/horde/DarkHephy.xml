@@ -1,10 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <BuildGraph xmlns="http://www.epicgames.com/BuildGraph">
+  <Option Name="Recipe" Restrict="\A(studio|engine)\z" DefaultValue="studio"
+          Description="Include the studio SDK, or use the engine environment only" />
+  <Property Name="DarkHephyRecipe" Value="@studio" />
+  <Property Name="DarkHephyRecipe" Value="@engine.default" If="'$(Recipe)' == 'engine'" />
   <Agent Name="Validation Agent" Type="DarkHephyWin">
     <Node Name="DarkHephyStudioValidate">
       <Spawn Exe="$(RootDir)/Build/Tools/darkhephy.exe"
              WorkingDir="$(RootDir)"
-             Arguments="run studio_validate --out reports/run"
+             Arguments="run studio_validate --out reports/run --input recipe=$(DarkHephyRecipe)"
              ErrorLevel="1" />
     </Node>
   </Agent>

@@ -94,10 +94,11 @@ enum class ParameterField
 {
     Type,
     Default,
+    Source,
 };
 
-constexpr FieldSpec<ParameterField> parameter_fields[]{{ParameterField::Type, "type"},
-                                                       {ParameterField::Default, "default"}};
+constexpr FieldSpec<ParameterField> parameter_fields[]{
+    {ParameterField::Type, "type"}, {ParameterField::Default, "default"}, {ParameterField::Source, "source"}};
 constexpr FieldSpec<ValueType> value_types[]{{ValueType::String, "string"},
                                              {ValueType::Boolean, "boolean"},
                                              {ValueType::Integer, "integer"},
@@ -108,6 +109,12 @@ constexpr FieldSpec<ValueType> value_types[]{{ValueType::String, "string"},
                                              {ValueType::Environment, "environment"},
                                              {ValueType::Scene, "scene"}};
 
+constexpr std::string_view secret_store_keyword = "secret_store";
+constexpr std::string_view secret_input_keyword = "secret";
+constexpr std::string_view secret_store_field = "store";
+constexpr std::string_view secret_use_field = "input";
+constexpr std::string_view provider_field = "provider";
+constexpr std::string_view environment_source_function = "env";
 constexpr std::string_view parameter_keyword = "parameter";
 constexpr std::string_view variable_keyword = "let";
 constexpr std::string_view export_keyword = "export";
@@ -134,6 +141,41 @@ std::optional<Value> enum_member(std::span<const Value> members, std::string_vie
 {
     const auto match = std::ranges::find(members, spelling, name);
     return match == members.end() ? std::nullopt : std::optional{*match};
+}
+
+std::optional<std::int64_t> parse_integer(std::string_view token)
+{
+    if (token.empty())
+    {
+        return {};
+    }
+
+    const auto digits = token.starts_with('-') ? token.substr(1) : token;
+    std::int64_t integer{};
+    const auto end = token.data() + token.size();
+    const auto [next, error] = std::from_chars(token.data(), end, integer);
+    if (error != std::errc{} || next != end || (digits.size() > 1 && digits.starts_with('0')))
+    {
+        return {};
+    }
+
+    return integer;
+}
+
+std::optional<VariableValue> typed_enum(ValueType type, std::string_view spelling)
+{
+    switch (type)
+    {
+    case ValueType::Role:
+        return enum_member<build::BuildRole>(build_roles, spelling, build::role_name);
+    case ValueType::Configuration:
+        return enum_member<build::BuildConfiguration>(build_configurations, spelling,
+                                                      build::configuration_name);
+    case ValueType::Platform:
+        return enum_member<build::TargetPlatform>(build_platforms, spelling, build::platform_name);
+    default:
+        return {};
+    }
 }
 
 struct BareInitializer
@@ -171,6 +213,10 @@ ValueType value_type(const VariableValue &value)
             {
                 return ValueType::Platform;
             }
+            else if constexpr (std::is_same_v<T, UnboundInput>)
+            {
+                return item.type;
+            }
             else
             {
                 return item.kind;
@@ -186,7 +232,7 @@ std::string variable_diagnostic(const VariableSource &source, std::string_view m
 }
 
 constexpr std::string_view interpolation_opener = "${";
-constexpr std::string_view definition_punctuation = "{}[]=,\"";
+constexpr std::string_view definition_punctuation = "{}[]=,()\"";
 
 bool ascii_lower(char c)
 {
@@ -232,6 +278,8 @@ std::string_view token_name(SourceToken kind)
         return "a reference";
     case SourceToken::VariableReference:
         return "a variable reference";
+    case SourceToken::UnboundInput:
+        return "an unbound input";
     case SourceToken::Boolean:
         return "a boolean";
     case SourceToken::Integer:
@@ -341,6 +389,34 @@ class Reader
                 }
 
                 result.stores.emplace(std::move(name), store());
+            }
+            else if (explicit_values() && declaration == secret_store_keyword)
+            {
+                auto name = identifier_value("a secret store alias");
+                if (result.secret_stores.contains(name.value))
+                {
+                    fail("duplicate secret store '" + name.value + "'", name.source);
+                }
+
+                expect("{");
+                expect(provider_field);
+                expect("=");
+                const auto provider = identifier_value("a secret provider");
+                result.secret_stores.emplace(
+                    std::move(name.value),
+                    Located<SecretProvider>{read_secret_provider(provider.value), provider.source});
+                expect("}");
+            }
+            else if (explicit_values() && declaration == secret_input_keyword)
+            {
+                auto name = identifier_value("a secret input alias");
+                if (result.secret_inputs.contains(name.value))
+                {
+                    fail("duplicate secret input '" + name.value + "'", name.source);
+                }
+
+                result.secret_inputs.emplace(
+                    std::move(name.value), secret_reference(secret_store_field, "a secret store reference"));
             }
             else if (declaration == pipeline_environment_field)
             {
@@ -476,6 +552,10 @@ class Reader
 
                     result.allowed_roots.emplace(name, std::move(root));
                 });
+            }
+            else if (key == "secretAccess")
+            {
+                result.secrets = read_secret_access();
             }
             else if (key == "prepare")
             {
@@ -646,6 +726,105 @@ class Reader
         });
     }
 
+    SecretProvider read_secret_provider(std::string_view name)
+    {
+        if (name == azure_key_vault_provider)
+        {
+            return SecretProvider::AzureKeyVault;
+        }
+
+        if (name == aws_secrets_manager_provider)
+        {
+            return SecretProvider::AwsSecretsManager;
+        }
+
+        fail("unsupported secret store provider");
+    }
+
+    SecretGrant read_secret_grant()
+    {
+        SecretGrant grant;
+        constexpr std::pair<std::string_view, std::string SecretGrant::*> fields[]{
+            {"definition", &SecretGrant::definition},
+            {"workflow", &SecretGrant::workflow},
+            {"step", &SecretGrant::step},
+            {"scope", &SecretGrant::scope},
+            {"identifier", &SecretGrant::identifier},
+            {"version", &SecretGrant::version},
+            {"identity", &SecretGrant::identity},
+            {"consumer", &SecretGrant::consumer},
+        };
+        json_object([&](const std::string &key) {
+            const auto field = std::ranges::find(fields, key, [](const auto &entry) { return entry.first; });
+            if (field == std::end(fields))
+            {
+                fail("unknown secret grant field");
+            }
+
+            grant.*(field->second) = quoted();
+        });
+        if (grant.definition.empty() || grant.workflow.empty() || grant.step.empty() || grant.scope.empty() ||
+            grant.identifier.empty() || grant.version.empty() || grant.consumer.empty())
+        {
+            fail("incomplete operator secret grant");
+        }
+
+        return grant;
+    }
+
+    SecretAccess read_secret_access()
+    {
+        SecretAccess access;
+        json_object([&](const std::string &field) {
+            if (field == "python")
+            {
+                access.python = quoted();
+            }
+            else if (field == "worker")
+            {
+                access.worker = quoted();
+            }
+            else if (field == "stores")
+            {
+                json_object([&](const std::string &alias) {
+                    ApprovedSecretStore store;
+                    const auto fields = json_object([&](const std::string &key) {
+                        if (key == provider_field)
+                        {
+                            store.provider = read_secret_provider(quoted());
+                        }
+                        else if (key == "grants")
+                        {
+                            json_object([&](const std::string &name) {
+                                store.grants.emplace(name, read_secret_grant());
+                            });
+                        }
+                        else
+                        {
+                            fail("unknown secret access store field");
+                        }
+                    });
+                    if (!fields.contains(std::string(provider_field)) || !fields.contains("grants"))
+                    {
+                        fail("operator secret store requires provider and grants");
+                    }
+
+                    access.stores.emplace(alias, std::move(store));
+                });
+            }
+            else
+            {
+                fail("unknown secret access field");
+            }
+        });
+        if (access.python.empty() || access.worker.empty())
+        {
+            fail("secret access requires operator Python and worker paths");
+        }
+
+        return access;
+    }
+
     bool consume_comma()
     {
         if (!remaining().starts_with(","))
@@ -731,6 +910,25 @@ class Reader
         return match->field;
     }
 
+    Located<std::string> secret_reference(std::string_view key, std::string_view description)
+    {
+        expect("{");
+        if (identifier_value("a field name").value != key)
+        {
+            fail("expected " + std::string(key));
+        }
+
+        expect("=");
+        auto reference = reference_value(description);
+        if (reference.value == engine_default_environment)
+        {
+            fail("expected an unqualified secret alias", reference.source);
+        }
+
+        expect("}");
+        return reference;
+    }
+
     Pipeline pipeline()
     {
         Pipeline result;
@@ -777,6 +975,15 @@ class Reader
             else if (step.operation == Operation::Publish)
             {
                 step.publish_to = publish();
+            }
+            else if (step.operation == Operation::ConsumeSecret)
+            {
+                if (!explicit_values())
+                {
+                    fail("consume_secret requires format 2", start);
+                }
+
+                step.secret_input = secret_reference(secret_use_field, "a secret input reference");
             }
             else if (step.operation == Operation::Setup && remaining().starts_with("{"))
             {
@@ -1159,16 +1366,13 @@ class Reader
 
     std::int64_t integer_literal(std::string_view token)
     {
-        const auto digits = token.starts_with('-') ? token.substr(1) : token;
-        std::int64_t integer{};
-        const auto end = token.data() + token.size();
-        const auto [next, error] = std::from_chars(token.data(), end, integer);
-        if (error != std::errc{} || next != end || (digits.size() > 1 && digits.starts_with('0')))
+        const auto integer = parse_integer(token);
+        if (!integer)
         {
             fail("invalid integer literal");
         }
 
-        return integer;
+        return *integer;
     }
 
     Located<Initializer> read_initializer()
@@ -1201,36 +1405,41 @@ class Reader
     VariableValue enum_initializer(std::string_view spelling, std::optional<ValueType> expected,
                                    SourceLocation source)
     {
+        if (expected)
+        {
+            if (auto value = typed_enum(*expected, spelling))
+            {
+                return std::move(*value);
+            }
+
+            fail("expected " + std::string(type_name(*expected)) + ", got bare identifier '" +
+                     std::string(spelling) + "'",
+                 source);
+        }
+
         const auto role = enum_member<build::BuildRole>(build_roles, spelling, build::role_name);
         const auto configuration =
             enum_member<build::BuildConfiguration>(build_configurations, spelling, build::configuration_name);
         const auto platform =
             enum_member<build::TargetPlatform>(build_platforms, spelling, build::platform_name);
-        if (!expected && (role.has_value() + configuration.has_value() + platform.has_value()) > 1)
+        if ((role.has_value() + configuration.has_value() + platform.has_value()) > 1)
         {
             fail("ambiguous enum initializer '" + std::string(spelling) + "'; use a typed parameter", source);
         }
 
-        if ((!expected || expected == ValueType::Role) && role)
+        if (role)
         {
             return *role;
         }
 
-        if ((!expected || expected == ValueType::Configuration) && configuration)
+        if (configuration)
         {
             return *configuration;
         }
 
-        if ((!expected || expected == ValueType::Platform) && platform)
+        if (platform)
         {
             return *platform;
-        }
-
-        if (expected)
-        {
-            fail("expected " + std::string(type_name(*expected)) + ", got bare identifier '" +
-                     std::string(spelling) + "'",
-                 source);
         }
 
         fail("unknown enum initializer '" + std::string(spelling) + "'", source);
@@ -1316,6 +1525,29 @@ class Reader
             case ParameterField::Default:
                 initializer = read_initializer();
                 break;
+            case ParameterField::Source: {
+                const auto function = identifier_value("env");
+                if (function.value != environment_source_function)
+                {
+                    fail("expected env here", function.source);
+                }
+
+                expect("(");
+                auto environment = string_value();
+                const auto letter = [](char c) {
+                    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
+                };
+                if (environment.value.empty() || !letter(environment.value.front()) ||
+                    !std::ranges::all_of(environment.value,
+                                         [&](char c) { return letter(c) || (c >= '0' && c <= '9'); }))
+                {
+                    fail("expected a portable environment variable name", environment.source);
+                }
+
+                expect(")");
+                parameter.environment_source = std::move(environment);
+                break;
+            }
             }
         }
 
@@ -1324,12 +1556,11 @@ class Reader
             fail("missing required field: type");
         }
 
-        if (!initializer)
+        if (initializer)
         {
-            fail("missing required field: default");
+            set_initializer(parameter, std::move(*initializer));
         }
 
-        set_initializer(parameter, std::move(*initializer));
         expect("}");
         scope.emplace(std::move(name.value), std::move(parameter));
         diagnose_variable_source = false;
@@ -1780,6 +2011,95 @@ ResourceValue bind_resource(const Definition &file, std::string name, std::optio
     return {inferred, std::move(name)};
 }
 
+std::optional<VariableValue> external_input(const Definition &file, ValueType type, std::string_view text)
+{
+    switch (type)
+    {
+    case ValueType::String:
+        return std::string(text);
+    case ValueType::Boolean:
+        if (text == "true" || text == "false")
+        {
+            return text == "true";
+        }
+
+        return {};
+    case ValueType::Integer:
+        return parse_integer(text);
+    case ValueType::Role:
+    case ValueType::Configuration:
+    case ValueType::Platform:
+        return typed_enum(type, text);
+    case ValueType::Store:
+    case ValueType::Environment:
+    case ValueType::Scene:
+        if (text.starts_with('@') && names_resource(file, type, text.substr(1)))
+        {
+            return ResourceValue{type, std::string(text.substr(1))};
+        }
+
+        return {};
+    }
+
+    throw std::logic_error("Unknown parameter type");
+}
+
+void apply_inputs(Definition &file, const Inputs &inputs)
+{
+    for (const auto &[name, value] : inputs.explicit_values)
+    {
+        const auto binding = file.globals.find(name);
+        if (binding == file.globals.end() || !binding->second.declared_type)
+        {
+            throw std::invalid_argument("Unknown public input: " + name);
+        }
+    }
+
+    for (auto &[name, variable] : file.globals)
+    {
+        if (!variable.declared_type)
+        {
+            continue;
+        }
+
+        const auto type = *variable.declared_type;
+        const auto explicit_value = inputs.explicit_values.find(name);
+        std::optional<std::string> environment_value;
+        if (explicit_value == inputs.explicit_values.end() && variable.environment_source &&
+            inputs.environment && !inputs.structural)
+        {
+            environment_value = inputs.environment(variable.environment_source->value);
+        }
+
+        if (explicit_value != inputs.explicit_values.end() || environment_value)
+        {
+            const auto &value =
+                explicit_value != inputs.explicit_values.end() ? explicit_value->second : *environment_value;
+            variable.value = external_input(file, type, value);
+            if (!variable.value)
+            {
+                binding_error(
+                    variable.source,
+                    "invalid input '" + name + "': expected " + std::string(type_name(type)) +
+                        (environment_value ? " from env(" + variable.environment_source->value + ")" : ""));
+            }
+
+            variable.reference.reset();
+            variable.resource_literal.reset();
+        }
+        else if (!variable.value && !variable.reference && !variable.resource_literal)
+        {
+            if (!inputs.structural)
+            {
+                binding_error(variable.source, "missing required input '" + name + "'");
+            }
+
+            variable.value = UnboundInput{type};
+            file.has_unbound_inputs = true;
+        }
+    }
+}
+
 void bind_variables(const Definition &file, VariableScope &scope, const BoundImports &imports,
                     const VariableScope *globals = nullptr)
 {
@@ -1875,6 +2195,11 @@ class FieldBinder
         const auto &value =
             local != scope.end() ? *local->second.value : external_value(reference, imports, globals);
         require_type(value, expected, reference.source);
+        if (std::holds_alternative<UnboundInput>(value))
+        {
+            field.source.token = SourceToken::UnboundInput;
+            return;
+        }
 
         if constexpr (std::is_same_v<T, environment::RecipeId>)
         {
@@ -1926,6 +2251,7 @@ void bind_definition_fields(Definition &file, const FieldReads &reads, const Bou
         entry.bind(project, ValueType::String);
         entry.require(project.source, !project.value.empty(), "expected a project path");
         file.engine.project = std::move(project.value);
+        file.engine.project_source = project.source;
     }
 
     for (auto &[name, scene] : file.engine.scenes)
@@ -2042,12 +2368,12 @@ BoundImports bind_modules(Definition &definition, Imports entry_imports, const s
         auto &current = pending.back();
         if (current.next == current.imports.end())
         {
-            bind_variables(definition, current.variables, current.bound);
             if (pending.size() == 1)
             {
                 return std::move(current.bound);
             }
 
+            bind_variables(definition, current.variables, current.bound);
             active.erase(current.path);
             pending.pop_back();
             continue;
@@ -2087,20 +2413,60 @@ HostProfile parse_host_profile(std::string_view text)
     return syntax::Reader(text, false).profile();
 }
 
-Definition parse(std::string_view text, const std::filesystem::path &entry_file)
+void add_input(Inputs &inputs, std::string_view assignment)
+{
+    const auto delimiter = assignment.find('=');
+    const auto name = assignment.substr(0, delimiter);
+    if (delimiter == std::string_view::npos || !syntax::valid_identifier(name))
+    {
+        throw std::invalid_argument("Expected --input NAME=VALUE with a public parameter name");
+    }
+
+    if (!inputs.explicit_values.try_emplace(std::string(name), assignment.substr(delimiter + 1)).second)
+    {
+        throw std::invalid_argument("Duplicate input: " + std::string(name));
+    }
+}
+
+Definition parse(std::string_view text, const std::filesystem::path &entry_file, const Inputs &inputs)
 {
     syntax::Imports imports;
     syntax::FieldReads reads;
     auto definition = syntax::Reader(text, true, path_utf8(entry_file)).read(imports, reads);
+    for (const auto &[name, store] : definition.secret_inputs)
+    {
+        if (!definition.secret_stores.contains(store.value))
+        {
+            throw std::invalid_argument(at_source(store.source, "unknown secret store '" + store.value +
+                                                                    "' for secret input '" + name + "'"));
+        }
+    }
+
     if (definition.edition == DefinitionEdition::Format2)
     {
         const auto imported = syntax::bind_modules(definition, std::move(imports), entry_file);
+        if (!inputs.explicit_values.empty() || (!inputs.structural && inputs.environment))
+        {
+            // Validate the lexical default graph even when a higher-priority input supplies its value.
+            auto declarations = definition.globals;
+            syntax::apply_inputs(definition, {.structural = true});
+            syntax::bind_variables(definition, definition.globals, imported);
+            definition.globals = std::move(declarations);
+            definition.has_unbound_inputs = false;
+        }
+
+        syntax::apply_inputs(definition, inputs);
+        syntax::bind_variables(definition, definition.globals, imported);
         for (auto &[name, pipeline] : definition.pipelines)
         {
             syntax::bind_variables(definition, pipeline.variables, imported, &definition.globals);
         }
 
         syntax::bind_definition_fields(definition, reads, imported);
+    }
+    else
+    {
+        syntax::apply_inputs(definition, inputs);
     }
 
     return definition;

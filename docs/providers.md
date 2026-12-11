@@ -2,6 +2,8 @@
 
 Providers translate typed operations into the systems a studio already runs. [Directory QA drops](#directory-qa-drops) describes the current CLI. The other sections describe the v1 provider design. v1 ships a usable local path for every common workflow. A project needs only an engine declaration for local validation, testing and packaging. Providers are resolved from the pinned installation or agent profile when an operation actually needs them.
 
+The CLI also supports [named secret stores and selected consumers](secret-stores.md) backed by Azure Key Vault and AWS Secrets Manager.
+
 ## Source control
 
 | Provider | v1 read path | Write and maintenance path |

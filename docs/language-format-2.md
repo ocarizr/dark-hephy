@@ -1,6 +1,6 @@
 # The .dh language, edition 2
 
-This is the specification for format 2. Dark Hephy 0.3.2 added CLI support for format 2 literals and explicit references. Dark Hephy 0.3.3 adds namespace-aware binding and reference diagnostics for format 2. The [edition 1 guide](language.md) documents the earlier syntax. Dark Hephy 0.3.4 uses format 2 for new scaffolds, examples and walkthroughs. Dark Hephy 0.3.7 adds [lexically scoped variables and local modules](#variables-and-modules). Dark Hephy 0.3.8 adds typed parameter defaults and reads in compatible fields.
+This is the specification for format 2. Dark Hephy 0.3.2 added CLI support for format 2 literals and explicit references. Dark Hephy 0.3.3 adds namespace-aware binding and reference diagnostics for format 2. The [edition 1 guide](language.md) documents the earlier syntax. Dark Hephy 0.3.4 uses format 2 for new scaffolds, examples and walkthroughs. Dark Hephy 0.3.7 adds [lexically scoped variables and local modules](#variables-and-modules). Dark Hephy 0.3.8 adds typed parameter defaults and reads in compatible fields. Dark Hephy 0.3.9 adds external parameter sources and named secret stores.
 
 ## Edition selection
 
@@ -34,13 +34,18 @@ In this EBNF, quoted text denotes literal source text. Lexical productions begin
 
 ```ebnf
 file          = "format", "2", declaration, { declaration }, EOF ;
-declaration   = engine | store | environment | pipeline | import | variable | parameter ;
+declaration   = engine | store | environment | pipeline | import | variable | parameter
+              | secret_store | secret ;
 module_file   = "format", "2", { import | variable | export }, EOF ;
 import        = "import", string, "as", identifier ;
 variable      = "let", identifier, "=", initializer ;
 export        = "export", variable ;
-parameter     = "parameter", identifier, "{", parameter_field, parameter_field, "}" ;
-parameter_field = "type", "=", identifier | "default", "=", initializer ;
+parameter     = "parameter", identifier, "{", parameter_field, { parameter_field }, "}" ;
+parameter_field = "type", "=", identifier | "default", "=", initializer
+                | "source", "=", "env", "(", string, ")" ;
+secret_store  = "secret_store", identifier, "{", "provider", "=", identifier, "}" ;
+secret        = "secret", identifier, "{", "store", "=", reference, "}" ;
+consume       = "consume_secret", "{", "input", "=", reference, "}" ;
 initializer   = string | boolean | integer | identifier | reference | variable_ref ;
 string_value  = string | variable_ref ;
 enum_value    = identifier | variable_ref ;
@@ -61,7 +66,7 @@ selection     = "environment", "=", ref_value ;
 step          = "setup" | "validate" | "test"
               | "build", [ "{", { build_field }, "}" ]
               | "package", [ "{", { build_field | package_field }, "}" ]
-              | "publish", "{", "to", "=", ref_value, "}" ;
+              | "publish", "{", "to", "=", ref_value, "}" | consume ;
 build_field   = ( "role" | "configuration" | "platform" ), "=", enum_value
               | "target", "=", string_value ;
 package_field = "scenes", "=", ref_array | "boot", "=", ref_value
@@ -143,11 +148,22 @@ pipeline qa {
 ## Typed parameters and field reads
 
 ```text
-parameter flavor { type = configuration default = development }
+parameter flavor {
+  type = configuration
+  source = env("DARKHEPHY_INPUT_FLAVOR")
+  default = development
+}
 parameter destination { type = store default = @qa }
+parameter level { type = scene }
 ```
 
-Each parameter requires exactly one `type` and one `default`, in either order. A missing default is an error at the closing brace, even if the parameter is unused. A default may use a literal, an entry binding such as `$fallback`, or a module export such as `$defaults.flavor`. Forward references are allowed. A cycle involving any combination of parameter defaults and `let` initializers is an error. The resolved default is the parameter's value in this release.
+Each parameter requires a `type` and accepts one `source` and one `default` in any order. A default may use a literal, an entry binding such as `$fallback`, or a module export such as `$defaults.flavor`. Forward references are allowed. A cycle involving any combination of parameter defaults and `let` initializers is an error, including when an override is present.
+
+The CLI binds each declared public parameter once per invocation. Repeat `--input NAME=VALUE` for explicit values. Explicit CLI or CI arguments take precedence over a declared `env("NAME")` value, followed by the default. The environment binding uses the named worker variable. A present empty value is an empty string and fails for other types. Invalid values, repeated names and unknown names fail. Without a default, an absent input fails on `doctor`, `plan` and `run`, even when unused.
+
+`check` validates the declaration graph, field types and rules it can decide offline. It uses defaults and any explicitly supplied `--input` options. Environment reads and checks that need a missing value are deferred. Supply identical arguments and public environment values to workflow `doctor`, `plan` and `run` to get the same binding.
+
+Arguments and environment values are already text. Pass strings as the actual text, booleans in lowercase, base-ten signed integers within range, canonical lowercase build enum members and resource references with the leading `@`. For example, pass `--input flavor=shipping --input 'destination=@qa'`. The first `=` separates the name from the value. See [CI trigger inputs](ci.md#trigger-inputs) for wrapper quoting.
 
 | Type | Literal form |
 | --- | --- |
@@ -157,7 +173,7 @@ Each parameter requires exactly one `type` and one `default`, in either order. A
 | `role`, `configuration`, `platform` | Bare member of the named build enum, for example `game`, `development`, or `windows` |
 | `store`, `environment`, `scene` | A resource reference in the named namespace, for example `@qa` |
 
-A `let` infers its type from its literal or takes the type of the referenced binding. An untyped bare enum initializer must belong to exactly one build enum. An untyped `@name` must identify exactly one resource among stores, environments and scenes in the entry definition. Modules use those same resource namespaces for resource literals and resolve variable names within their own lexical scope. An unknown or ambiguous initializer fails at its literal. Use a typed parameter when a name exists in more than one resource namespace. For example, with both a store and a scene named `qa`, `type = store default = @qa` selects the store. A later read of that parameter retains the store kind in every context. Operation names, pipeline names and provider IDs do not participate in type inference.
+A `let` infers its type from its literal or takes the type of the referenced binding. An untyped bare enum initializer must belong to exactly one build enum. An untyped `@name` must identify exactly one resource among stores, environments and scenes in the entry definition. Modules use those same resource namespaces for resource literals and resolve variable names within their own lexical scope. An unknown or ambiguous initializer fails at its literal. Use a typed parameter when a name exists in more than one resource namespace. For example, with both a store and a scene named `qa`, `type = store default = @qa` selects the store. A later read of that parameter retains the store kind in every context. Operation names, pipeline names, provider IDs and secret aliases do not participate in type inference.
 
 A field read must match the field's type. A string holding `"development"` cannot fill a configuration field. A `scene` cannot fill a `store` field. Paths, scene asset IDs, version pins and explicit target names accept strings and retain their validation and path roots. Store and engine provider IDs, declaration names, import paths and other syntax keywords use their literal forms. The current field catalog has no integer fields.
 
@@ -168,6 +184,10 @@ In `package.scenes`, combine literal scene references and scene reads in a singl
 Copy [Build.dh](../examples/typed-parameters/Build.dh) and [defaults.dh](../examples/typed-parameters/defaults.dh) to the same directory above a Harbor project with the two declared maps. Adjust `project_path` and the asset IDs for your project. The imported `development` member supplies `$flavor`. You can use the same bare member as a literal default. The package selects Night then Harbor, boots Harbor and verifies the package using the pipeline-local `$verify`. Publication uses the store default `@qa`.
 
 Run `darkhephy check`. On a qualified Win64 Launcher installation, run `darkhephy plan qa_drop --engine UE_ROOT --json` and `darkhephy run qa_drop --engine UE_ROOT`. Supply your actual engine root. The example publishes to the relative `artifacts/qa` store under the definition directory. The usual adapter qualification and operator authorization rules apply.
+
+## Secret stores and inputs
+
+Declare a named `secret_store` with provider `azure_key_vault` or `aws_secrets_manager`. Declare a `secret` that points to one store, then reference that secret input from a `consume_secret` step. These aliases allow forward references and have their own namespaces. One workflow can consume several declared inputs, once per input. See the [operator guide and examples](secret-stores.md) for pinned grants, identity and runtime behavior.
 
 ## Declarations and field types
 

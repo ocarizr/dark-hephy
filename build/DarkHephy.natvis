@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <AutoVisualizer xmlns="http://schemas.microsoft.com/vstudio/debugger/natvis/2010">
-  <Type Name="dh::Definition"><DisplayString>{engine.provider} project {engine.project}</DisplayString><Expand><Item Name="Edition">edition</Item><Item Name="Engine">engine</Item><Item Name="Pipelines">pipelines</Item><Item Name="Stores">stores</Item><Item Name="Environments">environments</Item><Item Name="Globals">globals</Item><Item Name="Modules">modules</Item></Expand></Type>
+  <Type Name="dh::Definition"><DisplayString>{engine.provider} project {engine.project}</DisplayString><Expand><Item Name="Edition">edition</Item><Item Name="Engine">engine</Item><Item Name="Pipelines">pipelines</Item><Item Name="Stores">stores</Item><Item Name="Environments">environments</Item><Item Name="Secret Stores">secret_stores</Item><Item Name="Secret Inputs">secret_inputs</Item><Item Name="Globals">globals</Item><Item Name="Modules">modules</Item></Expand></Type>
   <Type Name="dh::Pipeline">
     <Expand><Item Name="Environment Selection">environment</Item><Item Name="Steps">steps</Item><Item Name="Variables">variables</Item></Expand>
   </Type>
@@ -12,6 +12,7 @@
       <Item Name="Reference">reference</Item>
       <Item Name="Exported">exported</Item>
       <Item Name="Declared Type">declared_type</Item>
+      <Item Name="Environment Source">environment_source</Item>
     </Expand>
   </Type>
   <Type Name="dh::ResourceValue">
@@ -82,7 +83,7 @@
   </Type>
   <Type Name="dh::ResolvedStep">
     <DisplayString>{operation}</DisplayString>
-    <Expand><Item Name="Operation">operation</Item><Item Name="Required Capabilities">required_capabilities</Item><Item Name="Build">build</Item><Item Name="Package">package</Item><Item Name="Publication">publish</Item></Expand>
+    <Expand><Item Name="Operation">operation</Item><Item Name="Required Capabilities">required_capabilities</Item><Item Name="Build">build</Item><Item Name="Package">package</Item><Item Name="Publication">publish</Item><Item Name="Secret Binding">secret</Item></Expand>
   </Type>
   <Type Name="dh::ResolvedBuild">
     <DisplayString>{specification}</DisplayString>

@@ -5,5 +5,15 @@
   "arguments": [
     "-Script=Build/Graph/DarkHephy.xml",
     "-Target=DarkHephyStudioValidate"
+  ],
+  "parameters": [
+    {
+      "type": "List",
+      "label": "Environment recipe",
+      "items": [
+        {"text": "Studio SDK", "argumentIfEnabled": "-Set:Recipe=studio", "default": true},
+        {"text": "Engine only", "argumentIfEnabled": "-Set:Recipe=engine"}
+      ]
+    }
   ]
 }
