@@ -60,6 +60,14 @@ std::string package_id(std::string_view name)
     return lowercase(name);
 }
 
+void require_unreal_game_map(std::string_view asset_id)
+{
+    if (!package_id(asset_id).starts_with("/game/"))
+    {
+        throw std::runtime_error("Selected Unreal scene must be a /Game map: " + std::string(asset_id));
+    }
+}
+
 ExpectedPackages expected_packages(const PackageGraph &graph, const PackageReasons &selected,
                                    const PackageReasons &startup)
 {

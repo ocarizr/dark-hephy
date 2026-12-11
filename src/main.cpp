@@ -6,6 +6,7 @@
 #include "provisioning.hpp"
 #include "unreal.hpp"
 #include "unreal_environment.hpp"
+#include "unreal_package.hpp"
 #include "version.hpp"
 #include "workflow.hpp"
 #include <algorithm>
@@ -1017,13 +1018,14 @@ bool environment_unready(const EnvironmentPlan &environment)
            environment.status == EnvironmentPlanStatus::Unknown;
 }
 
-int doctor_workflow(const ResolvedPlan &plan, bool json, const UnrealEngineLifecycle *engine)
+int doctor_workflow(const ResolvedPlan &plan, const Destinations &destinations, bool json,
+                    const UnrealEngineLifecycle *engine)
 {
     const auto &environment = plan.environment();
     const auto status = environment_unready(environment) ? unsatisfied_dependencies : 0;
     if (json)
     {
-        print_plan(plan, {}, true, engine);
+        print_plan(plan, destinations, true, engine);
         return status;
     }
 
@@ -1464,8 +1466,7 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
         if (step.publish)
         {
             OperatorProfile current(std::getenv(profile_environment));
-            if (publication_destinations(o.file.parent_path().lexically_normal(), file, current, &plan,
-                                         true) != destinations)
+            if (publication_destinations(o.file, file, current, &plan, true) != destinations)
             {
                 throw std::runtime_error("The operator publication destination changed during the run");
             }
@@ -1649,16 +1650,35 @@ int dispatch(const Options &o)
     inputs.environment = public_environment;
     inputs.structural = o.command == Command::Check;
     const auto file = dh::parse(source.str(), o.file, inputs);
+    if (file.engine.provider == unreal_provider)
+    {
+        for (const auto &[name, asset] : file.engine.scenes)
+        {
+            if (asset.source.token == SourceToken::StringTemplate ||
+                asset.source.token == SourceToken::VariableReference)
+            {
+                try
+                {
+                    require_unreal_game_map(asset.value);
+                }
+                catch (const std::runtime_error &error)
+                {
+                    throw std::invalid_argument(path_utf8(o.file) + ": " +
+                                                at_source(asset.source, error.what()));
+                }
+            }
+        }
+    }
+
     const bool named_doctor = o.command == Command::Doctor && !o.name.empty();
     OperatorProfile operator_profile(std::getenv(profile_environment));
-    const auto base = o.file.parent_path().lexically_normal();
     constexpr auto host = dh::current_host_target();
     if (o.command == Command::Check || (o.command == Command::Doctor && !named_doctor))
     {
         dh::validate_bindings(file, host);
         if (o.command == Command::Check)
         {
-            publication_destinations(base, file, operator_profile);
+            publication_destinations(o.file, file, operator_profile);
         }
 
         dh::resolve_adapter(adapters, file.engine.provider, file.engine.provider_source);
@@ -1784,13 +1804,15 @@ int dispatch(const Options &o)
     const auto *report =
         engine && (!o.engine.empty() || engine->distribution != UnrealBuildDistribution::Unknown) ? &*engine
                                                                                                   : nullptr;
+    const auto destinations =
+        named_doctor && file.edition == DefinitionEdition::Format1
+            ? Destinations{}
+            : publication_destinations(o.file, file, operator_profile, &plan, o.command == Command::Run);
     if (named_doctor)
     {
-        return doctor_workflow(plan, o.json, report);
+        return doctor_workflow(plan, destinations, o.json, report);
     }
 
-    const auto destinations =
-        publication_destinations(base, file, operator_profile, &plan, o.command == Command::Run);
     if (o.command == Command::Plan)
     {
         print_plan(plan, destinations, o.json, report);

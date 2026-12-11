@@ -63,10 +63,11 @@ class OperatorProfile
     std::optional<HostProfile> profile;
 };
 
-inline Destinations publication_destinations(const fs::path &base, const Definition &file,
+inline Destinations publication_destinations(const fs::path &definition, const Definition &file,
                                              OperatorProfile &operator_profile,
                                              const ResolvedPlan *plan = nullptr, bool running = false)
 {
+    const auto base = definition.parent_path().lexically_normal();
     // An explicit check has no selected workflow and inspects every declared store.
     std::set<std::string> names;
     if (plan)
@@ -125,22 +126,38 @@ inline Destinations publication_destinations(const fs::path &base, const Definit
             }
         }
 
-        auto path = artifacts::resolve_destination(base, root, store.path.value);
-        if (artifacts::contains_path(path, base) || artifacts::contains_path(base / ".git", path) ||
-            artifacts::contains_path(base / state_directory, path))
+        try
         {
-            throw std::invalid_argument("Artifact store overlaps the definition or reserved state: " + name);
-        }
-
-        for (const auto &[other, destination] : result)
-        {
-            if (artifacts::contains_path(destination, path) || artifacts::contains_path(path, destination))
+            auto path = artifacts::resolve_destination(base, root, store.path.value);
+            if (artifacts::contains_path(path, base) || artifacts::contains_path(base / ".git", path) ||
+                artifacts::contains_path(base / state_directory, path))
             {
-                throw std::invalid_argument("Overlapping artifact stores: " + other + " and " + name);
+                throw std::invalid_argument("Artifact store overlaps the definition or reserved state: " +
+                                            name);
             }
-        }
 
-        result.emplace(name, std::move(path));
+            for (const auto &[other, destination] : result)
+            {
+                if (artifacts::contains_path(destination, path) ||
+                    artifacts::contains_path(path, destination))
+                {
+                    throw std::invalid_argument("Overlapping artifact stores: " + other + " and " + name);
+                }
+            }
+
+            result.emplace(name, std::move(path));
+        }
+        catch (const std::invalid_argument &error)
+        {
+            if (store.path.source.token == SourceToken::StringTemplate ||
+                store.path.source.token == SourceToken::VariableReference)
+            {
+                throw std::invalid_argument(path_utf8(definition) + ": " +
+                                            at_source(store.path.source, error.what()));
+            }
+
+            throw;
+        }
     }
 
     return result;

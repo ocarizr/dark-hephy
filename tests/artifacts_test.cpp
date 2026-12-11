@@ -127,7 +127,8 @@ pipeline both {
         };
         const auto resolve = [&](const dh::ResolvedPlan *plan, bool running = false) {
             dh::cli::OperatorProfile operator_profile(profile_path.c_str());
-            return dh::cli::publication_destinations(fixture.root, file, operator_profile, plan, running);
+            return dh::cli::publication_destinations(fixture.root / "Build.dh", file, operator_profile, plan,
+                                                     running);
         };
 
         set_profile(R"("read","write_scratch","publish")", false);
@@ -147,6 +148,42 @@ pipeline both {
         Assert::ExpectException<std::invalid_argument>([&] { resolve(&both); });
         Assert::ExpectException<std::invalid_argument>([&] { resolve(nullptr); });
         Assert::IsFalse(fs::exists(fixture.root / "drops"));
+    }
+
+    TEST_METHOD(PublishesVerifiedFixtureToTheBoundBranchAndBuildDirectory)
+    {
+        Fixture fixture;
+        const auto definition = fixture.root / "Build.dh";
+        const auto file =
+            dh::parse(R"(format 2
+parameter branch { type = string default = "local" }
+parameter build_number { type = integer default = 1 }
+engine studio { project = "Game" scenes = { harbor = "/Game/Maps/Harbor" } }
+store qa { provider = directory path = "artifacts/${branch}/${build_number}" }
+pipeline drop { package { scenes = [@harbor] strict = true } publish { to = @qa } }
+)",
+                      definition, {.explicit_values = {{"branch", "preview"}, {"build_number", "42"}}});
+        constexpr dh::Capability capabilities[]{
+            dh::Capability::Packaging, dh::Capability::PackageSceneSelection, dh::Capability::StrictPackage};
+        const dh::EngineAdapter adapters[]{{"studio", capabilities}};
+        const auto plan = dh::plan(file, "drop", adapters, dh::HostTarget::Windows);
+        const auto &publication = *plan.steps().back().publish;
+        Assert::IsTrue(publication.path == "artifacts/preview/42");
+        Assert::AreEqual(size_t{1}, publication.package_step);
+
+        dh::cli::OperatorProfile profile(nullptr);
+        const auto destinations = dh::cli::publication_destinations(definition, file, profile, &plan, true);
+        const auto &path = destinations.at(publication.store);
+        Assert::IsTrue(path == fs::canonical(fixture.root) / "artifacts" / "preview" / "42");
+        Assert::IsFalse(fs::exists(path));
+        fixture.product.identity = publication.identity;
+        fixture.product.identity->target = "Harbor";
+        fixture.product.identity->engine_build = "1";
+        Assert::IsTrue(fixture.product.identity->matches(publication.identity));
+        const auto receipt = artifact::put_verified(path, publication.store, fixture.product);
+        Assert::IsTrue(receipt.directory.parent_path() == path);
+        Assert::IsTrue(artifact::measure(receipt.directory / "files/game/artifact.pak") ==
+                       fixture.product.files.begin()->second);
     }
 
     TEST_METHOD(CommitsBytesAndReplaysTheSameReceipt)
