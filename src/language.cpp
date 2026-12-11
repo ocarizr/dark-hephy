@@ -4,7 +4,10 @@
 #include <cctype>
 #include <charconv>
 #include <cstdint>
+#include <deque>
+#include <fstream>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <utility>
 
@@ -85,6 +88,25 @@ constexpr FieldSpec<EnvironmentMember> environment_members[]{{EnvironmentMember:
 constexpr FieldSpec<RequirementField> requirement_fields[]{{RequirementField::Version, "version"}};
 
 constexpr std::string_view format_two_version = "2";
+constexpr std::string_view variable_keyword = "let";
+constexpr std::string_view export_keyword = "export";
+constexpr std::string_view import_keyword = "import";
+constexpr std::string_view module_extension = ".dh";
+
+struct ModuleImport
+{
+    std::filesystem::path path;
+    VariableSource source;
+};
+
+using Imports = std::map<std::string, ModuleImport, std::less<>>;
+
+std::string variable_diagnostic(const VariableSource &source, std::string_view message)
+{
+    const auto diagnostic = at_source(source.span, message);
+    return source.file.empty() ? diagnostic : source.file + ": " + diagnostic;
+}
+
 constexpr std::string_view interpolation_opener = "${";
 constexpr std::string_view definition_punctuation = "{}[]=,\"";
 
@@ -130,6 +152,8 @@ std::string_view token_name(SourceToken kind)
         return "a string";
     case SourceToken::Reference:
         return "a reference";
+    case SourceToken::VariableReference:
+        return "a variable reference";
     case SourceToken::Boolean:
         return "a boolean";
     case SourceToken::Integer:
@@ -205,12 +229,13 @@ std::optional<size_t> invalid_utf8(std::string_view text)
 class Reader
 {
   public:
-    explicit Reader(std::string_view text, bool comments = true)
-        : input(text), offset(text.starts_with("\xef\xbb\xbf") ? 3 : 0), allow_comments(comments)
+    explicit Reader(std::string_view text, bool comments = true, std::string_view source_file = {})
+        : input(text), offset(text.starts_with("\xef\xbb\xbf") ? 3 : 0), allow_comments(comments),
+          source_file(source_file)
     {
     }
 
-    dh::Definition read()
+    dh::Definition read(Imports &imports)
     {
         dh::Definition result;
         result.edition = read_edition();
@@ -264,6 +289,18 @@ class Reader
 
                 result.pipelines.emplace(std::move(name), pipeline());
             }
+            else if (explicit_values() && declaration == variable_keyword)
+            {
+                declare_variable(result.globals);
+            }
+            else if (explicit_values() && declaration == import_keyword)
+            {
+                declare_import(imports);
+            }
+            else if (explicit_values() && declaration == export_keyword)
+            {
+                variable_error("export is only allowed in a module declaration", declaration_start);
+            }
             else
             {
                 fail("unknown or duplicate declaration: " + declaration,
@@ -277,6 +314,40 @@ class Reader
         }
 
         return result;
+    }
+
+    void read_module(VariableScope &variables, Imports &imports)
+    {
+        module_file = true;
+        const bool format_two = read_edition() == DefinitionEdition::Format2;
+        if (!format_two)
+        {
+            fail("expected format 2 module", {offset});
+        }
+
+        while (!remaining().empty())
+        {
+            const auto start = location();
+            const auto declaration = word();
+            if (declaration == import_keyword)
+            {
+                declare_import(imports);
+            }
+            else if (declaration == variable_keyword || declaration == export_keyword)
+            {
+                const bool exported = declaration == export_keyword;
+                if (exported)
+                {
+                    expect(variable_keyword);
+                }
+
+                declare_variable(variables, exported);
+            }
+            else
+            {
+                fail("expected a module declaration (import, let or export let)", start);
+            }
+        }
     }
 
     HostProfile profile()
@@ -361,6 +432,9 @@ class Reader
     std::string_view input;
     size_t offset;
     bool allow_comments;
+    std::string_view source_file;
+    bool diagnose_variable_source = false;
+    bool module_file = false;
     DefinitionEdition edition = DefinitionEdition::Format1;
 
     bool explicit_values() const
@@ -528,8 +602,18 @@ class Reader
         return {offset + 1};
     }
 
+    [[noreturn]] void variable_error(std::string_view message, SourceLocation source) const
+    {
+        throw std::invalid_argument(variable_diagnostic({source, std::string(source_file)}, message));
+    }
+
     [[noreturn]] void fail(const std::string &message, SourceLocation source) const
     {
+        if (module_file || diagnose_variable_source)
+        {
+            variable_error(message, source);
+        }
+
         throw std::invalid_argument(at_source(source, message));
     }
 
@@ -571,6 +655,12 @@ class Reader
         {
             const auto start = location();
             const auto spelling = word();
+            if (explicit_values() && spelling == variable_keyword)
+            {
+                declare_variable(result.variables);
+                continue;
+            }
+
             if (spelling == pipeline_environment_field)
             {
                 if (result.environment)
@@ -937,6 +1027,106 @@ class Reader
         return text.substr(0, length);
     }
 
+    VariableReference variable_reference()
+    {
+        const auto start = location();
+        const auto token = bare_token().substr(1);
+        const auto dot = token.find('.');
+        auto name = token;
+        std::string_view alias;
+        if (dot != std::string_view::npos)
+        {
+            alias = token.substr(0, dot);
+            name = token.substr(dot + 1);
+        }
+
+        if (!valid_identifier(name) || (dot != std::string_view::npos && !valid_identifier(alias)))
+        {
+            fail("invalid variable reference: expected $name or $alias.name", start);
+        }
+
+        offset += 1 + token.size();
+        return {std::string(alias),
+                std::string(name),
+                {span(start, SourceToken::VariableReference), std::string(source_file)}};
+    }
+
+    std::int64_t integer_literal(std::string_view token)
+    {
+        const auto digits = token.starts_with('-') ? token.substr(1) : token;
+        std::int64_t integer{};
+        const auto end = token.data() + token.size();
+        const auto [next, error] = std::from_chars(token.data(), end, integer);
+        if (error != std::errc{} || next != end || (digits.size() > 1 && digits.starts_with('0')))
+        {
+            fail("invalid integer literal");
+        }
+
+        return integer;
+    }
+
+    void declare_variable(VariableScope &scope, bool exported = false)
+    {
+        diagnose_variable_source = true;
+        auto name = identifier_value("a variable name");
+        if (scope.contains(name.value))
+        {
+            fail("duplicate variable '" + name.value + "'", name.source);
+        }
+
+        expect("=");
+        Variable variable{{name.source, std::string(source_file)}, {}, {}, exported};
+        const auto token = bare_token();
+        if (remaining().starts_with('$'))
+        {
+            variable.reference = variable_reference();
+        }
+        else if (remaining().starts_with('"'))
+        {
+            variable.value = quoted();
+        }
+        else if (token == "true" || token == "false")
+        {
+            offset += token.size();
+            variable.value = token == "true";
+        }
+        else if (!token.empty() && (ascii_digit(token.front()) || token.front() == '-'))
+        {
+            variable.value = integer_literal(token);
+            offset += token.size();
+        }
+        else
+        {
+            wrong_type("a string, boolean, integer or variable reference");
+        }
+
+        scope.emplace(std::move(name.value), std::move(variable));
+        diagnose_variable_source = false;
+    }
+
+    void declare_import(Imports &imports)
+    {
+        diagnose_variable_source = true;
+        auto path = string_value();
+        auto relative_path = from_utf8(path.value);
+        if (relative_path.has_root_path() || relative_path.extension() != module_extension)
+        {
+            fail("expected a relative .dh module path", path.source);
+        }
+
+        expect("as");
+        auto alias = identifier_value("a module alias");
+        if (!imports
+                 .emplace(alias.value,
+                          ModuleImport{std::move(relative_path), {path.source, std::string(source_file)}})
+                 .second)
+        {
+            fail("duplicate module alias '" + alias.value + "'", alias.source);
+        }
+
+        diagnose_variable_source = false;
+    }
+
     SourceToken value_kind()
     {
         const auto text = remaining();
@@ -965,6 +1155,11 @@ class Reader
             return SourceToken::Reference;
         }
 
+        if (text.starts_with('$'))
+        {
+            return SourceToken::VariableReference;
+        }
+
         const auto token = bare_token();
         if (token == "true" || token == "false")
         {
@@ -973,14 +1168,7 @@ class Reader
 
         if (!token.empty() && (ascii_digit(token.front()) || token.front() == '-'))
         {
-            const auto digits = token.starts_with('-') ? token.substr(1) : token;
-            std::int64_t integer{};
-            const auto end = token.data() + token.size();
-            const auto [next, error] = std::from_chars(token.data(), end, integer);
-            if (error != std::errc{} || next != end || (digits.size() > 1 && digits.starts_with('0')))
-            {
-                fail("invalid integer literal");
-            }
+            integer_literal(token);
 
             return SourceToken::Integer;
         }
@@ -1073,13 +1261,7 @@ class Reader
             }
         }
 
-        const auto text = input.substr(offset);
-        if (explicit_values() && text.starts_with('$') && text.size() > 1 && ascii_lower(text[1]))
-        {
-            fail("variable syntax is reserved");
-        }
-
-        return text;
+        return input.substr(offset);
     }
 
     std::string word()
@@ -1189,6 +1371,194 @@ class Reader
         fail("unterminated string");
     }
 };
+
+using BoundImports = std::map<std::string, const VariableScope *, std::less<>>;
+
+const VariableValue &external_value(const VariableReference &reference, const BoundImports &imports,
+                                    const VariableScope *globals)
+{
+    const VariableScope *outer = globals;
+    if (!reference.alias.empty())
+    {
+        const auto imported = imports.find(reference.alias);
+        if (imported == imports.end())
+        {
+            throw std::invalid_argument(
+                variable_diagnostic(reference.source, "unknown module alias '" + reference.alias + "'"));
+        }
+
+        outer = imported->second;
+    }
+
+    if (outer)
+    {
+        const auto found = outer->find(reference.name);
+        if (found != outer->end())
+        {
+            if (!reference.alias.empty() && !found->second.exported)
+            {
+                throw std::invalid_argument(variable_diagnostic(
+                    reference.source,
+                    "variable '" + reference.name + "' is private in module '" + reference.alias + "'"));
+            }
+
+            return *found->second.value;
+        }
+    }
+
+    const auto qualifier = reference.alias.empty() ? "" : " in module '" + reference.alias + "'";
+    throw std::invalid_argument(
+        variable_diagnostic(reference.source, "unknown variable '" + reference.name + "'" + qualifier));
+}
+
+void bind_variables(VariableScope &scope, const BoundImports &imports, const VariableScope *globals = nullptr)
+{
+    for (auto current = scope.begin(); current != scope.end(); ++current)
+    {
+        if (current->second.value)
+        {
+            continue;
+        }
+
+        std::vector<VariableScope::iterator> chain;
+        std::set<const Variable *> visited;
+        auto next = current;
+        const VariableValue *resolved = nullptr;
+        while (!next->second.value)
+        {
+            chain.push_back(next);
+            visited.insert(&next->second);
+            const auto &reference = *next->second.reference;
+            const auto target = reference.alias.empty() ? scope.find(reference.name) : scope.end();
+            if (target == scope.end())
+            {
+                resolved = &external_value(reference, imports, globals);
+                break;
+            }
+
+            if (visited.contains(&target->second))
+            {
+                std::string cycle;
+                for (auto link = std::ranges::find(chain, target); link != chain.end(); ++link)
+                {
+                    cycle += (*link)->first + " -> ";
+                }
+
+                throw std::invalid_argument(variable_diagnostic(
+                    reference.source, "cyclic variable binding: " + cycle + target->first));
+            }
+
+            next = target;
+        }
+
+        const auto &value = resolved ? *resolved : *next->second.value;
+        for (const auto variable : chain)
+        {
+            variable->second.value = value;
+        }
+    }
+}
+
+struct PendingModule
+{
+    PendingModule(std::filesystem::path path, VariableScope &variables, Imports imports)
+        : path(std::move(path)), variables(variables), imports(std::move(imports))
+    {
+    }
+
+    std::filesystem::path path;
+    VariableScope &variables;
+    Imports imports;
+    Imports::const_iterator next = imports.begin();
+    BoundImports bound{};
+};
+
+void read_module(const std::filesystem::path &path, const ModuleImport &import, PendingModule &pending)
+{
+    std::ifstream stream(path, std::ios::binary);
+    if (!stream)
+    {
+        throw std::invalid_argument(
+            variable_diagnostic(import.source, "cannot open module '" + path_utf8(path) + "'"));
+    }
+
+    std::ostringstream contents;
+    contents << stream.rdbuf();
+    if (contents.bad())
+    {
+        throw std::invalid_argument(
+            variable_diagnostic(import.source, "cannot read module '" + path_utf8(path) + "'"));
+    }
+
+    Reader(contents.str(), true, path_utf8(path)).read_module(pending.variables, pending.imports);
+    pending.next = pending.imports.begin();
+}
+
+BoundImports bind_modules(Definition &definition, Imports entry_imports, const std::filesystem::path &entry)
+{
+    std::error_code error;
+    std::filesystem::path entry_path;
+    if (!entry_imports.empty())
+    {
+        if (entry.empty())
+        {
+            throw std::invalid_argument(variable_diagnostic(entry_imports.begin()->second.source,
+                                                            "module imports require an entry file path"));
+        }
+
+        entry_path = std::filesystem::canonical(entry, error);
+        if (error)
+        {
+            throw std::invalid_argument(
+                variable_diagnostic(entry_imports.begin()->second.source,
+                                    "cannot resolve entry file '" + path_utf8(entry) + "'"));
+        }
+    }
+
+    std::set<std::filesystem::path> active{entry_path};
+    std::deque<PendingModule> pending;
+    pending.emplace_back(entry_path, definition.globals, std::move(entry_imports));
+    while (true)
+    {
+        auto &current = pending.back();
+        if (current.next == current.imports.end())
+        {
+            bind_variables(current.variables, current.bound);
+            if (pending.size() == 1)
+            {
+                return std::move(current.bound);
+            }
+
+            active.erase(current.path);
+            pending.pop_back();
+            continue;
+        }
+
+        const auto &[alias, import] = *current.next++;
+        const auto requested = current.path.parent_path() / import.path;
+        const auto path = std::filesystem::canonical(requested, error);
+        if (error || !std::filesystem::is_regular_file(path, error))
+        {
+            throw std::invalid_argument(
+                variable_diagnostic(import.source, "cannot open module '" + path_utf8(requested) + "'"));
+        }
+
+        if (active.contains(path))
+        {
+            throw std::invalid_argument(
+                variable_diagnostic(import.source, "cyclic module import '" + path_utf8(path) + "'"));
+        }
+
+        const auto [module, added] = definition.modules.try_emplace(path);
+        current.bound.emplace(alias, &module->second);
+        if (added)
+        {
+            active.insert(path);
+            read_module(path, import, pending.emplace_back(path, module->second, Imports{}));
+        }
+    }
+}
+
 } // namespace dh::syntax
 
 namespace dh
@@ -1198,8 +1568,19 @@ HostProfile parse_host_profile(std::string_view text)
     return syntax::Reader(text, false).profile();
 }
 
-Definition parse(std::string_view text)
+Definition parse(std::string_view text, const std::filesystem::path &entry_file)
 {
-    return syntax::Reader(text).read();
+    syntax::Imports imports;
+    auto definition = syntax::Reader(text, true, path_utf8(entry_file)).read(imports);
+    if (definition.edition == DefinitionEdition::Format2)
+    {
+        const auto imported = syntax::bind_modules(definition, std::move(imports), entry_file);
+        for (auto &[name, pipeline] : definition.pipelines)
+        {
+            syntax::bind_variables(pipeline.variables, imported, &definition.globals);
+        }
+    }
+
+    return definition;
 }
 } // namespace dh

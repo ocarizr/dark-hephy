@@ -1570,7 +1570,7 @@ int dispatch(const Options &o)
 
     std::ostringstream source;
     source << stream.rdbuf();
-    const auto file = dh::parse(source.str());
+    const auto file = dh::parse(source.str(), o.file);
     const bool named_doctor = o.command == Command::Doctor && !o.name.empty();
     OperatorProfile operator_profile(std::getenv(profile_environment));
     const auto base = o.file.parent_path().lexically_normal();

@@ -1,6 +1,6 @@
 # The .dh language, edition 2
 
-This is the specification for format 2. Dark Hephy 0.3.2 added CLI support for format 2 literals and explicit references. Dark Hephy 0.3.3 adds namespace-aware binding and reference diagnostics for format 2. The [edition 1 guide](language.md) documents the earlier syntax. Dark Hephy 0.3.4 uses format 2 for new scaffolds, examples and walkthroughs.
+This is the specification for format 2. Dark Hephy 0.3.2 added CLI support for format 2 literals and explicit references. Dark Hephy 0.3.3 adds namespace-aware binding and reference diagnostics for format 2. The [edition 1 guide](language.md) documents the earlier syntax. Dark Hephy 0.3.4 uses format 2 for new scaffolds, examples and walkthroughs. Dark Hephy 0.3.7 adds [lexically scoped variables and local modules](#variables-and-modules).
 
 ## Edition selection
 
@@ -22,7 +22,7 @@ Change the header to `format 2` and update the values according to their field t
 | Paths, asset IDs, version pins and exact target names | `target = "HarborGame"` | `target = "HarborGame"` |
 | Booleans | `strict = true` | `strict = true` |
 
-Keep declaration names bare and keep pipeline steps and scene arrays in their original order. Forward references are allowed. The field determines whether a reference names an environment, scene or store. In quoted strings, escape a literal `${` as `\${`. Variables, interpolation and modules are outside the shipped catalog.
+Keep declaration names bare and keep pipeline steps and scene arrays in their original order. Forward references are allowed. The field determines whether a reference names an environment, scene or store. In quoted strings, escape a literal `${` as `\${`.
 
 Run `darkhephy check`, then compare `darkhephy plan WORKFLOW --json` for both definitions on the same worker. Check the selected environment and target, scene order, boot scene and resolved store path. Use the same definition directory so relative paths resolve to the same locations. The [paired Harbor examples](#equivalent-harbor-definitions) show a complete migration.
 
@@ -34,7 +34,13 @@ In this EBNF, quoted text denotes literal source text. Lexical productions begin
 
 ```ebnf
 file          = "format", "2", declaration, { declaration }, EOF ;
-declaration   = engine | store | environment | pipeline ;
+declaration   = engine | store | environment | pipeline | import | variable ;
+module_file   = "format", "2", { import | variable | export }, EOF ;
+import        = "import", string, "as", identifier ;
+variable      = "let", identifier, "=", initializer ;
+export        = "export", variable ;
+initializer   = string | boolean | integer | variable_ref ;
+variable_ref  = "$", identifier, [ ".", identifier ] ;
 engine        = "engine", identifier, "{", { engine_field }, "}" ;
 engine_field  = "project", "=", string
               | "scenes", "=", "{", { identifier, "=", string }, "}" ;
@@ -43,8 +49,8 @@ store_field   = "provider", "=", identifier | "path", "=", string ;
 environment   = "environment", identifier, "{", { env_member }, "}" ;
 env_member    = "extends", "=", reference
               | ( "tool" | "sdk" ), identifier, "{", "version", "=", string, "}" ;
-pipeline      = "pipeline", identifier, "{", { selection }, step,
-                { selection | step }, "}" ;
+pipeline      = "pipeline", identifier, "{", { selection | variable }, step,
+                { selection | variable | step }, "}" ;
 selection     = "environment", "=", reference ;
 step          = "setup" | "validate" | "test"
               | "build", [ "{", { build_field }, "}" ]
@@ -69,11 +75,11 @@ escape        = "\", ( '"' | "\" | "/" | "${" ) ;
 
 The input must be UTF-8 with valid Unicode scalar values. An optional UTF-8 BOM is permitted at the beginning of the file. ASCII space, tab, LF, CRLF and `#` comments through the end of a line may separate tokens. Whitespace and comments cannot occur inside a lexical token. Identifiers and numeric tokens use maximal matching and require a boundary before an adjacent identifier character. Tokens and names are case-sensitive. A reference is a single token. `@engine.default` is the only dotted reference. Fields and scene map entries are separated by token boundaries, with commas used only between array elements. Trailing commas are errors. A supplied scene list must contain at least one element. An empty list is diagnosed at its opening bracket.
 
-A `string_char` is an unescaped Unicode scalar other than a double quote, backslash or U+0000 through U+001F. A raw dollar immediately followed by a source `{` is also excluded. The `\"`, `\\` and `\/` escapes decode to double quote, backslash and slash. Strings cannot span lines, and other escapes, including JSON `\n` and `\u`, are errors. Integer literals are base 10 and must fit signed 64 bits. There is no unary plus, separator or leading zero on a multi-digit integer. No field in this edition's catalog takes an integer. The edition number is a header token, and a version pin such as `"3.13.2"` is a string. A boolean field accepts only bare `true` or `false`. Bare identifiers in enum and provider positions are interpreted only in the field's domain. An identifier spelling such as `test` is allowed in a declaration name where the namespace permits it.
+A `string_char` is an unescaped Unicode scalar other than a double quote, backslash or U+0000 through U+001F. A raw dollar immediately followed by a source `{` is also excluded. The `\"`, `\\` and `\/` escapes decode to double quote, backslash and slash. Strings cannot span lines, and other escapes, including JSON `\n` and `\u`, are errors. Integer literals are base 10 and must fit signed 64 bits. There is no unary plus, separator or leading zero on a multi-digit integer. Integer literals are accepted in variable initializers. The edition number is a header token, and a version pin such as `"3.13.2"` is a string. A boolean field accepts only bare `true` or `false`. Bare identifiers in enum and provider positions are interpreted only in the field's domain. An identifier spelling such as `test` is allowed in a declaration name where the namespace permits it.
 
-### Reserved variables and interpolation
+### Reserved interpolation
 
-Outside strings, `$name` with an identifier after the dollar is reserved for the variables milestone and must be rejected. Interpolation uses the reserved opener `${` inside strings. Reject any unescaped occurrence of that opener in format 2, even if it has no closing brace. The reserved syntax does not define variable scopes, expansion rules or interpolation expressions.
+An unescaped `${` in a format 2 string is an error, even without a closing brace.
 
 Write `\${` to include the two literal characters dollar and opening brace in a string. Recognize escapes and the reserved opener in a single left-to-right scan of the source. An escaped opener contributes literal characters, and decoded text is never rescanned for markers. In a string, a dollar without an immediately following opening brace is ordinary text.
 
@@ -85,9 +91,52 @@ Write `\${` to include the two literal characters dollar and opening brace in a 
 | `"out/${build}"` | Error at `$`. Write `"out/\${build}"` for literal text. |
 | `"out/\\${build}"` | Error at `$`. The first two backslashes form the backslash escape. |
 
+## Variables and modules
+
+Declare immutable values with `let name = value`. An initializer accepts a string, boolean, signed 64-bit integer, or a single variable reference. Use `$name` for an unqualified reference and `$alias.name` for a module export. Each reference is one token.
+
+- A top-level `let` in the entry file defines a global. A `let` in a pipeline belongs to that pipeline. A pipeline looks up an unqualified name in its locals first, then in the entry globals. Each initializer uses the scope of its declaration, so a global referenced from a pipeline still binds its own initializer in global scope.
+- A module begins with `format 2` and contains only top-level `let`, `export let` and `import` declarations. Its unqualified references bind to its own variables. A `let` is private to the module. `export let` makes that variable accessible to importers through the alias they declared.
+- `import "path/to/name.dh" as alias` belongs at the top level of the entry file or a module. The path is local, relative to the importing file's directory. Paths are resolved to canonical files, so distinct aliases for the same file share one module. The alias is visible in its declaring file, including its pipelines if it is the entry file. A module's imports are available to its own initializers.
+- Variables and module aliases have separate case-sensitive namespaces. A variable name must be unique within its own scope, and an import alias must be unique within its file. Variables and imports may be referenced before their declarations. Unknown names and aliases, private access, missing modules and cycles are errors.
+
+Save these files together and run `darkhephy check` from the directory containing `Build.dh`.
+
+`defaults.dh`
+
+```text
+format 2
+export let label = $default_label
+let default_label = "Development"
+```
+
+`Build.dh`
+
+```text
+format 2
+import "defaults.dh" as defaults
+let label = $defaults.label
+let project_label = $label
+
+engine unreal { project = "Game.uproject" }
+
+pipeline smoke {
+    let chosen_label = $label
+    let label = "Smoke"
+    validate
+}
+
+pipeline qa {
+    let chosen_label = $label
+    validate
+}
+```
+
+`project_label` and the `qa` pipeline's `chosen_label` bind to `"Development"`. The `smoke` pipeline's `chosen_label` binds to `"Smoke"`. The check resolves and validates every initializer offline, including private helpers and declarations with no references. Variable references are supported only in variable initializers. Workflow field substitution, parameter defaults, CLI and environment inputs, and interpolation are reserved for later work. Existing workflow fields keep their literal types and use `@` for resource references.
+
 ## Declarations and field types
 
-A valid file contains exactly one engine, and may contain any number of stores, environments and pipelines. A declaration introduces its name without `@`. For example, `store qa` introduces a store, `scenes = { harbor = ... }` introduces a scene alias, and `publish { to = @qa }` uses the store. The name after `engine` selects a registered adapter and introduces no referenceable alias. A step names an operation in the shipped catalog.
+A valid entry file contains exactly one engine and may contain any number of stores, environments and pipelines. A declaration introduces its name without `@`. For example, `store qa` introduces a store, `scenes = { harbor = ... }` introduces a scene alias, and `publish { to = @qa }` uses the store. The name after `engine` selects a registered adapter and introduces no referenceable alias. A step names an operation in the shipped catalog.
 
 | Declaration or field | Format 2 type and rule | 0.3.0 format 1 spelling and retained default |
 | --- | --- | --- |
@@ -131,7 +180,7 @@ Offline binding checks types, references and build option combinations. Engine t
 
 ## Diagnostics
 
-A format 2 diagnostic must identify a one-based UTF-8 byte offset in the original file, counting a BOM when present. Point at the first byte of the offending value or reference, at the second declaration name, key or array entry for a duplicate, and at the closing delimiter for a missing required field. For a second engine, point at the second `engine` keyword. For an unknown field, point at its key. Point at the token where invalid syntax becomes detectable, or one byte past the input when the token is missing at EOF. An inheritance-cycle diagnostic points at a parent reference closing the reported cycle and includes the cycle path. Additional line and column information or a span is allowed.
+A format 2 diagnostic must identify a one-based UTF-8 byte offset in the original file, counting a BOM when present. Point at the first byte of the offending value or reference, at the second declaration name, key or array entry for a duplicate, and at the closing delimiter for a missing required field. For a second engine, point at the second `engine` keyword. For an unknown field, point at its key. Point at the token where invalid syntax becomes detectable, or one byte past the input when the token is missing at EOF. An inheritance-cycle diagnostic points at a parent reference closing the reported cycle and includes the cycle path. Variable and module diagnostics identify the source file when a path is available. A variable cycle points to the reference that closes the cycle. An import cycle or missing file points to the import path in the importing file. Additional line and column information or a span is allowed.
 
 Type errors must give the expected type and the received form. For a reference with the wrong kind, identify the name and the kind or kinds found. Suggested corrections must match the expected kind. Example wording below uses the Harbor declarations.
 
