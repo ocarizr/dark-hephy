@@ -945,6 +945,18 @@ def build_variant_fixture(tmp_path, monkeypatch):
     write(binaries / "DotNET/UnrealBuildTool/UnrealBuildTool.dll")
     automation = write(binaries / "DotNET/AutomationTool/AutomationTool.dll")
     editor = write(binaries / engine_platform / f"UnrealEditor-Cmd{extension}")
+    if platform == "windows":
+        for helper in (
+            "ShaderCompileWorker.exe",
+            "UnrealPak.exe",
+            "BootstrapPackagedGame-Win64-Shipping.exe",
+        ):
+            write(editor.parent / helper)
+
+        scripts = automation.parent / "AutomationScripts"
+        write(scripts / "Scripts/net10.0/AutomationScripts.Automation.dll")
+        write(scripts / "Platforms/Windows/net10.0/Win.Automation.dll")
+
     dotnet = write(binaries / "ThirdParty/DotNet/10.0" / rid / f"dotnet{extension}")
     write(dotnet.parent / "sdk/10.0.107/dotnet.dll")
     ubt = engine / "Engine/Source/Programs/UnrealBuildTool"
@@ -1184,7 +1196,11 @@ def test_named_program_blocks_unqualified_requests_before_setup(
         expected = "target unknown"
     elif failure == "dotnet":
         dotnet.unlink()
-        expected = "verify the bundled .NET host for this platform"
+        expected = (
+            "Restore the Unreal source setup entry point"
+            if platform == "windows"
+            else "verify the bundled .NET host for this platform"
+        )
     elif failure == "duplicate":
         write(rule.parent / "duplicate/HarborTool.Target.cs", original)
         expected = "target ambiguous"
@@ -1224,9 +1240,13 @@ def test_named_program_blocks_unqualified_requests_before_setup(
         result = subprocess.run(
             [binary, *args], cwd=tmp_path, capture_output=True, text=True, timeout=15
         )
-        assert result.returncode == 2
-        assert expected in result.stderr
-        assert not result.stdout
+        if failure == "dotnet" and platform == "windows":
+            assert result.returncode == 3
+            assert expected in result.stdout
+        else:
+            assert result.returncode == 2
+            assert expected in result.stderr
+            assert not result.stdout
 
     assert before == {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*")}
 
@@ -1315,6 +1335,120 @@ def test_program_build_uses_ubt_and_launch_receipt(
         )
     else:
         assert "receipt" not in report
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Win64 source setup")
+@pytest.mark.parametrize("failure", ["", "uat-fails", "uat-omits-product"])
+def test_source_package_setup_prepares_tools_before_running(
+    tmp_path, run, runtime_build_fixture, failure
+):
+    engine, _, write, _, _, (editor, automation, _) = runtime_build_fixture
+    build_tool = automation.parent.parent / "UnrealBuildTool/UnrealBuildTool.dll"
+    for product in (build_tool, editor, automation):
+        product.rename(product.with_suffix(".backup"))
+
+    for helper in (
+        "UnrealPak.exe",
+        "ShaderCompileWorker.exe",
+        "BootstrapPackagedGame-Win64-Shipping.exe",
+    ):
+        (editor.parent / helper).unlink()
+
+    batch = engine / "Engine/Build/BatchFiles"
+    marker = engine / "setup-order.txt"
+    write(
+        batch / "BuildUBT.bat",
+        "@echo off\n"
+        ">>setup-order.txt echo BuildUBT\n"
+        "copy /y Engine\\Binaries\\DotNET\\UnrealBuildTool\\UnrealBuildTool.backup "
+        "Engine\\Binaries\\DotNET\\UnrealBuildTool\\UnrealBuildTool.dll >nul\n",
+    )
+    write(
+        batch / "Build.bat",
+        "@echo off\n"
+        ">>setup-order.txt echo %1 %2 %3\n"
+        'if "%1"=="UnrealEditor" (\n'
+        "  copy /y Engine\\Binaries\\Win64\\UnrealEditor-Cmd.backup "
+        "Engine\\Binaries\\Win64\\UnrealEditor-Cmd.exe >nul\n"
+        ') else if "%1"=="BootstrapPackagedGame" (\n'
+        "  >Engine\\Binaries\\Win64\\BootstrapPackagedGame-Win64-Shipping.exe echo tool\n"
+        ") else (\n"
+        "  >Engine\\Binaries\\Win64\\%1.exe echo tool\n"
+        ")\n",
+    )
+    write(
+        batch / "RunUAT.bat",
+        "@echo off\n"
+        ">>setup-order.txt echo RunUAT %1\n"
+        + (
+            "exit /b 17\n"
+            if failure == "uat-fails"
+            else "exit /b 0\n"
+            if failure == "uat-omits-product"
+            else "copy /y Engine\\Binaries\\DotNET\\AutomationTool\\AutomationTool.backup "
+            "Engine\\Binaries\\DotNET\\AutomationTool\\AutomationTool.dll >nul\n"
+        ),
+    )
+    write(
+        tmp_path / "Build.dh",
+        'format 2 engine unreal { project = "Native & Project/Harbor.uproject" }\n'
+        'pipeline qa { setup package { role = client target = "Breakwater" } }\n'
+        'pipeline no_setup { package { role = client target = "Breakwater" } }\n',
+    )
+    for command in ("plan", "doctor"):
+        report = json.loads(run(command, "qa", "--engine", engine, "--json"))
+        assert report["environment"]["status"] == "preparable"
+        actions = report["steps"][0]["setup"]["actions"]
+        assert [(entry["action"], entry["name"]) for entry in actions][:2] == [
+            ("source_engine", "unreal_build_tool"),
+            ("source_engine", "unreal_automation_tool"),
+        ]
+        assert report["steps"][1]["build"]["target"] == "Breakwater"
+
+    assert not marker.exists()
+    run("run", "no_setup", "--out", "blocked", code=2)
+    assert not (tmp_path / "blocked").exists()
+
+    run("run", "qa", "--engine", engine, "--out", "products", code=3 if failure else 0)
+    products = tmp_path / "products"
+    evidence = json.loads((products / "environment.json").read_text(encoding="utf-8"))
+    if failure:
+        assert evidence["status"] == "failed"
+        assert not (products / "step-2").exists()
+        return
+
+    assert evidence["status"] == "verified"
+    assert marker.read_text().splitlines() == [
+        "BuildUBT",
+        "RunUAT -List",
+        "UnrealEditor Win64 Development",
+        "ShaderCompileWorker Win64 Development",
+        "UnrealPak Win64 Development",
+        "BootstrapPackagedGame Win64 Shipping",
+    ]
+    assert (products / "step-2/package-result.json").is_file()
+    count = marker.stat().st_size
+    run("run", "qa", "--engine", engine, "--out", "replay")
+    assert marker.stat().st_size == count
+
+
+@pytest.mark.parametrize(
+    ("role", "target"), [("client", "Breakwater"), ("server", "Lighthouse")]
+)
+def test_named_role_package_rejects_game_receipt(
+    tmp_path, run, runtime_build_fixture, monkeypatch, role, target
+):
+    _, _, _, _, define, _ = runtime_build_fixture
+    define(f'package {{ role = "{role}" target = "{target}" }}')
+    monkeypatch.setenv("PACKAGE_FIXTURE_MODE", "wrong-role")
+    run("run", "qa", "--out", "wrong-role", code=1)
+    path = tmp_path / "wrong-role/step-1/package-result.json"
+    report = json.loads(path.read_text())
+    assert report["exit_code"] == 0
+    assert report["identity"]["role"] == role
+    assert report["identity"]["target"] == target
+    assert report["outcome"] == "evidence_unavailable"
+    assert "does not match the qualified target" in report["reason"]
 
 
 @pytest.mark.parametrize("mode", ["", "wrong-target"])

@@ -19,7 +19,8 @@ int compile(const UnrealTools &tools, const ResolvedStep &step, HostTarget host,
 std::vector<std::filesystem::path> bundled_dotnet_hosts(const std::filesystem::path &root, HostTarget host);
 int launch(const std::filesystem::path &exe, const std::vector<std::string> &args,
            const UnrealProcessContext &context, const std::filesystem::path &log = {},
-           unsigned timeout_ms = 0);
+           unsigned timeout_ms = 0, const std::filesystem::path &working_directory = {},
+           std::string_view windows_command_tail = {});
 std::vector<std::string> package_variant_arguments(const ResolvedBuild &build, HostTarget host,
                                                    const std::filesystem::path &project,
                                                    const std::filesystem::path &stage,

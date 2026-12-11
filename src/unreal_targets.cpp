@@ -1025,14 +1025,21 @@ std::string_view unreal_engine_state_name(UnrealEngineState state)
 }
 
 UnrealTargetDiscovery discover_unreal_targets(const fs::path &engine_root, const fs::path &project,
-                                              HostTarget host)
+                                              HostTarget host, bool source_setup)
 {
     const auto platform = native_platform(host);
     const auto target_platform = resolve(BuildOperation::Build, {}, host).platform;
-    const auto engine = inspect_engine(engine_root, host, platform);
+    auto engine = inspect_engine(engine_root, host, platform);
     const auto project_evidence = inspect_project(project);
     UnrealTargetDiscovery discovery{
         host, engine.lifecycle.distribution, project_evidence.kind, {}, {}, engine.lifecycle};
+    if (source_setup && engine.lifecycle.distribution == UnrealBuildDistribution::SourceBuilt &&
+        project_evidence.kind == UnrealProjectKind::Native)
+    {
+        engine.lifecycle.compile_blocker.clear();
+        engine.lifecycle.package_blocker.clear();
+    }
+
     for (const auto &target : project_evidence.native_targets)
     {
         if (target.rules.role)

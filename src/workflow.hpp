@@ -113,10 +113,19 @@ struct DependencyInspection
     bool from_engine;
 };
 
+struct EngineSetupAction
+{
+    std::string name;
+    std::filesystem::path source;
+    std::vector<std::string> arguments;
+    bool operator==(const EngineSetupAction &) const = default;
+};
+
 struct EnvironmentInspection
 {
     std::vector<DependencyInspection> requirements;
     std::string unresolved_recipe;
+    std::vector<EngineSetupAction> engine_setup{};
 };
 
 using InspectEnvironment = std::function<std::optional<EnvironmentInspection>(const WorkflowEnvironment &)>;
@@ -152,6 +161,7 @@ struct EnvironmentPlan
     std::string reason;
     std::vector<PlannedDependency> requirements;
     std::vector<provisioning::Action> actions;
+    std::vector<EngineSetupAction> engine_setup;
 };
 
 std::string_view status_name(EnvironmentPlanStatus status);

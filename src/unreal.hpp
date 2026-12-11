@@ -29,7 +29,20 @@ struct UnrealTools
 };
 
 QualifyBuildTarget unreal_build_target_resolver(std::filesystem::path root, std::filesystem::path project,
-                                                HostTarget host);
+                                                HostTarget host, bool source_setup = false);
+
+struct UnrealSourcePreparation
+{
+    std::vector<EngineSetupAction> actions;
+    std::string blocker;
+};
+
+bool supports_unreal_source_setup(HostTarget host);
+UnrealSourcePreparation inspect_unreal_source_setup(const UnrealEngineLifecycle &engine, HostTarget host,
+                                                    std::span<const ResolvedStep> steps);
+void prepare_unreal_source(const UnrealEngineLifecycle &engine, HostTarget host,
+                           std::span<const ResolvedStep> steps, std::span<const EngineSetupAction> planned,
+                           const std::filesystem::path &output, const UnrealProcessContext &process);
 EngineAdapter unreal_package_adapter(const std::filesystem::path &root, HostTarget target);
 void validate_unreal_package_output(const std::filesystem::path &project,
                                     const std::filesystem::path &output);

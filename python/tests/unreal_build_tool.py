@@ -76,7 +76,9 @@ if args[0] == "BuildCookRun":
                 {
                     "TargetName": "Other" if mode == "wrong-target" else target,
                     "Platform": platform,
-                    "TargetType": "Server"
+                    "TargetType": "Game"
+                    if mode == "wrong-role"
+                    else "Server"
                     if "-server" in args
                     else "Client"
                     if "-client" in args

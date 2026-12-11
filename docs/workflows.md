@@ -44,7 +44,7 @@ pipeline tools {
 }
 ~~~
 
-Select a standalone custom environment for a source-built engine and declare any provisioned toolchain and SDK dependencies there. A Program-only workflow uses the engine's UBT assembly and bundled .NET host. Unreal must already have native platform support and the dependencies needed by the project. Program packaging is invalid.
+Use a pipeline with a leading `setup` step to prepare a selected Win64 Unreal source checkout. Add a custom environment when the pipeline also needs worker-provisioned dependencies. A Program-only workflow uses the engine's UBT assembly and bundled .NET host. Program packaging is invalid.
 
 `run` verifies the selected environment before invoking the build. A workflow with an unsupported or ambiguous target stops before setup and engine execution. A build can precede a legacy package in the same workflow. The package still performs its own existing build and cook.
 
@@ -66,9 +66,30 @@ pipeline desktop_packages {
 
 The package syntax accepts Game, Client and Server in Development, Shipping and DebugGame. Execution requires target and package-tool evidence for the exact variant. Use `role = client` or `role = server` when the project and engine provide that role. Editor and Program packaging are invalid. Supply `target = "Name"` to disambiguate a role. The name is case-sensitive and the supplied platform must be native. Named `plan` and `doctor` show the target selected for each step. `run` verifies the environment before engine execution.
 
-An explicit ordinary package archives under `step-N/archive` and retains `step-N/stage`. Its `package-result.json` records the selected target, role, configuration, platform, command, outcome and available exit code. A package with an explicit target name also checks that its matching receipt identifies a launch product present in both the stage and archive. The step keeps the AutomationTool console and internal logs. The selected engine identity is available in the named plan and doctor lifecycle reports. A bare package retains its original Game Development behavior and archive layout. Ordinary Win64 Game Shipping passed on Launcher 5.8.4 and 5.9.0 final. Source Client and Server package execution remains unverified. [Build and package matrix](build-qualification.md)
+An explicit ordinary package archives under `step-N/archive` and retains `step-N/stage`. Its `package-result.json` records the selected target, role, configuration, platform, command, outcome and available exit code. A package with an explicit target name also checks that its matching receipt identifies a launch product present in both the stage and archive. The step keeps the AutomationTool console and internal logs. The selected engine identity is available in the named plan and doctor lifecycle reports. A bare package retains its original Game Development behavior and archive layout. Ordinary Win64 Game Shipping passed on Launcher 5.8.4 and 5.9.0 final. Named HarborGame Client and Server packages passed on the official UE 5.9.0 source checkout in Win64 Development. [Build and package matrix](build-qualification.md)
 
 Selected-scene packages use the qualified Win64 Launcher legacy Pak path for the Game role. Development, Shipping and DebugGame can check the selected maps and strict inventory. Development and DebugGame can also verify boot. Shipping boot is rejected in planning because verification requires runtime log evidence. Each publish uses its nearest preceding strict package. All three configurations can publish from that path. Explicit names require a matching staged executable and receipt. Each verified named target has its own artifact identity. [Qualification results](unreal-package-qualification.md#configurable-win64-packaging)
+
+## Prepare a Win64 Unreal source checkout
+
+Choose the source checkout with `--engine` or the worker's `DARKHEPHY_ENGINE_ROOT`. Put `setup` first in the pipeline.
+
+~~~text
+pipeline client_drop {
+  setup
+  package { role = client target = "HarborGameClient" }
+}
+~~~
+
+~~~powershell
+darkhephy plan client_drop --engine 'D:/Projects/UnrealEngine'
+darkhephy doctor client_drop --engine 'D:/Projects/UnrealEngine'
+darkhephy run client_drop --engine 'D:/Projects/UnrealEngine'
+~~~
+
+Plan and named doctor report `preparable` when the selected checkout can supply missing tools. They list the commands without running them. During run, setup uses the checkout's GitDependencies executable if the bundled .NET host or SDK is missing, then builds the selected prerequisites with Epic's scripts. A standalone native build needs UBT. A package can also need AutomationTool and its scripts, the Development Editor, ShaderCompileWorker, UnrealPak and the Shipping Windows bootstrap program. Existing tools are reused. A failed command or missing result stops the run before the next pipeline operation. The run's `source-setup` directory contains command receipts and logs when preparation was needed.
+
+Provision a compatible x64 MSVC toolchain and Windows SDK on the host, and use a checkout with Win64 platform source and any required Epic download access. The source setup runs checkout-local dependency and build commands. Worker dependencies declared in a custom environment retain their existing setup and grant rules.
 
 ## Inspect workflow dependencies
 
