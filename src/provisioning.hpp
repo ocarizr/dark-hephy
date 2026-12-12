@@ -25,6 +25,10 @@ class Error : public std::runtime_error
 Preview preview(const environment::RequirementId &id, const environment::VersionConstraint &required,
                 const std::filesystem::path &root, const Grants &grants);
 
+MachineInstallPreview preview_machine_install(MachineComponent component,
+                                              const environment::VersionConstraint &required,
+                                              const MachineInstallPolicy &policy);
+
 // A nonempty cancellation callback returns true when preparation should stop.
 using Cancellation = std::function<bool()>;
 

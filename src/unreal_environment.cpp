@@ -358,6 +358,36 @@ UnrealEnvironmentResolution resolve_unreal_environment(const UnrealBuildIdentity
     return {launcher_recipe_version, environment::resolve(catalog, std::span(&root, 1)), dotnet, launcher};
 }
 
+bool matches_unreal_source_recipe(const UnrealEngineLifecycle &engine)
+{
+    return engine.distribution == UnrealBuildDistribution::SourceBuilt &&
+           engine.source_version == ue590_source.version && engine.changelist == ue590_source.changelist &&
+           engine.source_revision == ue590_source.source_revision;
+}
+
+std::optional<provisioning::MachineComponent> unreal_source_machine_component(
+    const environment::RequirementId &id)
+{
+    using environment::RequirementId;
+    using provisioning::MachineComponent;
+    if (id == RequirementId{RequirementKind::tool, msvc})
+    {
+        return MachineComponent::Msvc;
+    }
+
+    if (id == RequirementId{RequirementKind::sdk, windows_sdk})
+    {
+        return MachineComponent::WindowsSdk;
+    }
+
+    if (id == RequirementId{RequirementKind::runtime, unreal_vc_runtime})
+    {
+        return MachineComponent::VcRuntime;
+    }
+
+    return {};
+}
+
 UnrealEnvironmentResolution resolve_unreal_environment(const std::filesystem::path &root,
                                                        const WorkflowEnvironment &workflow,
                                                        std::span<const environment::Recipe> custom,

@@ -206,6 +206,110 @@ Preview preview(const environment::RequirementId &id, const environment::Version
     }
 }
 
+MachineInstallPreview preview_machine_install(MachineComponent component,
+                                              const environment::VersionConstraint &required,
+                                              const MachineInstallPolicy &policy)
+{
+#if defined(_WIN32) && defined(_M_X64)
+    constexpr auto platform = MachinePlatform::Win64;
+    constexpr auto vc_runtime_major = 14u;
+    const MachineInstallScope expected{managed_install_revision, platform, component};
+    Unavailable unavailable{Failure::Unavailable, "Add an operator managedInstall recipe for " +
+                                                      std::string(component_name(component))};
+    std::string compatible_recipes;
+    const std::pair<const std::string, MachineInstallRecipe> *selected = nullptr;
+    for (const auto &entry : policy.recipes)
+    {
+        const auto &[name, recipe] = entry;
+        if (recipe.scope.component != component)
+        {
+            continue;
+        }
+
+        const bool compatible_version =
+            required.accepts(recipe.version) &&
+            (component != MachineComponent::VcRuntime || recipe.version.major == vc_runtime_major);
+        if (recipe.scope != expected || !compatible_version)
+        {
+            unavailable.reason =
+                "Use a compatible Win64 managed install recipe at revision " +
+                std::to_string(managed_install_revision) + " for " + std::string(component_name(component)) +
+                " with required version " +
+                (component == MachineComponent::VcRuntime ? std::string("14.x")
+                                                          : environment::version_text(required));
+            continue;
+        }
+
+        if (!compatible_recipes.empty())
+        {
+            compatible_recipes += ", ";
+        }
+
+        compatible_recipes += name;
+        const auto grant = policy.grants.find(name);
+        if (grant == policy.grants.end() || grant->second != expected)
+        {
+            continue;
+        }
+
+        if (selected)
+        {
+            return Unavailable{Failure::Conflict, "Grant exactly one compatible managed install recipe for " +
+                                                      std::string(component_name(component))};
+        }
+
+        selected = &entry;
+    }
+
+    if (!selected)
+    {
+        if (!compatible_recipes.empty())
+        {
+            return Unavailable{Failure::Denied,
+                               "Add a matching managedInstall grant for revision " +
+                                   std::to_string(managed_install_revision) + ", Win64, component " +
+                                   std::string(component_name(component)) + " and one compatible recipe (" +
+                                   compatible_recipes + ')'};
+        }
+
+        return unavailable;
+    }
+
+    const auto &[name, recipe] = *selected;
+    try
+    {
+        auto source = payload_file(recipe.payload.file);
+        require_local_ntfs(source);
+        const auto evidence = artifacts::measure(source);
+        if (evidence.sha256 != recipe.payload.sha256)
+        {
+            return Unavailable{Failure::Integrity,
+                               "Managed install payload SHA-256 does not match the operator pin for " + name};
+        }
+
+        if (source.extension() != L".exe" || !windows_executable(source))
+        {
+            return Unavailable{Failure::Unavailable, "Use a Win64-compatible .exe payload for " + name};
+        }
+
+        auto install = recipe;
+        install.payload.file = std::move(source);
+        return MachineInstallAction{name, std::move(install)};
+    }
+    catch (const std::exception &error)
+    {
+        return Unavailable{Failure::Unavailable, "Cannot verify the managed install payload for " + name +
+                                                     ". Supply a readable absolute payload path. " +
+                                                     error.what()};
+    }
+#else
+    static_cast<void>(component);
+    static_cast<void>(required);
+    static_cast<void>(policy);
+    return Unavailable{Failure::Unavailable, "Managed machine installation requires Windows x64"};
+#endif
+}
+
 #ifndef _WIN32
 Outcome prepare(const Action &, const fs::path &, const Grants &, const Cancellation &)
 {

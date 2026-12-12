@@ -1,5 +1,6 @@
 #include "paths.hpp"
 #include "unreal_detail.hpp"
+#include "unreal_environment.hpp"
 #include <algorithm>
 #include <fstream>
 #include <stdexcept>
@@ -94,7 +95,11 @@ UnrealSourcePreparation inspect_unreal_source_setup(const UnrealEngineLifecycle 
     const bool package = has(Operation::Package);
     const bool requires_editor = package || has(Operation::Validate) || has(Operation::Test);
     const bool build_editor = requires_editor && !tool_available(engine.editor_command);
-    const bool build = build_editor || package || has(Operation::Build) || has(Operation::BuildEditor);
+    const bool qualified_recipe = matches_unreal_source_recipe(engine);
+    const bool build_shader_worker =
+        requires_editor && !tool_available(engine.root / win_binaries / "ShaderCompileWorker.exe");
+    const bool build = build_editor || (qualified_recipe && build_shader_worker) || package ||
+                       has(Operation::Build) || has(Operation::BuildEditor);
     const bool automation = package || has(Operation::BuildEditor);
     if (!build && !requires_editor)
     {
@@ -104,7 +109,8 @@ UnrealSourcePreparation inspect_unreal_source_setup(const UnrealEngineLifecycle 
     const auto &root = engine.root;
     const auto binaries = root / win_binaries;
     const auto batch = root / batch_directory;
-    const auto add = [&](std::string name, const fs::path &source, std::vector<std::string> arguments) {
+    const auto add = [&](std::string name, const fs::path &source, std::vector<std::string> arguments,
+                         std::vector<std::string_view> provides = {}) {
         if (!tool_available(source) || !artifacts::contains_path(fs::canonical(root), fs::canonical(source)))
         {
             if (result.blocker.empty())
@@ -115,7 +121,7 @@ UnrealSourcePreparation inspect_unreal_source_setup(const UnrealEngineLifecycle 
             return;
         }
 
-        result.actions.push_back({std::move(name), source, std::move(arguments)});
+        result.actions.push_back({std::move(name), source, std::move(arguments), std::move(provides)});
     };
     const auto build_target = [&](std::string name, std::string target,
                                   std::string configuration = "Development") {
@@ -142,9 +148,19 @@ UnrealSourcePreparation inspect_unreal_source_setup(const UnrealEngineLifecycle 
             return result;
         }
 
-        if (engine.dotnet_hosts.empty() || !dotnet_sdk_available(engine.dotnet_hosts.front()))
+        using namespace unreal_requirements;
+        using environment::RequirementKind;
+        const auto missing = [&](RequirementKind kind, const char *name) {
+            return observe_unreal_source_requirement(engine, {kind, name}, {}).state ==
+                   environment::ObservationState::missing;
+        };
+        if (engine.dotnet_hosts.empty() || !dotnet_sdk_available(engine.dotnet_hosts.front()) ||
+            (qualified_recipe && (missing(RequirementKind::tool, unreal_source_dependencies) ||
+                                  missing(RequirementKind::runtime, unreal_dotnet_runtime) ||
+                                  (package && missing(RequirementKind::runtime, unreal_dotnet_desktop)))))
         {
-            add("unreal_source_dependencies", root / git_dependencies, {});
+            add(unreal_source_dependencies, root / git_dependencies, {},
+                {unreal_dotnet, unreal_dotnet_runtime, unreal_dotnet_desktop});
         }
 
         if (!tool_available(engine.build_tool))
@@ -155,7 +171,8 @@ UnrealSourcePreparation inspect_unreal_source_setup(const UnrealEngineLifecycle 
 
     if (automation && !unreal_detail::automation_scripts_available(engine.automation_tool))
     {
-        add("unreal_automation_tool", batch / "RunUAT.bat", {"-List"});
+        add(unreal_requirements::unreal_automation_tool, batch / "RunUAT.bat", {"-List"},
+            {unreal_requirements::unreal_automation_scripts});
     }
 
     if (build_editor)
@@ -163,7 +180,7 @@ UnrealSourcePreparation inspect_unreal_source_setup(const UnrealEngineLifecycle 
         build_target("unreal_editor", "UnrealEditor");
     }
 
-    if (requires_editor && !tool_available(binaries / "ShaderCompileWorker.exe"))
+    if (build_shader_worker)
     {
         build_target("unreal_shader_compile_worker", "ShaderCompileWorker");
     }

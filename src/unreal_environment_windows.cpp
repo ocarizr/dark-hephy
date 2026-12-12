@@ -581,9 +581,7 @@ environment::Observation observe_unreal_source_requirement(const UnrealEngineLif
                                                            const environment::RequirementId &id,
                                                            const environment::VersionConstraint &required)
 {
-    const bool machine = id == environment::RequirementId{RequirementKind::tool, msvc} ||
-                         id == environment::RequirementId{RequirementKind::sdk, windows_sdk} ||
-                         id == environment::RequirementId{RequirementKind::runtime, unreal_vc_runtime};
+    const bool machine = unreal_source_machine_component(id).has_value();
     Observation observed{ObservationState::undetectable, {}, {}};
     try
     {

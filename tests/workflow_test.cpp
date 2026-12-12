@@ -475,6 +475,53 @@ pipeline setup_studio { environment = "studio" setup }
         Assert::IsTrue(environment.actions.at(0).id == environment.requirements.at(1).dependency.id);
     }
 
+    TEST_METHOD(ManagedMachineInstallPreventsAnyPlanExecution)
+    {
+        using namespace dh;
+        using namespace dh::provisioning;
+        const auto file = dh::parse(R"(format 1
+engine unreal { project = "Game.uproject" }
+pipeline qa { setup validate }
+)");
+        constexpr auto component = MachineComponent::VcRuntime;
+        const auto resolved = dh::plan(
+            file, "qa", adapters, HostTarget::Windows,
+            {.inspect =
+                 [](const WorkflowEnvironment &) {
+                     return EnvironmentInspection{
+                         {{{environment::RequirementKind::runtime, std::string(component_name(component))},
+                           environment::inspect({}, {environment::ObservationState::missing, {}, "Missing"}),
+                           true,
+                           component,
+                           DependencyScope::Machine}},
+                         {}};
+                 },
+             .find_machine_installation =
+                 [](MachineComponent selected, const environment::VersionConstraint &) {
+                     return MachineInstallAction{
+                         "worker-vc-runtime",
+                         {{managed_install_revision, MachinePlatform::Win64, selected},
+                          {14, 51},
+                          {"pinned.exe", {}},
+                          {"/quiet"}}};
+                 }});
+        Assert::IsTrue(resolved.environment().status == EnvironmentPlanStatus::Preparable);
+        Assert::AreEqual(size_t{1}, resolved.environment().machine_installs.size());
+        bool started = false;
+        bool verified = false;
+        Assert::ExpectException<std::invalid_argument>([&] {
+            dh::execute_plan(
+                resolved,
+                [&](const ResolvedStep &, size_t) {
+                    started = true;
+                    return 0;
+                },
+                [&](const EnvironmentPlan &) { verified = true; });
+        });
+        Assert::IsFalse(started);
+        Assert::IsFalse(verified);
+    }
+
     TEST_METHOD(ExecutesEnvironmentBeforeDependentOperationsAndKeepsStepNumbers)
     {
         const auto file = dh::parse(R"(format 1

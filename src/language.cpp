@@ -569,6 +569,10 @@ class Reader
             {
                 preparation_grants(result);
             }
+            else if (key == "managedInstall")
+            {
+                result.machine_install = managed_install_policy();
+            }
             else if (key == "source")
             {
                 quoted();
@@ -643,6 +647,141 @@ class Reader
         return edition;
     }
 
+    static constexpr auto managed_revision_key = "revision";
+    static constexpr auto managed_platform_key = "platform";
+    static constexpr auto managed_component_key = "component";
+    static constexpr auto managed_version_key = "version";
+    static constexpr auto managed_payload_key = "payload";
+    static constexpr auto managed_pin_key = "sha256";
+    static constexpr auto managed_arguments_key = "arguments";
+
+    provisioning::MachineInstallPolicy managed_install_policy()
+    {
+        using namespace provisioning;
+        MachineInstallPolicy policy;
+        json_object([&](const std::string &section) {
+            const bool recipe = section == "recipes";
+            if (!recipe && section != "grants")
+            {
+                fail("unknown managedInstall field: " + section);
+            }
+
+            json_object([&](const std::string &name) {
+                if (name.empty() || name.find_first_not_of(
+                                        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") !=
+                                        std::string::npos)
+                {
+                    fail("managed install recipe names require letters, digits, underscores or hyphens");
+                }
+
+                unsigned revision = 0;
+                std::optional<MachineComponent> component;
+                std::optional<MachinePlatform> platform;
+                std::optional<environment::Version> version;
+                std::string payload, pin;
+                std::vector<std::string> arguments;
+                json_object([&](const std::string &field) {
+                    if (field == managed_revision_key)
+                    {
+                        const auto value = quoted();
+                        const auto end = value.data() + value.size();
+                        const auto parsed = std::from_chars(value.data(), end, revision);
+                        if (parsed.ec != std::errc{} || parsed.ptr != end || revision == 0)
+                        {
+                            fail("managed install revision must be a positive integer string");
+                        }
+                    }
+                    else if (field == managed_platform_key)
+                    {
+                        const auto value = quoted();
+                        for (const auto entry : machine_platforms)
+                        {
+                            if (value == platform_name(entry))
+                            {
+                                platform = entry;
+                            }
+                        }
+                    }
+                    else if (field == managed_component_key)
+                    {
+                        const auto value = quoted();
+                        for (const auto entry : machine_components)
+                        {
+                            if (value == component_name(entry))
+                            {
+                                component = entry;
+                            }
+                        }
+                    }
+                    else if (recipe && field == managed_version_key)
+                    {
+                        version = environment::parse_version(quoted());
+                    }
+                    else if (recipe && field == managed_payload_key)
+                    {
+                        payload = quoted();
+                    }
+                    else if (recipe && field == managed_pin_key)
+                    {
+                        pin = quoted();
+                    }
+                    else if (recipe && field == managed_arguments_key)
+                    {
+                        expect("[");
+                        do
+                        {
+                            arguments.push_back(quoted());
+                            if (arguments.back().empty() || arguments.back().find('\0') != std::string::npos)
+                            {
+                                fail("managed install arguments must be nonempty strings without NUL");
+                            }
+                        } while (consume_comma());
+
+                        expect("]");
+                    }
+                    else
+                    {
+                        fail("unknown managed install recipe or grant field: " + field);
+                    }
+                });
+                if (revision == 0 || !platform || !component)
+                {
+                    fail(
+                        "managed install requires a revision, supported platform name and machine component");
+                }
+
+                const MachineInstallScope scope{revision, *platform, *component};
+                if (recipe)
+                {
+                    if (!version || payload.empty() || payload.find('\0') != std::string::npos ||
+                        !valid_payload_pin(pin) || arguments.empty())
+                    {
+                        fail("managed install recipe requires a numeric version, payload, lowercase SHA-256 "
+                             "pin "
+                             "and unattended arguments");
+                    }
+
+                    policy.recipes.emplace(name, MachineInstallRecipe{scope,
+                                                                      *version,
+                                                                      {from_utf8(payload), std::move(pin)},
+                                                                      std::move(arguments)});
+                }
+                else
+                {
+                    policy.grants.emplace(name, scope);
+                }
+            });
+        });
+        return policy;
+    }
+
+    static bool valid_payload_pin(std::string_view pin)
+    {
+        constexpr auto sha256_digits = 64;
+        constexpr std::string_view lower_hex = "0123456789abcdef";
+        return pin.size() == sha256_digits && pin.find_first_not_of(lower_hex) == std::string_view::npos;
+    }
+
     void preparation_grants(HostProfile &profile)
     {
         using environment::RequirementKind;
@@ -707,10 +846,7 @@ class Reader
                 }
                 else
                 {
-                    constexpr auto sha256_digits = 64;
-                    constexpr std::string_view lower_hex = "0123456789abcdef";
-                    if (payload.empty() || sha256.size() != sha256_digits ||
-                        sha256.find_first_not_of(lower_hex) != std::string::npos)
+                    if (payload.empty() || !valid_payload_pin(sha256))
                     {
                         fail("a provider grant requires a payload and a lowercase SHA-256 pin");
                     }

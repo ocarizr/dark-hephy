@@ -741,12 +741,13 @@ std::string_view disposition_name(DependencyDisposition disposition)
 namespace
 {
 void plan_dependencies(EnvironmentPlan &result, const WorkflowEnvironment &selected,
-                       EnvironmentInspection evidence, const FindPreparation &find_preparation)
+                       EnvironmentInspection evidence, const PlanningOptions &options)
 {
-    result.reason = std::move(evidence.unresolved_recipe);
+    const bool unresolved = !evidence.unresolved_recipe.empty();
+    bool unknown = unresolved;
+    bool blocked = !evidence.checkout_blocker.empty();
+    result.reason = unresolved ? std::move(evidence.unresolved_recipe) : std::move(evidence.checkout_blocker);
     result.recipe_version = evidence.recipe_version;
-    bool unknown = !result.reason.empty();
-    bool blocked = false;
     if (selected.setup)
     {
         result.engine_setup = std::move(evidence.engine_setup);
@@ -763,6 +764,11 @@ void plan_dependencies(EnvironmentPlan &result, const WorkflowEnvironment &selec
             break;
         case environment::InspectionState::undetectable:
             entry.disposition = DependencyDisposition::Unknown;
+            if (entry.dependency.scope != DependencyScope::Worker)
+            {
+                entry.reason = "Establish the prerequisite state and rerun doctor before attempting setup";
+            }
+
             break;
         case environment::InspectionState::incompatible:
             entry.reason = "The installed version needs manual correction";
@@ -772,13 +778,48 @@ void plan_dependencies(EnvironmentPlan &result, const WorkflowEnvironment &selec
             {
                 entry.reason = "The workflow has no setup step";
             }
-            else if (!result.reason.empty())
+            else if (unresolved)
             {
                 entry.reason = "Resolve the selected recipe before planning preparation";
             }
-            else if (find_preparation)
+            else if (entry.dependency.machine_component && options.find_machine_installation)
             {
-                auto preparation = find_preparation(entry.dependency);
+                auto preparation = options.find_machine_installation(*entry.dependency.machine_component,
+                                                                     entry.dependency.inspection.required);
+                if (auto *action = std::get_if<provisioning::MachineInstallAction>(&preparation))
+                {
+                    result.machine_installs.push_back(std::move(*action));
+                    entry.disposition = DependencyDisposition::Preparable;
+                    entry.reason = "The operator grant and verified payload cover this requirement";
+                }
+                else
+                {
+                    auto &unavailable = std::get<provisioning::Unavailable>(preparation);
+                    entry.disposition = unavailable.failure == provisioning::Failure::Denied
+                                            ? DependencyDisposition::Denied
+                                            : DependencyDisposition::Blocked;
+                    entry.reason = std::move(unavailable.reason);
+                }
+            }
+            else if (entry.dependency.scope == DependencyScope::Checkout)
+            {
+                if (std::ranges::any_of(result.engine_setup, [&](const EngineSetupAction &action) {
+                        return action.name == entry.dependency.id.name ||
+                               std::ranges::find(action.provides, entry.dependency.id.name) !=
+                                   action.provides.end();
+                    }))
+                {
+                    entry.disposition = DependencyDisposition::Preparable;
+                    entry.reason = "The source checkout setup action covers this prerequisite";
+                }
+                else
+                {
+                    entry.reason = "Restore the checkout prerequisite using the reported corrective action";
+                }
+            }
+            else if (options.find_preparation)
+            {
+                auto preparation = options.find_preparation(entry.dependency);
                 if (auto *action = std::get_if<provisioning::Action>(&preparation))
                 {
                     result.actions.push_back(std::move(*action));
@@ -818,9 +859,10 @@ void plan_dependencies(EnvironmentPlan &result, const WorkflowEnvironment &selec
     }
     else
     {
-        result.status = result.actions.empty() && result.engine_setup.empty()
-                            ? EnvironmentPlanStatus::Ready
-                            : EnvironmentPlanStatus::Preparable;
+        result.status =
+            result.actions.empty() && result.engine_setup.empty() && result.machine_installs.empty()
+                ? EnvironmentPlanStatus::Ready
+                : EnvironmentPlanStatus::Preparable;
     }
 }
 } // namespace
@@ -945,8 +987,7 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
         const auto selected = result.environment_selection();
         if (auto evidence = options.inspect(selected))
         {
-            plan_dependencies(result.environment_plan, selected, std::move(*evidence),
-                              options.find_preparation);
+            plan_dependencies(result.environment_plan, selected, std::move(*evidence), options);
         }
     }
 
@@ -960,7 +1001,12 @@ int execute_plan(const ResolvedPlan &plan, const std::function<int(const Resolve
         std::ranges::any_of(plan.steps(), [](const auto &step) { return step.build && step.build->target; });
     const auto &environment = plan.environment();
     const bool setup = !plan.steps().empty() && plan.steps().front().operation == Operation::Setup;
-    if (setup || qualified || environment.recipe != engine_default_environment)
+    if (!environment.machine_installs.empty())
+    {
+        throw std::invalid_argument(machine_install_execution_blocker);
+    }
+
+    if (setup || qualified || environment.recipe_version || environment.recipe != engine_default_environment)
     {
         if (!verify || (environment.status != EnvironmentPlanStatus::Ready &&
                         environment.status != EnvironmentPlanStatus::Preparable))

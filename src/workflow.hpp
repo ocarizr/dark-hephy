@@ -115,11 +115,20 @@ enum class DependencyDisposition
     Unknown,
 };
 
+enum class DependencyScope
+{
+    Worker,
+    Machine,
+    Checkout
+};
+
 struct DependencyInspection
 {
     environment::RequirementId id;
     environment::Inspection inspection;
     bool from_engine;
+    std::optional<provisioning::MachineComponent> machine_component{};
+    DependencyScope scope = DependencyScope::Worker;
 };
 
 struct EngineSetupAction
@@ -127,6 +136,7 @@ struct EngineSetupAction
     std::string name;
     std::filesystem::path source;
     std::vector<std::string> arguments;
+    std::vector<std::string_view> provides{};
     bool operator==(const EngineSetupAction &) const = default;
 };
 
@@ -136,10 +146,13 @@ struct EnvironmentInspection
     std::string unresolved_recipe;
     std::vector<EngineSetupAction> engine_setup{};
     std::optional<unsigned> recipe_version{};
+    std::string checkout_blocker{};
 };
 
 using InspectEnvironment = std::function<std::optional<EnvironmentInspection>(const WorkflowEnvironment &)>;
 using FindPreparation = std::function<provisioning::Preview(const DependencyInspection &)>;
+using FindMachineInstallation = std::function<provisioning::MachineInstallPreview(
+    provisioning::MachineComponent, const environment::VersionConstraint &)>;
 using QualifyBuildTarget =
     std::function<std::string(const build::BuildSpecification &, const ResolvedPackageOptions &)>;
 
@@ -155,6 +168,7 @@ struct PlanningOptions
     FindPreparation find_preparation{};
     QualifyBuildTarget qualify_build{};
     PlanningScope scope = PlanningScope::Definition;
+    FindMachineInstallation find_machine_installation{};
 };
 
 struct PlannedDependency
@@ -173,7 +187,12 @@ struct EnvironmentPlan
     std::vector<provisioning::Action> actions;
     std::vector<EngineSetupAction> engine_setup;
     std::optional<unsigned> recipe_version{};
+    std::vector<provisioning::MachineInstallAction> machine_installs{};
 };
+
+inline constexpr auto machine_install_execution_blocker =
+    "Managed machine installation is unavailable in this release. Prepare the prerequisite externally and "
+    "rerun doctor.";
 
 std::string_view status_name(EnvironmentPlanStatus status);
 std::string_view disposition_name(DependencyDisposition disposition);

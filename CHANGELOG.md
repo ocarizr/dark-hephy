@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.4.2
+
+### Added
+
+- Preview managed Win64 machine installs for selected workflows on the qualified Unreal Engine 5.9.0 source checkout. A schema 1 operator profile can name pinned installer recipes and grant each recipe for one component, revision and platform. Doctor and plan show checkout actions and proposed machine installs. Run blocks before setup when a managed machine install is needed. [Operator profile and plan example](docs/unreal-source-prerequisites.md#preview-a-managed-machine-install)
+
 ## 0.4.1
 
 ### Added
