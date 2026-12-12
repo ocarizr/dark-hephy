@@ -27,7 +27,7 @@ The source recipe covers the serviced Visual Studio 2026 MSVC line used in BLD-0
 
 ## Prepare the Microsoft offline layout
 
-The recipe targets Visual Studio 2026 Build Tools Stable 18.11.4, build `18.11.12402.416`, with three explicit component IDs. The named C++ component and ATL match the suggestions in Epic's `Engine/Config/Windows/Windows_SDK.json` at the supported revision. Visual Studio Setup resolves and downloads their required dependencies, including shared setup and runtime packages. The layout requests no recommended workload or latest MSVC component. [Microsoft release history](https://learn.microsoft.com/visualstudio/releases/2026/release-history) · [Build Tools component catalog](https://learn.microsoft.com/visualstudio/install/workload-component-id-vs-build-tools?view=visualstudio)
+The recipe targets Visual Studio 2026 Build Tools Stable 18.11.1, build `18.11.12315.225`, with three explicit component IDs. The tested 18.11.4 catalog supplies compiler `14.50.35740` under the same component ID. The named C++ component and ATL match the suggestions in Epic's `Engine/Config/Windows/Windows_SDK.json` at the supported revision. Visual Studio Setup resolves and downloads their required dependencies, including shared setup and runtime packages. The layout requests no recommended workload or latest MSVC component. [Microsoft release history](https://learn.microsoft.com/visualstudio/releases/2026/release-history) · [Build Tools component catalog](https://learn.microsoft.com/visualstudio/install/workload-component-id-vs-build-tools?view=visualstudio)
 
 | Component ID | Installed evidence |
 | --- | --- |
@@ -177,7 +177,7 @@ On a worker with multiple compatible toolchains, put exact selections in the dis
 </Configuration>
 ~~~
 
-The PROV-04 local checks used deterministic installers and a preinstalled workstation. The fixed Microsoft bootstrapper was downloaded, its pinned SHA-256 matched, and Windows reported a valid Microsoft signature. The full layout, cold vendor launch, newly installed components, post-install UBT build and vendor warm rerun still require the disposable Windows x64 baseline, elevation, an approved verified Microsoft layout, and Epic source and dependency access.
+The PROV-04 local checks used deterministic installers and a preinstalled workstation. The fixed 18.11.1 bootstrapper matched its pinned SHA-256 and had a valid Microsoft signature. An acquisition run on the disposable Hyper-V guest observed compiler package `14.50.35739` and SDK package `10.0.26100.18`. Microsoft's layout verifier returned zero. Cold vendor launch, installed component checks, the post-install UBT build and the vendor warm rerun are separate qualification gates.
 
 ## Read-only workstation verification
 

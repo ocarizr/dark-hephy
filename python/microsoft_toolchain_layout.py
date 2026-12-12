@@ -12,13 +12,13 @@ from urllib.request import urlopen
 
 
 BOOTSTRAPPER = "vs_BuildTools.exe"
-BOOTSTRAPPER_SHA256 = "6bd3a849f03f00fac67943b76a4b5ab1fdeec55104400e6e62f2bf1e263969a9"
+BOOTSTRAPPER_SHA256 = "3b21743cfbd0458e7f4dba87981fb8b99602a974c7439b857878cfa3e9fba5f2"
 BOOTSTRAPPER_URL = (
     "https://download.visualstudio.microsoft.com/download/pr/"
-    f"eef426f0-27ac-46f6-8ac5-21bd5d239839/{BOOTSTRAPPER_SHA256}/{BOOTSTRAPPER}"
+    f"e07fb79d-d4ec-45bc-b19d-200bc819ee8d/{BOOTSTRAPPER_SHA256}/{BOOTSTRAPPER}"
 )
-CATALOG = "VisualStudio/18.11.4+12402.416"
-BUILD_VERSION = "18.11.12402.416"
+CATALOG = "VisualStudio/18.11.1+12315.225"
+BUILD_VERSION = "18.11.12315.225"
 PRODUCT = "Microsoft.VisualStudio.Product.BuildTools"
 CHANNEL = "VisualStudio.18.Release"
 VC_COMPONENT = "Microsoft.VisualStudio.Component.VC.14.50.18.0.x86.x64"
@@ -26,6 +26,7 @@ ATL_COMPONENT = "Microsoft.VisualStudio.Component.VC.14.50.18.0.ATL"
 SDK_COMPONENT = "Microsoft.VisualStudio.Component.Windows11SDK.26100"
 COMPONENTS = (VC_COMPONENT, ATL_COMPONENT, SDK_COMPONENT)
 COMPILER_VERSION = "14.50.35739"
+COMPILER_PACKAGE = "Microsoft.VC.14.50.18.0.Tools.HostX64.TargetX64"
 SDK_VERSION = "10.0.26100.0"
 SDK_PACKAGE = "Win11SDK_10.0.26100"
 MAX_ENTRIES = 8192
@@ -103,16 +104,20 @@ def check_catalog(root):
             "Required component IDs are missing from the Build Tools catalog"
         )
 
-    if (
-        "Microsoft.VC.14.50.18.0.Tools.HostX64.TargetX64",
-        COMPILER_VERSION,
-    ) not in entries or not any(
+    compiler_versions = {
+        version for name, version in entries if name == COMPILER_PACKAGE
+    }
+    if COMPILER_VERSION not in compiler_versions:
+        observed = ", ".join(sorted(compiler_versions)) or "missing"
+        raise ValueError(
+            f"The x64 compiler package differs: expected {COMPILER_VERSION}, observed {observed}"
+        )
+
+    if not any(
         name == SDK_PACKAGE and version.startswith("10.0.26100.")
         for name, version in entries
     ):
-        raise ValueError(
-            "The catalog does not contain the pinned x64 compiler and SDK packages"
-        )
+        raise ValueError("The catalog does not contain the pinned Windows SDK package")
 
 
 def prepare(root):

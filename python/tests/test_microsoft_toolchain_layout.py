@@ -1,14 +1,44 @@
 import hashlib
+import json
 
 import pytest
 
 from microsoft_toolchain_layout import (
     BUILD_VERSION,
+    CATALOG,
     CHANNEL,
+    COMPONENTS,
+    PRODUCT,
+    check_catalog,
     check_instance,
     layout_identity,
     operator_profile,
 )
+
+
+def test_exact_compiler_package_is_required_even_in_the_same_family(tmp_path):
+    compiler_package = "Microsoft.VC.14.50.18.0.Tools.HostX64.TargetX64"
+    (tmp_path / "Layout.json").write_text(
+        json.dumps({"productId": PRODUCT, "channelId": CHANNEL}), encoding="utf-8"
+    )
+    packages = [{"id": component, "version": "18.11.1"} for component in COMPONENTS]
+    packages += [
+        {"id": "Win11SDK_10.0.26100", "version": "10.0.26100.18"},
+        {"id": compiler_package, "version": "14.50.35739"},
+    ]
+    catalog = tmp_path / "Catalog.json"
+    catalog.write_text(
+        json.dumps({"info": {"id": CATALOG}, "packages": packages}), encoding="utf-8"
+    )
+    check_catalog(tmp_path)
+    packages[-1]["version"] = "14.50.35740"
+    catalog.write_text(
+        json.dumps({"info": {"id": CATALOG}, "packages": packages}), encoding="utf-8"
+    )
+    with pytest.raises(
+        ValueError, match=r"expected 14\.50\.35739.*observed 14\.50\.35740"
+    ):
+        check_catalog(tmp_path)
 
 
 def test_layout_identity_includes_every_path_and_byte(tmp_path):
