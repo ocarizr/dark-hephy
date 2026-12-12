@@ -2208,8 +2208,10 @@ int dispatch(const Options &o)
     }
 
     const auto plan = dh::plan(file, o.name, std::span(&adapter, 1), host, planning);
-    const auto *source_engine =
-        engine && engine->distribution == UnrealBuildDistribution::SourceBuilt ? &*engine : nullptr;
+    const auto *source_engine = supports_unreal_source_setup(host) && engine &&
+                                        engine->distribution == UnrealBuildDistribution::SourceBuilt
+                                    ? &*engine
+                                    : nullptr;
     if (o.command == Command::Run)
     {
         if (o.managed_setup_only || !plan.environment().machine_installs.empty())
