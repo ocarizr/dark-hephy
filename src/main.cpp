@@ -1514,11 +1514,43 @@ std::string_view machine_outcome_name(provisioning::MachineInstallOutcome outcom
     throw std::logic_error("Unknown managed machine installation outcome");
 }
 
-int run_machine_setup(const Options &o, const Definition &file, const ResolvedPlan &plan,
-                      const OperatorProfile &profile)
+EnvironmentInspection inspect_source_handoff(const Options &o, const Definition &file,
+                                             const ResolvedPlan &plan, const UnrealEngineLifecycle &engine)
 {
     const auto &environment = plan.environment();
-    if (!plan.environment_selection().setup || !environment.recipe_version)
+    auto inspection = inspect_workflow_environment(o, file, plan.environment_selection(), true, false,
+                                                   &engine, environment.engine_setup);
+    if (!inspection.unresolved_recipe.empty())
+    {
+        throw std::runtime_error(inspection.unresolved_recipe);
+    }
+
+    if (inspection.recipe_version != environment.recipe_version)
+    {
+        throw std::runtime_error("The Unreal source recipe changed. Rerun doctor");
+    }
+
+    return inspection;
+}
+
+void verify_source_machine(const EnvironmentInspection &inspection)
+{
+    for (const auto &dependency : inspection.requirements)
+    {
+        if (dependency.scope == DependencyScope::Machine &&
+            dependency.inspection.state != environment::InspectionState::satisfied)
+        {
+            throw std::runtime_error("Could not verify " + dependency.id.name + ": " +
+                                     dependency.inspection.detected.detail);
+        }
+    }
+}
+
+int run_machine_setup(const Options &o, const Definition &file, const ResolvedPlan &plan,
+                      const OperatorProfile &profile, const UnrealEngineLifecycle *source)
+{
+    const auto &environment = plan.environment();
+    if (!plan.environment_selection().setup || !environment.recipe_version || !source)
     {
         std::cout << "Managed machine setup requires a selected source workflow with a leading setup step.\n";
         return unsatisfied_dependencies;
@@ -1530,8 +1562,12 @@ int run_machine_setup(const Options &o, const Definition &file, const ResolvedPl
         return unsatisfied_dependencies;
     }
 
+    const auto inspect = [&] {
+        return inspect_source_handoff(o, file, plan, reinspect_unreal_source(*source, plan.host()));
+    };
     if (environment.machine_installs.empty())
     {
+        verify_source_machine(inspect());
         std::cout << "Managed machine prerequisites are already satisfied.\n";
         return 0;
     }
@@ -1555,15 +1591,13 @@ int run_machine_setup(const Options &o, const Definition &file, const ResolvedPl
     {
         const auto component = action.install.scope.component;
         const auto probe = [&](std::optional<environment::Version> exact) {
-            const auto current = inspect_unreal_engine(require_engine_root(o), plan.host());
-            const auto inspected = inspect_workflow_environment(o, file, plan.environment_selection(), true,
-                                                                false, &current, environment.engine_setup);
+            const auto current = reinspect_unreal_source(*source, plan.host());
+            const auto inspected = inspect_source_handoff(o, file, plan, current);
             const auto found = std::ranges::find_if(inspected.requirements, [&](const auto &dependency) {
                 return dependency.scope == DependencyScope::Machine &&
                        dependency.machine_component == component;
             });
-            if (inspected.recipe_version != environment.recipe_version ||
-                !inspected.unresolved_recipe.empty() || found == inspected.requirements.end())
+            if (found == inspected.requirements.end())
             {
                 throw std::runtime_error("The source recipe or machine requirement changed. Rerun doctor");
             }
@@ -1636,6 +1670,7 @@ int run_machine_setup(const Options &o, const Definition &file, const ResolvedPl
         }
     }
 
+    verify_source_machine(inspect());
     std::cout
         << "Managed prerequisites verified. Rerun from a standard worker without --managed-setup-only.\n";
     return 0;
@@ -1740,6 +1775,20 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
     }
 
     UnrealProcessContext process{{}, cancellation_requested};
+    const auto inspect_source = [&] {
+        return inspect_source_handoff(o, file, plan, reinspect_unreal_source(*source_engine, plan.host()));
+    };
+    const auto qualify_step = [&](const ResolvedStep &step) {
+        if (step.build && step.build->target)
+        {
+            const auto qualify =
+                unreal_build_target_resolver(installed->tools.root, installed->project, plan.host());
+            if (qualify(step.build->specification, step.package) != *step.build->target)
+            {
+                throw std::runtime_error("The qualified Unreal target changed during the run");
+            }
+        }
+    };
     const auto perform = [&](const ResolvedStep &step, size_t index) {
         stop_if_cancelled();
         const auto name = dh::operation_name(step.operation);
@@ -1776,6 +1825,14 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
             return 0;
         }
 
+        if (environment.recipe_version)
+        {
+            activate_environment(environment, inspect_source(), process);
+            revalidate_capabilities(plan, workflow_adapter(o, file, plan.host()));
+            installed = locate_unreal(o, plan.engine(), plan.host(), plan.steps());
+            qualify_step(step);
+        }
+
         const auto &engine = installed.value();
         const auto requested = publication_products.find(index);
         auto *verified = requested == publication_products.end() ? nullptr : &requested->second;
@@ -1794,23 +1851,28 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
         try
         {
             stop_if_cancelled();
+            const bool setup = plan.environment_selection().setup;
+            if (selected_plan.recipe_version)
+            {
+                report.verification = inspect_source();
+                verify_source_machine(report.verification);
+            }
+
             prepare_environment(selected_plan, operator_profile, report);
             stop_if_cancelled();
-            const auto selection = plan.environment_selection();
-            const auto verify_dependencies = [&] {
-                if (!selected_plan.recipe_version)
-                {
-                    return inspect_workflow_environment(o, file, selection, true, source_engine != nullptr);
-                }
+            if (!selected_plan.recipe_version)
+            {
+                report.verification = inspect_workflow_environment(o, file, plan.environment_selection(),
+                                                                   true, setup && source_engine != nullptr);
+            }
+            else
+            {
+                report.verification = inspect_source();
+            }
 
-                const auto current = inspect_unreal_engine(require_engine_root(o), plan.host());
-                return inspect_workflow_environment(o, file, selection, true, false, &current,
-                                                    selected_plan.engine_setup);
-            };
-            report.verification = verify_dependencies();
             activate_environment(selected_plan, report.verification, process,
                                  !selected_plan.engine_setup.empty());
-            if (source_engine)
+            if (source_engine && setup)
             {
                 if (!selected_plan.engine_setup.empty())
                 {
@@ -1818,11 +1880,18 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
                               << std::endl;
                 }
 
+                const auto verify_prerequisites = [&](const UnrealEngineLifecycle &current) {
+                    if (selected_plan.recipe_version)
+                    {
+                        report.verification = inspect_source_handoff(o, file, plan, current);
+                        activate_environment(selected_plan, report.verification, process, true);
+                    }
+                };
                 prepare_unreal_source(*source_engine, plan.host(), plan.steps(), selected_plan.engine_setup,
-                                      out / source_setup_directory, process);
-                if (selected_plan.recipe_version && !selected_plan.engine_setup.empty())
+                                      out / source_setup_directory, process, verify_prerequisites);
+                if (selected_plan.recipe_version)
                 {
-                    report.verification = verify_dependencies();
+                    report.verification = inspect_source();
                     activate_environment(selected_plan, report.verification, process);
                 }
             }
@@ -1831,19 +1900,9 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
             {
                 revalidate_capabilities(plan, workflow_adapter(o, file, plan.host()));
                 installed = locate_unreal(o, plan.engine(), plan.host(), plan.steps());
-
-                if (has_qualified_build(plan.steps()))
+                for (const auto &step : plan.steps())
                 {
-                    auto qualify =
-                        unreal_build_target_resolver(installed->tools.root, installed->project, plan.host());
-                    for (const auto &step : plan.steps())
-                    {
-                        if (step.build && step.build->target &&
-                            qualify(step.build->specification, step.package) != *step.build->target)
-                        {
-                            throw std::runtime_error("The qualified Unreal target changed during the run");
-                        }
-                    }
+                    qualify_step(step);
                 }
             }
 
@@ -2028,9 +2087,7 @@ int dispatch(const Options &o)
             engine = inspect_unreal_engine(require_engine_root(o), host);
         }
 
-        const bool source_preview = o.command != Command::Run && !source_setup_requested &&
-                                    engine->distribution == UnrealBuildDistribution::SourceBuilt;
-        return source_preview || matches_unreal_source_recipe(*engine) ? &*engine : nullptr;
+        return engine->distribution == UnrealBuildDistribution::SourceBuilt ? &*engine : nullptr;
     };
     QualifyBuildTarget discovery;
     const auto qualify = [&](const build::BuildSpecification &spec, const ResolvedPackageOptions &package) {
@@ -2060,10 +2117,15 @@ int dispatch(const Options &o)
             }
         }
 
+        const bool qualified_build = has_qualified_build(selected.steps);
+        const bool legacy =
+            !qualified_build && !selected.setup && selected.recipe == engine_default_environment;
         if (!engine_root(o).empty() && !selected.capabilities.empty())
         {
             const auto *source = source_recipe_engine();
-            if (source && !source_setup_requested)
+            const bool legacy_source_run =
+                o.command == Command::Run && legacy && source && !matches_unreal_source_recipe(*source);
+            if (source && !source_setup_requested && !legacy_source_run)
             {
                 return inspect_workflow_environment(o, file, selected, true, false, source);
             }
@@ -2104,7 +2166,6 @@ int dispatch(const Options &o)
             }
         }
 
-        const bool qualified_build = has_qualified_build(selected.steps);
         if (named_doctor)
         {
             return inspect_workflow_environment(
@@ -2113,8 +2174,6 @@ int dispatch(const Options &o)
                     (engine && engine->distribution == UnrealBuildDistribution::SourceBuilt));
         }
 
-        const bool legacy =
-            !qualified_build && !selected.setup && selected.recipe == engine_default_environment;
         if (legacy && (o.command == Command::Run || engine_root(o).empty()))
         {
             return std::nullopt;
@@ -2149,9 +2208,21 @@ int dispatch(const Options &o)
     }
 
     const auto plan = dh::plan(file, o.name, std::span(&adapter, 1), host, planning);
-    if (o.command == Command::Run && (o.managed_setup_only || !plan.environment().machine_installs.empty()))
+    const auto *source_engine =
+        engine && engine->distribution == UnrealBuildDistribution::SourceBuilt ? &*engine : nullptr;
+    if (o.command == Command::Run)
     {
-        return run_machine_setup(o, file, plan, operator_profile);
+        if (o.managed_setup_only || !plan.environment().machine_installs.empty())
+        {
+            return run_machine_setup(o, file, plan, operator_profile, source_engine);
+        }
+
+        if (source_engine && provisioning::has_machine_install_authority())
+        {
+            std::cerr << "Run Unreal source workflows from a standard worker. "
+                         "Use --managed-setup-only for the administrator phase.\n";
+            return unsatisfied_dependencies;
+        }
     }
 
     const auto *report =
@@ -2173,10 +2244,6 @@ int dispatch(const Options &o)
     }
 
     watch_cancellation();
-    const auto *source_engine =
-        source_setup_requested && engine && engine->distribution == UnrealBuildDistribution::SourceBuilt
-            ? &*engine
-            : nullptr;
     return run(o, file, plan, destinations, operator_profile, source_engine);
 }
 } // namespace dh::cli

@@ -177,3 +177,16 @@ python -m pytest python/tests/test_unreal_native_qualification.py -k 'harbor_pac
 The probe makes a fresh native HarborGame copy, builds its Editor, and generates the fixture maps with the selected editor commandlet. Both format 2 packages use the standalone `provisioned` environment and explicitly select the source engine. Named doctor and plan must admit each exact role and target before either package runs. Each ordinary Win64 Development run verifies BuildCookRun's build, cook, stage and archive completion, checks the project and engine identity in the UAT command and target receipt, and measures the x64 executable independently under the role-specific stage and archive. The receipt controls reject changed roles, names, configurations, architectures, platforms, project or launch paths and engine versions.
 
 Retain the command and exit records, tool fingerprints, named plan and doctor reports, editor build receipt and manifest, UAT logs, target receipts and launch manifests before removing scratch copies. [Source qualification matrix](build-qualification.md#ue-59-source-matrix)
+
+## PROV-05 source lifecycle on a prepared Win64 worker
+
+Use a standard Win64 worker and a short empty scratch root outside the source checkout. The opt-in HarborGame harness builds the Editor twice to check reuse, generates fixture maps, and packages the exact Client and Server Win64 Development variants serially through format 2 pipelines with `setup` and `@engine.default`. It runs the machine-only command for each workflow and expects the existing machine prerequisites to be reused. Use the [operator handoff](unreal-source-prerequisites.md#run-managed-machine-setup) for a fresh disposable worker with an approved layout.
+
+~~~powershell
+$env:DARKHEPHY_BINARY = (Resolve-Path out/windows-x64/Release/darkhephy.exe).Path
+$env:DARKHEPHY_QUALIFY_SOURCE_LIFECYCLE = 'D:/Projects/UnrealEngine'
+$env:DARKHEPHY_QUALIFICATION_OUT = 'D:/dh-prov05'
+python -m pytest python/tests/test_unreal_native_qualification.py -k harbor_packages_on_source_engine -s -rs
+~~~
+
+Retain the definition and source revision, doctor and plan reports, both phases' exit records, environment reports, the Editor build result and receipt, and each package's UAT log, target receipt and launch manifest. Check the compiler and Windows SDK that UBT reports and compare the stage and archive launch binaries. Delete only the disposable project and stage and archive payloads after collecting evidence. The prepared-host runs qualify reuse. The simulated cold and failure fixtures exercise policy and action sequencing. A new vendor install and post-install UBT selection on a cold worker require separate evidence.

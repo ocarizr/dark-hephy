@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.4.5
+
+### Added
+
+- Run the pinned Win64 UE 5.9.0 source workflow through separate machine and standard-worker phases. Recheck the source identity and machine prerequisites through checkout preparation and verify readiness before each dependent engine step. [Operator handoff](docs/unreal-source-prerequisites.md#run-managed-machine-setup)
+
 ## 0.4.4
 
 ### Added

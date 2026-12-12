@@ -1336,7 +1336,9 @@ def test_program_build_uses_ubt_and_launch_receipt(
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Win64 source setup")
-@pytest.mark.parametrize("failure", ["", "uat-fails", "uat-omits-product"])
+@pytest.mark.parametrize(
+    "failure", ["", "uat-fails", "uat-omits-product", "identity-changed"]
+)
 def test_source_package_setup_prepares_tools_before_running(
     tmp_path, run, runtime_build_fixture, failure
 ):
@@ -1359,7 +1361,13 @@ def test_source_package_setup_prepares_tools_before_running(
         "@echo off\n"
         ">>setup-order.txt echo BuildUBT\n"
         "copy /y Engine\\Binaries\\DotNET\\UnrealBuildTool\\UnrealBuildTool.backup "
-        "Engine\\Binaries\\DotNET\\UnrealBuildTool\\UnrealBuildTool.dll >nul\n",
+        "Engine\\Binaries\\DotNET\\UnrealBuildTool\\UnrealBuildTool.dll >nul\n"
+        + (
+            '>Engine\\Build\\Build.version echo {"MajorVersion":5,"MinorVersion":9,'
+            '"PatchVersion":1,"Changelist":123}\n'
+            if failure == "identity-changed"
+            else ""
+        ),
     )
     write(
         batch / "Build.bat",
@@ -1390,8 +1398,9 @@ def test_source_package_setup_prepares_tools_before_running(
     write(
         tmp_path / "Build.dh",
         'format 2 engine unreal { project = "Native & Project/Harbor.uproject" }\n'
-        'pipeline qa { setup package { role = client target = "Breakwater" } }\n'
-        'pipeline no_setup { package { role = client target = "Breakwater" } }\n',
+        "environment inspection {}\n"
+        'pipeline qa { environment = @inspection setup package { role = client target = "Breakwater" } }\n'
+        'pipeline no_setup { environment = @inspection package { role = client target = "Breakwater" } }\n',
     )
     for command in ("plan", "doctor"):
         report = json.loads(run(command, "qa", "--engine", engine, "--json"))
@@ -1413,6 +1422,9 @@ def test_source_package_setup_prepares_tools_before_running(
     if failure:
         assert evidence["status"] == "failed"
         assert not (products / "step-2").exists()
+        if failure == "identity-changed":
+            assert marker.read_text().splitlines() == ["BuildUBT"]
+
         return
 
     assert evidence["status"] == "verified"
@@ -3295,6 +3307,27 @@ def test_managed_source_install_policy_is_scoped_and_read_only(
         ):
             assert phrase in result
 
+    sdk_root = tmp_path / "partial-sdk"
+    for component in (
+        "Include/10.0.26100.0/um/Windows.h",
+        "Include/10.0.26100.0/ucrt/corecrt.h",
+        "Include/10.0.26100.0/shared/sdkddkver.h",
+        "Lib/10.0.26100.0/um/x64/kernel32.lib",
+        "Lib/10.0.26100.0/ucrt/x64/libucrt.lib",
+        "bin/10.0.26100.0/x64/rc.exe",
+    ):
+        write(sdk_root / component)
+
+    with monkeypatch.context() as partial:
+        partial.setenv("DARKHEPHY_WINDOWS_SDK_ROOT", str(sdk_root))
+        prepared = inspect()
+        assert rows(prepared)["windows_sdk"]["disposition"] == "reused"
+        assert [
+            action["recipe"]
+            for action in prepared["steps"][0]["setup"]["actions"]
+            if action["action"] == "install_machine_prerequisite"
+        ] == ["worker-compiler"]
+
     package = payload.with_name("sample package.cab")
     package.write_bytes(b"component")
     digest = layout_identity(payload.parent)
@@ -3400,8 +3433,27 @@ def test_managed_source_install_policy_is_scoped_and_read_only(
     )
     assert not (tmp_path / "setup-products").exists()
     assert not (tmp_path / "Native & Project" / "engine-visited.txt").exists()
-    run("run", "qa", "--out", "ready-products", stderr="")
-    assert (tmp_path / "Native & Project" / "engine-visited.txt").is_file()
+    if elevated:
+        run("run", "qa", "--out", "ready-products", code=3)
+        assert not (tmp_path / "ready-products").exists()
+        assert not (tmp_path / "Native & Project" / "engine-visited.txt").exists()
+    else:
+        run("run", "qa", "--out", "ready-products", stderr="")
+        assert (tmp_path / "Native & Project" / "engine-visited.txt").is_file()
+        define("validate", recipe="")
+        run("run", "qa", "--engine", engine, "--out", "external-products", stderr="")
+        assert not (tmp_path / "external-products/source-setup").exists()
+        define("setup validate", recipe="")
+
+    head = engine / ".git/HEAD"
+    write(head, "f" * 40)
+    for command in ("doctor", "plan"):
+        rejected = inspect(command, code=3)
+        assert "revision" in rejected["environment"]["reason"]
+        assert "standalone" in rejected["environment"]["reason"]
+
+    run("run", "qa", "--engine", engine, "--out", "wrong-revision", code=3)
+    assert not (tmp_path / "wrong-revision").exists()
 
 
 def test_source_override_reports_checkout_and_partial_tools(

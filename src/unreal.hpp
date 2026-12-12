@@ -40,9 +40,12 @@ struct UnrealSourcePreparation
 bool supports_unreal_source_setup(HostTarget host);
 UnrealSourcePreparation inspect_unreal_source_setup(const UnrealEngineLifecycle &engine, HostTarget host,
                                                     std::span<const ResolvedStep> steps);
+UnrealEngineLifecycle reinspect_unreal_source(const UnrealEngineLifecycle &engine, HostTarget host);
+using VerifySourcePrerequisites = std::function<void(const UnrealEngineLifecycle &)>;
 void prepare_unreal_source(const UnrealEngineLifecycle &engine, HostTarget host,
                            std::span<const ResolvedStep> steps, std::span<const EngineSetupAction> planned,
-                           const std::filesystem::path &output, const UnrealProcessContext &process);
+                           const std::filesystem::path &output, const UnrealProcessContext &process,
+                           const VerifySourcePrerequisites &verify_prerequisites);
 EngineAdapter unreal_package_adapter(const std::filesystem::path &root, HostTarget target);
 void validate_unreal_package_output(const std::filesystem::path &project,
                                     const std::filesystem::path &output);

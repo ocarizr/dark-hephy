@@ -201,9 +201,23 @@ UnrealSourcePreparation inspect_unreal_source_setup(const UnrealEngineLifecycle 
     return result;
 }
 
+UnrealEngineLifecycle reinspect_unreal_source(const UnrealEngineLifecycle &engine, HostTarget host)
+{
+    auto current = inspect_unreal_engine(engine.root, host);
+    if (!current.metadata_blocker.empty() || current.distribution != UnrealBuildDistribution::SourceBuilt ||
+        current.source_version != engine.source_version ||
+        current.source_revision != engine.source_revision || current.changelist != engine.changelist)
+    {
+        throw std::runtime_error("The selected Unreal source checkout changed during setup or execution");
+    }
+
+    return current;
+}
+
 void prepare_unreal_source(const UnrealEngineLifecycle &engine, HostTarget host,
                            std::span<const ResolvedStep> steps, std::span<const EngineSetupAction> planned,
-                           const fs::path &output, const UnrealProcessContext &process)
+                           const fs::path &output, const UnrealProcessContext &process,
+                           const VerifySourcePrerequisites &verify_prerequisites)
 {
 #if defined(_WIN32) && defined(_M_X64)
     const auto checkpoint = [&] {
@@ -213,14 +227,8 @@ void prepare_unreal_source(const UnrealEngineLifecycle &engine, HostTarget host,
         }
     };
     const auto inspect = [&] {
-        const auto current = inspect_unreal_engine(engine.root, host);
-        if (!supports_unreal_source_setup(host) ||
-            current.distribution != UnrealBuildDistribution::SourceBuilt ||
-            current.source_revision != engine.source_revision || current.changelist != engine.changelist)
-        {
-            throw std::runtime_error("The selected Unreal source checkout changed during setup");
-        }
-
+        const auto current = reinspect_unreal_source(engine, host);
+        verify_prerequisites(current);
         auto state = inspect_unreal_source_setup(current, host, steps);
         if (!state.blocker.empty())
         {
@@ -357,6 +365,7 @@ void prepare_unreal_source(const UnrealEngineLifecycle &engine, HostTarget host,
     static_cast<void>(planned);
     static_cast<void>(output);
     static_cast<void>(process);
+    static_cast<void>(verify_prerequisites);
     throw std::logic_error("Unreal source setup requires Windows x64");
 #endif
 }
