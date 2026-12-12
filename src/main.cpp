@@ -997,8 +997,10 @@ EnvironmentInspection inspect_workflow_environment(const Options &o, const Defin
     }
 
     const auto root = worker_dependency_root();
-    for (const auto &[id, requirement] : require_resolved(resolution))
+    for (const auto &entry : require_resolved(resolution))
     {
+        const auto &id = entry.first;
+        const auto &requirement = entry.second;
         const auto from_engine = std::ranges::any_of(
             requirement.sources, [&](const auto &source) { return source.recipe == engine_default; });
         const auto observe = [&] {
