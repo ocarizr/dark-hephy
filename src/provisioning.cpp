@@ -328,6 +328,14 @@ MachineInstallPreview preview_machine_install(MachineComponent component,
                 return Unavailable{Failure::Unavailable,
                                    "Use a Win64-compatible .exe payload for " + action->recipe};
             }
+
+            const auto &layout_pin = action->install.layout_sha256;
+            if (!layout_pin.empty() && detail::machine_layout_identity(source.parent_path()) != layout_pin)
+            {
+                return Unavailable{Failure::Integrity,
+                                   "Managed installer layout SHA-256 does not match the operator pin for " +
+                                       action->recipe};
+            }
         }
         catch (const std::exception &error)
         {
@@ -352,7 +360,7 @@ std::string read_machine_install_profile(const fs::path &)
 }
 
 MachineInstallResult install_machine_component(const MachineInstallAction &, const MachinePolicyReader &,
-                                               const MachineProbe &, const Cancellation &)
+                                               const MachineProbe &, const Cancellation &, bool)
 {
     return {MachineInstallOutcome::Failed, {}, "Managed machine installation requires Windows x64"};
 }

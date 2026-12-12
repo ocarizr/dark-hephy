@@ -25,61 +25,54 @@ The machine probes use the existing Visual Studio layout search and Windows Kits
 
 The source recipe covers the serviced Visual Studio 2026 MSVC line used in BLD-03D and UE-02. It reads the compiler product version from `cl.exe`, accepting 14.50.35723 through 14.50.99999. Epic's checkout configuration bans builds of that line through 14.50.35722. UBT also lists other compiler families. Those families can be used through an externally prepared custom environment. The Windows SDK bounds are 10.0.22621.0 through 10.9.99999.0, from `Engine/Config/Windows/Windows_SDK.json`. The source recipe checks the bundled .NET 10 SDK and applicable .NET 10 frameworks, based on `GetDotnetPath.bat` and the UBT and UAT .NET targets. On the qualification workstation, BLD-03D and UE-02 used compiler 14.50.35739 in family folder 14.50.35717, Windows SDK 10.0.26100.0 and bundled .NET SDK 10.0.203. These values record past runs. Epic's `Setup.bat` also installs GameInput. The inspected headless operations have no demonstrated dependency on GameInput, so the recipe leaves it to project-specific qualification. [Prior source builds and packages](build-qualification.md#ue-59-source-matrix)
 
+## Prepare the Microsoft offline layout
+
+The recipe targets Visual Studio 2026 Build Tools Stable 18.11.4, build `18.11.12402.416`, with three explicit component IDs. The named C++ component and ATL match the suggestions in Epic's `Engine/Config/Windows/Windows_SDK.json` at the supported revision. Visual Studio Setup resolves and downloads their required dependencies, including shared setup and runtime packages. The layout requests no recommended workload or latest MSVC component. [Microsoft release history](https://learn.microsoft.com/visualstudio/releases/2026/release-history) · [Build Tools component catalog](https://learn.microsoft.com/visualstudio/install/workload-component-id-vs-build-tools?view=visualstudio)
+
+| Component ID | Installed evidence |
+| --- | --- |
+| `Microsoft.VisualStudio.Component.VC.14.50.18.0.x86.x64` | MSVC family directory `14.50.35717`, x64 compiler product version `14.50.35739` and compiler banner `19.50.35739` |
+| `Microsoft.VisualStudio.Component.VC.14.50.18.0.ATL` | The matching `atlmfc/include/atlbase.h` and x64 ATL library |
+| `Microsoft.VisualStudio.Component.Windows11SDK.26100` | Windows Kits Include, Lib and bin directories at `10.0.26100.0`. The catalog package has its own servicing version. |
+
+Use a networked Windows x64 layout-preparation machine with Python 3.12 or later and a new layout directory. From an elevated PowerShell, run the following from the Dark Hephy repository. This downloads and verifies a layout for reuse. Machine installation happens on the disposable worker in the later phase.
+
+~~~powershell
+python python/microsoft_toolchain_layout.py prepare C:/LayoutPreparation/UE59
+~~~
+
+The helper downloads the fixed Microsoft bootstrapper, checks its SHA-256, acquires the selected components in English, checks the catalog product, build and package identities, and invokes Microsoft's layout `--verify`. Review Microsoft's verification output and setup logs for missing or invalid files before approving the printed inventory SHA-256. Archive the verified directory and digest in operator-controlled storage. Microsoft limits layout verification to the latest servicing release within a minor version. If verification or acquisition of this fixed release becomes unavailable, use the previously verified layout and its independently retained digest, or qualify a new recipe revision. Preserve the layout files exactly as approved. [Microsoft layout creation and verification](https://learn.microsoft.com/visualstudio/install/create-a-network-installation-of-visual-studio)
+
+On the disposable worker, copy the complete layout to local NTFS. Use separate directories for the layout and profile. Set the owner of both directory chains below the drive root and all their entries to Administrators or SYSTEM. Grant only these two principals write access and give the standard worker read and execute access. Preserve file contents during transfer. Generate the profile under the administrator worker using PowerShell 7, with the digest from the preparation record.
+
+~~~powershell
+$approved = Read-Host 'Approved layout SHA-256 from the preparation record'
+$profile = python python/microsoft_toolchain_layout.py profile D:/WorkerPayloads/UE59 --approved-layout $approved
+if ($LASTEXITCODE -ne 0) { throw 'Profile generation failed' }
+
+$profile | Set-Content -Encoding utf8NoBOM D:/WorkerConfig/ue59.json
+~~~
+
+The generated recipes have separate grants for `msvc` and `windows_sdk` and share one executable, complete layout digest and fixed invocation. The arguments select the dedicated `Microsoft Visual Studio/18/DH-UE59-BuildTools` instance, local channel manifest and explicit component IDs with `--noWeb --quiet --wait --norestart`. Neither the project nor its pipeline inputs can supply those arguments. The profile generator checks the worker's Build Tools instances. A different edition, major version, or channel can coexist. Microsoft allows one Build Tools instance per major version, edition and channel. The generator rejects a conflicting Stable 2026 Build Tools instance or an occupied install path. [Microsoft install parameters](https://learn.microsoft.com/visualstudio/install/use-command-line-parameters-to-install-visual-studio) · [Side-by-side installations](https://learn.microsoft.com/visualstudio/install/install-visual-studio-versions-side-by-side)
+
 ## Preview a managed machine install
 
-The project requests preparation with a leading `setup` step.
-
-~~~text
-pipeline build_game {
-  setup
-  build { role = game }
-}
-~~~
-
-On a worker whose matching UE checkout, MSVC and bundled tools are ready but whose Windows SDK is absent, the operator can provide this schema 1 profile at `D:/WorkerConfig/profile.json`.
-
-~~~json
-{
-  "schema": 1,
-  "managedInstall": {
-    "recipes": {
-      "win64-sdk-26100": {
-        "revision": "1",
-        "platform": "Win64",
-        "component": "windows_sdk",
-        "version": "10.0.26100",
-        "payload": "D:/WorkerPayloads/26100/sdksetup.exe",
-        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
-        "arguments": ["/quiet", "/norestart", "/features", "+"]
-      }
-    },
-    "grants": {
-      "win64-sdk-26100": {
-        "revision": "1",
-        "platform": "Win64",
-        "component": "windows_sdk"
-      }
-    }
-  }
-}
-~~~
-
-The sample is a profile shape. Use an operator-qualified executable, declared component version, unattended arguments and independently verified SHA-256. Plan and doctor check the version against the source recipe and verify the executable pin. Existing schema 1 profiles can omit `managedInstall`. Their `prepare` grants continue to apply to worker-local custom dependencies.
+Use the [source CI definition](../examples/ci/ue59-source/Build.dh) with a disposable copy of the checked-in `fixtures/unreal/HarborGame` directory in the same workspace. The pipeline requests a Win64 Game Development build with a leading `setup` step. From that workspace, use the generated profile to preview it. Existing schema 1 profiles can omit `managedInstall` and keep their `prepare` grants for worker-local custom dependencies.
 
 Each managed recipe covers one of `msvc`, `windows_sdk` or `unreal_vc_runtime`. A grant must match the recipe name, revision, platform and component. For each missing requirement, exactly one compatible recipe may have a matching grant. A satisfied prerequisite needs no grant. Use a readable absolute path on local NTFS for the pinned executable. Checkout actions remain scoped to the engine checkout. If checkout setup needs to build the editor or ShaderCompileWorker, the plan includes the compiler and SDK those actions require.
 
 ~~~powershell
-$env:DARKHEPHY_PROFILE = 'D:/WorkerConfig/profile.json'
+$env:DARKHEPHY_PROFILE = 'D:/WorkerConfig/ue59.json'
 darkhephy doctor build_game --engine 'D:/WorkerEngines/UE-5.9.0'
 darkhephy plan build_game --engine 'D:/WorkerEngines/UE-5.9.0' --json
 ~~~
 
-With the verified payload in place, both previews report `windows_sdk` as missing and preparable and identify the same setup action. This excerpt shows the fields that describe the machine change.
+With the verified payload in place, previews mark each missing component as preparable. This excerpt shows an SDK action when only that component is missing. The actual action also includes the executable and layout digests.
 
 ~~~json
 {
   "action": "install_machine_prerequisite",
-  "recipe": "win64-sdk-26100",
+  "recipe": "ue59-windows_sdk",
   "revision": "1",
   "platform": "Win64",
   "scope": "machine",
@@ -99,19 +92,29 @@ Use a dedicated Windows x64 worker with an already elevated administrator token.
 
 ~~~powershell
 # Already-elevated administrator worker
-$env:DARKHEPHY_PROFILE = 'D:/WorkerConfig/profile.json'
+$env:DARKHEPHY_PROFILE = 'D:/WorkerConfig/ue59.json'
 darkhephy run build_game --engine 'D:/WorkerEngines/UE-5.9.0' --managed-setup-only
 
 # Standard worker, after the machine phase succeeds
+$env:DARKHEPHY_PROFILE = 'D:/WorkerConfig/ue59.json'
 darkhephy run build_game --engine 'D:/WorkerEngines/UE-5.9.0'
 ~~~
+
+| Baseline | Expected action |
+| --- | --- |
+| Neither pin present, with no other compatible compiler or SDK | The first component launches Build Tools once. Dark Hephy re-probes the second component at the approved version. If it is absent or different, the phase fails without launching the shared payload again. |
+| One component already satisfies inspection | Only the missing component requests an install. The shared layout still asks Setup for the full component set, and Setup handles installed components and dependencies. |
+| Both components satisfy inspection | The same machine command exits zero and launches zero installers. |
+| The dedicated pinned Build Tools instance exists after a partial install | Inspect the machine and Microsoft's logs first. If a component remains missing and requires adding it to that instance, generate a new operator-approved profile with `profile --modify` and the same approved layout digest. The helper checks the existing instance path and version. |
+
+Source compatibility inspection accepts the documented compiler and SDK ranges. A compatible preexisting version can satisfy preparation. For an exact reproducibility run, record the paths and versions and check UBT's selection separately. Use exact compiler and SDK project pins on a coexisting worker when required.
 
 The flag requires a supported source environment and a leading `setup`. This invocation performs only machine actions. Checkout setup, custom dependency preparation, project and Unreal processes, run products and publishing run in the separate standard worker invocation. A phase whose machine requirements are already satisfied returns 0 without launching an installer. The CLI uses the elevated worker's existing token and launches the approved executable directly through Windows. The operator provides the quiet and no-restart switches supported by the chosen executable. [Win32 process creation](https://learn.microsoft.com/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw)
 
 ### Supported installer inputs
 
 - Win32 x86 and x64 PE `.exe` files on a native Win64 worker. The application must accept Windows CRT-compatible argument quoting. Empty strings, spaces, quotes and backslashes are passed as literal argument data. The profile's argument array is authoritative.
-- A self-contained offline executable, or a self-contained offline layout rooted at the executable's parent directory. The executable's SHA-256 must match its profile pin. Stage the complete layout under operator control and validate the identity of every consumed input before approving the recipe. Dark Hephy checks that the profile and layout are inside administrator-owned directory chains below the drive root on fixed local NTFS. It rejects reparse points and hard-linked files, checks ownership and DACLs and holds read-only locks on the existing layout through execution. A layout can contain up to 8,192 entries. A standard worker may have read access to the profile and staged files. Place the profile and payload in separate protected directories and keep both outside the checkout. Prefer a dedicated administrator identity for the install worker.
+- A self-contained offline executable, or a self-contained offline layout rooted at the executable's parent directory. The executable's SHA-256 must match its profile pin. The Microsoft recipe also sets `layoutSha256`, which binds all relative paths, including directories, and every file's size and SHA-256. Dark Hephy checks it in preview and again under input locks before launch. Dark Hephy checks that the profile and layout are inside administrator-owned directory chains below the drive root on fixed local NTFS. It rejects reparse points and hard-linked files, checks ownership and DACLs and holds read-only locks on the existing layout through execution. A layout can contain up to 8,192 entries. A standard worker may have read access to the profile and staged files. Place the profile and payload in separate protected directories and keep both outside the checkout. Prefer a dedicated administrator identity for the install worker.
 - Quiet executables that honor the no-restart arguments, finish all install work within 45 minutes and keep their installer children in the Windows job. This revision supports local, contained process trees and an environment limited to Windows system paths and protected temporary storage. Shell scripts, direct MSI/MSP invocation, network bootstrappers, external layout directories and recipes requiring deferred or out-of-job execution are outside this contract. The operator's review must cover child executables, installer behavior, argument paths and side effects. The job supervises the approved process tree. Its processes have the administrator worker's access to the machine. [Windows Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)
 
 An example on fixed local NTFS is `D:\WorkerPayloads\26100\sdksetup.exe`, with `D:\WorkerPayloads`, `26100` and all of its entries owned by the built-in Administrators group or SYSTEM. Only these two principals may have effective write grants on managed inputs. The worker retains the first 8 KiB of combined stdout and stderr as printable diagnostics. Protect console logs as operator data.
@@ -124,7 +127,7 @@ The machine phase prints one JSON record per attempted action. Records identify 
 | --- | --- |
 | `installed` | The installer exited 0 and an independent inspection observed the approved component version. Resume under a standard worker after the entire phase succeeds. |
 | `reused` | Fresh inspection observed a satisfied prerequisite while processing the plan. No launch was needed. |
-| `restart_required` | The installer returned 3010 or 1641. Restart the worker, rerun doctor, then resume under a standard worker. |
+| `restart_required` | The installer returned 3010 or 1641. Restart the worker, rerun doctor and the same machine phase, then resume under a standard worker after a zero exit. |
 | `failed` | Correct the reported policy, authority, version or installer problem. After launch, inspect the machine for partial changes before retrying. |
 | `cancelled` | Cancellation stops the job tree. Inspect the machine for partial changes before retrying. |
 
@@ -153,6 +156,28 @@ vstest.console.exe out/windows-x64/Release/provisioning_test.dll /Tests:ManagedA
 The test compares the staged and built fixture digests before opting in to administrator execution. It writes its result to the disposable test directory. Restore the VM snapshot after the run.
 
 Local qualification used the standard workstation token with MSBuild 18.11 and the v145 toolset. Release code analysis and formatting checks passed, with 113 native tests passed and pytest reporting 457 passed and 48 skipped. It exercised the production argument, process-tree, policy recheck and verification code with disposable fixture files, plus the CLI authority denial and read-only contracts. A disposable elevated worker was unavailable. The full protected-layout launch and real toolchain installers remain unqualified.
+
+## Qualify the Microsoft recipe on a disposable worker
+
+1. Snapshot the worker before first use. Record the Windows build, the approved executable and layout SHA-256 values, the engine Git HEAD and worker identities. Inventory Visual Studio instances with `vswhere -all -products '*'` if available, and use the checkout's named doctor to record the missing `msvc` and `windows_sdk` observations. Record the absence of the expected family and SDK directories independently. A base image that already satisfies the source ranges qualifies for a warm or coexistence check.
+2. Capture the cold `--managed-setup-only` JSON lines and exit status. Expect one `installed` result and, when both requirements were missing, one `reused` result for the other component, with the approved versions and independently observed paths. Follow the reboot rule if required. Retain Microsoft's compact setup log excerpts with the result. Check the matching ATL header and library under `atlmfc` in the observed MSVC family.
+3. Open a new standard-worker shell. Capture a second doctor report and verify the MSVC compiler, linker, CRT header and library, and the SDK headers, x64 libraries and resource compiler via the shared prerequisite probe. Build `build_game` on the disposable workspace, capturing the command's stdout and exit status. UBT must report compiler `14.50.35739`, a toolchain path ending in `VC\Tools\MSVC\14.50.35717`, and Windows SDK `10.0.26100.0` from the worker's Windows Kits root. Retain that line, the Win64 Game Development `HarborGame.target` receipt, and the built executable's SHA-256. The receipt must identify UE 5.9.0 CL 0, the HarborGame Game target and x64. A real compiled target and receipt are required for this check.
+4. Repeat the exact administrator machine command with the same engine, definition and profile. Capture the zero exit and `Managed machine prerequisites are already satisfied.` output. Verify there are zero installer-attempt records and no new Microsoft setup run. Reset the VM between baseline cases. Keep compact evidence and the approved layout cache, and discard disposable build products.
+
+On a worker with multiple compatible toolchains, put exact selections in the disposable HarborGame project's `Saved/UnrealBuildTool/BuildConfiguration.xml` if the qualification requires them. The unmodified project on the empty baseline exercises Epic's default selection. [Prior UBT selection and receipt](unreal-fixture-reproduction.md#bld-03d-source-compilation)
+
+~~~xml
+<?xml version="1.0" encoding="utf-8"?>
+<Configuration xmlns="https://www.unrealengine.com/BuildConfiguration">
+  <WindowsPlatform>
+    <Compiler>VisualStudio2026</Compiler>
+    <CompilerVersion>14.50.35739</CompilerVersion>
+    <WindowsSdkVersion>10.0.26100.0</WindowsSdkVersion>
+  </WindowsPlatform>
+</Configuration>
+~~~
+
+The PROV-04 local checks used deterministic installers and a preinstalled workstation. The fixed Microsoft bootstrapper was downloaded, its pinned SHA-256 matched, and Windows reported a valid Microsoft signature. The full layout, cold vendor launch, newly installed components, post-install UBT build and vendor warm rerun still require the disposable Windows x64 baseline, elevation, an approved verified Microsoft layout, and Epic source and dependency access.
 
 ## Read-only workstation verification
 

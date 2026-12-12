@@ -37,7 +37,8 @@ bool has_machine_install_authority();
 std::string read_machine_install_profile(const std::filesystem::path &path);
 
 using MachinePolicyReader = std::function<MachineInstallPolicy()>;
-using MachineProbe = std::function<environment::Inspection()>;
+// An exact verification may prefer the approved version over other compatible installs.
+using MachineProbe = std::function<environment::Inspection(std::optional<environment::Version>)>;
 
 enum class MachineInstallOutcome
 {
@@ -59,7 +60,8 @@ struct MachineInstallResult
 
 MachineInstallResult install_machine_component(const MachineInstallAction &action,
                                                const MachinePolicyReader &current_policy,
-                                               const MachineProbe &probe, const Cancellation &stop = {});
+                                               const MachineProbe &probe, const Cancellation &stop = {},
+                                               bool already_launched = false);
 
 // The caller supplies current operator policy, independently of the proposed action.
 Outcome prepare(const Action &action, const std::filesystem::path &root, const Grants &grants,

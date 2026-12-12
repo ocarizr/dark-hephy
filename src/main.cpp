@@ -587,7 +587,13 @@ void print_setup(const EnvironmentPlan &plan, bool json)
                   << ",\"execution_authority\":" << json_string(authority)
                   << ",\"effects\":[\"read\",\"write\",\"execute\"],\"source\":"
                   << json_string(path_utf8(action.install.payload.file))
-                  << ",\"sha256\":" << json_string(action.install.payload.sha256) << '}';
+                  << ",\"sha256\":" << json_string(action.install.payload.sha256);
+        if (!action.install.layout_sha256.empty())
+        {
+            std::cout << ",\"layout_sha256\":" << json_string(action.install.layout_sha256);
+        }
+
+        std::cout << '}';
         separator = ",";
     }
 
@@ -1544,10 +1550,11 @@ int run_machine_setup(const Options &o, const Definition &file, const ResolvedPl
     }
 
     watch_cancellation();
+    std::vector<const provisioning::MachineInstallRecipe *> completed_installers;
     for (const auto &action : environment.machine_installs)
     {
         const auto component = action.install.scope.component;
-        const auto probe = [&] {
+        const auto probe = [&](std::optional<environment::Version> exact) {
             const auto current = inspect_unreal_engine(require_engine_root(o), plan.host());
             const auto inspected = inspect_workflow_environment(o, file, plan.environment_selection(), true,
                                                                 false, &current, environment.engine_setup);
@@ -1561,14 +1568,35 @@ int run_machine_setup(const Options &o, const Definition &file, const ResolvedPl
                 throw std::runtime_error("The source recipe or machine requirement changed. Rerun doctor");
             }
 
+            if (exact && !action.install.layout_sha256.empty())
+            {
+                return environment::inspect(
+                    found->inspection.required,
+                    observe_unreal_source_requirement(current, found->id,
+                                                      environment::VersionConstraint::exact(*exact)));
+            }
+
             return found->inspection;
         };
+        const bool already_launched = std::ranges::any_of(completed_installers, [&](const auto *previous) {
+            return action.install.shares_installer_with(*previous);
+        });
         const auto result = provisioning::install_machine_component(
-            action, [&] { return profile.current_machine_install(); }, probe, cancellation_requested);
+            action, [&] { return profile.current_machine_install(); }, probe, cancellation_requested,
+            already_launched);
         using artifacts::json_string;
         std::cout << "{\"action\":\"install_machine_prerequisite\",\"recipe\":" << json_string(action.recipe)
                   << ",\"component\":" << json_string(provisioning::component_name(component))
-                  << ",\"outcome\":" << json_string(machine_outcome_name(result.outcome));
+                  << ",\"revision\":" << json_string(std::to_string(action.install.scope.revision))
+                  << ",\"requested_version\":"
+                  << json_string(environment::version_text(action.install.version))
+                  << ",\"outcome\":" << json_string(machine_outcome_name(result.outcome))
+                  << ",\"sha256\":" << json_string(action.install.payload.sha256);
+        if (!action.install.layout_sha256.empty())
+        {
+            std::cout << ",\"layout_sha256\":" << json_string(action.install.layout_sha256);
+        }
+
         if (result.exit_code)
         {
             std::cout << ",\"exit_code\":" << *result.exit_code;
@@ -1600,6 +1628,11 @@ int run_machine_setup(const Options &o, const Definition &file, const ResolvedPl
         if (result.outcome != Installed && result.outcome != Reused)
         {
             return unsatisfied_dependencies;
+        }
+
+        if (result.outcome == Installed)
+        {
+            completed_installers.push_back(&action.install);
         }
     }
 

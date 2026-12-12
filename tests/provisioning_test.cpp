@@ -239,7 +239,7 @@ struct ManagedFixture
         // Exercise the production approval, process and verification code with the standard test worker's
         // token.
         return prep::detail::execute_machine_install(
-            action, [&] { return probe(); },
+            action, [&](auto) { return probe(); },
             [&] {
                 prep::detail::verify_machine_install_inputs(action, [&] { return policy; }, stop);
                 return prep::detail::run_machine_installer(action.install, destination, stop);
@@ -298,6 +298,76 @@ TEST_CLASS(ProvisioningTests)
         Assert::IsTrue(fs::is_empty(worker.target));
     }
 
+    TEST_METHOD(ManagedLayoutChangesFailBothPreviewAndExecutionRecheck)
+    {
+        const Worker worker;
+        const auto payload = worker.source / "managed.exe";
+        fs::copy_file(fixture_binary(), payload);
+        const auto package = worker.source / "package.cab";
+        write(package, "package");
+        ManagedFixture installer(payload, worker.target, "success");
+        auto &recipe = installer.policy.recipes.at(installer.action.recipe);
+        recipe.layout_sha256 = prep::detail::machine_layout_identity(worker.source);
+        installer.action.install = recipe;
+        const auto preview = [&] {
+            return prep::preview_machine_install(managed_scope.component, installer.action.required,
+                                                 installer.policy);
+        };
+        Assert::IsTrue(std::holds_alternative<prep::MachineInstallAction>(preview()));
+        for (const auto *contents : {"different", ""})
+        {
+            if (*contents)
+            {
+                write(package, contents);
+            }
+            else
+            {
+                fs::remove(package);
+            }
+
+            const auto blocked = preview();
+            Assert::IsTrue(std::get<prep::Unavailable>(blocked).failure == prep::Failure::Integrity);
+            const auto result = installer.execute();
+            Assert::IsTrue(result.outcome == prep::MachineInstallOutcome::Failed);
+            Assert::IsTrue(result.reason.find("layout SHA-256 changed") != std::string::npos);
+        }
+
+        Assert::IsTrue(fs::is_empty(worker.target));
+    }
+
+    TEST_METHOD(SharedInstallerReprobesAnExactVersionAndNeverLaunchesAgain)
+    {
+        using enum prep::MachineInstallOutcome;
+        const Worker worker;
+        ManagedFixture installer(fixture_binary(), worker.target, "success");
+        installer.action.install.layout_sha256 = std::string(64, 'a');
+        auto other = installer.action.install;
+        other.scope.component = prep::MachineComponent::Msvc;
+        Assert::IsTrue(installer.action.install.shares_installer_with(other));
+        other.arguments.push_back("--other");
+        Assert::IsFalse(installer.action.install.shares_installer_with(other));
+        unsigned launches = 0;
+        const auto check = [&](std::optional<env::Version> detected) {
+            return prep::detail::execute_machine_install(
+                installer.action,
+                [&](auto exact) {
+                    Assert::IsTrue(exact == version);
+                    const auto state =
+                        detected ? env::ObservationState::present : env::ObservationState::missing;
+                    return env::inspect(installer.action.required, {state, detected, {}});
+                },
+                [&] {
+                    ++launches;
+                    return prep::MachineInstallResult{Installed};
+                },
+                {}, true);
+        };
+        Assert::IsTrue(check(version).outcome == Reused);
+        Assert::IsTrue(check({}).outcome == Failed);
+        Assert::IsTrue(check(env::Version{99, 0, 0, 0}).outcome == Failed);
+        Assert::AreEqual(0u, launches);
+    }
+
     TEST_METHOD(ManagedInstallRequiresObservedSuccessAndReportsFailedOrRestartingExitCodes)
     {
         using enum prep::MachineInstallOutcome;
@@ -338,7 +408,7 @@ TEST_CLASS(ProvisioningTests)
                        [&] { static_cast<void>(prep::read_machine_install_profile(unprotected_profile)); });
             const ManagedFixture installer(fixture_binary(), worker.target, "success");
             const auto result = prep::install_machine_component(
-                installer.action, [&] { return installer.policy; }, [&] { return installer.probe(); });
+                installer.action, [&] { return installer.policy; }, [&](auto) { return installer.probe(); });
             Assert::IsTrue(result.outcome == Failed &&
                            result.reason.find("administrator") != std::string::npos);
             Assert::IsTrue(fs::is_empty(worker.target));
@@ -358,7 +428,7 @@ TEST_CLASS(ProvisioningTests)
                        dh::artifacts::measure(fixture_binary()).sha256);
         const ManagedFixture installer(payload, worker.target, "success");
         const auto result = prep::install_machine_component(
-            installer.action, [&] { return installer.policy; }, [&] { return installer.probe(); });
+            installer.action, [&] { return installer.policy; }, [&](auto) { return installer.probe(); });
         Assert::IsTrue(result.outcome == Installed, dh::from_utf8(result.reason).c_str());
         Assert::IsTrue(installer.probe().state == env::InspectionState::satisfied);
     }
