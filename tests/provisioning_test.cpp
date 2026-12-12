@@ -1,6 +1,7 @@
 #include "../src/artifacts.hpp"
 #include "../src/dependency_inspection.hpp"
-#include "../src/provisioning.hpp"
+#include "../src/paths.hpp"
+#include "../src/provisioning_detail.hpp"
 #include <CppUnitTest.h>
 #define NOMINMAX
 #include <algorithm>
@@ -202,11 +203,166 @@ struct Worker
         return std::get<prep::Action>(std::move(result));
     }
 };
+
+constexpr auto managed_scope = prep::MachineInstallScope{
+    prep::managed_install_revision, prep::MachinePlatform::Win64, prep::MachineComponent::WindowsSdk};
+
+struct ManagedFixture
+{
+    fs::path destination;
+    prep::MachineInstallPolicy policy;
+    prep::MachineInstallAction action{};
+
+    ManagedFixture(const fs::path &file, const fs::path &output, std::string mode) : destination(output)
+    {
+        constexpr auto recipe = "controlled-fixture";
+        policy.recipes.emplace(
+            recipe, prep::MachineInstallRecipe{managed_scope,
+                                               version,
+                                               {file, dh::artifacts::measure(file).sha256},
+                                               {"--managed-fixture", dh::path_utf8(destination),
+                                                std::move(mode), "spaces \"quote\" & %literal% \\"}});
+        policy.grants.emplace(recipe, managed_scope);
+        auto preview = prep::preview_machine_install(managed_scope.component,
+                                                     env::VersionConstraint::exact(version), policy);
+        Assert::IsTrue(std::holds_alternative<prep::MachineInstallAction>(preview));
+        action = std::get<prep::MachineInstallAction>(std::move(preview));
+    }
+
+    env::Inspection probe() const
+    {
+        return env::inspect(action.required, dh::observe_custom_installation(destination, sdk.kind));
+    }
+
+    prep::MachineInstallResult execute(const prep::Cancellation &stop = {}) const
+    {
+        // Exercise the production approval, process and verification code with the standard test worker's
+        // token.
+        return prep::detail::execute_machine_install(
+            action, [&] { return probe(); },
+            [&] {
+                prep::detail::verify_machine_install_inputs(action, [&] { return policy; }, stop);
+                return prep::detail::run_machine_installer(action.install, destination, stop);
+            },
+            stop);
+    }
+};
+
 } // namespace
 
 TEST_CLASS(ProvisioningTests)
 {
   public:
+    TEST_METHOD(ManagedProcessWaitsForChildAndIndependentlyVerifiesItsResult)
+    {
+        using enum prep::MachineInstallOutcome;
+        const Worker worker;
+        const ManagedFixture installer(fixture_binary(), worker.target, "noisy");
+        Assert::IsTrue(installer.probe().state == env::InspectionState::missing);
+        const auto result = installer.execute();
+        Assert::IsTrue(result.outcome == Installed);
+        Assert::IsTrue(result.exit_code == 0UL);
+        Assert::IsTrue(result.verified && result.verified->version == version);
+        Assert::IsTrue(result.diagnostics.find("controlled managed installer") != std::string::npos);
+        Assert::IsTrue(result.diagnostics.find("controlled installer stderr") != std::string::npos);
+        Assert::IsTrue(result.diagnostics.find("output truncated") != std::string::npos);
+        Assert::IsTrue(result.diagnostics.size() <= 8250);
+        Assert::IsTrue(installer.probe().state == env::InspectionState::satisfied);
+        const auto marker = worker.target / "child-started";
+        Assert::IsTrue(fs::remove(marker));
+        Assert::IsTrue(installer.execute().outcome == Reused);
+        Assert::IsFalse(fs::exists(marker));
+    }
+
+    TEST_METHOD(ManagedInstallRejectsRevokedGrantChangedArgumentsAndModifiedPayload)
+    {
+        using enum prep::MachineInstallOutcome;
+        const Worker worker;
+        const auto payload = worker.source / "managed.exe";
+        fs::copy_file(fixture_binary(), payload);
+        ManagedFixture installer(payload, worker.target, "success");
+        const auto recipe = installer.action.recipe;
+        installer.policy.grants.clear();
+        auto result = installer.execute();
+        Assert::IsTrue(result.outcome == Failed && result.reason.find("grant") != std::string::npos);
+        installer.policy.grants.emplace(recipe, managed_scope);
+        installer.policy.recipes.at(recipe).arguments.push_back("changed argument");
+        result = installer.execute();
+        Assert::IsTrue(result.outcome == Failed &&
+                       result.reason.find("arguments changed") != std::string::npos);
+        installer.policy.recipes.at(recipe) = installer.action.install;
+        std::ofstream(payload, std::ios::app).put('x');
+        result = installer.execute();
+        Assert::IsTrue(result.outcome == Failed &&
+                       result.reason.find("payload changed") != std::string::npos);
+        Assert::IsTrue(fs::is_empty(worker.target));
+    }
+
+    TEST_METHOD(ManagedInstallRequiresObservedSuccessAndReportsFailedOrRestartingExitCodes)
+    {
+        using enum prep::MachineInstallOutcome;
+        const auto verify = [&](std::string mode, unsigned long exit, prep::MachineInstallOutcome outcome) {
+            const Worker worker;
+            const ManagedFixture installer(fixture_binary(), worker.target, std::move(mode));
+            const auto result = installer.execute();
+            Assert::IsTrue(result.exit_code == exit);
+            Assert::IsTrue(result.outcome == outcome);
+            Assert::IsFalse(result.reason.empty());
+        };
+        verify("missing", ERROR_SUCCESS, Failed);
+        verify("fail", 23, Failed);
+        verify("restart", ERROR_SUCCESS_REBOOT_REQUIRED, RestartRequired);
+        verify("reboot_started", ERROR_SUCCESS_REBOOT_INITIATED, RestartRequired);
+    }
+
+    TEST_METHOD(ManagedInstallCancelsTheChildTreeAfterTheParentExits)
+    {
+        using enum prep::MachineInstallOutcome;
+        const Worker worker;
+        const ManagedFixture installer(fixture_binary(), worker.target, "cancel");
+        const auto result = installer.execute([&] { return fs::exists(worker.target / "child-started"); });
+        Assert::IsTrue(result.outcome == Cancelled);
+        std::this_thread::sleep_for(std::chrono::milliseconds(3100));
+        Assert::IsTrue(installer.probe().state == env::InspectionState::missing);
+    }
+
+    TEST_METHOD(ManagedAuthorityBoundaryUsesTheActualWorkerToken)
+    {
+        using enum prep::MachineInstallOutcome;
+        const Worker worker;
+        if (!prep::has_machine_install_authority())
+        {
+            const auto unprotected_profile = worker.source / "profile.json";
+            write(unprotected_profile, R"({"schema":1})");
+            fails_with(prep::Failure::Denied,
+                       [&] { static_cast<void>(prep::read_machine_install_profile(unprotected_profile)); });
+            const ManagedFixture installer(fixture_binary(), worker.target, "success");
+            const auto result = prep::install_machine_component(
+                installer.action, [&] { return installer.policy; }, [&] { return installer.probe(); });
+            Assert::IsTrue(result.outcome == Failed &&
+                           result.reason.find("administrator") != std::string::npos);
+            Assert::IsTrue(fs::is_empty(worker.target));
+            return;
+        }
+
+        const auto *protected_fixture = _wgetenv(L"DARKHEPHY_MANAGED_TEST_FIXTURE");
+        if (!protected_fixture)
+        {
+            Logger::WriteMessage(
+                L"Set DARKHEPHY_MANAGED_TEST_FIXTURE on a disposable elevated Windows worker.");
+            return;
+        }
+
+        const fs::path payload(protected_fixture);
+        Assert::IsTrue(dh::artifacts::measure(payload).sha256 ==
+                       dh::artifacts::measure(fixture_binary()).sha256);
+        const ManagedFixture installer(payload, worker.target, "success");
+        const auto result = prep::install_machine_component(
+            installer.action, [&] { return installer.policy; }, [&] { return installer.probe(); });
+        Assert::IsTrue(result.outcome == Installed, dh::from_utf8(result.reason).c_str());
+        Assert::IsTrue(installer.probe().state == env::InspectionState::satisfied);
+    }
+
     TEST_METHOD(ActivatesLegacyStagedGrantAndReusesVerifiedSdk)
     {
         const Worker worker;

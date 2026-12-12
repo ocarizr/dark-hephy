@@ -9,6 +9,7 @@
     <ClCompile Include="../src/provisioning_windows.cpp" />
     <ClCompile Include="../src/provisioning_archive_windows.cpp" />
     <ClCompile Include="../src/provisioning_installer_windows.cpp" />
+    <ClCompile Include="../src/provisioning_machine_windows.cpp" />
     <ProjectReference Include="environment.vcxproj"><Project>{670D0A84-F70C-4538-8279-7BE71EB83209}</Project></ProjectReference>
     <ProjectReference Include="artifacts.vcxproj"><Project>{670D0A84-F70C-4538-8279-7BE71EB83207}</Project></ProjectReference>
   </ItemGroup>

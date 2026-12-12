@@ -1952,7 +1952,7 @@ def test_help_text(run):
         "darkhephy init [--project PATH] | check [--input NAME=VALUE]..."
         " | doctor [NAME] [--json] [--input NAME=VALUE]..."
         " | plan NAME [--json] [--input NAME=VALUE]..."
-        " | run NAME [--out NEW_DIR] [--input NAME=VALUE]...",
+        " | run NAME [--out NEW_DIR] [--input NAME=VALUE]... [--managed-setup-only]",
         "Use --file PATH to select a definition. doctor/plan/run accept --engine UE_ROOT.",
         "Built-in workflows: preflight, validate, test, package, build",
     ]
@@ -3187,6 +3187,10 @@ def test_source_recipe_inspects_selected_operations_before_editor_exists(
 def test_managed_source_install_policy_is_scoped_and_read_only(
     tmp_path, run, monkeypatch, build_variant_fixture
 ):
+    from ctypes import windll
+
+    elevated = bool(windll.shell32.IsUserAnAdmin())
+    authority = "administrator_available" if elevated else "administrator_required"
     engine, _, write, _, define, (editor, automation, dotnet) = build_variant_fixture
     version = engine / "Engine/Build/Build.version"
     write(
@@ -3276,7 +3280,7 @@ def test_managed_source_install_policy_is_scoped_and_read_only(
     assert sdk["platform"] == "Win64"
     assert sdk["permissions"] == ["administrator"]
     assert sdk["restart_possible"] is True
-    assert sdk["execution_authority"] == "unavailable"
+    assert sdk["execution_authority"] == authority
     for command in ("plan", "doctor"):
         result = inspect(command, json_output=False)
         for phrase in (
@@ -3285,14 +3289,19 @@ def test_managed_source_install_policy_is_scoped_and_read_only(
             "machine",
             "administrator",
             "restart",
-            "unavailable",
+            authority,
         ):
             assert phrase in result
 
     snapshot = {p: p.stat().st_mtime_ns for p in tmp_path.rglob("*")}
-    assert "Managed machine installation is unavailable" in run(
-        "run", "qa", "--out", "blocked", code=3
-    )
+    denied = "requires an already elevated administrator worker"
+    expected = "Use --managed-setup-only to isolate" if elevated else denied
+    assert expected in run("run", "qa", "--out", "blocked", code=3)
+    if not elevated:
+        assert denied in run(
+            "run", "qa", "--managed-setup-only", "--out", "blocked", code=3
+        )
+
     assert snapshot == {p: p.stat().st_mtime_ns for p in tmp_path.rglob("*")}
 
     for replacement, reason in (
@@ -3361,6 +3370,11 @@ def test_managed_source_install_policy_is_scoped_and_read_only(
     }
     assert ready["steps"][0]["setup"]["actions"] == []
     shutil.copyfile(payload, editor)
+    assert "already satisfied" in run(
+        "run", "qa", "--managed-setup-only", "--out", "setup-products", stderr=""
+    )
+    assert not (tmp_path / "setup-products").exists()
+    assert not (tmp_path / "Native & Project" / "engine-visited.txt").exists()
     run("run", "qa", "--out", "ready-products", stderr="")
     assert (tmp_path / "Native & Project" / "engine-visited.txt").is_file()
 

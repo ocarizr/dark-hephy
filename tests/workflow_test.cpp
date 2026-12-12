@@ -503,7 +503,8 @@ pipeline qa { setup validate }
                          {{managed_install_revision, MachinePlatform::Win64, selected},
                           {14, 51},
                           {"pinned.exe", {}},
-                          {"/quiet"}}};
+                          {"/quiet"}},
+                         {}};
                  }});
         Assert::IsTrue(resolved.environment().status == EnvironmentPlanStatus::Preparable);
         Assert::AreEqual(size_t{1}, resolved.environment().machine_installs.size());

@@ -206,11 +206,18 @@ Preview preview(const environment::RequirementId &id, const environment::Version
     }
 }
 
-MachineInstallPreview preview_machine_install(MachineComponent component,
-                                              const environment::VersionConstraint &required,
-                                              const MachineInstallPolicy &policy)
+MachineInstallPreview detail::select_machine_install(MachineComponent component,
+                                                     const environment::VersionConstraint &required,
+                                                     const MachineInstallPolicy &policy)
 {
 #if defined(_WIN32) && defined(_M_X64)
+    USHORT process{}, native{};
+    if (!IsWow64Process2(GetCurrentProcess(), &process, &native) || process != IMAGE_FILE_MACHINE_UNKNOWN ||
+        native != IMAGE_FILE_MACHINE_AMD64)
+    {
+        return Unavailable{Failure::Unavailable, "Managed machine installation requires native Windows x64"};
+    }
+
     constexpr auto platform = MachinePlatform::Win64;
     constexpr auto vc_runtime_major = 14u;
     const MachineInstallScope expected{managed_install_revision, platform, component};
@@ -280,21 +287,9 @@ MachineInstallPreview preview_machine_install(MachineComponent component,
     {
         auto source = payload_file(recipe.payload.file);
         require_local_ntfs(source);
-        const auto evidence = artifacts::measure(source);
-        if (evidence.sha256 != recipe.payload.sha256)
-        {
-            return Unavailable{Failure::Integrity,
-                               "Managed install payload SHA-256 does not match the operator pin for " + name};
-        }
-
-        if (source.extension() != L".exe" || !windows_executable(source))
-        {
-            return Unavailable{Failure::Unavailable, "Use a Win64-compatible .exe payload for " + name};
-        }
-
         auto install = recipe;
         install.payload.file = std::move(source);
-        return MachineInstallAction{name, std::move(install)};
+        return MachineInstallAction{name, std::move(install), required};
     }
     catch (const std::exception &error)
     {
@@ -309,6 +304,59 @@ MachineInstallPreview preview_machine_install(MachineComponent component,
     return Unavailable{Failure::Unavailable, "Managed machine installation requires Windows x64"};
 #endif
 }
+
+MachineInstallPreview preview_machine_install(MachineComponent component,
+                                              const environment::VersionConstraint &required,
+                                              const MachineInstallPolicy &policy)
+{
+    auto selected = detail::select_machine_install(component, required, policy);
+#if defined(_WIN32) && defined(_M_X64)
+    if (const auto *action = std::get_if<MachineInstallAction>(&selected))
+    {
+        const auto &source = action->install.payload.file;
+        try
+        {
+            if (artifacts::measure(source).sha256 != action->install.payload.sha256)
+            {
+                return Unavailable{Failure::Integrity,
+                                   "Managed install payload SHA-256 does not match the operator pin for " +
+                                       action->recipe};
+            }
+
+            if (source.extension() != L".exe" || !windows_executable(source))
+            {
+                return Unavailable{Failure::Unavailable,
+                                   "Use a Win64-compatible .exe payload for " + action->recipe};
+            }
+        }
+        catch (const std::exception &error)
+        {
+            return Unavailable{Failure::Unavailable, "Cannot verify the managed install payload for " +
+                                                         action->recipe + ". " + error.what()};
+        }
+    }
+#endif
+
+    return selected;
+}
+
+#if !defined(_WIN32) || !defined(_M_X64)
+bool has_machine_install_authority()
+{
+    return false;
+}
+
+std::string read_machine_install_profile(const fs::path &)
+{
+    throw Error(Failure::Unavailable, "Managed machine installation requires Windows x64");
+}
+
+MachineInstallResult install_machine_component(const MachineInstallAction &, const MachinePolicyReader &,
+                                               const MachineProbe &, const Cancellation &)
+{
+    return {MachineInstallOutcome::Failed, {}, "Managed machine installation requires Windows x64"};
+}
+#endif
 
 #ifndef _WIN32
 Outcome prepare(const Action &, const fs::path &, const Grants &, const Cancellation &)

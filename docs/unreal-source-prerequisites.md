@@ -64,7 +64,7 @@ On a worker whose matching UE checkout, MSVC and bundled tools are ready but who
 }
 ~~~
 
-Replace the example SHA-256 with the independently verified digest for the operator-staged payload. The operator validates the declared installer version, unattended arguments and completeness of the offline layout against the approved package. The preview checks the selected component version against the source recipe and reads the local executable to verify its pin. Future execution qualification must establish the installer's actual behavior and validate any files it consumes. Keep the profile and payload under operator control outside the project. An existing schema 1 profile can omit `managedInstall`. Its `prepare` grants continue to apply to worker-local custom dependencies.
+The sample is a profile shape. Use an operator-qualified executable, declared component version, unattended arguments and independently verified SHA-256. Plan and doctor check the version against the source recipe and verify the executable pin. Existing schema 1 profiles can omit `managedInstall`. Their `prepare` grants continue to apply to worker-local custom dependencies.
 
 Each managed recipe covers one of `msvc`, `windows_sdk` or `unreal_vc_runtime`. A grant must match the recipe name, revision, platform and component. For each missing requirement, exactly one compatible recipe may have a matching grant. A satisfied prerequisite needs no grant. Use a readable absolute path on local NTFS for the pinned executable. Checkout actions remain scoped to the engine checkout. If checkout setup needs to build the editor or ShaderCompileWorker, the plan includes the compiler and SDK those actions require.
 
@@ -87,11 +87,72 @@ With the verified payload in place, both previews report `windows_sdk` as missin
   "version": "10.0.26100",
   "permissions": ["administrator"],
   "restart_possible": true,
-  "execution_authority": "unavailable"
+  "execution_authority": "administrator_required"
 }
 ~~~
 
-Doctor and plan are read-only. They return 0 for a preparable plan and 3 for blocked or unknown prerequisites. In 0.4.2, run returns 3 before checkout setup or run output when a managed machine install is required. Prepare the machine prerequisite externally to run that pipeline. The administrator permission describes what the install would require. A matching profile grant authorizes the proposal and execution authority remains unavailable in this release.
+Doctor and plan are read-only. They return 0 for a preparable plan and 3 for blocked or unknown prerequisites. The execution authority field reflects the current worker token. An already elevated administrator sees `administrator_available`. A standard worker sees `administrator_required`.
+
+## Run managed machine setup
+
+Use a dedicated Windows x64 worker with an already elevated administrator token. Run the installer phase with the explicit flag, then run the workflow from a standard worker.
+
+~~~powershell
+# Already-elevated administrator worker
+$env:DARKHEPHY_PROFILE = 'D:/WorkerConfig/profile.json'
+darkhephy run build_game --engine 'D:/WorkerEngines/UE-5.9.0' --managed-setup-only
+
+# Standard worker, after the machine phase succeeds
+darkhephy run build_game --engine 'D:/WorkerEngines/UE-5.9.0'
+~~~
+
+The flag requires a supported source environment and a leading `setup`. This invocation performs only machine actions. Checkout setup, custom dependency preparation, project and Unreal processes, run products and publishing run in the separate standard worker invocation. A phase whose machine requirements are already satisfied returns 0 without launching an installer. The CLI uses the elevated worker's existing token and launches the approved executable directly through Windows. The operator provides the quiet and no-restart switches supported by the chosen executable. [Win32 process creation](https://learn.microsoft.com/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw)
+
+### Supported installer inputs
+
+- Win32 x86 and x64 PE `.exe` files on a native Win64 worker. The application must accept Windows CRT-compatible argument quoting. Empty strings, spaces, quotes and backslashes are passed as literal argument data. The profile's argument array is authoritative.
+- A self-contained offline executable, or a self-contained offline layout rooted at the executable's parent directory. The executable's SHA-256 must match its profile pin. Stage the complete layout under operator control and validate the identity of every consumed input before approving the recipe. Dark Hephy checks that the profile and layout are inside administrator-owned directory chains below the drive root on fixed local NTFS. It rejects reparse points and hard-linked files, checks ownership and DACLs and holds read-only locks on the existing layout through execution. A layout can contain up to 8,192 entries. A standard worker may have read access to the profile and staged files. Place the profile and payload in separate protected directories and keep both outside the checkout. Prefer a dedicated administrator identity for the install worker.
+- Quiet executables that honor the no-restart arguments, finish all install work within 45 minutes and keep their installer children in the Windows job. This revision supports local, contained process trees and an environment limited to Windows system paths and protected temporary storage. Shell scripts, direct MSI/MSP invocation, network bootstrappers, external layout directories and recipes requiring deferred or out-of-job execution are outside this contract. The operator's review must cover child executables, installer behavior, argument paths and side effects. The job supervises the approved process tree. Its processes have the administrator worker's access to the machine. [Windows Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)
+
+An example on fixed local NTFS is `D:\WorkerPayloads\26100\sdksetup.exe`, with `D:\WorkerPayloads`, `26100` and all of its entries owned by the built-in Administrators group or SYSTEM. Only these two principals may have effective write grants on managed inputs. The worker retains the first 8 KiB of combined stdout and stderr as printable diagnostics. Protect console logs as operator data.
+
+### Outcomes and continuation
+
+The machine phase prints one JSON record per attempted action. Records identify the recipe and component and carry a typed outcome, the installer exit code when available, verification evidence for successful actions, and bounded diagnostics.
+
+| Outcome | Operator action |
+| --- | --- |
+| `installed` | The installer exited 0 and an independent inspection observed the approved component version. Resume under a standard worker after the entire phase succeeds. |
+| `reused` | Fresh inspection observed a satisfied prerequisite while processing the plan. No launch was needed. |
+| `restart_required` | The installer returned 3010 or 1641. Restart the worker, rerun doctor, then resume under a standard worker. |
+| `failed` | Correct the reported policy, authority, version or installer problem. After launch, inspect the machine for partial changes before retrying. |
+| `cancelled` | Cancellation stops the job tree. Inspect the machine for partial changes before retrying. |
+
+Exit 0 means the machine phase verified its requirements. Exit 3 means the environment is blocked or the machine phase stopped on failure, cancellation or restart. The phase does not persist restart state across invocations. Follow the restart instruction before resuming a workflow. Dark Hephy re-probes current machine state on each invocation. [Windows Installer exit codes](https://learn.microsoft.com/en-us/windows/win32/msi/error-codes)
+
+### Controlled qualification
+
+The native `ProvisioningTests` suite uses a harmless installer executable. It launches a child, exits before the child, and has the child write headers and version metadata to a disposable test directory. The independent dependency probe reads those files. The standard-worker tests cover job completion, bounded diagnostics, literal arguments, a denied grant, changed arguments and payload, reuse, success without the component, nonzero and restart exit codes, and cancellation of the remaining child tree. The CLI contract exercises read-only plan and doctor, an insufficient worker token, a machine-only invocation with an already satisfied environment, and downstream nonexecution. No actual MSVC or Windows SDK installer is part of this fixture.
+
+To reproduce the standard-worker check from Developer PowerShell, run the native test and the selected CLI contract.
+
+~~~powershell
+$env:DARKHEPHY_UNTRUSTED_FIXTURE = 'must-not-inherit'
+vstest.console.exe out/windows-x64/Release/provisioning_test.dll /Settings:build/tests.runsettings
+$env:DARKHEPHY_BINARY = 'out/windows-x64/Release/darkhephy.exe'
+python -m pytest python/tests/test_cli.py -k managed_source_install_policy
+~~~
+
+The full elevated path is opt-in. On a disposable native Windows x64 VM, build the solution and stage the resulting `provisioning_fixture.exe` in a new protected directory below the drive root. From the already elevated worker PowerShell, set the absolute path to that protected fixture and run the native authority test.
+
+~~~powershell
+$env:DARKHEPHY_MANAGED_TEST_FIXTURE = 'C:/ManagedTestPayload/provisioning_fixture.exe'
+vstest.console.exe out/windows-x64/Release/provisioning_test.dll /Tests:ManagedAuthorityBoundaryUsesTheActualWorkerToken /Settings:build/tests.runsettings
+~~~
+
+The test compares the staged and built fixture digests before opting in to administrator execution. It writes its result to the disposable test directory. Restore the VM snapshot after the run.
+
+Local qualification used the standard workstation token with MSBuild 18.11 and the v145 toolset. Release code analysis and formatting checks passed, with 113 native tests passed and pytest reporting 457 passed and 48 skipped. It exercised the production argument, process-tree, policy recheck and verification code with disposable fixture files, plus the CLI authority denial and read-only contracts. A disposable elevated worker was unavailable. The full protected-layout launch and real toolchain installers remain unqualified.
 
 ## Read-only workstation verification
 
