@@ -104,6 +104,16 @@ int wmain(int argc, wchar_t **argv)
             return 6;
         }
 
+        if (std::wstring_view(argv[3]) == L"programdata")
+        {
+            const auto *data = _wgetenv(L"ProgramData");
+            if (!data || !fs::path(data).is_absolute() || !fs::is_directory(data))
+            {
+                std::cerr << "Missing or invalid ProgramData directory\n";
+                return 8;
+            }
+        }
+
         if (argc == 6 && argv[5] == managed_child)
         {
             return install_fixture(argv[2], argv[3]);

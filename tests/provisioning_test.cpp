@@ -274,6 +274,18 @@ TEST_CLASS(ProvisioningTests)
         Assert::IsFalse(fs::exists(marker));
     }
 
+    TEST_METHOD(ManagedInstallerReceivesWindowsProgramDataPath)
+    {
+        const Worker worker;
+        const ManagedFixture installer(fixture_binary(), worker.target, "programdata");
+        const auto result = installer.execute();
+        const auto diagnostic = result.reason + " (exit " +
+                                std::to_string(result.exit_code.value_or(ERROR_GEN_FAILURE)) + ") " +
+                                result.diagnostics;
+        const std::wstring message(diagnostic.begin(), diagnostic.end());
+        Assert::IsTrue(result.outcome == prep::MachineInstallOutcome::Installed, message.c_str());
+    }
+
     TEST_METHOD(ManagedInstallRejectsRevokedGrantChangedArgumentsAndModifiedPayload)
     {
         using enum prep::MachineInstallOutcome;
