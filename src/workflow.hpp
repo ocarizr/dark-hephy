@@ -135,6 +135,7 @@ struct EnvironmentInspection
     std::vector<DependencyInspection> requirements;
     std::string unresolved_recipe;
     std::vector<EngineSetupAction> engine_setup{};
+    std::optional<unsigned> recipe_version{};
 };
 
 using InspectEnvironment = std::function<std::optional<EnvironmentInspection>(const WorkflowEnvironment &)>;
@@ -171,6 +172,7 @@ struct EnvironmentPlan
     std::vector<PlannedDependency> requirements;
     std::vector<provisioning::Action> actions;
     std::vector<EngineSetupAction> engine_setup;
+    std::optional<unsigned> recipe_version{};
 };
 
 std::string_view status_name(EnvironmentPlanStatus status);

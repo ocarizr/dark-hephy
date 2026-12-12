@@ -364,35 +364,41 @@ std::optional<std::string> source_revision(const fs::path &root)
         return {};
     }
 
+    std::optional<std::string> revision;
     std::ifstream packed(common / "packed-refs");
     for (std::string line; std::getline(packed, line);)
     {
         std::istringstream row(line);
         std::string hash, entry;
-        if (row >> hash >> entry && entry == name && is_git_object_id(hash))
+        if (row >> hash >> entry && entry == name)
         {
-            return hash;
+            if (revision || !is_git_object_id(hash))
+            {
+                return {};
+            }
+
+            revision = hash;
         }
     }
 
-    return {};
+    return revision;
 }
 
-unsigned read_changelist(const metadata::Fields &fields)
+std::optional<unsigned> version_component(const metadata::Fields &fields, std::string_view name)
 {
-    const auto cl = fields.find("Changelist");
-    if (cl != fields.end())
+    const auto component = fields.find(std::string(name));
+    if (component != fields.end())
     {
         unsigned value{};
-        const auto *end = cl->second.data() + cl->second.size();
-        const auto parsed = std::from_chars(cl->second.data(), end, value);
+        const auto *end = component->second.data() + component->second.size();
+        const auto parsed = std::from_chars(component->second.data(), end, value);
         if (parsed.ec == std::errc{} && parsed.ptr == end)
         {
             return value;
         }
     }
 
-    throw std::runtime_error("Unreal Build.version does not declare a valid changelist");
+    return {};
 }
 
 std::string missing_tools(const std::vector<std::string> &missing)
@@ -425,7 +431,12 @@ UnrealEngineLifecycle inspect_lifecycle(const fs::path &root, HostTarget host, c
                 "Supply an Unreal 5 engine root with a valid Engine/Build/Build.version");
         }
 
-        evidence.changelist = read_changelist(fields);
+        evidence.changelist = version_component(fields, "Changelist");
+        if (!evidence.changelist)
+        {
+            throw std::runtime_error("Unreal Build.version does not declare a valid changelist");
+        }
+
         if (fs::exists(root / installed_marker))
         {
             if (!fs::is_regular_file(root / installed_marker))
@@ -438,6 +449,12 @@ UnrealEngineLifecycle inspect_lifecycle(const fs::path &root, HostTarget host, c
         else if (fs::is_regular_file(root / ubt_source / source_project))
         {
             evidence.distribution = UnrealBuildDistribution::SourceBuilt;
+            const auto minor = version_component(fields, "MinorVersion");
+            const auto patch = version_component(fields, "PatchVersion");
+            if (minor && patch)
+            {
+                evidence.source_version = environment::Version{5, *minor, *patch};
+            }
         }
         else
         {

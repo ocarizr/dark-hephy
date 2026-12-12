@@ -28,6 +28,7 @@ struct UnrealBuildIdentity
     std::uint32_t changelist{};
     std::string_view build_id;
     std::optional<std::uint32_t> preview{};
+    std::string_view source_revision{};
     bool operator==(const UnrealBuildIdentity &) const = default;
 };
 
@@ -39,6 +40,15 @@ inline constexpr auto unreal_editor = "unreal_editor";
 inline constexpr auto unreal_automation_tool = "unreal_automation_tool";
 inline constexpr auto unreal_dotnet = "unreal_dotnet";
 inline constexpr auto unreal_pak = "unreal_pak";
+inline constexpr auto unreal_build_tool = "unreal_build_tool";
+inline constexpr auto unreal_source_dependencies = "unreal_source_dependencies";
+inline constexpr auto unreal_win64_platform = "unreal_win64_platform";
+inline constexpr auto unreal_dotnet_runtime = "unreal_dotnet_runtime";
+inline constexpr auto unreal_dotnet_desktop = "unreal_dotnet_desktop";
+inline constexpr auto unreal_vc_runtime = "unreal_vc_runtime";
+inline constexpr auto unreal_automation_scripts = "unreal_automation_scripts";
+inline constexpr auto unreal_shader_compile_worker = "unreal_shader_compile_worker";
+inline constexpr auto unreal_bootstrap_packaged_game = "unreal_bootstrap_packaged_game";
 } // namespace unreal_requirements
 
 enum class QualifiedUnrealBuild
@@ -56,7 +66,7 @@ UnrealBuildIdentity qualified_unreal_identity(QualifiedUnrealBuild build);
 UnrealEnvironmentPlatform current_unreal_environment_platform();
 UnrealBuildIdentity identify_unreal_environment(const std::filesystem::path &root);
 
-// The caller first validates the selected recipe and its parent chain.
+// Checks ancestry without resolving requirement constraints.
 bool uses_engine_environment(std::span<const environment::Recipe> catalog, std::string_view selected);
 
 enum class UnrealDotnetScope
@@ -75,6 +85,7 @@ struct UnrealEnvironmentResolution
     unsigned recipe_version;
     environment::Resolution requirements;
     UnrealDotnetScope dotnet_scope;
+    UnrealDistribution distribution;
 };
 
 // Resolves engine.default or a custom recipe for the selected capabilities. The caller supplies the
@@ -84,7 +95,14 @@ UnrealEnvironmentResolution resolve_unreal_environment(
     std::span<const Capability> capabilities, std::span<const environment::Recipe> custom = {},
     std::string_view selected = engine_default_environment);
 
+struct UnrealEngineLifecycle;
+
 UnrealEnvironmentResolution resolve_unreal_environment(const std::filesystem::path &root,
                                                        const WorkflowEnvironment &workflow,
-                                                       std::span<const environment::Recipe> custom);
+                                                       std::span<const environment::Recipe> custom,
+                                                       const UnrealEngineLifecycle *lifecycle = nullptr);
+
+environment::Observation observe_unreal_source_requirement(const UnrealEngineLifecycle &engine,
+                                                           const environment::RequirementId &id,
+                                                           const environment::VersionConstraint &required);
 } // namespace dh

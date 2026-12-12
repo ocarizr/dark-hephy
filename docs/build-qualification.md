@@ -28,6 +28,8 @@ The historical BLD-08 5.9.0 final run used a disposable copy of the checked-in H
 
 The checked-out Epic release was revision `3eff67728f3af055923319b71972e86b39cc77bd`, CL 0, with built UBT and a bundled .NET host. Dark Hephy used a standalone custom environment on the provisioned host. The Win64 Development runs produced matching UBT manifests, target receipts and x64 PE products. [BLD-03D source receipts and reproduction](unreal-fixture-reproduction.md#bld-03d-source-compilation)
 
+[Source recipe and fresh-worker baseline](unreal-source-prerequisites.md)
+
 | Project and selected target | Dark Hephy Win64 Development | Other evidence |
 | --- | --- | --- |
 | HarborGame | Game compiled | Project executable |

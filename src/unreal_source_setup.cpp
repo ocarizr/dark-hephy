@@ -37,7 +37,9 @@ bool dotnet_sdk_available(const fs::path &host)
     });
 }
 
-bool automation_scripts_available(const fs::path &automation)
+} // namespace
+
+bool unreal_detail::automation_scripts_available(const fs::path &automation)
 {
     const auto scripts = automation.parent_path() / "AutomationScripts";
     if (!tool_available(automation) || !fs::is_directory(scripts))
@@ -66,7 +68,6 @@ bool automation_scripts_available(const fs::path &automation)
 
     return false;
 }
-} // namespace
 
 bool supports_unreal_source_setup(HostTarget host)
 {
@@ -152,7 +153,7 @@ UnrealSourcePreparation inspect_unreal_source_setup(const UnrealEngineLifecycle 
         }
     }
 
-    if (automation && !automation_scripts_available(engine.automation_tool))
+    if (automation && !unreal_detail::automation_scripts_available(engine.automation_tool))
     {
         add("unreal_automation_tool", batch / "RunUAT.bat", {"-List"});
     }

@@ -410,7 +410,13 @@ void print_environment(const EnvironmentPlan &plan, bool json)
 
     if (!json)
     {
-        std::cout << "environment " << plan.recipe << " (" << status_name(plan.status) << ")\n";
+        std::cout << "environment " << plan.recipe;
+        if (plan.recipe_version)
+        {
+            std::cout << " version " << *plan.recipe_version;
+        }
+
+        std::cout << " (" << status_name(plan.status) << ")\n";
         if (!plan.reason.empty())
         {
             std::cout << "  " << plan.reason << '\n';
@@ -434,6 +440,11 @@ void print_environment(const EnvironmentPlan &plan, bool json)
     using artifacts::json_string;
     std::cout << ",\"environment\":{\"recipe\":" << json_string(plan.recipe)
               << ",\"status\":" << json_string(status_name(plan.status));
+    if (plan.recipe_version)
+    {
+        std::cout << ",\"recipe_version\":" << *plan.recipe_version;
+    }
+
     if (!plan.reason.empty())
     {
         std::cout << ",\"reason\":" << json_string(plan.reason);
@@ -946,7 +957,8 @@ const environment::ResolvedEnvironment &require_resolved(const environment::Reso
 
 EnvironmentInspection inspect_workflow_environment(const Options &o, const Definition &file,
                                                    const WorkflowEnvironment &selected, bool preview,
-                                                   bool source_setup = false)
+                                                   bool source_setup = false,
+                                                   const UnrealEngineLifecycle *source_engine = nullptr)
 {
     auto catalog = environment_recipes(file);
     const environment::RecipeId engine_default{std::string(engine_default_environment)};
@@ -964,8 +976,13 @@ EnvironmentInspection inspect_workflow_environment(const Options &o, const Defin
         try
         {
             engine = require_engine_root(o);
-            auto unreal = resolve_unreal_environment(engine, selected, catalog);
+            auto unreal = resolve_unreal_environment(engine, selected, catalog, source_engine);
             dotnet_scope = unreal.dotnet_scope;
+            if (unreal.distribution == UnrealDistribution::Source)
+            {
+                evidence.recipe_version = unreal.recipe_version;
+            }
+
             resolution = std::move(unreal.requirements);
         }
         catch (const std::exception &error)
@@ -984,11 +1001,21 @@ EnvironmentInspection inspect_workflow_environment(const Options &o, const Defin
     {
         const auto from_engine = std::ranges::any_of(
             requirement.sources, [&](const auto &source) { return source.recipe == engine_default; });
-        auto observation = from_engine
-                               ? observe_unreal_requirement(engine, id, requirement.versions, dotnet_scope)
-                               : observe_custom_requirement(root, id);
+        const auto observe = [&] {
+            if (!from_engine)
+            {
+                return observe_custom_requirement(root, id);
+            }
+
+            if (source_engine)
+            {
+                return observe_unreal_source_requirement(*source_engine, id, requirement.versions);
+            }
+
+            return observe_unreal_requirement(engine, id, requirement.versions, dotnet_scope);
+        };
         evidence.requirements.push_back(
-            {id, environment::inspect(requirement.versions, std::move(observation)), from_engine});
+            {id, environment::inspect(requirement.versions, observe()), from_engine});
     }
 
     return evidence;
@@ -1711,12 +1738,32 @@ int dispatch(const Options &o)
     const bool source_setup_requested = supports_unreal_source_setup(host) &&
                                         pipeline != file.pipelines.end() && !pipeline->second.steps.empty() &&
                                         pipeline->second.steps.front().operation == Operation::Setup;
+    // Source target rules can be inspected before the tools required to execute them exist.
+    // The existing checkout setup and run paths retain their execution preflights.
+    const auto recipe = pipeline == file.pipelines.end() ? engine_default_environment
+                                                         : pipeline->second.selected_environment();
+    const bool inspect_source_recipe = o.command != Command::Run && !source_setup_requested &&
+                                       supports_unreal_source_setup(host) && !engine_root(o).empty();
+    const auto source_recipe_engine = [&]() -> const UnrealEngineLifecycle * {
+        if (!inspect_source_recipe || !uses_engine_environment(environment_recipes(file), recipe))
+        {
+            return nullptr;
+        }
+
+        if (!engine)
+        {
+            engine = inspect_unreal_engine(require_engine_root(o), host);
+        }
+
+        return engine->distribution == UnrealBuildDistribution::SourceBuilt ? &*engine : nullptr;
+    };
     QualifyBuildTarget discovery;
     const auto qualify = [&](const build::BuildSpecification &spec, const ResolvedPackageOptions &package) {
         if (!discovery)
         {
-            discovery = unreal_build_target_resolver(require_engine_root(o), unreal_project(o, file.engine),
-                                                     host, source_setup_requested);
+            discovery =
+                unreal_build_target_resolver(require_engine_root(o), unreal_project(o, file.engine), host,
+                                             source_setup_requested || source_recipe_engine() != nullptr);
         }
 
         return discovery(spec, package);
@@ -1730,7 +1777,7 @@ int dispatch(const Options &o)
         {
             const auto metadata =
                 discover_unreal_targets(require_engine_root(o), unreal_project(o, file.engine), selected.host,
-                                        source_setup_requested);
+                                        source_setup_requested || source_recipe_engine() != nullptr);
             const auto decision = metadata.qualify(legacy_package->build->specification);
             if (decision.eligibility == UnrealTargetEligibility::Ambiguous)
             {
@@ -1740,7 +1787,16 @@ int dispatch(const Options &o)
 
         if (!engine_root(o).empty() && !selected.capabilities.empty())
         {
-            engine = inspect_unreal_engine(require_engine_root(o), host);
+            if (const auto *source = source_recipe_engine())
+            {
+                return inspect_workflow_environment(o, file, selected, true, false, source);
+            }
+
+            if (!engine)
+            {
+                engine = inspect_unreal_engine(require_engine_root(o), host);
+            }
+
             if (o.command != Command::Run && !o.engine.empty() && !engine->metadata_blocker.empty())
             {
                 return EnvironmentInspection{.requirements = {},
