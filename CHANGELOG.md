@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.4.3
+
+### Added
+
+- Execute approved unattended Win64 prerequisite installers during a separate administrator-only setup phase. Recheck the recipe, protected inputs and component evidence, report restart or failure, and resume the workflow under a standard worker after successful verification. [Managed machine setup](docs/unreal-source-prerequisites.md#run-managed-machine-setup)
+
 ## 0.4.2
 
 ### Added

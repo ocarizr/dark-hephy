@@ -1003,7 +1003,7 @@ int execute_plan(const ResolvedPlan &plan, const std::function<int(const Resolve
     const bool setup = !plan.steps().empty() && plan.steps().front().operation == Operation::Setup;
     if (!environment.machine_installs.empty())
     {
-        throw std::invalid_argument(machine_install_execution_blocker);
+        throw std::invalid_argument("Complete managed machine setup in a separate worker invocation");
     }
 
     if (setup || qualified || environment.recipe_version || environment.recipe != engine_default_environment)

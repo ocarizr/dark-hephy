@@ -1,0 +1,785 @@
+#if defined(_WIN32) && defined(_M_X64)
+#include "artifacts.hpp"
+#include "dependency_inspection.hpp"
+#include "paths.hpp"
+#include "provisioning_detail.hpp"
+#define NOMINMAX
+#include <aclapi.h>
+#include <array>
+#include <bcrypt.h>
+#include <chrono>
+#include <cstddef>
+#include <fstream>
+#include <memory>
+#include <sddl.h>
+#include <windows.h>
+
+#pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "bcrypt.lib")
+
+namespace dh::provisioning
+{
+namespace fs = std::filesystem;
+
+namespace
+{
+constexpr auto machine_timeout = std::chrono::minutes(45);
+constexpr auto stop_timeout = std::chrono::seconds(10);
+constexpr DWORD poll_ms = 50;
+constexpr DWORD process_failure = 1;
+constexpr size_t max_diagnostics = 8192;
+constexpr size_t max_layout_entries = 8192;
+constexpr size_t max_profile_size = 1024 * 1024;
+constexpr wchar_t install_mutex_name[] = L"Global\\DarkHephy.ManagedMachineInstall.v1";
+constexpr wchar_t administrator_security[] = L"O:BAG:BAD:P(A;OICI;GA;;;SY)(A;OICI;GA;;;BA)";
+
+struct CloseHandleDeleter
+{
+    void operator()(HANDLE value) const
+    {
+        CloseHandle(value);
+    }
+};
+
+using Handle = std::unique_ptr<void, CloseHandleDeleter>;
+
+struct FreeLocal
+{
+    void operator()(void *value) const
+    {
+        LocalFree(value);
+    }
+};
+
+using Local = std::unique_ptr<void, FreeLocal>;
+
+[[noreturn]] void win_error(std::string_view operation, DWORD code = GetLastError())
+{
+    throw Error(Failure::Unavailable,
+                std::string(operation) + " (Windows error " + std::to_string(code) + ")");
+}
+
+Handle file_handle(HANDLE value, std::string_view operation)
+{
+    if (value == INVALID_HANDLE_VALUE)
+    {
+        win_error(operation);
+    }
+
+    return Handle(value);
+}
+
+Local administrator_descriptor()
+{
+    PSECURITY_DESCRIPTOR descriptor{};
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(administrator_security, SDDL_REVISION_1,
+                                                              &descriptor, nullptr))
+    {
+        win_error("Cannot create the administrator security descriptor");
+    }
+
+    return Local(descriptor);
+}
+
+class MachineLock
+{
+  public:
+    MachineLock()
+    {
+        const auto descriptor = administrator_descriptor();
+        SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), descriptor.get(), FALSE};
+        mutex.reset(CreateMutexW(&attributes, FALSE, install_mutex_name));
+        if (!mutex)
+        {
+            win_error("Cannot acquire the managed installation lock");
+        }
+
+        const auto wait = WaitForSingleObject(mutex.get(), 0);
+        if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED)
+        {
+            throw Error(Failure::Conflict,
+                        "Another managed installation is active. Wait and inspect the worker again.");
+        }
+    }
+
+    ~MachineLock()
+    {
+        ReleaseMutex(mutex.get());
+    }
+
+  private:
+    Handle mutex;
+};
+
+bool trusted_sid(PSID sid)
+{
+    return sid &&
+           (IsWellKnownSid(sid, WinLocalSystemSid) || IsWellKnownSid(sid, WinBuiltinAdministratorsSid));
+}
+
+void verify_acl(HANDLE handle)
+{
+    PSID owner{};
+    PACL dacl{};
+    PSECURITY_DESCRIPTOR descriptor{};
+    const auto result =
+        GetSecurityInfo(handle, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                        &owner, nullptr, &dacl, nullptr, &descriptor);
+    const Local allocation(descriptor);
+    if (result != ERROR_SUCCESS)
+    {
+        win_error("Cannot inspect the managed input ACL", result);
+    }
+
+    constexpr DWORD writes = GENERIC_ALL | GENERIC_WRITE | WRITE_DAC | WRITE_OWNER | DELETE |
+                             FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_ATTRIBUTES | FILE_WRITE_EA |
+                             FILE_DELETE_CHILD;
+    if (!dacl || !trusted_sid(owner))
+    {
+        throw Error(Failure::Denied,
+                    "Managed inputs must be owned by Administrators or SYSTEM and have a DACL");
+    }
+
+    for (DWORD index = 0; index < dacl->AceCount; ++index)
+    {
+        void *entry{};
+        if (!GetAce(dacl, index, &entry))
+        {
+            win_error("Cannot read a managed input access entry");
+        }
+
+        const auto &header = *static_cast<const ACE_HEADER *>(entry);
+        if ((header.AceFlags & INHERIT_ONLY_ACE) || header.AceType == ACCESS_DENIED_ACE_TYPE)
+        {
+            continue;
+        }
+
+        if (header.AceType == ACCESS_ALLOWED_ACE_TYPE)
+        {
+            auto &allow = *static_cast<ACCESS_ALLOWED_ACE *>(entry);
+            if (!(allow.Mask & writes) || trusted_sid(&allow.SidStart))
+            {
+                continue;
+            }
+        }
+
+        throw Error(Failure::Denied, "Only Administrators and SYSTEM may modify managed inputs");
+    }
+}
+
+class LockedInputs
+{
+  public:
+    void open(const fs::path &path, bool directory, bool protected_input)
+    {
+        const DWORD access =
+            FILE_READ_ATTRIBUTES | (protected_input ? READ_CONTROL : 0) | (directory ? 0 : GENERIC_READ);
+        auto handle =
+            file_handle(CreateFileW(path.c_str(), access, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                    FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr),
+                        "Cannot lock a managed input for read-only access");
+        std::wstring canonical(32768, L'\0');
+        const auto size = GetFinalPathNameByHandleW(
+            handle.get(), canonical.data(), static_cast<DWORD>(canonical.size()), FILE_NAME_NORMALIZED);
+        if (!size || size >= canonical.size())
+        {
+            win_error("Cannot resolve a managed input to its local volume path");
+        }
+
+        canonical.resize(size);
+        auto normalized = path;
+        const auto expected = L"\\\\?\\" + normalized.make_preferred().wstring();
+        if (CompareStringOrdinal(canonical.c_str(), -1, expected.c_str(), -1, TRUE) != CSTR_EQUAL)
+        {
+            throw Error(Failure::Integrity, "Use the physical local path for managed inputs");
+        }
+
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (!GetFileInformationByHandle(handle.get(), &info))
+        {
+            win_error("Cannot inspect a locked managed input");
+        }
+
+        const bool is_directory = (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        if (directory != is_directory || (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+            (!directory && info.nNumberOfLinks != 1))
+        {
+            throw Error(Failure::Integrity,
+                        "Managed inputs must use ordinary directories and singly linked files");
+        }
+
+        if (protected_input)
+        {
+            verify_acl(handle.get());
+        }
+
+        handles.push_back(std::move(handle));
+    }
+
+    void lock_parents(const fs::path &path)
+    {
+        if (!path.is_absolute() || path != path.lexically_normal() || path.root_name().native().size() != 2 ||
+            path.root_name().native().back() != L':' || path.relative_path().empty())
+        {
+            throw Error(Failure::Denied, "Use an absolute, normalized local drive path for managed inputs");
+        }
+
+        const auto root = path.root_path();
+        wchar_t format[16]{};
+        if (GetDriveTypeW(root.c_str()) != DRIVE_FIXED ||
+            !GetVolumeInformationW(root.c_str(), nullptr, 0, nullptr, nullptr, nullptr, format,
+                                   static_cast<DWORD>(std::size(format))) ||
+            std::wstring_view(format) != L"NTFS")
+        {
+            throw Error(Failure::Denied, "Use a fixed local NTFS drive for managed inputs");
+        }
+
+        auto current = root;
+        for (const auto &part : path.parent_path().relative_path())
+        {
+            artifacts::validate_path_component(path_utf8(part));
+            current /= part;
+            open(current, true, true);
+        }
+
+        if (current == root)
+        {
+            throw Error(Failure::Denied, "Keep managed inputs in a protected directory below the drive root");
+        }
+
+        artifacts::validate_path_component(path_utf8(path.filename()));
+    }
+
+    void lock_layout(const fs::path &executable, const Cancellation &stop)
+    {
+        lock_parents(executable);
+        size_t count = 0;
+        for (const auto &entry : fs::recursive_directory_iterator(executable.parent_path()))
+        {
+            detail::check_cancellation(stop);
+            if (++count > max_layout_entries)
+            {
+                throw Error(Failure::Unavailable, "The managed installer layout exceeds 8192 entries");
+            }
+
+            artifacts::validate_path_component(path_utf8(entry.path().filename()));
+            open(entry.path(), entry.is_directory(), true);
+        }
+    }
+
+  private:
+    std::vector<Handle> handles;
+};
+
+class InstallerScratch
+{
+  public:
+    explicit InstallerScratch(const fs::path &parent)
+    {
+        unsigned long long random{};
+        if (BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(&random), sizeof random,
+                            BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
+        {
+            throw Error(Failure::Unavailable, "Cannot generate a private installer scratch name");
+        }
+
+        path = parent / (L".darkhephy-installer-" + std::to_wstring(random));
+        const auto descriptor = administrator_descriptor();
+        SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), descriptor.get(), FALSE};
+        if (!CreateDirectoryW(path.c_str(), &attributes))
+        {
+            win_error("Cannot create private managed installer scratch");
+        }
+    }
+
+    ~InstallerScratch()
+    {
+        std::error_code error;
+        fs::remove_all(path, error);
+    }
+
+    fs::path path;
+};
+
+std::wstring quote_argument(const std::wstring &value)
+{
+    std::wstring quoted = L"\"";
+    size_t slash_count = 0;
+    for (const auto character : value)
+    {
+        if (character == L'\\')
+        {
+            ++slash_count;
+            continue;
+        }
+
+        quoted.append(character == L'"' ? 2 * slash_count + 1 : slash_count, L'\\');
+        quoted += character;
+        slash_count = 0;
+    }
+
+    return quoted.append(2 * slash_count, L'\\') + L"\"";
+}
+
+std::wstring installer_environment(const fs::path &scratch)
+{
+    wchar_t windows[MAX_PATH]{};
+    const auto length = GetSystemWindowsDirectoryW(windows, MAX_PATH);
+    if (!length || length >= MAX_PATH)
+    {
+        win_error("Cannot locate Windows for the managed installer");
+    }
+
+    const std::wstring root(windows, length);
+    std::wstring result;
+    for (const auto &entry : {L"PATH=" + root + L"\\System32;" + root, L"SystemRoot=" + root,
+                              L"TEMP=" + scratch.wstring(), L"TMP=" + scratch.wstring(), L"WINDIR=" + root})
+    {
+        result += entry;
+        result += L'\0';
+    }
+
+    return result;
+}
+
+class ProcessAttributes
+{
+  public:
+    ProcessAttributes()
+    {
+        SIZE_T size{};
+        InitializeProcThreadAttributeList(nullptr, attribute_count, 0, &size);
+        if (!size)
+        {
+            win_error("Cannot size managed installer process attributes");
+        }
+
+        buffer.resize(size);
+        list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(buffer.data());
+        if (!InitializeProcThreadAttributeList(list, attribute_count, 0, &size))
+        {
+            win_error("Cannot initialize managed installer process attributes");
+        }
+    }
+
+    ~ProcessAttributes()
+    {
+        DeleteProcThreadAttributeList(list);
+    }
+
+    void set(DWORD_PTR attribute, void *value, SIZE_T size) const
+    {
+        if (!UpdateProcThreadAttribute(list, 0, attribute, value, size, nullptr, nullptr))
+        {
+            win_error("Cannot set managed installer process attributes");
+        }
+    }
+
+    LPPROC_THREAD_ATTRIBUTE_LIST list{};
+
+  private:
+    static constexpr DWORD attribute_count = 2;
+    std::vector<std::byte> buffer;
+};
+
+DWORD active_processes(HANDLE job)
+{
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION active{};
+    if (!QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &active, sizeof active, nullptr))
+    {
+        win_error("Cannot query the managed installer process tree");
+    }
+
+    return active.ActiveProcesses;
+}
+
+void capture(HANDLE pipe, std::string &diagnostics, bool &truncated)
+{
+    // Bound both storage and work per poll, even if a child writes continuously.
+    constexpr unsigned reads_per_poll = 4;
+    std::array<char, 4096> buffer{};
+    for (unsigned read = 0; read < reads_per_poll; ++read)
+    {
+        DWORD available{};
+        if (!PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr))
+        {
+            if (GetLastError() == ERROR_BROKEN_PIPE)
+            {
+                return;
+            }
+
+            win_error("Cannot read managed installer diagnostics");
+        }
+
+        if (!available)
+        {
+            return;
+        }
+
+        DWORD count{};
+        if (!ReadFile(pipe, buffer.data(), (std::min)(available, static_cast<DWORD>(buffer.size())), &count,
+                      nullptr))
+        {
+            win_error("Cannot capture managed installer diagnostics");
+        }
+
+        const auto kept = (std::min)(static_cast<size_t>(count), max_diagnostics - diagnostics.size());
+        truncated |= kept != count;
+        for (size_t index = 0; index < kept; ++index)
+        {
+            const char character = buffer[index];
+            diagnostics += character >= ' ' && character <= '~' ? character : character == '\n' ? '\n' : '.';
+        }
+    }
+}
+
+void stop_tree(HANDLE job)
+{
+    if (!TerminateJobObject(job, process_failure))
+    {
+        win_error("Cannot terminate the managed installer process tree");
+    }
+
+    const auto deadline = std::chrono::steady_clock::now() + stop_timeout;
+    while (active_processes(job))
+    {
+        if (std::chrono::steady_clock::now() >= deadline)
+        {
+            throw Error(Failure::Unavailable,
+                        "Timed out waiting for the stopped installer tree. Inspect the worker");
+        }
+
+        Sleep(poll_ms);
+    }
+}
+
+environment::Inspection inspect_component(const MachineInstallAction &action, const MachineProbe &probe)
+{
+    auto current = probe();
+    if (current.required != action.required)
+    {
+        throw Error(Failure::Conflict, "The machine requirement changed after planning. Rerun doctor");
+    }
+
+    return current;
+}
+} // namespace
+
+bool has_machine_install_authority()
+{
+    HANDLE raw_token{};
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw_token))
+    {
+        win_error("Cannot query the worker token");
+    }
+
+    const Handle token(raw_token);
+    TOKEN_ELEVATION elevation{};
+    DWORD size{};
+    if (!GetTokenInformation(token.get(), TokenElevation, &elevation, sizeof elevation, &size))
+    {
+        win_error("Cannot query the worker token elevation");
+    }
+
+    BYTE administrators[SECURITY_MAX_SID_SIZE]{};
+    size = sizeof administrators;
+    BOOL member{};
+    if (!CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, administrators, &size) ||
+        !CheckTokenMembership(nullptr, administrators, &member))
+    {
+        win_error("Cannot query worker administrator membership");
+    }
+
+    return elevation.TokenIsElevated != 0 && member != FALSE;
+}
+
+std::string read_machine_install_profile(const fs::path &path)
+{
+    LockedInputs inputs;
+    inputs.lock_parents(path);
+    inputs.open(path, false, true);
+    const auto size = fs::file_size(path);
+    if (size > max_profile_size)
+    {
+        throw Error(Failure::Denied, "The managed operator profile exceeds 1 MiB");
+    }
+
+    std::ifstream file(path, std::ios::binary);
+    std::string text(static_cast<size_t>(size), '\0');
+    if (!file.read(text.data(), static_cast<std::streamsize>(text.size())))
+    {
+        throw Error(Failure::Unavailable, "Cannot read the protected managed operator profile");
+    }
+
+    return text;
+}
+
+MachineInstallResult detail::run_machine_installer(const MachineInstallRecipe &recipe,
+                                                   const fs::path &scratch, const Cancellation &stop)
+{
+    check_cancellation(stop);
+    const Handle job(CreateJobObjectW(nullptr, nullptr));
+    if (!job)
+    {
+        win_error("Cannot create the managed installer job");
+    }
+
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof limits))
+    {
+        win_error("Cannot configure the managed installer job");
+    }
+
+    SECURITY_ATTRIBUTES inheritable{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+    HANDLE pipe_read{}, pipe_write{};
+    if (!CreatePipe(&pipe_read, &pipe_write, &inheritable, 0))
+    {
+        win_error("Cannot open managed installer diagnostic streams");
+    }
+
+    const Handle reader(pipe_read);
+    Handle writer(pipe_write);
+    if (!SetHandleInformation(reader.get(), HANDLE_FLAG_INHERIT, 0))
+    {
+        win_error("Cannot protect the diagnostic reader");
+    }
+
+    const auto stdin_handle =
+        file_handle(CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &inheritable,
+                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr),
+                    "Cannot open noninteractive installer input");
+    auto job_handle = job.get();
+    std::array handles{stdin_handle.get(), writer.get()};
+    ProcessAttributes attributes;
+    attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, &job_handle, sizeof job_handle);
+    attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles.data(), sizeof handles);
+
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb = sizeof startup;
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup.StartupInfo.hStdInput = stdin_handle.get();
+    startup.StartupInfo.hStdOutput = writer.get();
+    startup.StartupInfo.hStdError = writer.get();
+    startup.lpAttributeList = attributes.list;
+    PROCESS_INFORMATION created{};
+    const auto &file = recipe.payload.file;
+    auto command = quote_argument(file.wstring());
+    for (const auto &arg : recipe.arguments)
+    {
+        if (arg.find('\0') != std::string::npos)
+        {
+            throw Error(Failure::Denied, "Managed installer arguments cannot contain NUL");
+        }
+
+        command += L' ' + quote_argument(from_utf8(arg).wstring());
+    }
+
+    auto environment = installer_environment(scratch);
+    check_cancellation(stop);
+    constexpr DWORD flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW;
+    const auto directory = file.parent_path();
+    if (!CreateProcessW(file.c_str(), command.data(), nullptr, nullptr, TRUE, flags, environment.data(),
+                        directory.c_str(), &startup.StartupInfo, &created))
+    {
+        win_error("Cannot launch the approved executable under the worker identity");
+    }
+
+    const Handle process(created.hProcess);
+    CloseHandle(created.hThread);
+    writer.reset();
+    const auto deadline = std::chrono::steady_clock::now() + machine_timeout;
+    MachineInstallResult result{MachineInstallOutcome::Failed};
+    bool truncated = false;
+    try
+    {
+        for (;;)
+        {
+            capture(reader.get(), result.diagnostics, truncated);
+            const bool cancelled = stop && stop();
+            if (cancelled || std::chrono::steady_clock::now() >= deadline)
+            {
+                stop_tree(job.get());
+                result.outcome = cancelled ? MachineInstallOutcome::Cancelled : MachineInstallOutcome::Failed;
+                result.reason =
+                    cancelled ? "Managed installation cancelled. Inspect the worker for partial changes"
+                              : "Managed installation timed out. Inspect the worker for partial changes";
+                break;
+            }
+
+            if (!active_processes(job.get()))
+            {
+                capture(reader.get(), result.diagnostics, truncated);
+                DWORD exit{};
+                if (!GetExitCodeProcess(process.get(), &exit))
+                {
+                    win_error("Cannot read the managed installer exit code");
+                }
+
+                result.exit_code = exit;
+                if (exit == ERROR_SUCCESS)
+                {
+                    result.outcome = MachineInstallOutcome::Installed;
+                }
+                else if (exit == ERROR_SUCCESS_REBOOT_REQUIRED || exit == ERROR_SUCCESS_REBOOT_INITIATED)
+                {
+                    result.outcome = MachineInstallOutcome::RestartRequired;
+                    result.reason = "Restart the worker and rerun doctor before continuing";
+                }
+                else
+                {
+                    result.reason =
+                        "Installer failed. Inspect the worker for partial changes and correct the failure";
+                }
+
+                break;
+            }
+
+            Sleep(poll_ms);
+        }
+    }
+    catch (const std::exception &error)
+    {
+        result.outcome = MachineInstallOutcome::Failed;
+        result.reason = std::string(error.what()) + ". Inspect the worker for partial changes";
+        try
+        {
+            stop_tree(job.get());
+        }
+        catch (const std::exception &stopping_error)
+        {
+            result.reason += ". ";
+            result.reason += stopping_error.what();
+        }
+    }
+
+    if (truncated)
+    {
+        result.diagnostics += "\n[installer output truncated]";
+    }
+
+    return result;
+}
+
+MachineInstallResult detail::execute_machine_install(const MachineInstallAction &action,
+                                                     const MachineProbe &probe, const MachineLauncher &launch,
+                                                     const Cancellation &stop)
+{
+    using enum MachineInstallOutcome;
+    MachineInstallResult result{Failed};
+    try
+    {
+        detail::check_cancellation(stop);
+        const auto current = inspect_component(action, probe);
+        if (current.state == environment::InspectionState::satisfied)
+        {
+            return {Reused, {}, {}, {}, current.detected};
+        }
+
+        if (current.state != environment::InspectionState::missing)
+        {
+            throw Error(Failure::Conflict,
+                        "The machine prerequisite is no longer missing. Correct its state and rerun doctor");
+        }
+
+        result = launch();
+        if (result.outcome == Installed)
+        {
+            const auto verified = inspect_component(action, probe);
+            if (verified.state != environment::InspectionState::satisfied ||
+                verified.detected.version != action.install.version)
+            {
+                throw Error(Failure::Integrity, "Installer reported success but inspection could not verify "
+                                                "the approved component version. " +
+                                                    verified.detected.detail);
+            }
+
+            result.verified = verified.detected;
+        }
+
+        return result;
+    }
+    catch (const Error &error)
+    {
+        result.outcome = error.failure == Failure::Cancelled ? Cancelled : Failed;
+        result.reason = error.what();
+    }
+    catch (const std::exception &error)
+    {
+        result.outcome = Failed;
+        result.reason = error.what();
+    }
+
+    return result;
+}
+
+void detail::verify_machine_install_inputs(const MachineInstallAction &action,
+                                           const MachinePolicyReader &policy, const Cancellation &stop)
+{
+    const auto &file = action.install.payload.file;
+    const auto measured = artifacts::measure(file, [&] { check_cancellation(stop); });
+    if (measured.sha256 != action.install.payload.sha256 || file.extension() != L".exe" ||
+        !windows_executable(file))
+    {
+        throw Error(Failure::Integrity, "The approved installer payload changed or is not a compatible .exe");
+    }
+
+    const auto approved = select_machine_install(action.install.scope.component, action.required, policy());
+    if (const auto *unavailable = std::get_if<Unavailable>(&approved))
+    {
+        throw Error(unavailable->failure, unavailable->reason);
+    }
+
+    if (std::get<MachineInstallAction>(approved) != action)
+    {
+        throw Error(Failure::Integrity,
+                    "The approved recipe, executable identity or arguments changed. Rerun plan");
+    }
+}
+
+MachineInstallResult install_machine_component(const MachineInstallAction &action,
+                                               const MachinePolicyReader &policy, const MachineProbe &probe,
+                                               const Cancellation &stop)
+{
+    using enum MachineInstallOutcome;
+    try
+    {
+        if (!has_machine_install_authority())
+        {
+            return {
+                Failed, {}, "Managed machine installation requires an already elevated administrator worker"};
+        }
+
+        const MachineLock lock;
+        return detail::execute_machine_install(
+            action, probe,
+            [&] {
+                const auto &file = action.install.payload.file;
+                LockedInputs inputs;
+                inputs.lock_layout(file, stop);
+                const auto fresh = inspect_component(action, probe);
+                if (fresh.state == environment::InspectionState::satisfied)
+                {
+                    return MachineInstallResult{Reused, {}, {}, {}, fresh.detected};
+                }
+
+                if (fresh.state != environment::InspectionState::missing)
+                {
+                    throw Error(Failure::Conflict,
+                                "The machine prerequisite changed during installer verification");
+                }
+
+                detail::verify_machine_install_inputs(action, policy, stop);
+                detail::check_cancellation(stop);
+                const InstallerScratch scratch(file.parent_path());
+                return detail::run_machine_installer(action.install, scratch.path, stop);
+            },
+            stop);
+    }
+    catch (const std::exception &error)
+    {
+        return {Failed, {}, error.what()};
+    }
+}
+} // namespace dh::provisioning
+#endif

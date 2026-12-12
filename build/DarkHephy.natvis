@@ -81,7 +81,11 @@
   </Type>
   <Type Name="dh::provisioning::MachineInstallAction">
     <DisplayString>{recipe} ({install.scope.component}, {install.scope.platform}, revision {install.scope.revision})</DisplayString>
-    <Expand><Item Name="Version">install.version</Item><Item Name="Payload">install.payload</Item></Expand>
+    <Expand><Item Name="Version">install.version</Item><Item Name="Required Version">required</Item><Item Name="Payload">install.payload</Item><Item Name="Arguments">install.arguments</Item></Expand>
+  </Type>
+  <Type Name="dh::provisioning::MachineInstallResult">
+    <DisplayString>{outcome}</DisplayString>
+    <Expand><Item Name="Exit Code">exit_code</Item><Item Name="Reason">reason</Item><Item Name="Diagnostics">diagnostics</Item><Item Name="Verification">verified</Item></Expand>
   </Type>
   <Type Name="dh::HostProfile">
     <Expand><Item Name="Effects">effects</Item><Item Name="Allowed Store Roots">allowed_roots</Item><Item Name="Preparation Grants">preparation</Item><Item Name="Machine Install Policy">machine_install</Item></Expand>

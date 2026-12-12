@@ -2,12 +2,78 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <windows.h>
 
 namespace fs = std::filesystem;
 
 namespace
 {
+constexpr std::wstring_view managed_fixture = L"--managed-fixture";
+constexpr std::wstring_view managed_child = L"--managed-child";
+constexpr std::wstring_view expected_argument = L"spaces \"quote\" & %literal% \\";
+constexpr auto child_delay_ms = 300;
+constexpr auto cancelled_child_delay_ms = 3000;
+
+int install_fixture(const fs::path &target, std::wstring_view mode)
+{
+    std::ofstream(target / "child-started") << "started\n";
+    Sleep(mode == L"cancel" ? cancelled_child_delay_ms : child_delay_ms);
+    if (mode == L"missing")
+    {
+        return 0;
+    }
+
+    fs::create_directory(target / "include");
+    std::ofstream(target / "include" / "fixture.h") << "#define FIXTURE 1\n";
+    std::ofstream version(target / "version.txt");
+    version << "3.2\n";
+    return version ? 0 : 4;
+}
+
+int start_fixture_child(const wchar_t *executable, std::wstring_view mode)
+{
+    STARTUPINFOW startup{};
+    startup.cb = sizeof startup;
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    startup.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    PROCESS_INFORMATION child{};
+    auto command = std::wstring(GetCommandLineW()) + L" " + std::wstring(managed_child);
+    if (!CreateProcessW(executable, command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr,
+                        nullptr, &startup, &child))
+    {
+        return 5;
+    }
+
+    CloseHandle(child.hProcess);
+    CloseHandle(child.hThread);
+    std::cout << "controlled managed installer\n";
+    std::cerr << "controlled installer stderr\n";
+    if (mode == L"noisy")
+    {
+        std::cout << std::string(65536, 'x') << '\n';
+    }
+
+    if (mode == L"fail")
+    {
+        return 23;
+    }
+
+    if (mode == L"restart")
+    {
+        return ERROR_SUCCESS_REBOOT_REQUIRED;
+    }
+
+    if (mode == L"reboot_started")
+    {
+        return ERROR_SUCCESS_REBOOT_INITIATED;
+    }
+
+    return 0;
+}
+
 int observe_environment(const std::filesystem::path &project)
 {
     std::ofstream child(project.parent_path() / "engine-visited.txt", std::ios::binary);
@@ -31,6 +97,21 @@ int observe_environment(const std::filesystem::path &project)
 
 int wmain(int argc, wchar_t **argv)
 {
+    if (argc >= 2 && std::wstring_view(argv[1]) == managed_fixture)
+    {
+        if (argc < 5 || argv[4] != expected_argument || _wgetenv(L"DARKHEPHY_UNTRUSTED_FIXTURE"))
+        {
+            return 6;
+        }
+
+        if (argc == 6 && argv[5] == managed_child)
+        {
+            return install_fixture(argv[2], argv[3]);
+        }
+
+        return argc == 5 ? start_fixture_child(argv[0], argv[3]) : 7;
+    }
+
     if (argc > 2 && std::wstring_view(argv[2]) == L"-run=DataValidation")
     {
         return observe_environment(argv[1]);

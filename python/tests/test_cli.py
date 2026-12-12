@@ -1952,7 +1952,7 @@ def test_help_text(run):
         "darkhephy init [--project PATH] | check [--input NAME=VALUE]..."
         " | doctor [NAME] [--json] [--input NAME=VALUE]..."
         " | plan NAME [--json] [--input NAME=VALUE]..."
-        " | run NAME [--out NEW_DIR] [--input NAME=VALUE]...",
+        " | run NAME [--out NEW_DIR] [--input NAME=VALUE]... [--managed-setup-only]",
         "Use --file PATH to select a definition. doctor/plan/run accept --engine UE_ROOT.",
         "Built-in workflows: preflight, validate, test, package, build",
     ]
@@ -3276,7 +3276,7 @@ def test_managed_source_install_policy_is_scoped_and_read_only(
     assert sdk["platform"] == "Win64"
     assert sdk["permissions"] == ["administrator"]
     assert sdk["restart_possible"] is True
-    assert sdk["execution_authority"] == "unavailable"
+    assert sdk["execution_authority"] == "administrator_required"
     for command in ("plan", "doctor"):
         result = inspect(command, json_output=False)
         for phrase in (
@@ -3285,13 +3285,17 @@ def test_managed_source_install_policy_is_scoped_and_read_only(
             "machine",
             "administrator",
             "restart",
-            "unavailable",
+            "administrator_required",
         ):
             assert phrase in result
 
     snapshot = {p: p.stat().st_mtime_ns for p in tmp_path.rglob("*")}
-    assert "Managed machine installation is unavailable" in run(
-        "run", "qa", "--out", "blocked", code=3
+    assert (
+        "Managed machine installation requires an already elevated administrator worker"
+        in run("run", "qa", "--out", "blocked", code=3)
+    )
+    assert "requires an already elevated administrator worker" in run(
+        "run", "qa", "--managed-setup-only", "--out", "blocked", code=3
     )
     assert snapshot == {p: p.stat().st_mtime_ns for p in tmp_path.rglob("*")}
 
@@ -3361,6 +3365,11 @@ def test_managed_source_install_policy_is_scoped_and_read_only(
     }
     assert ready["steps"][0]["setup"]["actions"] == []
     shutil.copyfile(payload, editor)
+    assert "already satisfied" in run(
+        "run", "qa", "--managed-setup-only", "--out", "setup-products", stderr=""
+    )
+    assert not (tmp_path / "setup-products").exists()
+    assert not (tmp_path / "Native & Project" / "engine-visited.txt").exists()
     run("run", "qa", "--out", "ready-products", stderr="")
     assert (tmp_path / "Native & Project" / "engine-visited.txt").is_file()
 

@@ -52,6 +52,7 @@ enum class Option
     Out,
     Json,
     Input,
+    ManagedSetupOnly,
 };
 
 constexpr auto executable_name = "darkhephy";
@@ -71,6 +72,7 @@ struct Options
     std::string name;
     fs::path file = default_definition, project, engine, out;
     bool json = false;
+    bool managed_setup_only = false;
     Inputs inputs;
 };
 
@@ -89,8 +91,10 @@ constexpr OptionSpec engine_option{Option::Engine, "--engine", "UE_ROOT", &Optio
 constexpr OptionSpec out_option{Option::Out, "--out", "NEW_DIR", &Options::out};
 constexpr OptionSpec json_option{Option::Json, "--json", {}, nullptr, &Options::json};
 constexpr OptionSpec input_option{Option::Input, "--input", "NAME=VALUE", nullptr};
-constexpr OptionSpec option_specs[]{file_option, project_option, engine_option,
-                                    out_option,  json_option,    input_option};
+constexpr OptionSpec managed_setup_option{
+    Option::ManagedSetupOnly, "--managed-setup-only", {}, nullptr, &Options::managed_setup_only};
+constexpr OptionSpec option_specs[]{file_option, project_option, engine_option,       out_option,
+                                    json_option, input_option,   managed_setup_option};
 
 enum class WorkflowArgument
 {
@@ -105,7 +109,7 @@ struct CommandSpec
     std::string_view spelling;
     WorkflowArgument workflow;
     // All work commands accept --file. These are the command-specific additions.
-    std::array<Option, 3> extra_options;
+    std::array<Option, 4> extra_options;
 };
 
 constexpr CommandSpec help_command{Command::Help, "--help", WorkflowArgument::None, {}};
@@ -114,7 +118,10 @@ constexpr CommandSpec command_specs[]{
     {Command::Check, "check", WorkflowArgument::None, {Option::Input}},
     {Command::Doctor, "doctor", WorkflowArgument::Optional, {Option::Engine, Option::Json, Option::Input}},
     {Command::Plan, "plan", WorkflowArgument::Required, {Option::Engine, Option::Json, Option::Input}},
-    {Command::Run, "run", WorkflowArgument::Required, {Option::Engine, Option::Out, Option::Input}},
+    {Command::Run,
+     "run",
+     WorkflowArgument::Required,
+     {Option::Engine, Option::Out, Option::Input, Option::ManagedSetupOnly}},
     help_command,
     {Command::Version, "--version", WorkflowArgument::None, {}},
 };
@@ -502,6 +509,9 @@ void print_environment(const EnvironmentPlan &plan, bool json)
 
 void print_setup(const EnvironmentPlan &plan, bool json)
 {
+    const auto authority = !plan.machine_installs.empty() && provisioning::has_machine_install_authority()
+                               ? "administrator_available"
+                               : "administrator_required";
     if (!json)
     {
         if (plan.status == EnvironmentPlanStatus::Ready)
@@ -527,8 +537,8 @@ void print_setup(const EnvironmentPlan &plan, bool json)
                       << " (" << provisioning::platform_name(scope.platform) << ", machine, "
                       << provisioning::component_name(scope.component) << ' '
                       << environment::version_text(action.install.version) << ", permissions "
-                      << action.permission << ", restart possible, execution authority "
-                      << action.execution_authority << ")\n";
+                      << action.permission << ", restart possible, execution authority " << authority
+                      << ")\n";
         }
 
         for (const auto &action : plan.actions)
@@ -574,7 +584,7 @@ void print_setup(const EnvironmentPlan &plan, bool json)
                   << "],\"version\":" << json_string(environment::version_text(action.install.version))
                   << ",\"permissions\":[" << json_string(action.permission)
                   << "],\"restart_possible\":" << (action.restart_possible ? "true" : "false")
-                  << ",\"execution_authority\":" << json_string(action.execution_authority)
+                  << ",\"execution_authority\":" << json_string(authority)
                   << ",\"effects\":[\"read\",\"write\",\"execute\"],\"source\":"
                   << json_string(path_utf8(action.install.payload.file))
                   << ",\"sha256\":" << json_string(action.install.payload.sha256) << '}';
@@ -1478,6 +1488,126 @@ void revalidate_capabilities(const ResolvedPlan &plan, const EngineAdapter &adap
     }
 }
 
+std::string_view machine_outcome_name(provisioning::MachineInstallOutcome outcome)
+{
+    using enum provisioning::MachineInstallOutcome;
+    switch (outcome)
+    {
+    case Installed:
+        return "installed";
+    case Reused:
+        return "reused";
+    case RestartRequired:
+        return "restart_required";
+    case Failed:
+        return "failed";
+    case Cancelled:
+        return "cancelled";
+    }
+
+    throw std::logic_error("Unknown managed machine installation outcome");
+}
+
+int run_machine_setup(const Options &o, const Definition &file, const ResolvedPlan &plan,
+                      const OperatorProfile &profile)
+{
+    const auto &environment = plan.environment();
+    if (!plan.environment_selection().setup || !environment.recipe_version)
+    {
+        std::cout << "Managed machine setup requires a selected source workflow with a leading setup step.\n";
+        return unsatisfied_dependencies;
+    }
+
+    if (environment_unready(environment))
+    {
+        print_environment(environment, false);
+        return unsatisfied_dependencies;
+    }
+
+    if (environment.machine_installs.empty())
+    {
+        std::cout << "Managed machine prerequisites are already satisfied.\n";
+        return 0;
+    }
+
+    if (!provisioning::has_machine_install_authority())
+    {
+        std::cout << "Managed machine installation requires an already elevated administrator worker. "
+                     "Use --managed-setup-only on the authorized worker.\n";
+        return unsatisfied_dependencies;
+    }
+
+    if (!o.managed_setup_only)
+    {
+        std::cout << "Use --managed-setup-only to isolate the administrator phase from project execution.\n";
+        return unsatisfied_dependencies;
+    }
+
+    watch_cancellation();
+    for (const auto &action : environment.machine_installs)
+    {
+        const auto component = action.install.scope.component;
+        const auto probe = [&] {
+            const auto current = inspect_unreal_engine(require_engine_root(o), plan.host());
+            const auto inspected = inspect_workflow_environment(o, file, plan.environment_selection(), true,
+                                                                false, &current, environment.engine_setup);
+            const auto found = std::ranges::find_if(inspected.requirements, [&](const auto &dependency) {
+                return dependency.scope == DependencyScope::Machine &&
+                       dependency.machine_component == component;
+            });
+            if (inspected.recipe_version != environment.recipe_version ||
+                !inspected.unresolved_recipe.empty() || found == inspected.requirements.end())
+            {
+                throw std::runtime_error("The source recipe or machine requirement changed. Rerun doctor");
+            }
+
+            return found->inspection;
+        };
+        const auto result = provisioning::install_machine_component(
+            action, [&] { return profile.current_machine_install(); }, probe, cancellation_requested);
+        using artifacts::json_string;
+        std::cout << "{\"action\":\"install_machine_prerequisite\",\"recipe\":" << json_string(action.recipe)
+                  << ",\"component\":" << json_string(provisioning::component_name(component))
+                  << ",\"outcome\":" << json_string(machine_outcome_name(result.outcome));
+        if (result.exit_code)
+        {
+            std::cout << ",\"exit_code\":" << *result.exit_code;
+        }
+
+        if (!result.reason.empty())
+        {
+            std::cout << ",\"reason\":" << json_string(result.reason);
+        }
+
+        if (result.verified)
+        {
+            if (result.verified->version)
+            {
+                std::cout << ",\"observed_version\":"
+                          << json_string(environment::version_text(*result.verified->version));
+            }
+
+            std::cout << ",\"observation\":" << json_string(result.verified->detail);
+        }
+
+        if (!result.diagnostics.empty())
+        {
+            std::cout << ",\"diagnostics\":" << json_string(result.diagnostics);
+        }
+
+        std::cout << "}\n";
+        using enum provisioning::MachineInstallOutcome;
+        if (result.outcome != Installed && result.outcome != Reused)
+        {
+            return unsatisfied_dependencies;
+        }
+    }
+
+    std::cout
+        << "Managed prerequisites verified. Rerun from a standard worker without --managed-setup-only.\n";
+    return 0;
+}
+
 int run(const Options &o, const Definition &file, const ResolvedPlan &plan, const Destinations &destinations,
         const OperatorProfile &operator_profile, const UnrealEngineLifecycle *source_engine)
 {
@@ -1986,12 +2116,9 @@ int dispatch(const Options &o)
     }
 
     const auto plan = dh::plan(file, o.name, std::span(&adapter, 1), host, planning);
-    if (o.command == Command::Run && !plan.environment().machine_installs.empty())
+    if (o.command == Command::Run && (o.managed_setup_only || !plan.environment().machine_installs.empty()))
     {
-        print_environment(plan.environment(), false);
-        print_setup(plan.environment(), false);
-        std::cout << machine_install_execution_blocker << '\n';
-        return unsatisfied_dependencies;
+        return run_machine_setup(o, file, plan, operator_profile);
     }
 
     const auto *report =

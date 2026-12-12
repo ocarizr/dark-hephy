@@ -190,10 +190,6 @@ struct EnvironmentPlan
     std::vector<provisioning::MachineInstallAction> machine_installs{};
 };
 
-inline constexpr auto machine_install_execution_blocker =
-    "Managed machine installation is unavailable in this release. Prepare the prerequisite externally and "
-    "rerun doctor.";
-
 std::string_view status_name(EnvironmentPlanStatus status);
 std::string_view disposition_name(DependencyDisposition disposition);
 

@@ -2,6 +2,7 @@
 #include "artifacts.hpp"
 #include "language.hpp"
 #include "paths.hpp"
+#include "provisioning.hpp"
 #include "workflow.hpp"
 #include <fstream>
 #include <iterator>
@@ -56,6 +57,17 @@ class OperatorProfile
 
         const std::string source{std::istreambuf_iterator<char>(stream), {}};
         return parse_host_profile(source);
+    }
+
+    provisioning::MachineInstallPolicy current_machine_install() const
+    {
+        if (!profile_path)
+        {
+            return {};
+        }
+
+        return parse_host_profile(provisioning::read_machine_install_profile(from_utf8(profile_path)))
+            .machine_install;
     }
 
   private:

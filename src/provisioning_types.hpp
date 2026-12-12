@@ -19,6 +19,7 @@ struct UnattendedInstaller
 {
     std::filesystem::path file;
     std::string sha256;
+    bool operator==(const UnattendedInstaller &) const = default;
 };
 
 using Payload = std::variant<StagedDirectory, ManagedArchive, UnattendedInstaller>;
@@ -75,6 +76,7 @@ struct MachineInstallRecipe
     environment::Version version;
     UnattendedInstaller payload;
     std::vector<std::string> arguments;
+    bool operator==(const MachineInstallRecipe &) const = default;
 };
 
 struct MachineInstallPolicy
@@ -89,7 +91,8 @@ struct MachineInstallAction
     MachineInstallRecipe install;
     static constexpr auto permission = "administrator";
     static constexpr bool restart_possible = true;
-    static constexpr auto execution_authority = "unavailable";
+    environment::VersionConstraint required;
+    bool operator==(const MachineInstallAction &) const = default;
 };
 
 struct Grant

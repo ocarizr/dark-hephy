@@ -9,6 +9,13 @@ inline constexpr auto cancellation_reason = "Dependency preparation was cancelle
 Action resolve(const environment::RequirementId &id, environment::Version version,
                const std::filesystem::path &root, const Grants &grants, const Cancellation &stop = {});
 bool exists(const std::filesystem::path &path);
+MachineInstallPreview select_machine_install(MachineComponent component,
+                                             const environment::VersionConstraint &required,
+                                             const MachineInstallPolicy &policy);
+
+using MachineLauncher = std::function<MachineInstallResult()>;
+MachineInstallResult execute_machine_install(const MachineInstallAction &action, const MachineProbe &probe,
+                                             const MachineLauncher &launch, const Cancellation &stop);
 
 #ifdef _WIN32
 void check_cancellation(const Cancellation &stop);
@@ -18,5 +25,14 @@ void scan_archive(const std::filesystem::path &archive, const std::filesystem::p
                   const Cancellation &stop = {});
 void run_installer(const std::filesystem::path &file, const std::filesystem::path &io,
                    const std::filesystem::path &installation, const Cancellation &stop);
+#endif
+
+#if defined(_WIN32) && defined(_M_X64)
+void verify_machine_install_inputs(const MachineInstallAction &action, const MachinePolicyReader &policy,
+                                   const Cancellation &stop);
+
+// Machine installer process primitive. The caller owns approval and locks its inputs.
+MachineInstallResult run_machine_installer(const MachineInstallRecipe &recipe,
+                                           const std::filesystem::path &scratch, const Cancellation &stop);
 #endif
 } // namespace dh::provisioning::detail

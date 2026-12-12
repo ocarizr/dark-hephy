@@ -32,6 +32,35 @@ MachineInstallPreview preview_machine_install(MachineComponent component,
 // A nonempty cancellation callback returns true when preparation should stop.
 using Cancellation = std::function<bool()>;
 
+// Read-only token query. The worker must already be an elevated administrator.
+bool has_machine_install_authority();
+std::string read_machine_install_profile(const std::filesystem::path &path);
+
+using MachinePolicyReader = std::function<MachineInstallPolicy()>;
+using MachineProbe = std::function<environment::Inspection()>;
+
+enum class MachineInstallOutcome
+{
+    Installed,
+    Reused,
+    RestartRequired,
+    Failed,
+    Cancelled
+};
+
+struct MachineInstallResult
+{
+    MachineInstallOutcome outcome;
+    std::optional<unsigned long> exit_code{};
+    std::string reason{};
+    std::string diagnostics{};
+    std::optional<environment::Observation> verified{};
+};
+
+MachineInstallResult install_machine_component(const MachineInstallAction &action,
+                                               const MachinePolicyReader &current_policy,
+                                               const MachineProbe &probe, const Cancellation &stop = {});
+
 // The caller supplies current operator policy, independently of the proposed action.
 Outcome prepare(const Action &action, const std::filesystem::path &root, const Grants &grants,
                 const Cancellation &stop = {});
