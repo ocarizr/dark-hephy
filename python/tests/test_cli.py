@@ -3187,6 +3187,10 @@ def test_source_recipe_inspects_selected_operations_before_editor_exists(
 def test_managed_source_install_policy_is_scoped_and_read_only(
     tmp_path, run, monkeypatch, build_variant_fixture
 ):
+    from ctypes import windll
+
+    elevated = bool(windll.shell32.IsUserAnAdmin())
+    authority = "administrator_available" if elevated else "administrator_required"
     engine, _, write, _, define, (editor, automation, dotnet) = build_variant_fixture
     version = engine / "Engine/Build/Build.version"
     write(
@@ -3276,7 +3280,7 @@ def test_managed_source_install_policy_is_scoped_and_read_only(
     assert sdk["platform"] == "Win64"
     assert sdk["permissions"] == ["administrator"]
     assert sdk["restart_possible"] is True
-    assert sdk["execution_authority"] == "administrator_required"
+    assert sdk["execution_authority"] == authority
     for command in ("plan", "doctor"):
         result = inspect(command, json_output=False)
         for phrase in (
@@ -3285,18 +3289,19 @@ def test_managed_source_install_policy_is_scoped_and_read_only(
             "machine",
             "administrator",
             "restart",
-            "administrator_required",
+            authority,
         ):
             assert phrase in result
 
     snapshot = {p: p.stat().st_mtime_ns for p in tmp_path.rglob("*")}
-    assert (
-        "Managed machine installation requires an already elevated administrator worker"
-        in run("run", "qa", "--out", "blocked", code=3)
-    )
-    assert "requires an already elevated administrator worker" in run(
-        "run", "qa", "--managed-setup-only", "--out", "blocked", code=3
-    )
+    denied = "requires an already elevated administrator worker"
+    expected = "Use --managed-setup-only to isolate" if elevated else denied
+    assert expected in run("run", "qa", "--out", "blocked", code=3)
+    if not elevated:
+        assert denied in run(
+            "run", "qa", "--managed-setup-only", "--out", "blocked", code=3
+        )
+
     assert snapshot == {p: p.stat().st_mtime_ns for p in tmp_path.rglob("*")}
 
     for replacement, reason in (
