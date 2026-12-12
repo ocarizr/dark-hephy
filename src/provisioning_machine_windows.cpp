@@ -344,18 +344,24 @@ std::wstring installer_environment(const fs::path &scratch)
         win_error("Cannot locate Windows for the managed installer");
     }
 
-    // Setup uses both machine and per-user state. Resolve folders through Windows
-    // instead of passing the caller's environment to the elevated installer.
+    // Setup uses machine and per-user state, including from its 32-bit helpers.
+    // Resolve these paths through Windows without forwarding the caller's environment.
     const auto data = windows_folder(CSIDL_COMMON_APPDATA);
+    const auto common = windows_folder(CSIDL_PROGRAM_FILES_COMMON);
+    const auto programs = windows_folder(CSIDL_PROGRAM_FILES);
     const std::wstring root(windows, length);
+    const auto system_drive = fs::path(root).root_name().wstring();
     std::wstring result;
     for (const auto &entry :
          {L"ALLUSERSPROFILE=" + data, L"APPDATA=" + windows_folder(CSIDL_APPDATA),
+          L"CommonProgramFiles=" + common,
+          L"CommonProgramFiles(x86)=" + windows_folder(CSIDL_PROGRAM_FILES_COMMONX86),
+          L"CommonProgramW6432=" + common, L"ComSpec=" + root + L"\\System32\\cmd.exe",
           L"LOCALAPPDATA=" + windows_folder(CSIDL_LOCAL_APPDATA), L"PATH=" + root + L"\\System32;" + root,
-          L"ProgramData=" + data, L"ProgramFiles=" + windows_folder(CSIDL_PROGRAM_FILES),
-          L"ProgramFiles(x86)=" + windows_folder(CSIDL_PROGRAM_FILESX86), L"SystemRoot=" + root,
-          L"TEMP=" + scratch.wstring(), L"TMP=" + scratch.wstring(),
-          L"USERPROFILE=" + windows_folder(CSIDL_PROFILE), L"WINDIR=" + root})
+          L"ProgramData=" + data, L"ProgramFiles=" + programs,
+          L"ProgramFiles(x86)=" + windows_folder(CSIDL_PROGRAM_FILESX86), L"ProgramW6432=" + programs,
+          L"SystemDrive=" + system_drive, L"SystemRoot=" + root, L"TEMP=" + scratch.wstring(),
+          L"TMP=" + scratch.wstring(), L"USERPROFILE=" + windows_folder(CSIDL_PROFILE), L"WINDIR=" + root})
     {
         result += entry;
         result += L'\0';
