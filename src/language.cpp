@@ -653,6 +653,7 @@ class Reader
     static constexpr auto managed_version_key = "version";
     static constexpr auto managed_payload_key = "payload";
     static constexpr auto managed_pin_key = "sha256";
+    static constexpr auto managed_layout_pin_key = "layoutSha256";
     static constexpr auto managed_arguments_key = "arguments";
 
     provisioning::MachineInstallPolicy managed_install_policy()
@@ -678,7 +679,7 @@ class Reader
                 std::optional<MachineComponent> component;
                 std::optional<MachinePlatform> platform;
                 std::optional<environment::Version> version;
-                std::string payload, pin;
+                std::string payload, pin, layout_pin;
                 std::vector<std::string> arguments;
                 json_object([&](const std::string &field) {
                     if (field == managed_revision_key)
@@ -725,6 +726,14 @@ class Reader
                     {
                         pin = quoted();
                     }
+                    else if (recipe && field == managed_layout_pin_key)
+                    {
+                        layout_pin = quoted();
+                        if (!valid_payload_pin(layout_pin))
+                        {
+                            fail("managed install layoutSha256 requires a lowercase SHA-256 pin");
+                        }
+                    }
                     else if (recipe && field == managed_arguments_key)
                     {
                         expect("[");
@@ -764,7 +773,8 @@ class Reader
                     policy.recipes.emplace(name, MachineInstallRecipe{scope,
                                                                       *version,
                                                                       {from_utf8(payload), std::move(pin)},
-                                                                      std::move(arguments)});
+                                                                      std::move(arguments),
+                                                                      std::move(layout_pin)});
                 }
                 else
                 {

@@ -4,6 +4,7 @@
 #include "paths.hpp"
 #include "provisioning_detail.hpp"
 #define NOMINMAX
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <thread>
@@ -300,11 +301,9 @@ bool receipt_name(const fs::path &name)
     return artifacts::contains_path(fs::path(detail::receipt_filename), name);
 }
 
-std::map<fs::path, std::optional<artifacts::FileEvidence>> inspect_tree(const fs::path &directory,
-                                                                        bool installed,
-                                                                        const Cancellation &stop,
-                                                                        const fs::path &copy_to = {},
-                                                                        bool flush = false)
+std::map<fs::path, std::optional<artifacts::FileEvidence>> inspect_tree(
+    const fs::path &directory, bool installed, const Cancellation &stop, const fs::path &copy_to = {},
+    bool flush = false, size_t limit = max_entries)
 {
     const DirectoryPins pins(directory);
     reject_streams(directory);
@@ -332,7 +331,7 @@ std::map<fs::path, std::optional<artifacts::FileEvidence>> inspect_tree(const fs
             throw Error(Failure::Integrity, "Reserved provisioning receipt path in payload");
         }
 
-        if (entries.size() == max_entries)
+        if (entries.size() == limit)
         {
             throw Error(Failure::Integrity, "Provisioning payload exceeds the file count limit");
         }
@@ -439,6 +438,28 @@ std::string detail::inventory(const fs::path &directory, bool installed, const C
     }
 
     return tree;
+}
+
+std::string detail::machine_layout_identity(const fs::path &directory, const Cancellation &stop)
+{
+    constexpr size_t max_machine_layout_entries = 8192;
+    std::map<std::string, std::string> entries;
+    for (const auto &[path, evidence] :
+         inspect_tree(directory, false, stop, {}, false, max_machine_layout_entries))
+    {
+        auto portable = path_utf8(path);
+        std::ranges::replace(portable, '\\', '/');
+        entries.emplace(std::move(portable),
+                        evidence ? std::to_string(evidence->bytes) + ' ' + evidence->sha256 : "");
+    }
+
+    std::string tree;
+    for (const auto &[path, contents] : entries)
+    {
+        tree += artifacts::json_string(path) + ' ' + contents + '\n';
+    }
+
+    return artifacts::sha256(tree);
 }
 
 Outcome prepare(const Action &action, const fs::path &root, const Grants &grants, const Cancellation &stop)

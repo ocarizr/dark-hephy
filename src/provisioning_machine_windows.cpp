@@ -453,9 +453,10 @@ void stop_tree(HANDLE job)
     }
 }
 
-environment::Inspection inspect_component(const MachineInstallAction &action, const MachineProbe &probe)
+environment::Inspection inspect_component(const MachineInstallAction &action, const MachineProbe &probe,
+                                          bool exact = false)
 {
-    auto current = probe();
+    auto current = probe(exact ? std::optional{action.install.version} : std::nullopt);
     if (current.required != action.required)
     {
         throw Error(Failure::Conflict, "The machine requirement changed after planning. Rerun doctor");
@@ -663,14 +664,22 @@ MachineInstallResult detail::run_machine_installer(const MachineInstallRecipe &r
 
 MachineInstallResult detail::execute_machine_install(const MachineInstallAction &action,
                                                      const MachineProbe &probe, const MachineLauncher &launch,
-                                                     const Cancellation &stop)
+                                                     const Cancellation &stop, bool already_launched)
 {
     using enum MachineInstallOutcome;
     MachineInstallResult result{Failed};
     try
     {
         detail::check_cancellation(stop);
-        const auto current = inspect_component(action, probe);
+        const auto current = inspect_component(action, probe, already_launched);
+        if (already_launched && (current.state != environment::InspectionState::satisfied ||
+                                 current.detected.version != action.install.version))
+        {
+            throw Error(Failure::Integrity, "The shared installer did not supply this approved component "
+                                            "version. " +
+                                                current.detected.detail);
+        }
+
         if (current.state == environment::InspectionState::satisfied)
         {
             return {Reused, {}, {}, {}, current.detected};
@@ -685,7 +694,7 @@ MachineInstallResult detail::execute_machine_install(const MachineInstallAction 
         result = launch();
         if (result.outcome == Installed)
         {
-            const auto verified = inspect_component(action, probe);
+            const auto verified = inspect_component(action, probe, true);
             if (verified.state != environment::InspectionState::satisfied ||
                 verified.detected.version != action.install.version)
             {
@@ -724,6 +733,12 @@ void detail::verify_machine_install_inputs(const MachineInstallAction &action,
         throw Error(Failure::Integrity, "The approved installer payload changed or is not a compatible .exe");
     }
 
+    const auto &layout_pin = action.install.layout_sha256;
+    if (!layout_pin.empty() && machine_layout_identity(file.parent_path(), stop) != layout_pin)
+    {
+        throw Error(Failure::Integrity, "The approved installer layout SHA-256 changed. Rerun plan");
+    }
+
     const auto approved = select_machine_install(action.install.scope.component, action.required, policy());
     if (const auto *unavailable = std::get_if<Unavailable>(&approved))
     {
@@ -739,7 +754,7 @@ void detail::verify_machine_install_inputs(const MachineInstallAction &action,
 
 MachineInstallResult install_machine_component(const MachineInstallAction &action,
                                                const MachinePolicyReader &policy, const MachineProbe &probe,
-                                               const Cancellation &stop)
+                                               const Cancellation &stop, bool already_launched)
 {
     using enum MachineInstallOutcome;
     try
@@ -771,10 +786,10 @@ MachineInstallResult install_machine_component(const MachineInstallAction &actio
 
                 detail::verify_machine_install_inputs(action, policy, stop);
                 detail::check_cancellation(stop);
-                const InstallerScratch scratch(file.parent_path());
+                const InstallerScratch scratch(file.parent_path().parent_path());
                 return detail::run_machine_installer(action.install, scratch.path, stop);
             },
-            stop);
+            stop, already_launched);
     }
     catch (const std::exception &error)
     {
