@@ -15,12 +15,14 @@ MachineInstallPreview select_machine_install(MachineComponent component,
 
 using MachineLauncher = std::function<MachineInstallResult()>;
 MachineInstallResult execute_machine_install(const MachineInstallAction &action, const MachineProbe &probe,
-                                             const MachineLauncher &launch, const Cancellation &stop);
+                                             const MachineLauncher &launch, const Cancellation &stop,
+                                             bool already_launched = false);
 
 #ifdef _WIN32
 void check_cancellation(const Cancellation &stop);
 std::string inventory(const std::filesystem::path &directory, bool installed, const Cancellation &stop = {},
                       bool flush = false);
+std::string machine_layout_identity(const std::filesystem::path &directory, const Cancellation &stop = {});
 void scan_archive(const std::filesystem::path &archive, const std::filesystem::path &destination = {},
                   const Cancellation &stop = {});
 void run_installer(const std::filesystem::path &file, const std::filesystem::path &io,

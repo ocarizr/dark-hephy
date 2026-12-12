@@ -1,0 +1,8 @@
+format 2
+
+engine unreal { project = "HarborGame/HarborGame.uproject" }
+
+pipeline build_game {
+  setup
+  build { role = game configuration = development }
+}

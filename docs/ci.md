@@ -36,6 +36,10 @@ Retain the console output and `reports/run/environment.json` when present. A rej
 
 The shared Windows CLI invocation is exercised by the [environment qualification](environment-qualification.md). Agent registration, plugin versions, credential bindings, scheduling and artifact retention need validation on each CI service. Hydrate LFS assets before invoking Dark Hephy. Use the [secret store worker](secret-stores.md) for a workflow that consumes a cloud secret. [Jenkins Pipeline steps](https://www.jenkins.io/doc/pipeline/steps/workflow-durable-task-step/) · [BuildGraph tasks](https://dev.epicgames.com/documentation/unreal-engine/buildgraph-script-tasks-reference-for-unreal-engine) · [TeamCity Kotlin DSL](https://www.jetbrains.com/help/teamcity/kotlin-dsl.html) · [CircleCI configuration](https://circleci.com/docs/reference/configuration-reference/)
 
+## Source build on a disposable Windows worker
+
+The [UE 5.9.0 source CI definition](../examples/ci/ue59-source/Build.dh) uses the HarborGame fixture and requests a Win64 Game Development build with a leading `setup`. Use Dark Hephy 0.4.4 or later and a resettable Windows x64 guest with Epic checkout access and an operator-approved local Microsoft layout. Run `--managed-setup-only` as the administrator worker, then run the pipeline as the standard worker only after a successful machine phase. Keep the profile and layout outside the project checkout and retain the plan, setup records and UBT selection with the target receipt. [Recipe, worker instructions and qualification](unreal-source-prerequisites.md#prepare-the-microsoft-offline-layout)
+
 ## Trigger inputs
 
 The `recipe` parameter accepts `@studio` for the pinned SDK or `@engine.default` for the engine environment. Select a value in the trigger form or use the API parameters for your CI installation. The definition defaults to `@studio`. Apply the same trigger values to workflow `doctor`, `plan` and `run`.

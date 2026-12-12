@@ -76,7 +76,14 @@ struct MachineInstallRecipe
     environment::Version version;
     UnattendedInstaller payload;
     std::vector<std::string> arguments;
+    std::string layout_sha256 = {};
     bool operator==(const MachineInstallRecipe &) const = default;
+
+    bool shares_installer_with(const MachineInstallRecipe &other) const
+    {
+        return !layout_sha256.empty() && layout_sha256 == other.layout_sha256 && payload == other.payload &&
+               arguments == other.arguments;
+    }
 };
 
 struct MachineInstallPolicy

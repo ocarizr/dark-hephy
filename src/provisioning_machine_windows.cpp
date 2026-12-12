@@ -12,10 +12,12 @@
 #include <fstream>
 #include <memory>
 #include <sddl.h>
+#include <shlobj.h>
 #include <windows.h>
 
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "bcrypt.lib")
+#pragma comment(lib, "shell32.lib")
 
 namespace dh::provisioning
 {
@@ -321,6 +323,18 @@ std::wstring quote_argument(const std::wstring &value)
     return quoted.append(2 * slash_count, L'\\') + L"\"";
 }
 
+std::wstring windows_folder(int folder)
+{
+    wchar_t path[MAX_PATH]{};
+    const auto status = SHGetFolderPathW(nullptr, folder, nullptr, SHGFP_TYPE_DEFAULT, path);
+    if (FAILED(status) || !fs::path(path).is_absolute())
+    {
+        win_error("Cannot resolve a Windows folder for the managed installer", static_cast<DWORD>(status));
+    }
+
+    return path;
+}
+
 std::wstring installer_environment(const fs::path &scratch)
 {
     wchar_t windows[MAX_PATH]{};
@@ -330,10 +344,24 @@ std::wstring installer_environment(const fs::path &scratch)
         win_error("Cannot locate Windows for the managed installer");
     }
 
+    // Setup uses machine and per-user state, including from its 32-bit helpers.
+    // Resolve these paths through Windows without forwarding the caller's environment.
+    const auto data = windows_folder(CSIDL_COMMON_APPDATA);
+    const auto common = windows_folder(CSIDL_PROGRAM_FILES_COMMON);
+    const auto programs = windows_folder(CSIDL_PROGRAM_FILES);
     const std::wstring root(windows, length);
+    const auto system_drive = fs::path(root).root_name().wstring();
     std::wstring result;
-    for (const auto &entry : {L"PATH=" + root + L"\\System32;" + root, L"SystemRoot=" + root,
-                              L"TEMP=" + scratch.wstring(), L"TMP=" + scratch.wstring(), L"WINDIR=" + root})
+    for (const auto &entry :
+         {L"ALLUSERSPROFILE=" + data, L"APPDATA=" + windows_folder(CSIDL_APPDATA),
+          L"CommonProgramFiles=" + common,
+          L"CommonProgramFiles(x86)=" + windows_folder(CSIDL_PROGRAM_FILES_COMMONX86),
+          L"CommonProgramW6432=" + common, L"ComSpec=" + root + L"\\System32\\cmd.exe",
+          L"LOCALAPPDATA=" + windows_folder(CSIDL_LOCAL_APPDATA), L"PATH=" + root + L"\\System32;" + root,
+          L"ProgramData=" + data, L"ProgramFiles=" + programs,
+          L"ProgramFiles(x86)=" + windows_folder(CSIDL_PROGRAM_FILESX86), L"ProgramW6432=" + programs,
+          L"SystemDrive=" + system_drive, L"SystemRoot=" + root, L"TEMP=" + scratch.wstring(),
+          L"TMP=" + scratch.wstring(), L"USERPROFILE=" + windows_folder(CSIDL_PROFILE), L"WINDIR=" + root})
     {
         result += entry;
         result += L'\0';
@@ -453,9 +481,10 @@ void stop_tree(HANDLE job)
     }
 }
 
-environment::Inspection inspect_component(const MachineInstallAction &action, const MachineProbe &probe)
+environment::Inspection inspect_component(const MachineInstallAction &action, const MachineProbe &probe,
+                                          bool exact = false)
 {
-    auto current = probe();
+    auto current = probe(exact ? std::optional{action.install.version} : std::nullopt);
     if (current.required != action.required)
     {
         throw Error(Failure::Conflict, "The machine requirement changed after planning. Rerun doctor");
@@ -663,14 +692,22 @@ MachineInstallResult detail::run_machine_installer(const MachineInstallRecipe &r
 
 MachineInstallResult detail::execute_machine_install(const MachineInstallAction &action,
                                                      const MachineProbe &probe, const MachineLauncher &launch,
-                                                     const Cancellation &stop)
+                                                     const Cancellation &stop, bool already_launched)
 {
     using enum MachineInstallOutcome;
     MachineInstallResult result{Failed};
     try
     {
         detail::check_cancellation(stop);
-        const auto current = inspect_component(action, probe);
+        const auto current = inspect_component(action, probe, already_launched);
+        if (already_launched && (current.state != environment::InspectionState::satisfied ||
+                                 current.detected.version != action.install.version))
+        {
+            throw Error(Failure::Integrity, "The shared installer did not supply this approved component "
+                                            "version. " +
+                                                current.detected.detail);
+        }
+
         if (current.state == environment::InspectionState::satisfied)
         {
             return {Reused, {}, {}, {}, current.detected};
@@ -685,7 +722,7 @@ MachineInstallResult detail::execute_machine_install(const MachineInstallAction 
         result = launch();
         if (result.outcome == Installed)
         {
-            const auto verified = inspect_component(action, probe);
+            const auto verified = inspect_component(action, probe, true);
             if (verified.state != environment::InspectionState::satisfied ||
                 verified.detected.version != action.install.version)
             {
@@ -724,6 +761,12 @@ void detail::verify_machine_install_inputs(const MachineInstallAction &action,
         throw Error(Failure::Integrity, "The approved installer payload changed or is not a compatible .exe");
     }
 
+    const auto &layout_pin = action.install.layout_sha256;
+    if (!layout_pin.empty() && machine_layout_identity(file.parent_path(), stop) != layout_pin)
+    {
+        throw Error(Failure::Integrity, "The approved installer layout SHA-256 changed. Rerun plan");
+    }
+
     const auto approved = select_machine_install(action.install.scope.component, action.required, policy());
     if (const auto *unavailable = std::get_if<Unavailable>(&approved))
     {
@@ -739,7 +782,7 @@ void detail::verify_machine_install_inputs(const MachineInstallAction &action,
 
 MachineInstallResult install_machine_component(const MachineInstallAction &action,
                                                const MachinePolicyReader &policy, const MachineProbe &probe,
-                                               const Cancellation &stop)
+                                               const Cancellation &stop, bool already_launched)
 {
     using enum MachineInstallOutcome;
     try
@@ -771,10 +814,10 @@ MachineInstallResult install_machine_component(const MachineInstallAction &actio
 
                 detail::verify_machine_install_inputs(action, policy, stop);
                 detail::check_cancellation(stop);
-                const InstallerScratch scratch(file.parent_path());
+                const InstallerScratch scratch(file.parent_path().parent_path());
                 return detail::run_machine_installer(action.install, scratch.path, stop);
             },
-            stop);
+            stop, already_launched);
     }
     catch (const std::exception &error)
     {

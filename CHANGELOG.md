@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.4.4
+
+### Added
+
+- Prepare and approve a pinned offline Visual Studio Build Tools and Windows SDK layout for the Win64 UE 5.9.0 source workflow. Verify the full layout digest before launch and independently inspect each component supplied by a shared installer. Vendor installation and the post-install UBT build await disposable-worker qualification. [Operator recipe](docs/unreal-source-prerequisites.md#prepare-the-microsoft-offline-layout)
+
 ## 0.4.3
 
 ### Added

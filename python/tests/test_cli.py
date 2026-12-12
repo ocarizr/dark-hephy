@@ -3189,6 +3189,8 @@ def test_managed_source_install_policy_is_scoped_and_read_only(
 ):
     from ctypes import windll
 
+    from microsoft_toolchain_layout import layout_identity, operator_profile
+
     elevated = bool(windll.shell32.IsUserAnAdmin())
     authority = "administrator_available" if elevated else "administrator_required"
     engine, _, write, _, define, (editor, automation, dotnet) = build_variant_fixture
@@ -3211,8 +3213,8 @@ def test_managed_source_install_policy_is_scoped_and_read_only(
     )
     monkeypatch.setenv("DARKHEPHY_MSVC_ROOT", str(tmp_path / "missing-msvc"))
     monkeypatch.setenv("DARKHEPHY_WINDOWS_SDK_ROOT", str(tmp_path / "missing-sdk"))
-    payload = tmp_path / "operator" / "fixture.exe"
-    payload.parent.mkdir()
+    payload = tmp_path / "operator" / "layout" / "fixture.exe"
+    payload.parent.mkdir(parents=True)
     shutil.copyfile(
         Path(os.environ["DARKHEPHY_BINARY"])
         .resolve()
@@ -3292,6 +3294,29 @@ def test_managed_source_install_policy_is_scoped_and_read_only(
             authority,
         ):
             assert phrase in result
+
+    package = payload.with_name("sample package.cab")
+    package.write_bytes(b"component")
+    digest = layout_identity(payload.parent)
+    approved = operator_profile(payload, digest, tmp_path / "build-tools")[
+        "managedInstall"
+    ]
+    save_profile(approved)
+    installs = [
+        action
+        for action in inspect()["steps"][0]["setup"]["actions"]
+        if action["action"] == "install_machine_prerequisite"
+    ]
+    assert {action["recipe"] for action in installs} == {
+        "ue59-msvc",
+        "ue59-windows_sdk",
+    }
+    assert all(action["layout_sha256"] == digest for action in installs)
+    package.write_bytes(b"changed")
+    assert "layout SHA-256" in rows(inspect(code=3))["windows_sdk"]["reason"]
+    package.unlink()
+    assert "layout SHA-256" in rows(inspect(code=3))["windows_sdk"]["reason"]
+    save_profile()
 
     snapshot = {p: p.stat().st_mtime_ns for p in tmp_path.rglob("*")}
     denied = "requires an already elevated administrator worker"

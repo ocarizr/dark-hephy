@@ -104,6 +104,33 @@ int wmain(int argc, wchar_t **argv)
             return 6;
         }
 
+        if (std::wstring_view(argv[3]) == L"windows-folders")
+        {
+            for (const auto *name :
+                 {L"ALLUSERSPROFILE", L"APPDATA", L"CommonProgramFiles", L"CommonProgramFiles(x86)",
+                  L"CommonProgramW6432", L"LOCALAPPDATA", L"ProgramData", L"ProgramW6432", L"ProgramFiles",
+                  L"ProgramFiles(x86)", L"USERPROFILE"})
+            {
+                const auto *data = _wgetenv(name);
+                if (!data || !fs::path(data).is_absolute() || !fs::is_directory(data))
+                {
+                    std::wcerr << L"Missing or invalid installer directory for " << name << L'\n';
+                    return 8;
+                }
+            }
+
+            wchar_t windows[MAX_PATH]{};
+            const auto *drive = _wgetenv(L"SystemDrive");
+            const auto *shell = _wgetenv(L"ComSpec");
+            if (!GetSystemWindowsDirectoryW(windows, MAX_PATH) || !drive || !shell ||
+                fs::path(windows).root_name() != fs::path(drive) ||
+                fs::path(windows) / "System32" / "cmd.exe" != fs::path(shell))
+            {
+                std::cerr << "Missing or invalid installer system drive or command shell\n";
+                return 8;
+            }
+        }
+
         if (argc == 6 && argv[5] == managed_child)
         {
             return install_fixture(argv[2], argv[3]);
