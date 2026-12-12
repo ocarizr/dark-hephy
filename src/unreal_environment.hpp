@@ -66,6 +66,12 @@ UnrealBuildIdentity qualified_unreal_identity(QualifiedUnrealBuild build);
 UnrealEnvironmentPlatform current_unreal_environment_platform();
 UnrealBuildIdentity identify_unreal_environment(const std::filesystem::path &root);
 
+struct UnrealEngineLifecycle;
+
+bool matches_unreal_source_recipe(const UnrealEngineLifecycle &engine);
+std::optional<provisioning::MachineComponent> unreal_source_machine_component(
+    const environment::RequirementId &id);
+
 // Checks ancestry without resolving requirement constraints.
 bool uses_engine_environment(std::span<const environment::Recipe> catalog, std::string_view selected);
 
@@ -94,8 +100,6 @@ UnrealEnvironmentResolution resolve_unreal_environment(
     const UnrealBuildIdentity &build, UnrealEnvironmentPlatform host, UnrealEnvironmentPlatform target,
     std::span<const Capability> capabilities, std::span<const environment::Recipe> custom = {},
     std::string_view selected = engine_default_environment);
-
-struct UnrealEngineLifecycle;
 
 UnrealEnvironmentResolution resolve_unreal_environment(const std::filesystem::path &root,
                                                        const WorkflowEnvironment &workflow,

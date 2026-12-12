@@ -48,7 +48,7 @@
   </Type>
   <Type Name="dh::EnvironmentPlan">
     <DisplayString>{recipe} ({status})</DisplayString>
-    <Expand><Item Name="Reason">reason</Item><Item Name="Requirements">requirements</Item><Item Name="Setup Actions">actions</Item></Expand>
+    <Expand><Item Name="Reason">reason</Item><Item Name="Requirements">requirements</Item><Item Name="Worker Preparation">actions</Item><Item Name="Checkout Setup">engine_setup</Item><Item Name="Machine Installs">machine_installs</Item></Expand>
   </Type>
   <Type Name="dh::cli::EnvironmentRunReport">
     <Expand><Item Name="Preparation">preparation</Item><Item Name="Verification">verification</Item></Expand>
@@ -73,14 +73,18 @@
   </Type>
   <Type Name="dh::PlannedDependency">
     <DisplayString>{dependency.id} ({disposition})</DisplayString>
-    <Expand><Item Name="Inspection">dependency.inspection</Item><Item Name="From Engine">dependency.from_engine</Item><Item Name="Reason">reason</Item></Expand>
+    <Expand><Item Name="Inspection">dependency.inspection</Item><Item Name="From Engine">dependency.from_engine</Item><Item Name="Scope">dependency.scope</Item><Item Name="Reason">reason</Item></Expand>
   </Type>
   <Type Name="dh::provisioning::Action">
     <DisplayString>{id} {version} ({provider})</DisplayString>
     <Expand><Item Name="Source">source</Item><Item Name="Payload Identity">identity</Item><Item Name="Destination">destination</Item></Expand>
   </Type>
+  <Type Name="dh::provisioning::MachineInstallAction">
+    <DisplayString>{recipe} ({install.scope.component}, {install.scope.platform}, revision {install.scope.revision})</DisplayString>
+    <Expand><Item Name="Version">install.version</Item><Item Name="Payload">install.payload</Item></Expand>
+  </Type>
   <Type Name="dh::HostProfile">
-    <Expand><Item Name="Effects">effects</Item><Item Name="Allowed Store Roots">allowed_roots</Item><Item Name="Preparation Grants">preparation</Item></Expand>
+    <Expand><Item Name="Effects">effects</Item><Item Name="Allowed Store Roots">allowed_roots</Item><Item Name="Preparation Grants">preparation</Item><Item Name="Machine Install Policy">machine_install</Item></Expand>
   </Type>
   <Type Name="dh::ResolvedStep">
     <DisplayString>{operation}</DisplayString>

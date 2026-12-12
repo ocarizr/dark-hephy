@@ -41,6 +41,7 @@ struct HostProfile
     std::map<std::string, std::string, std::less<>> allowed_roots;
     provisioning::Grants preparation;
     std::optional<SecretAccess> secrets;
+    provisioning::MachineInstallPolicy machine_install;
 };
 
 HostProfile parse_host_profile(std::string_view text);

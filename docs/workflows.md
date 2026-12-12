@@ -72,6 +72,8 @@ Selected-scene packages use the qualified Win64 Launcher legacy Pak path for the
 
 ## Prepare a Win64 Unreal source checkout
 
+For the qualified UE 5.9.0 source revision, a leading `setup` also lets doctor and plan show the machine installation that operator policy would authorize. Version 0.4.2 requires external machine preparation before run. See the [operator profile and plan example](unreal-source-prerequisites.md#preview-a-managed-machine-install).
+
 Choose the source checkout with `--engine` or the worker's `DARKHEPHY_ENGINE_ROOT`. Put `setup` first in the pipeline.
 
 ~~~text

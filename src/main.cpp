@@ -387,6 +387,21 @@ std::string path_utf8(const fs::path &path)
     return {bytes.begin(), bytes.end()};
 }
 
+std::string_view dependency_scope_name(DependencyScope scope)
+{
+    switch (scope)
+    {
+    case DependencyScope::Machine:
+        return "machine";
+    case DependencyScope::Checkout:
+        return "checkout";
+    case DependencyScope::Worker:
+        return "worker";
+    }
+
+    throw std::logic_error("Unknown dependency scope");
+}
+
 void print_dependency(const DependencyInspection &dependency)
 {
     const auto &id = dependency.id;
@@ -462,6 +477,11 @@ void print_environment(const EnvironmentPlan &plan, bool json)
                   << ",\"inspection\":" << json_string(environment::state_name(inspection.state))
                   << ",\"disposition\":" << json_string(disposition_name(entry.disposition))
                   << ",\"detail\":" << json_string(inspection.detected.detail);
+        if (entry.dependency.scope != DependencyScope::Worker)
+        {
+            std::cout << ",\"scope\":" << json_string(dependency_scope_name(entry.dependency.scope));
+        }
+
         if (inspection.detected.version)
         {
             std::cout << ",\"detected_version\":"
@@ -500,6 +520,17 @@ void print_setup(const EnvironmentPlan &plan, bool json)
             std::cout << '\n';
         }
 
+        for (const auto &action : plan.machine_installs)
+        {
+            const auto &scope = action.install.scope;
+            std::cout << "  install_machine_prerequisite " << action.recipe << " revision " << scope.revision
+                      << " (" << provisioning::platform_name(scope.platform) << ", machine, "
+                      << provisioning::component_name(scope.component) << ' '
+                      << environment::version_text(action.install.version) << ", permissions "
+                      << action.permission << ", restart possible, execution authority "
+                      << action.execution_authority << ")\n";
+        }
+
         for (const auto &action : plan.actions)
         {
             std::cout << "  " << provisioning::action_name(action.provider) << ' '
@@ -518,7 +549,7 @@ void print_setup(const EnvironmentPlan &plan, bool json)
     for (const auto &action : plan.engine_setup)
     {
         std::cout << separator << "{\"action\":\"source_engine\",\"name\":" << json_string(action.name)
-                  << ",\"effects\":[\"read\",\"write\",\"execute\"],\"source\":"
+                  << ",\"scope\":\"checkout\",\"effects\":[\"read\",\"write\",\"execute\"],\"source\":"
                   << json_string(path_utf8(action.source)) << ",\"arguments\":[";
         std::string_view argument_separator;
         for (const auto &argument : action.arguments)
@@ -528,6 +559,25 @@ void print_setup(const EnvironmentPlan &plan, bool json)
         }
 
         std::cout << "]}";
+        separator = ",";
+    }
+
+    for (const auto &action : plan.machine_installs)
+    {
+        const auto &scope = action.install.scope;
+        std::cout << separator
+                  << "{\"action\":\"install_machine_prerequisite\",\"recipe\":" << json_string(action.recipe)
+                  << ",\"revision\":" << json_string(std::to_string(scope.revision))
+                  << ",\"platform\":" << json_string(provisioning::platform_name(scope.platform))
+                  << ",\"scope\":\"machine\",\"components\":["
+                  << json_string(provisioning::component_name(scope.component))
+                  << "],\"version\":" << json_string(environment::version_text(action.install.version))
+                  << ",\"permissions\":[" << json_string(action.permission)
+                  << "],\"restart_possible\":" << (action.restart_possible ? "true" : "false")
+                  << ",\"execution_authority\":" << json_string(action.execution_authority)
+                  << ",\"effects\":[\"read\",\"write\",\"execute\"],\"source\":"
+                  << json_string(path_utf8(action.install.payload.file))
+                  << ",\"sha256\":" << json_string(action.install.payload.sha256) << '}';
         separator = ",";
     }
 
@@ -958,7 +1008,8 @@ const environment::ResolvedEnvironment &require_resolved(const environment::Reso
 EnvironmentInspection inspect_workflow_environment(const Options &o, const Definition &file,
                                                    const WorkflowEnvironment &selected, bool preview,
                                                    bool source_setup = false,
-                                                   const UnrealEngineLifecycle *source_engine = nullptr)
+                                                   const UnrealEngineLifecycle *source_engine = nullptr,
+                                                   std::span<const EngineSetupAction> checkout_actions = {})
 {
     auto catalog = environment_recipes(file);
     const environment::RecipeId engine_default{std::string(engine_default_environment)};
@@ -976,7 +1027,19 @@ EnvironmentInspection inspect_workflow_environment(const Options &o, const Defin
         try
         {
             engine = require_engine_root(o);
-            auto unreal = resolve_unreal_environment(engine, selected, catalog, source_engine);
+            auto scoped = selected;
+            std::vector<Capability> capabilities(selected.capabilities.begin(), selected.capabilities.end());
+            const auto builds_checkout_target = std::ranges::any_of(checkout_actions, [](const auto &action) {
+                return action.name == unreal_requirements::unreal_editor ||
+                       action.name == unreal_requirements::unreal_shader_compile_worker;
+            });
+            if (builds_checkout_target)
+            {
+                capabilities.push_back(Capability::Compilation);
+                scoped.capabilities = capabilities;
+            }
+
+            auto unreal = resolve_unreal_environment(engine, scoped, catalog, source_engine);
             dotnet_scope = unreal.dotnet_scope;
             if (unreal.distribution == UnrealDistribution::Source)
             {
@@ -1016,8 +1079,16 @@ EnvironmentInspection inspect_workflow_environment(const Options &o, const Defin
 
             return observe_unreal_requirement(engine, id, requirement.versions, dotnet_scope);
         };
+        auto scope = DependencyScope::Worker;
+        std::optional<provisioning::MachineComponent> component;
+        if (from_engine && source_engine)
+        {
+            component = unreal_source_machine_component(id);
+            scope = component ? DependencyScope::Machine : DependencyScope::Checkout;
+        }
+
         evidence.requirements.push_back(
-            {id, environment::inspect(requirement.versions, observe()), from_engine});
+            {id, environment::inspect(requirement.versions, observe()), from_engine, component, scope});
     }
 
     return evidence;
@@ -1075,6 +1146,17 @@ int doctor_workflow(const ResolvedPlan &plan, const Destinations &destinations, 
                 std::cout << '\n';
             }
         }
+    }
+
+    if (environment.recipe_version)
+    {
+        print_environment(environment, false);
+        if (!environment.engine_setup.empty() || !environment.machine_installs.empty())
+        {
+            print_setup(environment, false);
+        }
+
+        return status;
     }
 
     if (!environment.reason.empty())
@@ -1242,8 +1324,10 @@ void write_environment_report(const fs::path &out, const EnvironmentPlan &plan,
 
     stream << ",\"requirements\":[";
     separator = "";
-    for (const auto &[id, inspection, from_engine] : report.verification.requirements)
+    for (const auto &dependency : report.verification.requirements)
     {
+        const auto &id = dependency.id;
+        const auto &inspection = dependency.inspection;
         stream << separator << "{\"kind\":" << json_string(environment::kind_name(id.kind))
                << ",\"name\":" << json_string(id.name)
                << ",\"required_version\":" << json_string(environment::version_text(inspection.required))
@@ -1313,7 +1397,7 @@ std::string activation_name(const environment::RequirementId &id)
 }
 
 void activate_environment(const EnvironmentPlan &plan, const EnvironmentInspection &verified,
-                          UnrealProcessContext &process)
+                          UnrealProcessContext &process, bool checkout_pending = false)
 {
     if (!verified.unresolved_recipe.empty())
     {
@@ -1331,15 +1415,25 @@ void activate_environment(const EnvironmentPlan &plan, const EnvironmentInspecti
     }
 
     const auto root = worker_dependency_root();
-    for (const auto &[id, inspection, from_engine] : verified.requirements)
+    for (size_t index = 0; index < verified.requirements.size(); ++index)
     {
+        const auto &dependency = verified.requirements[index];
+        const auto &id = dependency.id;
+        const auto &inspection = dependency.inspection;
+        if (checkout_pending && dependency.scope == DependencyScope::Checkout &&
+            plan.requirements[index].disposition == DependencyDisposition::Preparable &&
+            inspection.state == environment::InspectionState::missing)
+        {
+            continue;
+        }
+
         if (inspection.state != environment::InspectionState::satisfied)
         {
             throw std::runtime_error("Could not verify " + std::string(environment::kind_name(id.kind)) +
                                      " " + id.name + ": " + inspection.detected.detail);
         }
 
-        if (!from_engine)
+        if (!dependency.from_engine)
         {
             auto installation = dependency_installation(root, id);
             if (id.kind == environment::RequirementKind::tool)
@@ -1540,8 +1634,19 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
             prepare_environment(selected_plan, operator_profile, report);
             stop_if_cancelled();
             const auto selection = plan.environment_selection();
-            report.verification = inspect_workflow_environment(o, file, selection, true, source_engine);
-            activate_environment(selected_plan, report.verification, process);
+            const auto verify_dependencies = [&] {
+                if (!selected_plan.recipe_version)
+                {
+                    return inspect_workflow_environment(o, file, selection, true, source_engine != nullptr);
+                }
+
+                const auto current = inspect_unreal_engine(require_engine_root(o), plan.host());
+                return inspect_workflow_environment(o, file, selection, true, false, &current,
+                                                    selected_plan.engine_setup);
+            };
+            report.verification = verify_dependencies();
+            activate_environment(selected_plan, report.verification, process,
+                                 !selected_plan.engine_setup.empty());
             if (source_engine)
             {
                 if (!selected_plan.engine_setup.empty())
@@ -1552,6 +1657,11 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
 
                 prepare_unreal_source(*source_engine, plan.host(), plan.steps(), selected_plan.engine_setup,
                                       out / source_setup_directory, process);
+                if (selected_plan.recipe_version && !selected_plan.engine_setup.empty())
+                {
+                    report.verification = verify_dependencies();
+                    activate_environment(selected_plan, report.verification, process);
+                }
             }
 
             if (has_engine_steps)
@@ -1740,12 +1850,10 @@ int dispatch(const Options &o)
     const bool source_setup_requested = supports_unreal_source_setup(host) &&
                                         pipeline != file.pipelines.end() && !pipeline->second.steps.empty() &&
                                         pipeline->second.steps.front().operation == Operation::Setup;
-    // Source target rules can be inspected before the tools required to execute them exist.
-    // The existing checkout setup and run paths retain their execution preflights.
+    // A preview can inspect target rules before the tools required to execute them exist.
     const auto recipe = pipeline == file.pipelines.end() ? engine_default_environment
                                                          : pipeline->second.selected_environment();
-    const bool inspect_source_recipe = o.command != Command::Run && !source_setup_requested &&
-                                       supports_unreal_source_setup(host) && !engine_root(o).empty();
+    const bool inspect_source_recipe = supports_unreal_source_setup(host) && !engine_root(o).empty();
     const auto source_recipe_engine = [&]() -> const UnrealEngineLifecycle * {
         if (!inspect_source_recipe || !uses_engine_environment(environment_recipes(file), recipe))
         {
@@ -1757,15 +1865,17 @@ int dispatch(const Options &o)
             engine = inspect_unreal_engine(require_engine_root(o), host);
         }
 
-        return engine->distribution == UnrealBuildDistribution::SourceBuilt ? &*engine : nullptr;
+        const bool source_preview = o.command != Command::Run && !source_setup_requested &&
+                                    engine->distribution == UnrealBuildDistribution::SourceBuilt;
+        return source_preview || matches_unreal_source_recipe(*engine) ? &*engine : nullptr;
     };
     QualifyBuildTarget discovery;
     const auto qualify = [&](const build::BuildSpecification &spec, const ResolvedPackageOptions &package) {
         if (!discovery)
         {
-            discovery =
-                unreal_build_target_resolver(require_engine_root(o), unreal_project(o, file.engine), host,
-                                             source_setup_requested || source_recipe_engine() != nullptr);
+            discovery = unreal_build_target_resolver(
+                require_engine_root(o), unreal_project(o, file.engine), host,
+                source_setup_requested || (o.command != Command::Run && source_recipe_engine() != nullptr));
         }
 
         return discovery(spec, package);
@@ -1777,9 +1887,9 @@ int dispatch(const Options &o)
         });
         if (legacy_package != selected.steps.end() && !engine_root(o).empty())
         {
-            const auto metadata =
-                discover_unreal_targets(require_engine_root(o), unreal_project(o, file.engine), selected.host,
-                                        source_setup_requested || source_recipe_engine() != nullptr);
+            const auto metadata = discover_unreal_targets(
+                require_engine_root(o), unreal_project(o, file.engine), selected.host,
+                source_setup_requested || (o.command != Command::Run && source_recipe_engine() != nullptr));
             const auto decision = metadata.qualify(legacy_package->build->specification);
             if (decision.eligibility == UnrealTargetEligibility::Ambiguous)
             {
@@ -1789,7 +1899,8 @@ int dispatch(const Options &o)
 
         if (!engine_root(o).empty() && !selected.capabilities.empty())
         {
-            if (const auto *source = source_recipe_engine())
+            const auto *source = source_recipe_engine();
+            if (source && !source_setup_requested)
             {
                 return inspect_workflow_environment(o, file, selected, true, false, source);
             }
@@ -1808,8 +1919,17 @@ int dispatch(const Options &o)
             if (source_setup_requested && engine->distribution == UnrealBuildDistribution::SourceBuilt)
             {
                 auto preparation = inspect_unreal_source_setup(*engine, host, selected.steps);
-                auto evidence = inspect_workflow_environment(o, file, selected, true, true);
-                evidence.unresolved_recipe = std::move(preparation.blocker);
+                auto evidence = inspect_workflow_environment(o, file, selected, true, !source, source,
+                                                             preparation.actions);
+                if (source)
+                {
+                    evidence.checkout_blocker = std::move(preparation.blocker);
+                }
+                else
+                {
+                    evidence.unresolved_recipe = std::move(preparation.blocker);
+                }
+
                 evidence.engine_setup = std::move(preparation.actions);
                 return evidence;
             }
@@ -1846,7 +1966,14 @@ int dispatch(const Options &o)
         return evidence;
     };
 
-    PlanningOptions planning{.inspect = inspect, .qualify_build = qualify};
+    PlanningOptions planning{.inspect = inspect,
+                             .qualify_build = qualify,
+                             .find_machine_installation = [&](auto component, const auto &required) {
+                                 const provisioning::MachineInstallPolicy no_policy;
+                                 const auto *profile = operator_profile.get();
+                                 return provisioning::preview_machine_install(
+                                     component, required, profile ? profile->machine_install : no_policy);
+                             }};
     if (named_doctor)
     {
         planning.scope = PlanningScope::Workflow;
@@ -1859,6 +1986,14 @@ int dispatch(const Options &o)
     }
 
     const auto plan = dh::plan(file, o.name, std::span(&adapter, 1), host, planning);
+    if (o.command == Command::Run && !plan.environment().machine_installs.empty())
+    {
+        print_environment(plan.environment(), false);
+        print_setup(plan.environment(), false);
+        std::cout << machine_install_execution_blocker << '\n';
+        return unsatisfied_dependencies;
+    }
+
     const auto *report =
         engine && (!o.engine.empty() || engine->distribution != UnrealBuildDistribution::Unknown) ? &*engine
                                                                                                   : nullptr;

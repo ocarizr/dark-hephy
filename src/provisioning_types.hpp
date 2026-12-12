@@ -23,6 +23,75 @@ struct UnattendedInstaller
 
 using Payload = std::variant<StagedDirectory, ManagedArchive, UnattendedInstaller>;
 
+enum class MachineComponent
+{
+    Msvc,
+    WindowsSdk,
+    VcRuntime
+};
+
+enum class MachinePlatform
+{
+    Win64,
+    WinArm64
+};
+
+inline constexpr MachineComponent machine_components[]{MachineComponent::Msvc, MachineComponent::WindowsSdk,
+                                                       MachineComponent::VcRuntime};
+inline constexpr MachinePlatform machine_platforms[]{MachinePlatform::Win64, MachinePlatform::WinArm64};
+inline constexpr unsigned managed_install_revision = 1;
+
+constexpr std::string_view component_name(MachineComponent component)
+{
+    switch (component)
+    {
+    case MachineComponent::Msvc:
+        return "msvc";
+    case MachineComponent::WindowsSdk:
+        return "windows_sdk";
+    case MachineComponent::VcRuntime:
+        return "unreal_vc_runtime";
+    }
+
+    return {};
+}
+
+constexpr std::string_view platform_name(MachinePlatform platform)
+{
+    return platform == MachinePlatform::Win64 ? "Win64" : "WinArm64";
+}
+
+struct MachineInstallScope
+{
+    unsigned revision;
+    MachinePlatform platform;
+    MachineComponent component;
+    bool operator==(const MachineInstallScope &) const = default;
+};
+
+struct MachineInstallRecipe
+{
+    MachineInstallScope scope;
+    environment::Version version;
+    UnattendedInstaller payload;
+    std::vector<std::string> arguments;
+};
+
+struct MachineInstallPolicy
+{
+    std::map<std::string, MachineInstallRecipe> recipes;
+    std::map<std::string, MachineInstallScope> grants;
+};
+
+struct MachineInstallAction
+{
+    std::string recipe;
+    MachineInstallRecipe install;
+    static constexpr auto permission = "administrator";
+    static constexpr bool restart_possible = true;
+    static constexpr auto execution_authority = "unavailable";
+};
+
 struct Grant
 {
     environment::Version version;
@@ -65,6 +134,7 @@ struct Unavailable
 };
 
 using Preview = std::variant<Action, Unavailable>;
+using MachineInstallPreview = std::variant<MachineInstallAction, Unavailable>;
 
 constexpr std::string_view action_name(Provider provider)
 {
