@@ -274,10 +274,10 @@ TEST_CLASS(ProvisioningTests)
         Assert::IsFalse(fs::exists(marker));
     }
 
-    TEST_METHOD(ManagedInstallerReceivesWindowsProgramDataPath)
+    TEST_METHOD(ManagedInstallerReceivesWindowsAndProfileFolders)
     {
         const Worker worker;
-        const ManagedFixture installer(fixture_binary(), worker.target, "programdata");
+        const ManagedFixture installer(fixture_binary(), worker.target, "windows-folders");
         const auto result = installer.execute();
         const auto diagnostic = result.reason + " (exit " +
                                 std::to_string(result.exit_code.value_or(ERROR_GEN_FAILURE)) + ") " +

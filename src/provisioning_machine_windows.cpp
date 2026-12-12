@@ -323,6 +323,18 @@ std::wstring quote_argument(const std::wstring &value)
     return quoted.append(2 * slash_count, L'\\') + L"\"";
 }
 
+std::wstring windows_folder(int folder)
+{
+    wchar_t path[MAX_PATH]{};
+    const auto status = SHGetFolderPathW(nullptr, folder, nullptr, SHGFP_TYPE_DEFAULT, path);
+    if (FAILED(status) || !fs::path(path).is_absolute())
+    {
+        win_error("Cannot resolve a Windows folder for the managed installer", static_cast<DWORD>(status));
+    }
+
+    return path;
+}
+
 std::wstring installer_environment(const fs::path &scratch)
 {
     wchar_t windows[MAX_PATH]{};
@@ -332,19 +344,18 @@ std::wstring installer_environment(const fs::path &scratch)
         win_error("Cannot locate Windows for the managed installer");
     }
 
-    // Microsoft Setup expands the Windows shared data folder from this variable.
-    wchar_t data[MAX_PATH]{};
-    const auto status = SHGetFolderPathW(nullptr, CSIDL_COMMON_APPDATA, nullptr, SHGFP_TYPE_DEFAULT, data);
-    if (FAILED(status) || !fs::path(data).is_absolute())
-    {
-        win_error("Cannot locate ProgramData for the managed installer", static_cast<DWORD>(status));
-    }
-
+    // Setup uses both machine and per-user state. Resolve folders through Windows
+    // instead of passing the caller's environment to the elevated installer.
+    const auto data = windows_folder(CSIDL_COMMON_APPDATA);
     const std::wstring root(windows, length);
     std::wstring result;
-    for (const auto &entry : {L"PATH=" + root + L"\\System32;" + root, L"ProgramData=" + std::wstring(data),
-                              L"SystemRoot=" + root, L"TEMP=" + scratch.wstring(),
-                              L"TMP=" + scratch.wstring(), L"WINDIR=" + root})
+    for (const auto &entry :
+         {L"ALLUSERSPROFILE=" + data, L"APPDATA=" + windows_folder(CSIDL_APPDATA),
+          L"LOCALAPPDATA=" + windows_folder(CSIDL_LOCAL_APPDATA), L"PATH=" + root + L"\\System32;" + root,
+          L"ProgramData=" + data, L"ProgramFiles=" + windows_folder(CSIDL_PROGRAM_FILES),
+          L"ProgramFiles(x86)=" + windows_folder(CSIDL_PROGRAM_FILESX86), L"SystemRoot=" + root,
+          L"TEMP=" + scratch.wstring(), L"TMP=" + scratch.wstring(),
+          L"USERPROFILE=" + windows_folder(CSIDL_PROFILE), L"WINDIR=" + root})
     {
         result += entry;
         result += L'\0';

@@ -104,13 +104,17 @@ int wmain(int argc, wchar_t **argv)
             return 6;
         }
 
-        if (std::wstring_view(argv[3]) == L"programdata")
+        if (std::wstring_view(argv[3]) == L"windows-folders")
         {
-            const auto *data = _wgetenv(L"ProgramData");
-            if (!data || !fs::path(data).is_absolute() || !fs::is_directory(data))
+            for (const auto *name : {L"ALLUSERSPROFILE", L"APPDATA", L"LOCALAPPDATA", L"ProgramData",
+                                     L"ProgramFiles", L"ProgramFiles(x86)", L"USERPROFILE"})
             {
-                std::cerr << "Missing or invalid ProgramData directory\n";
-                return 8;
+                const auto *data = _wgetenv(name);
+                if (!data || !fs::path(data).is_absolute() || !fs::is_directory(data))
+                {
+                    std::wcerr << L"Missing or invalid installer directory for " << name << L'\n';
+                    return 8;
+                }
             }
         }
 
