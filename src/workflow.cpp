@@ -744,6 +744,7 @@ void plan_dependencies(EnvironmentPlan &result, const WorkflowEnvironment &selec
                        EnvironmentInspection evidence, const FindPreparation &find_preparation)
 {
     result.reason = std::move(evidence.unresolved_recipe);
+    result.recipe_version = evidence.recipe_version;
     bool unknown = !result.reason.empty();
     bool blocked = false;
     if (selected.setup)

@@ -140,7 +140,13 @@ bool readable_file(const fs::path &path)
     return true;
 }
 
-std::optional<Version> binary_version(const fs::path &path)
+enum class VersionResource
+{
+    File,
+    Product,
+};
+
+std::optional<Version> binary_version(const fs::path &path, VersionResource resource = VersionResource::File)
 {
     DWORD unused{};
     const auto size = GetFileVersionInfoSizeW(path.c_str(), &unused);
@@ -154,8 +160,10 @@ std::optional<Version> binary_version(const fs::path &path)
             if (VerQueryValueW(buffer.data(), L"\\", &data, &length) && length >= sizeof(VS_FIXEDFILEINFO))
             {
                 const auto *info = static_cast<const VS_FIXEDFILEINFO *>(data);
-                return Version{HIWORD(info->dwFileVersionMS), LOWORD(info->dwFileVersionMS),
-                               HIWORD(info->dwFileVersionLS), LOWORD(info->dwFileVersionLS)};
+                const auto product = resource == VersionResource::Product;
+                const auto high = product ? info->dwProductVersionMS : info->dwFileVersionMS;
+                const auto low = product ? info->dwProductVersionLS : info->dwFileVersionLS;
+                return Version{HIWORD(high), LOWORD(high), HIWORD(low), LOWORD(low)};
             }
         }
     }
@@ -254,8 +262,14 @@ bool complete_windows_sdk(const fs::path &include)
            readable_file(root / "bin" / version / "x64/rc.exe");
 }
 
-Observation observe_versioned_directories(std::span<const fs::path> roots, const VersionConstraint &required,
-                                          bool (*complete)(const fs::path &), std::string_view guidance)
+std::optional<Version> directory_version(const fs::path &candidate)
+{
+    return environment::parse_version(utf8(candidate.filename()));
+}
+
+Observation observe_versioned_directories(
+    std::span<const fs::path> roots, const VersionConstraint &required, bool (*complete)(const fs::path &),
+    std::string_view guidance, std::optional<Version> (*read_version)(const fs::path &) = directory_version)
 {
     std::optional<Version> detected;
     fs::path location;
@@ -274,7 +288,7 @@ Observation observe_versioned_directories(std::span<const fs::path> roots, const
                 continue;
             }
 
-            const auto version = environment::parse_version(utf8(candidate.filename()));
+            const auto version = read_version(candidate);
             if (!version)
             {
                 unknown_version = true;
@@ -299,6 +313,186 @@ Observation observe_versioned_directories(std::span<const fs::path> roots, const
     return {unknown_version ? ObservationState::undetectable : ObservationState::missing, detected,
             (unknown_version ? "Unrecognized installed version. " : "No complete x64 installation found. ") +
                 std::string(guidance)};
+}
+
+std::optional<Version> msvc_compiler_version(const fs::path &candidate)
+{
+    // Epic's UBT checks the product build number, which can differ from the toolset folder.
+    auto version = binary_version(candidate / "bin/Hostx64/x64/cl.exe", VersionResource::Product);
+    if (version && version->major != 0)
+    {
+        version->revision = 0;
+        return version;
+    }
+
+    return {};
+}
+
+Observation source_file(const fs::path &path, std::string_view remedy)
+{
+    if (!readable_file(path) || fs::file_size(path) == 0)
+    {
+        return {ObservationState::missing, {}, std::string(remedy) + " Verify " + utf8(path) + "."};
+    }
+
+    return {ObservationState::present, binary_version(path), utf8(path)};
+}
+
+Observation source_framework(const UnrealEngineLifecycle &engine, const VersionConstraint &required,
+                             std::string_view framework, bool (*complete)(const fs::path &))
+{
+    const auto hosts = unreal_detail::bundled_dotnet_hosts(engine.root, HostTarget::Windows);
+    if (hosts.size() != 1)
+    {
+        return {hosts.empty() ? ObservationState::missing : ObservationState::undetectable,
+                {},
+                "Restore a single bundled x64 .NET host with its shared frameworks using Epic's source "
+                "dependencies."};
+    }
+
+    const std::array roots{hosts.front().parent_path() / "shared" / framework};
+    return observe_versioned_directories(roots, required, complete,
+                                         "Restore the bundled .NET 10 framework under " + utf8(roots[0]) +
+                                             " using Epic's source dependencies.");
+}
+
+Observation visual_cpp_runtime(const fs::path &binaries)
+{
+    constexpr std::array runtime_files{"vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll"};
+    const auto complete = [&](const fs::path &directory) {
+        return std::ranges::all_of(runtime_files, [&](const auto *file) {
+            const auto path = directory / file;
+            return readable_file(path) && fs::file_size(path) != 0;
+        });
+    };
+    if (complete(binaries))
+    {
+        return {ObservationState::present, binary_version(binaries / runtime_files.front()),
+                "App-local VC++ runtime files at " + utf8(binaries)};
+    }
+
+    std::array<wchar_t, MAX_PATH> system{};
+    const auto count = GetSystemDirectoryW(system.data(), static_cast<UINT>(system.size()));
+    if (count == 0 || count >= system.size())
+    {
+        return {ObservationState::undetectable,
+                {},
+                "Cannot locate the x64 Windows system directory. Verify the VC++ v14 x64 Redistributable."};
+    }
+
+    const fs::path directory(system.data());
+    if (complete(directory))
+    {
+        return {ObservationState::present, binary_version(directory / runtime_files.front()),
+                "VC++ runtime files at " + utf8(directory)};
+    }
+
+    return {ObservationState::missing, {}, "Install the VC++ v14 x64 Redistributable for the editor."};
+}
+
+Observation source_observation(const UnrealEngineLifecycle &engine, const environment::RequirementId &id,
+                               const VersionConstraint &required)
+{
+    const auto &root = engine.root;
+    const auto binaries = root / "Engine/Binaries/Win64";
+    if (id.kind == RequirementKind::runtime)
+    {
+        if (id.name == unreal_vc_runtime)
+        {
+            return visual_cpp_runtime(binaries);
+        }
+
+        if (id.name == unreal_dotnet_runtime)
+        {
+            return source_framework(engine, required, "Microsoft.NETCore.App", [](const fs::path &path) {
+                return readable_file(path / "coreclr.dll") && readable_file(path / "hostpolicy.dll") &&
+                       readable_file(path / "System.Private.CoreLib.dll");
+            });
+        }
+
+        if (id.name == unreal_dotnet_desktop)
+        {
+            return source_framework(engine, required, "Microsoft.WindowsDesktop.App",
+                                    [](const fs::path &path) {
+                                        return readable_file(path / "PresentationFramework.dll") &&
+                                               readable_file(path / "System.Windows.Forms.dll");
+                                    });
+        }
+    }
+
+    if (id.kind == RequirementKind::tool)
+    {
+        if (id.name == msvc)
+        {
+            const auto roots = toolchain_roots();
+            return observe_versioned_directories(
+                roots, required, complete_msvc,
+                "Use a serviced Visual Studio 2026 14.50 x64 toolset. For a custom layout, set "
+                "DARKHEPHY_MSVC_ROOT to the VC/Tools/MSVC directory.",
+                msvc_compiler_version);
+        }
+
+        if (id.name == unreal_dotnet)
+        {
+            auto observation = bundled_dotnet(root, UnrealDotnetScope::Sdk);
+            if (observation.state != ObservationState::present ||
+                (observation.version && !required.accepts(*observation.version)))
+            {
+                observation.detail +=
+                    ". Restore one bundled x64 .NET 10 SDK using Epic's source dependencies.";
+            }
+
+            return observation;
+        }
+
+        if (id.name == unreal_automation_scripts)
+        {
+            const auto automation = unreal_detail::automation_tool_path(root);
+            if (!unreal_detail::automation_scripts_available(automation))
+            {
+                return {ObservationState::missing,
+                        {},
+                        "Build AutomationTool with Epic's RunUAT.bat -List. Verify the core and Win64 "
+                        "automation script assemblies."};
+            }
+
+            return {ObservationState::present, {}, utf8(automation.parent_path() / "AutomationScripts")};
+        }
+
+        struct CheckoutFile
+        {
+            std::string_view name;
+            fs::path path;
+            std::string_view remedy;
+        };
+
+        const CheckoutFile files[]{
+            {unreal_source_dependencies,
+             root / "Engine/Source/ThirdParty/zlib/1.3/lib/Win64/Release/zlibstatic.lib",
+             "Fetch the Win64 checkout dependencies using Epic's GitDependencies."},
+            {unreal_win64_platform,
+             root / "Engine/Source/Programs/UnrealBuildTool/Platform/Windows/UEBuildWindows.cs",
+             "Restore the tracked Win64 platform source for the selected revision."},
+            {unreal_build_tool, unreal_detail::build_tool_path(root),
+             "Build UnrealBuildTool using Epic's BuildUBT.bat."},
+            {unreal_automation_tool, unreal_detail::automation_tool_path(root),
+             "Build AutomationTool using Epic's RunUAT.bat -List."},
+            {unreal_editor, unreal_detail::editor_command_path(root, HostTarget::Windows),
+             "Build the Win64 Development UnrealEditor target."},
+            {unreal_shader_compile_worker, binaries / "ShaderCompileWorker.exe",
+             "Build the Win64 Development ShaderCompileWorker target."},
+            {unreal_pak, binaries / "UnrealPak.exe", "Build the Win64 Development UnrealPak target."},
+            {unreal_bootstrap_packaged_game, binaries / "BootstrapPackagedGame-Win64-Shipping.exe",
+             "Build the Win64 Shipping BootstrapPackagedGame target."},
+        };
+        if (const auto match = std::ranges::find(files, id.name, &CheckoutFile::name);
+            match != std::end(files))
+        {
+            return source_file(match->path, match->remedy);
+        }
+    }
+
+    return observe_unreal_requirement(root, id, required);
 }
 } // namespace
 
@@ -381,6 +575,27 @@ environment::Observation observe_unreal_requirement(const fs::path &root,
     }
 
     return {ObservationState::undetectable, {}, "No Unreal probe is defined for this requirement"};
+}
+
+environment::Observation observe_unreal_source_requirement(const UnrealEngineLifecycle &engine,
+                                                           const environment::RequirementId &id,
+                                                           const environment::VersionConstraint &required)
+{
+    const bool machine = id == environment::RequirementId{RequirementKind::tool, msvc} ||
+                         id == environment::RequirementId{RequirementKind::sdk, windows_sdk} ||
+                         id == environment::RequirementId{RequirementKind::runtime, unreal_vc_runtime};
+    Observation observed{ObservationState::undetectable, {}, {}};
+    try
+    {
+        observed = source_observation(engine, id, required);
+    }
+    catch (const std::runtime_error &error)
+    {
+        observed.detail = std::string(error.what()) + ". Check read access and retry doctor.";
+    }
+
+    observed.detail.insert(0, machine ? "Machine prerequisite. " : "Checkout prerequisite. ");
+    return observed;
 }
 } // namespace dh
 #endif

@@ -3047,6 +3047,142 @@ def test_installer_preview_requires_explicit_grant_and_never_launches(
     assert before == sorted(root.rglob("*"))
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Win64 source recipe")
+def test_source_recipe_inspects_selected_operations_before_editor_exists(
+    tmp_path, run, monkeypatch, build_variant_fixture
+):
+    engine, _, write, _, define, _ = build_variant_fixture
+    revision = "3eff67728f3af055923319b71972e86b39cc77bd"
+    write(
+        engine / "Engine/Build/Build.version",
+        '{"MajorVersion":5,"MinorVersion":9,"PatchVersion":0,"Changelist":0}',
+    )
+    head = engine / ".git/HEAD"
+    write(head, revision)
+    for binaries in (engine / "Engine/Binaries", engine / "UE5.sln"):
+        if binaries.is_dir():
+            shutil.rmtree(binaries)
+        elif binaries.exists():
+            binaries.unlink()
+
+    monkeypatch.setenv("DARKHEPHY_MSVC_ROOT", str(tmp_path / "missing-msvc"))
+    monkeypatch.setenv("DARKHEPHY_WINDOWS_SDK_ROOT", str(tmp_path / "missing-sdk"))
+    define('build { role = "game" }', recipe="")
+
+    def inspect(code, command="doctor"):
+        snapshot = {p: p.stat().st_mtime_ns for p in tmp_path.rglob("*")}
+        report = json.loads(run(command, "qa", "--json", code=code, stderr=""))
+        assert snapshot == {p: p.stat().st_mtime_ns for p in tmp_path.rglob("*")}
+        return report["engine_lifecycle"], report["environment"]
+
+    def rows(report):
+        return {row["name"]: row for row in report["requirements"]}
+
+    lifecycle, fresh = inspect(3)
+    assert lifecycle["state"] == "checkout"
+    assert lifecycle["changelist"] == 0
+    assert lifecycle["source_revision"] == revision
+    assert fresh["recipe_version"] == 1
+    assert fresh == inspect(3, "plan")[1]
+    fresh_rows = rows(fresh)
+    assert set(fresh_rows) == {
+        "msvc",
+        "windows_sdk",
+        "unreal_build_tool",
+        "unreal_dotnet",
+        "unreal_dotnet_runtime",
+        "unreal_source_dependencies",
+        "unreal_win64_platform",
+    }
+    for name in ("msvc", "windows_sdk"):
+        assert fresh_rows[name]["inspection"] == "missing"
+        assert fresh_rows[name]["detail"].startswith("Machine prerequisite.")
+
+    for name in ("unreal_build_tool", "unreal_source_dependencies"):
+        assert fresh_rows[name]["inspection"] == "missing"
+        assert fresh_rows[name]["detail"].startswith("Checkout prerequisite.")
+
+    sdk = tmp_path / "sdk"
+    monkeypatch.setenv("DARKHEPHY_WINDOWS_SDK_ROOT", str(sdk))
+    for version, state in (
+        ("10.0.22000.0", "incompatible"),
+        ("10.0.26100.0", "satisfied"),
+    ):
+        for component in (
+            f"Include/{version}/um/Windows.h",
+            f"Include/{version}/ucrt/corecrt.h",
+            f"Include/{version}/shared/sdkddkver.h",
+            f"Lib/{version}/um/x64/kernel32.lib",
+            f"Lib/{version}/ucrt/x64/libucrt.lib",
+            f"bin/{version}/x64/rc.exe",
+        ):
+            write(sdk / component)
+
+        windows_sdk = rows(inspect(3)[1])["windows_sdk"]
+        assert windows_sdk["inspection"] == state
+        assert windows_sdk["detected_version"] == version.removesuffix(".0")
+
+    monkeypatch.setenv("DARKHEPHY_MSVC_ROOT", "relative-msvc")
+    assert rows(inspect(3)[1])["msvc"]["inspection"] == "undetectable"
+
+    binaries = engine / "Engine/Binaries"
+    write(binaries / "DotNET/UnrealBuildTool/UnrealBuildTool.dll")
+    dotnet = binaries / "ThirdParty/DotNet/10.0/win-x64"
+    write(dotnet / "dotnet.exe")
+    write(dotnet / "sdk/9.0.100/dotnet.dll")
+    lifecycle, partial = inspect(3)
+    assert lifecycle["state"] == "partially_prepared"
+    assert rows(partial)["unreal_build_tool"]["inspection"] == "satisfied"
+    assert rows(partial)["unreal_dotnet"]["inspection"] == "incompatible"
+    write(binaries / "ThirdParty/DotNet/8.0/win-x64/dotnet.exe")
+    assert rows(inspect(3)[1])["unreal_dotnet"]["inspection"] == "undetectable"
+
+    define("validate", recipe="")
+    editor = binaries / "Win64"
+    for name in (
+        "UnrealEditor-Cmd.exe",
+        "ShaderCompileWorker.exe",
+        "vcruntime140.dll",
+        "vcruntime140_1.dll",
+        "msvcp140.dll",
+    ):
+        write(editor / name)
+
+    lifecycle, prepared = inspect(0)
+    assert lifecycle["state"] == "editor_available"
+    assert set(rows(prepared)) == {
+        "unreal_editor",
+        "unreal_shader_compile_worker",
+        "unreal_vc_runtime",
+    }
+
+    define('package { role = "client" }', recipe="")
+    _, package = inspect(3)
+    assert set(rows(package)) == set(fresh_rows) | set(rows(prepared)) | {
+        "unreal_automation_tool",
+        "unreal_automation_scripts",
+        "unreal_dotnet_desktop",
+        "unreal_pak",
+        "unreal_bootstrap_packaged_game",
+    }
+
+    for contents in ("", "f" * 40, "ref: refs/heads/release"):
+        write(head, contents)
+        if contents.startswith("ref:"):
+            write(
+                engine / ".git/packed-refs",
+                f"{revision} refs/heads/release\n{'f' * 40} refs/heads/release\n",
+            )
+
+        _, unknown = inspect(3)
+        assert unknown["status"] == "unknown"
+        assert "revision" in unknown["reason"]
+        assert revision in unknown["reason"]
+        assert "standalone" in unknown["reason"]
+
+    assert run("check", stderr="") == "Definition valid\n"
+
+
 def test_source_override_reports_checkout_and_partial_tools(
     tmp_path, run, monkeypatch, build_variant_fixture
 ):

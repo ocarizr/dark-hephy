@@ -1,6 +1,7 @@
 #pragma once
 
 #include "build.hpp"
+#include "environment.hpp"
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -29,6 +30,7 @@ struct UnrealEngineLifecycle
     UnrealBuildDistribution distribution = UnrealBuildDistribution::Unknown;
     UnrealEngineState state = UnrealEngineState::Unknown;
     std::optional<unsigned> changelist;
+    std::optional<environment::Version> source_version;
     std::optional<std::string> source_revision;
     std::optional<std::string> editor_build_id;
     std::filesystem::path project_files;

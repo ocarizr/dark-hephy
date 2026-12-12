@@ -255,6 +255,40 @@ TEST_CLASS(UnrealEnvironmentTests)
         }
     }
 
+    TEST_METHOD(SourceRecipeChecksServicedCompilerAndSdkRanges)
+    {
+        constexpr UnrealBuildIdentity source{
+            UnrealDistribution::Source, {5, 9, 0}, 0, "", {}, "3eff67728f3af055923319b71972e86b39cc77bd"};
+        constexpr Capability compile[]{Capability::Compilation};
+        const auto resolution = dh::resolve_unreal_environment(source, win64, win64, compile);
+        Assert::AreEqual(1u, resolution.recipe_version);
+        Assert::IsTrue(resolution.distribution == UnrealDistribution::Source);
+        const auto &requirements = std::get<ResolvedEnvironment>(resolution.requirements);
+        const auto &compiler_version = requirements.at(compiler).versions;
+        Assert::IsFalse(compiler_version.accepts({14, 50, 35722}));
+        Assert::IsTrue(compiler_version.accepts({14, 50, 35723}));
+        Assert::IsTrue(compiler_version.accepts({14, 50, 35739}));
+        Assert::IsFalse(compiler_version.accepts({14, 51, 0}));
+        const auto &sdk_version = requirements.at(sdk).versions;
+        Assert::IsFalse(sdk_version.accepts({10, 0, 22000}));
+        Assert::IsTrue(sdk_version.accepts({10, 0, 22621}));
+        Assert::IsTrue(sdk_version.accepts({10, 0, 26100}));
+        Assert::IsFalse(requirements.contains(editor));
+        Assert::IsFalse(requirements.contains(automation_tool));
+        Assert::IsFalse(requirements.contains(pak));
+
+        constexpr Capability build_editor[]{Capability::EditorBuild};
+        const auto editor_resolution = dh::resolve_unreal_environment(source, win64, win64, build_editor);
+        const auto &editor_requirements = std::get<ResolvedEnvironment>(editor_resolution.requirements);
+        Assert::IsTrue(editor_requirements.contains(automation_tool));
+        Assert::IsFalse(editor_requirements.contains(editor));
+
+        auto different = source;
+        different.changelist = 1;
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { dh::resolve_unreal_environment(different, win64, win64, {}); });
+    }
+
     TEST_METHOD(ComposesParsedCustomEnvironmentsAndReportsConflictsWithProvenance)
     {
         const auto definition = dh::parse(R"(format 1

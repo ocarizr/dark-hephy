@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.4.1
+
+### Added
+
+- Inspect the Win64 `engine.default` recipe for the official Unreal Engine 5.9.0 source checkout in named doctor and plan. The recipe identifies the checkout by its Git revision and CL 0 before the editor is built. It reports the machine and checkout prerequisites for the selected operations. [Source recipe and fresh-worker baseline](docs/unreal-source-prerequisites.md)
+
 ## 0.4.0
 
 ### Added
