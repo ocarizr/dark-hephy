@@ -1,8 +1,29 @@
 format 2
 
+parameter configuration { type = configuration default = development }
+
 engine unreal { project = "HarborGame/HarborGame.uproject" }
 
 pipeline build_game {
+  environment = @engine.default
   setup
-  build { role = game configuration = development }
+  build { role = game configuration = $configuration }
+}
+
+pipeline build_editor {
+  environment = @engine.default
+  setup
+  build { role = editor target = "HarborGameEditor" configuration = $configuration }
+}
+
+pipeline package_client {
+  environment = @engine.default
+  setup
+  package { role = client target = "HarborGameClient" configuration = $configuration }
+}
+
+pipeline package_server {
+  environment = @engine.default
+  setup
+  package { role = server target = "HarborGameServer" configuration = $configuration }
 }

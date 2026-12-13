@@ -88,17 +88,31 @@ Doctor and plan are read-only. They return 0 for a preparable plan and 3 for blo
 
 ## Run managed machine setup
 
-Use a dedicated Windows x64 worker with an already elevated administrator token. Run the installer phase with the explicit flag, then run the workflow from a standard worker.
+Use two identities on the same Windows x64 worker. The administrator stage calls the installed Dark Hephy executable directly. The standard stage has write access to the selected checkout, project and output. Give both stages read access to the same immutable definition revision and its imported modules, staged operator profile and explicit engine root. Resolve the workflow name and public inputs once in trusted CI orchestration. Pass captured public values with `--input NAME=VALUE` and keep secret bindings in the operator profile. Use the same argument list for both stages, including absolute `--file` and `--engine` paths.
 
 ~~~powershell
-# Already-elevated administrator worker
+# Render one argument list from the immutable job parameters.
+$darkhephy = 'D:/WorkerTools/DarkHephy/darkhephy.exe'
+$workflow = 'build_game'
+$common = @($workflow, '--file', 'D:/WorkerJobs/Harbor/Build.dh',
+            '--engine', 'D:/WorkerEngines/UE-5.9.0', '--input', 'configuration=development')
 $env:DARKHEPHY_PROFILE = 'D:/WorkerConfig/ue59.json'
-darkhephy run build_game --engine 'D:/WorkerEngines/UE-5.9.0' --managed-setup-only
 
-# Standard worker, after the machine phase succeeds
-$env:DARKHEPHY_PROFILE = 'D:/WorkerConfig/ue59.json'
-darkhephy run build_game --engine 'D:/WorkerEngines/UE-5.9.0'
+# Administrator stage on the selected worker.
+& $darkhephy run @common --managed-setup-only
+exit $LASTEXITCODE
 ~~~
+
+~~~powershell
+# Standard stage on the same worker, scheduled only after the administrator stage exits 0.
+# $darkhephy, $common and DARKHEPHY_PROFILE come from the same job parameters.
+& $darkhephy run @common --out 'D:/WorkerJobs/HarborResults/build-game'
+exit $LASTEXITCODE
+~~~
+
+Use a new output directory for each run and retain both stages' exit status and console log. Pin the same Dark Hephy version, definition commit, imported modules and public arguments across stages. The machine phase rechecks the selected source and final prerequisite state before returning success. The standard phase plans and verifies against its own fresh observations. An installer exit code or a previous log alone cannot establish readiness. A changed or unsupported source revision stops the workflow. A compatible prepared worker can use the standard phase directly. A workflow without `setup` requires an externally prepared environment.
+
+Checkout actions use GitDependencies directly, then prepare UBT, AutomationTool and any missing native helpers required by the selected capabilities. Dark Hephy inspects the source identity and requirements throughout preparation and checks tool and target readiness before engine work. A failed action or missing product stops dependent actions. A prepared checkout reuses its tools. Standard-worker runs retain `environment.json` and per-action logs and receipts when checkout preparation runs.
 
 | Baseline | Expected action |
 | --- | --- |

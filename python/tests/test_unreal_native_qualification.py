@@ -794,7 +794,7 @@ def source_pipeline(work, descriptor, cases):
 
 
 def verify_source_plan(
-    plan, engine, revision, changelist, role, target, *, operation="build"
+    plan, engine, revision, changelist, role, target, *, operation="build", setup=False
 ):
     lifecycle = plan["engine_lifecycle"]
     assert (
@@ -803,9 +803,14 @@ def verify_source_plan(
         lifecycle["source_revision"],
         lifecycle["changelist"],
     ) == (engine, "source", revision, changelist)
-    assert len(plan["steps"]) == 1
-    assert plan["steps"][0]["operation"] == operation
-    assert plan["steps"][0]["build"] == {
+    if setup:
+        prepare, step = plan["steps"]
+        assert prepare["operation"] == "setup"
+    else:
+        (step,) = plan["steps"]
+
+    assert step["operation"] == operation
+    assert step["build"] == {
         "role": role.lower(),
         "configuration": "development",
         "platform": "windows",
@@ -1000,18 +1005,24 @@ def test_source_package_receipt_rejects_mismatch(tmp_path, field, value):
 
 @pytest.fixture(scope="module")
 def harbor_source_package():
-    engine, work = qualification_paths("DARKHEPHY_QUALIFY_SOURCE_PACKAGE")
+    managed = bool(os.environ.get("DARKHEPHY_QUALIFY_SOURCE_LIFECYCLE"))
+    engine, work = qualification_paths(
+        "DARKHEPHY_QUALIFY_SOURCE_LIFECYCLE"
+        if managed
+        else "DARKHEPHY_QUALIFY_SOURCE_PACKAGE"
+    )
     version, revision = source_identity(engine, work)
     assert revision == SOURCE_UE59_REVISION
     assert tuple(version[key] for key in VERSION_KEYS) == (5, 9, 0, 0)
     descriptor = materialize(work / "p", engine=engine)
+    environment = "@engine.default setup" if managed else "@provisioned"
     (work / "Build.dh").write_text(
         f'format 2 engine unreal {{ project = "p/{descriptor.name}" }}\n'
         "environment provisioned {}\n"
-        "pipeline editor { environment = @provisioned "
+        f"pipeline editor {{ environment = {environment} "
         'build { role = editor target = "HarborGameEditor" } }\n'
         + "".join(
-            f"pipeline {role.lower()} {{ environment = @provisioned "
+            f"pipeline {role.lower()} {{ environment = {environment} "
             f"package {{ role = {role.lower()} platform = windows "
             f'configuration = development target = "{target}" }} }}\n'
             for role, target, _ in SOURCE_PACKAGE_CASES
@@ -1025,9 +1036,20 @@ def harbor_source_package():
             run_cli(engine, work, name, command, role.lower(), "--json")
             report = read_json(work / f"{name}.stdout.log")
             verify_source_plan(
-                report, engine, revision, 0, role, target, operation="package"
+                report,
+                engine,
+                revision,
+                0,
+                role,
+                target,
+                operation="package",
+                setup=managed,
             )
             assert report["environment"]["status"] == "ready"
+            if managed:
+                assert report["environment"]["recipe_version"] == 1
+                assert report["steps"][0]["setup"]["actions"] == []
+
             lifecycle = report["engine_lifecycle"]
             assert "package" not in lifecycle["blockers"]
 
@@ -1067,6 +1089,15 @@ def harbor_source_package():
     )
     invoke(work, "dotnet-version", [Path(lifecycle["dotnet_hosts"][0]), "--version"])
     invoke(work, "cli-version", [Path(os.environ["DARKHEPHY_BINARY"]), "--version"])
+    if managed:
+        for workflow in (
+            "editor",
+            *(role.lower() for role, _, _ in SOURCE_PACKAGE_CASES),
+        ):
+            name = f"machine-{workflow}"
+            run_cli(engine, work, name, "run", workflow, "--managed-setup-only")
+            assert "already satisfied" in (work / f"{name}.stdout.log").read_text()
+
     run_cli(
         engine,
         work,
@@ -1077,12 +1108,48 @@ def harbor_source_package():
         "b",
         timeout=SOURCE_BUILD_TIMEOUT,
     )
+    if managed:
+        run_cli(
+            engine,
+            work,
+            "editor-warm",
+            "run",
+            "editor",
+            "--out",
+            "w",
+            timeout=SOURCE_BUILD_TIMEOUT,
+        )
+        for product in ("b", "w"):
+            report = read_json(work / product / "environment.json")
+            assert report["status"] == "verified"
+            assert "source_setup" not in report
+            assert report["preparation"] == []
+            step = work / product / "step-2"
+            result = read_json(step / "build-result.json")
+            assert (result["outcome"], result["exit_code"]) == ("succeeded", 0)
+            receipt = read_json(step / result["receipt"])
+            verify_source_receipt(receipt, version, "Editor", "HarborGameEditor")
+            assert Path(result["engine_root"]) == engine
+            assert (
+                Path(result["engine_launch"])
+                == engine / "Engine/Binaries/Win64/UnrealEditor.exe"
+            )
+
     generate_maps(descriptor, engine, work / "m")
-    return engine, work, descriptor, version, lifecycle
+    return engine, work, descriptor, version, lifecycle, managed
 
 
 def qualify_source_package(
-    engine, work, descriptor, version, lifecycle, role, target, platform_root, output
+    engine,
+    work,
+    descriptor,
+    version,
+    lifecycle,
+    managed,
+    role,
+    target,
+    platform_root,
+    output,
 ):
     pipeline = role.lower()
     run_cli(
@@ -1095,7 +1162,7 @@ def qualify_source_package(
         output,
         timeout=SOURCE_BUILD_TIMEOUT,
     )
-    step = work / output / "step-1"
+    step = work / output / ("step-2" if managed else "step-1")
     result = read_json(step / "package-result.json")
     assert (result["outcome"], result["exit_code"]) == ("succeeded", 0)
     assert result["identity"] == {

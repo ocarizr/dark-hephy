@@ -96,7 +96,17 @@ jobs:
           $ext = if ($IsWindows) { '.exe' } else { '' }
 
           $env:DARKHEPHY_BINARY = "$dir/darkhephy$ext"
-          python -m pytest python
+          if ($IsWindows) {
+            # Check the denied administrator path before exercising standard-worker workflows.
+            python -m pytest python/tests/test_cli.py -k managed_source_install_policy
+            if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+            }
+
+            & ./.github/scripts/run-windows-cli-tests.ps1
+          } else {
+            python -m pytest python
+          }
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push'
         with:
