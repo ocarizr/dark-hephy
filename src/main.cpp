@@ -383,6 +383,12 @@ void print_package_options(const dh::ResolvedPackageOptions &options)
     if (options.strict)
     {
         std::cout << separator << "\"strict\":" << (*options.strict ? "true" : "false");
+        separator = ",";
+    }
+
+    if (options.name)
+    {
+        std::cout << separator << "\"name\":" << artifacts::json_string(*options.name);
     }
 
     std::cout << '}';
@@ -833,7 +839,7 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
             print_build(*step.build, true);
         }
 
-        if (!step.package.scenes.empty() || step.package.boot || step.package.strict)
+        if (!step.package.scenes.empty() || step.package.boot || step.package.strict || step.package.name)
         {
             print_package_options(step.package);
         }
@@ -850,7 +856,13 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
             }
 
             std::cout << ",\"package_step\":" << effect.package_step
-                      << ",\"identity\":" << artifacts::identity_json(effect.request.planned_build) << '}';
+                      << ",\"identity\":" << artifacts::identity_json(effect.request.planned_build);
+            if (effect.request.logical_name)
+            {
+                std::cout << ",\"name\":" << artifacts::json_string(*effect.request.logical_name);
+            }
+
+            std::cout << '}';
         }
 
         if (step.operation == Operation::Setup)
@@ -1999,6 +2011,12 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
         }
 
         const auto &engine = installed.value();
+        if (step.package.source_revision &&
+            unreal_project_revision(engine.project) != step.package.source_revision)
+        {
+            throw std::runtime_error("Project source revision changed after resolving package.name");
+        }
+
         const auto requested = publication_products.find(index);
         auto *verified = requested == publication_products.end() ? nullptr : &requested->second;
         std::cout << name << " -> " << product << std::endl;
@@ -2354,14 +2372,54 @@ int dispatch(const Options &o)
         return evidence;
     };
 
+    const auto package_naming = [&](const ResolvedBuild &build, std::span<const ContextInterpolation> parts) {
+        PackageNamingEvidence evidence;
+        const auto needs = [&](BuildContextVariable key) {
+            return std::ranges::find(parts, key, &ContextInterpolation::key) != parts.end();
+        };
+        if (needs(BuildContextVariable::Revision))
+        {
+            evidence.source_revision = unreal_project_revision(unreal_project(o, file.engine));
+        }
+
+        if (needs(BuildContextVariable::EngineVersion) && !engine_root(o).empty())
+        {
+            if (!engine)
+            {
+                engine = inspect_unreal_engine(require_engine_root(o), host);
+            }
+
+            if (engine->version)
+            {
+                evidence.engine_version = environment::version_text(*engine->version);
+            }
+        }
+
+        if (needs(BuildContextVariable::Target) && !build.target && !engine_root(o).empty())
+        {
+            const auto discovery = discover_unreal_targets(
+                require_engine_root(o), unreal_project(o, file.engine), host,
+                source_setup_requested || (o.command != Command::Run && source_recipe_engine() != nullptr));
+            const auto selected = discovery.qualify(build.specification);
+            if (selected.target)
+            {
+                evidence.target = selected.target->name;
+            }
+        }
+
+        return evidence;
+    };
+
     PlanningOptions planning{.inspect = inspect,
                              .qualify_build = qualify,
-                             .find_machine_installation = [&](auto component, const auto &required) {
-                                 const provisioning::MachineInstallPolicy no_policy;
-                                 const auto *profile = operator_profile.get();
-                                 return provisioning::preview_machine_install(
-                                     component, required, profile ? profile->machine_install : no_policy);
-                             }};
+                             .find_machine_installation =
+                                 [&](auto component, const auto &required) {
+                                     const provisioning::MachineInstallPolicy no_policy;
+                                     const auto *profile = operator_profile.get();
+                                     return provisioning::preview_machine_install(
+                                         component, required, profile ? profile->machine_install : no_policy);
+                                 },
+                             .inspect_package_naming = package_naming};
     if (named_doctor)
     {
         planning.scope = PlanningScope::Workflow;

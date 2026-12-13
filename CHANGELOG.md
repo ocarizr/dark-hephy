@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.5.4
+
+### Added
+
+- Name format 2 package artifacts with a literal, a public string variable or a template using per-package build context and public inputs. Plans and package reports show the resolved name. Directory publication preserves existing keys, drop paths and receipts. [Package naming](docs/language-format-2.md#package-artifact-names)
+
 ## 0.5.3
 
 ### Changed

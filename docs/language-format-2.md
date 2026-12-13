@@ -69,7 +69,8 @@ step          = "setup" | "validate" | "test"
               | "publish", "{", "to", "=", ref_value, "}" | consume ;
 build_field   = ( "role" | "configuration" | "platform" ), "=", enum_value
               | "target", "=", string_value ;
-package_field = "scenes", "=", ref_array | "boot", "=", ref_value
+package_field = "name", "=", string_value
+              | "scenes", "=", ref_array | "boot", "=", ref_value
               | "strict", "=", bool_value ;
 ref_array     = "[", [ ref_value, { ",", ref_value } ], "]" ;
 
@@ -92,7 +93,7 @@ A `string_char` is an unescaped Unicode scalar other than a double quote, backsl
 
 ### String templates
 
-Use `${name}` or `${alias.name}` inside a quoted template to render a public value. Templates are valid in `let` initializers, `string` parameter defaults, and the string-valued fields `engine.project`, `engine.scenes` asset IDs, directory store `path`, environment requirement `version`, and build or package `target`. Imports and `env("NAME")` require literal strings. Provider IDs, resource references and other structural fields use their original grammar. Operator profile values and provider identities have no template evaluation.
+Use `${name}` or `${alias.name}` inside a quoted template to render a public value. Templates are valid in `let` initializers, `string` parameter defaults, and the string-valued fields `engine.project`, `engine.scenes` asset IDs, directory store `path`, environment requirement `version`, build or package `target`, and `package.name`. Imports and `env("NAME")` require literal strings. Provider IDs, resource references and other structural fields use their original grammar. Operator profile values and provider identities have no template evaluation.
 
 Each placeholder uses the lexical scope of the template. A pipeline-local name shadows an entry global. A global used from a pipeline still resolves its own placeholders in the entry scope. An imported template uses its declaring module's scope. Qualified reads can access only exports. Forward references work in templates, and placeholders participate in cycle checks, including those in overridden defaults.
 
@@ -210,13 +211,39 @@ The [Harbor QA worker example](ci.md#typed-harbor-qa) uses an imported configura
 
 Copy the [interpolated drop definition](../examples/interpolated-drop/Build.dh) above a Harbor project with the declared map, or adjust the project path and map for your project. The directory store resolves `artifacts/${branch}/${build_number}` relative to the definition. Set `DARKHEPHY_INPUT_BRANCH` on the worker or use `--input branch=preview`. The example defaults to branch `local` and build number `1`.
 
-On a qualified Win64 Launcher installation, use the same inputs and engine root for plan and run. The run verifies the selected scene in the strict package before publishing under `artifacts/preview/42`. The directory still needs to satisfy the operator's store grant when a profile is active.
+On a qualified Win64 Launcher installation, use the same inputs and engine root for plan and run. The package name resolves to `Harbor-Win64-Development-42`. The run verifies the selected scene before publishing under `artifacts/preview/42`. The directory still needs to satisfy the operator's store grant when a profile is active.
 
 ```text
 darkhephy check --input branch=preview --input build_number=42
 darkhephy plan qa_drop --engine UE_ROOT --input branch=preview --input build_number=42 --json
 darkhephy run qa_drop --engine UE_ROOT --input branch=preview --input build_number=42
 ```
+
+### Package artifact names
+
+In format 2, `package.name` accepts a quoted filename stem, a direct string read such as `$label`, or a quoted template. For the HarborGame project, `name = "${project}-${platform}-${configuration}-${build_number}"` resolves to `HarborGame-Win64-Development-42` with `build_number` set to 42. A template can combine contextual reads with local, global, imported and parameter values. Public input precedence applies to declared environment sources, CI and `--input`.
+
+Read build-context values directly in `package.name` with `$name` for a string read or `${name}` for interpolation. Each read uses the package that contains it. A public or secret definition with the same unqualified name makes the read ambiguous in this field. Existing definitions and references elsewhere retain their usual scope. A qualified reference such as `${labels.project}` continues to resolve to the module member.
+
+| Name | Type | Value |
+| --- | --- | --- |
+| `project` | String | Project descriptor filename stem, such as `HarborGame`. |
+| `engine` | String | Engine display name `Unreal`. |
+| `engine_version` | String | Major, minor and patch from the selected engine's `Build.version`, such as `5.9.0`. |
+| `target` | String | Qualified Unreal target for this package. A bare package can read it when engine and project metadata identify the target. |
+| `role` | String | Resolved role, such as `Game`, `Client` or `Server`. |
+| `platform` | String | Native build platform `Win64`, `Linux` or `Mac`. |
+| `configuration` | String | Resolved configuration, such as `Development`, `DebugGame` or `Shipping`. |
+| `revision` | String | Git HEAD object ID from the checkout containing the project descriptor, when readable. |
+| `changelist` | Integer | Project source changelist. This read reports that the value is unavailable with the current adapter. |
+
+`check` validates the field, its types and the available filename components. It can accept required inputs and build-context reads that will be resolved later. Named `doctor`, `plan` and `run` resolve the selected package using their supplied inputs and available metadata. If a requested value is unavailable, the diagnostic identifies the read. Project source facts are independent of the engine's Git revision and engine changelist.
+
+The resolved name must be one portable filename stem. Dark Hephy rejects empty names, path traversal and separators, invalid or reserved Windows names, trailing dots or spaces, control characters, unresolved interpolation and direct or indirect secret reads before package or publication effects.
+
+Omitting the name uses the qualified project target when one is selected, or the project stem for a project-default package or stock engine target. Defaults append the native platform and configuration. The Game, Client and Server stems can be `HarborGame-Win64-Development`, `HarborGameClient-Win64-Development` and `HarborGameServer-Win64-Development`. The Editor product convention uses `HarborGameEditor-Win64-Development`. Editor remains build-only. The fallback appends a role suffix only when needed. An explicit target keeps its exact spelling.
+
+JSON plans and named doctor reports show the stem in `package.name` and `publish.name` where applicable. Run reports record it in `package-result.json` for ordinary packages or `inventory.json` for selected-scene packages. Providers own their output extensions. Upgrading a format 2 definition adds naming evidence while preserving Unreal output filenames, immutable content keys, directory drop paths and historical receipt bytes. Format 1 retains its existing behavior.
 
 ## Secret stores and inputs
 
@@ -248,6 +275,7 @@ The catalog below covers the shipped user-pipeline operations. The type column s
 | `build.configuration`, `package.configuration` | Bare enum member `debug`, `debuggame`, `development`, `test` or `shipping`. Editor builds reject Test and Shipping. | Quoted member. Defaults to Development. |
 | `build.platform`, `package.platform` | Bare enum member `windows`, `linux` or `macos`. An explicit value must match the host desktop platform. | Quoted member. Defaults to the host desktop platform. |
 | `build.target`, `package.target` | Optional quoted exact Unreal target name matching `[A-Za-z_][A-Za-z0-9_]*`. | Same spelling. Omitted selects the target automatically under adapter rules. |
+| `package.name` | Optional filename stem as a literal, string read or template. | Available in format 2. |
 | `package.scenes` | Optional ordered, nonempty array of distinct scene references. | Array of quoted scene aliases. Omitted delegates selection to project settings. |
 | `package.boot` | Optional scene reference that must also occur in this package's explicit `scenes` array. | Quoted scene alias. Omitted leaves the boot map unoverridden. |
 | `package.strict` | Optional boolean. `true` requires explicit `scenes` and requests verification. | Same spelling. Omitted requests no strict verification. |

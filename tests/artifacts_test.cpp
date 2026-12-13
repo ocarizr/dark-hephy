@@ -106,7 +106,8 @@ artifact::Receipt publish_directory(const fs::path &destination, std::string sto
 {
     artifact::DirectoryProvider provider(destination);
     const artifact::PublicationRequest request{std::move(store), fixture.manifest.product,
-                                               fixture.manifest.origin.build.value()};
+                                               fixture.manifest.origin.build.value(),
+                                               fixture.manifest.logical_name};
     const auto product =
         artifact::testing::ProductFixture::verified(fixture.manifest, fixture.stage, fixture.legacy_schema1);
     return artifact::publish_verified(provider, request, product, checkpoint);
@@ -335,11 +336,39 @@ pipeline drop { package { scenes = [@harbor] strict = $verify } publish { to = @
         Assert::IsTrue(provider.name == request.logical_name);
         Assert::IsTrue(first.content == second.content);
 
-        artifact::DirectoryProvider directory(fixture.store);
-        const auto verified = artifact::testing::ProductFixture::verified(manifest, fixture.stage);
-        Assert::ExpectException<std::invalid_argument>(
-            [&] { artifact::publish_verified(directory, request, verified); });
-        Assert::IsFalse(fs::exists(fixture.store));
+        manifest.logical_name = "wrong-name";
+        Assert::ExpectException<std::invalid_argument>([&] { publish(); });
+        request.logical_name = manifest.logical_name = "release";
+        Assert::IsTrue(publish().content == first.content);
+        request.logical_name = "../unsafe";
+        Assert::ExpectException<std::invalid_argument>([&] { publish(); });
+        Assert::AreEqual(size_t{3}, provider.calls);
+    }
+
+    TEST_METHOD(DefaultLogicalNamesDistinguishProductsAndPreserveExactTargets)
+    {
+        using dh::build::BuildRole;
+        auto origin = test_manifest({}).origin;
+        origin.project = "HarborGame.uproject";
+        origin.build->target.reset();
+        Assert::IsTrue(artifact::default_logical_name(artifact::GamePackage{BuildRole::Game}, origin) ==
+                       "HarborGame-Win64-Development");
+        origin.build->role = BuildRole::Client;
+        Assert::IsTrue(artifact::default_logical_name(artifact::GamePackage{BuildRole::Client}, origin) ==
+                       "HarborGameClient-Win64-Development");
+        origin.build->role = BuildRole::Server;
+        Assert::IsTrue(artifact::default_logical_name(artifact::GamePackage{BuildRole::Server}, origin) ==
+                       "HarborGameServer-Win64-Development");
+        origin.build->role = BuildRole::Editor;
+        origin.project = "HarborGameEditor.uproject";
+        Assert::IsTrue(artifact::default_logical_name(artifact::EditorBundle{}, origin) ==
+                       "HarborGameEditor-Win64-Development");
+        origin.project = "HarborGame.uproject";
+        Assert::IsTrue(artifact::default_logical_name(artifact::EditorBundle{}, origin) ==
+                       "HarborGameEditor-Win64-Development");
+        origin.build->target = "StudioTools";
+        Assert::IsTrue(artifact::default_logical_name(artifact::EditorBundle{}, origin) ==
+                       "StudioTools-Win64-Development");
     }
 
     TEST_METHOD(CommitsBytesAndReplaysTheSameReceipt)
@@ -350,7 +379,19 @@ pipeline drop { package { scenes = [@harbor] strict = $verify } publish { to = @
                          file.sha256.c_str());
         Assert::IsTrue(file.bytes == 3);
         const auto first = publish_directory(fixture.store, "qa", fixture.product);
-        const auto second = publish_directory(fixture.store, "qa", fixture.product);
+        artifact::DirectoryProvider provider(fixture.store);
+        auto manifest = fixture.product.manifest;
+        const auto rename = [&](std::string name) {
+            manifest.logical_name = std::move(name);
+            const auto product = artifact::testing::ProductFixture::verified(manifest, fixture.stage);
+            const artifact::PublicationRequest request{"qa", manifest.product, *manifest.origin.build,
+                                                       manifest.logical_name};
+            return artifact::publish_verified(provider, request, product);
+        };
+        const auto second = rename("Harbor-preview");
+        const auto third = rename("Harbor-release");
+        Assert::IsTrue(first.content == second.content && first.content == third.content);
+        Assert::IsTrue(first.location.reference == third.location.reference);
         constexpr std::string_view existing_manifest =
             R"({"schema":2,"store":"qa","type":"unreal-selected-scene-pak","identity":{"engine":"unreal","role":"game","configuration":"development","platform":"windows","architecture":"x64","target":"Harbor","engine_build":"fixture-engine-build"},"files":[{"path":"game/artifact.pak","bytes":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}]})";
         const auto existing_key = artifact::sha256(existing_manifest);
@@ -439,6 +480,7 @@ pipeline drop { package { scenes = [@harbor] strict = $verify } publish { to = @
         const auto old_evidence = artifact::measure(marker);
 
         fixture.product.legacy_schema1 = true;
+        fixture.product.manifest.logical_name = "Harbor-legacy";
         fixture.product.manifest.origin.build = Identity{
             "test-engine",     BuildRole::Game, BuildConfiguration::Development, TargetPlatform::Windows,
             Architecture::X64, "Harbor",        "fixture-engine-build"};

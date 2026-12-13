@@ -549,7 +549,7 @@ StagedGame staged_game(const fs::path &stage, const fs::path &project, const dh:
     auto binary = name;
     if (configuration != BuildConfiguration::Development)
     {
-        binary += "-Win64-" + std::string(dh::unreal_target_metadata::configuration_label(configuration));
+        binary += "-Win64-" + std::string(dh::build::configuration_label(configuration));
     }
 
     const auto platform_root = stage / windows_game_stage;
@@ -587,7 +587,7 @@ std::optional<std::string> staged_target(const fs::path &engine, const fs::path 
     std::string suffix;
     if (identity.configuration != dh::build::BuildConfiguration::Development)
     {
-        suffix = "-Win64-" + std::string(metadata::configuration_label(identity.configuration));
+        suffix = "-Win64-" + std::string(dh::build::configuration_label(identity.configuration));
     }
 
     std::set<std::string> targets;
@@ -663,9 +663,10 @@ void write_inventory(const fs::path &output, const SelectedPackageBuild &build,
                      const dh::build::Identity &identity, const fs::path &boot_executable,
                      const dh::ExpectedPackages &expected, const StageInventory &inventory,
                      const dh::PackageComparison &comparison, std::string_view status,
-                     std::optional<bool> booted, const std::vector<std::string> &errors)
+                     std::optional<bool> booted, const std::vector<std::string> &errors,
+                     const std::optional<std::string> &name)
 {
-    const auto config = dh::unreal_target_metadata::configuration_label(identity.configuration);
+    const auto config = dh::build::configuration_label(identity.configuration);
     std::ostringstream report;
     report << "{\n\"schema\":1,\n\"status\":" << json_string(status)
            << ",\n\"engine\":" << json_string(build.label)
@@ -677,6 +678,11 @@ void write_inventory(const fs::path &output, const SelectedPackageBuild &build,
     if (identity.target)
     {
         report << ",\n\"target\":" << json_string(*identity.target);
+    }
+
+    if (name)
+    {
+        report << ",\n\"name\":" << json_string(*name);
     }
 
     if (!boot_executable.empty())
@@ -854,9 +860,14 @@ class StrictPackageVerification
         artifacts::Manifest manifest{artifacts::GamePackage{identity.role},
                                      {.project = utf8(source.filename()),
                                       .build = std::move(identity),
-                                      .engine_revision = std::move(engine_revision)},
+                                      .engine_revision = std::move(engine_revision),
+                                      .source_provider = options.source_revision
+                                                             ? std::optional(artifacts::SourceProvider::Git)
+                                                             : std::nullopt,
+                                      .source_revision = options.source_revision},
                                      std::move(files),
-                                     std::move(qualification)};
+                                     std::move(qualification),
+                                     options.name};
         return {std::move(manifest), stage, legacy_schema1};
     }
 };
@@ -946,7 +957,7 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
     {
         errors.emplace_back(e.what());
         write_inventory(output, *build, identity, boot_executable, expected, inventory, comparison, "failed",
-                        booted, errors);
+                        booted, errors, options.name);
         return 1;
     }
 
@@ -1053,7 +1064,8 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
 
     const bool ok = errors.empty() && comparison.missing.empty() && (!strict || comparison.verified());
     write_inventory(output, *build, identity, boot_executable, expected, inventory, comparison,
-                    ok ? (strict ? "verified" : "selection-checked") : "failed", booted, errors);
+                    ok ? (strict ? "verified" : "selection-checked") : "failed", booted, errors,
+                    options.name);
     if (ok && strict && verified)
     {
         const bool legacy_schema1 =

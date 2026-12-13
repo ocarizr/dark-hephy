@@ -62,6 +62,9 @@ struct Origin
     std::optional<std::string> source_revision{};
 };
 
+std::string default_logical_name(const ProductDescriptor &product, const Origin &origin);
+void validate_logical_name(std::string_view name);
+
 struct FileEvidence
 {
     std::uint64_t bytes;
@@ -83,6 +86,7 @@ struct Manifest
     Origin origin;
     FileInventory files;
     std::optional<StrictGameQualification> strict_game{};
+    std::optional<std::string> logical_name{};
 };
 
 struct ContentIdentity

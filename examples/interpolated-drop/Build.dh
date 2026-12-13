@@ -16,6 +16,10 @@ engine unreal {
 store qa { provider = directory path = "artifacts/${branch}/${build_number}" }
 
 pipeline qa_drop {
-    package { scenes = [@harbor] strict = true }
+    package {
+        name = "${project}-${platform}-${configuration}-${build_number}"
+        scenes = [@harbor]
+        strict = true
+    }
     publish { to = @qa }
 }

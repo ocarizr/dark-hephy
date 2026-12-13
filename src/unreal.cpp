@@ -461,8 +461,8 @@ fs::path named_package_receipt(const UnrealTools &tools, const ResolvedBuild &va
     auto stem = *variant.target;
     if (spec.configuration != build::BuildConfiguration::Development)
     {
-        stem += "-" + std::string(platform) + "-" +
-                std::string(metadata::configuration_label(spec.configuration));
+        stem +=
+            "-" + std::string(platform) + "-" + std::string(build::configuration_label(spec.configuration));
     }
 
     const auto binaries = fs::path("Binaries") / platform;
@@ -524,8 +524,9 @@ fs::path named_package_receipt(const UnrealTools &tools, const ResolvedBuild &va
     return receipt;
 }
 
-int package_variant(const UnrealTools &tools, const ResolvedBuild &variant, HostTarget host,
-                    const fs::path &project, const fs::path &output, const UnrealProcessContext &process)
+int package_variant(const UnrealTools &tools, const ResolvedBuild &variant,
+                    const ResolvedPackageOptions &options, HostTarget host, const fs::path &project,
+                    const fs::path &output, const UnrealProcessContext &process)
 {
     using artifacts::json_string;
     const bool stock_target =
@@ -564,6 +565,11 @@ int package_variant(const UnrealTools &tools, const ResolvedBuild &variant, Host
              << ",\"stage\":" << json_string(package_stage_directory)
              << ",\"archive\":" << json_string(package_archive_directory)
              << ",\"outcome\":" << json_string(outcome);
+        if (options.name)
+        {
+            file << ",\"name\":" << json_string(*options.name);
+        }
+
         if (exit_code)
         {
             file << ",\"exit_code\":" << *exit_code;
@@ -695,19 +701,19 @@ std::vector<std::string> unreal_detail::package_variant_arguments(const Resolved
     }
 
     const bool server = spec.role == BuildRole::Server;
-    std::vector<std::string> args{
-        "BuildCookRun",
-        "-project=" + utf8(project),
-        (server ? "-serverplatform=" : "-platform=") + std::string(build_platform_name(host)),
-        (server ? "-serverconfig=" : "-clientconfig=") +
-            std::string(unreal_target_metadata::configuration_label(spec.configuration)),
-        "-build",
-        "-cook",
-        "-stage",
-        "-pak",
-        "-package",
-        "-unattended",
-        "-nop4"};
+    std::vector<std::string> args{"BuildCookRun",
+                                  "-project=" + utf8(project),
+                                  (server ? "-serverplatform=" : "-platform=") +
+                                      std::string(build_platform_name(host)),
+                                  (server ? "-serverconfig=" : "-clientconfig=") +
+                                      std::string(build::configuration_label(spec.configuration)),
+                                  "-build",
+                                  "-cook",
+                                  "-stage",
+                                  "-pak",
+                                  "-package",
+                                  "-unattended",
+                                  "-nop4"};
     if (variant.target)
     {
         args.emplace_back("-target=" + *variant.target);
@@ -761,6 +767,11 @@ int execute(const UnrealTools &tools, const ResolvedStep &step, HostTarget targe
             throw std::invalid_argument("Unreal package variant needs a qualified target");
         }
 
+        if (step.package.name)
+        {
+            artifacts::validate_logical_name(*step.package.name);
+        }
+
         validate_package_variant(variant.specification, step.package);
         if (!step.package.scenes.empty() || step.package.boot || step.package.strict.value_or(false))
         {
@@ -775,7 +786,7 @@ int execute(const UnrealTools &tools, const ResolvedStep &step, HostTarget targe
 
         if (variant.target)
         {
-            return package_variant(tools, variant, target, project, output, process);
+            return package_variant(tools, variant, step.package, target, project, output, process);
         }
     }
 
@@ -835,6 +846,27 @@ int execute(const UnrealTools &tools, const ResolvedStep &step, HostTarget targe
 
     auto args = package_arguments(utf8(project), utf8(output), target);
     args.insert(args.begin(), utf8(tools.automation));
-    return launch(tools.dotnet, args, process) == 0 && has_package_files(output) ? 0 : 1;
+    const auto exit_code = launch(tools.dotnet, args, process);
+    const bool succeeded = exit_code == 0 && has_package_files(output);
+    if (step.package.name && fs::is_directory(output))
+    {
+        using artifacts::json_string;
+        const auto report = output / package_report_filename;
+        if (fs::exists(fs::symlink_status(report)))
+        {
+            throw std::runtime_error("Package output collides with package-result.json");
+        }
+
+        std::ofstream file(report, std::ios::binary);
+        file.exceptions(std::ios::badbit | std::ios::failbit);
+        const ResolvedBuild legacy{build::resolve(build::BuildOperation::Package, {}, target)};
+        file << "{\"name\":" << json_string(*step.package.name)
+             << ",\"identity\":" << artifacts::identity_json(legacy.identity(unreal_provider))
+             << ",\"archive\":\".\",\"outcome\":" << json_string(succeeded ? "succeeded" : "failed")
+             << ",\"exit_code\":" << exit_code << "}\n";
+        file.close();
+    }
+
+    return succeeded ? 0 : 1;
 }
 } // namespace dh

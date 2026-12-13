@@ -50,6 +50,8 @@ struct ResolvedPackageOptions
     std::vector<ResolvedScene> scenes;
     std::optional<ResolvedScene> boot;
     std::optional<bool> strict;
+    std::optional<std::string> name{};
+    std::optional<std::string> source_revision{};
     bool operator==(const ResolvedPackageOptions &) const = default;
 };
 
@@ -156,6 +158,17 @@ using FindMachineInstallation = std::function<provisioning::MachineInstallPrevie
 using QualifyBuildTarget =
     std::function<std::string(const build::BuildSpecification &, const ResolvedPackageOptions &)>;
 
+struct PackageNamingEvidence
+{
+    std::optional<std::string> target{};
+    std::optional<std::string> engine_version{};
+    std::optional<std::string> source_revision{};
+    std::optional<std::int64_t> source_changelist{};
+};
+
+using InspectPackageNaming =
+    std::function<PackageNamingEvidence(const ResolvedBuild &, std::span<const ContextInterpolation>)>;
+
 enum class PlanningScope
 {
     Definition,
@@ -169,6 +182,7 @@ struct PlanningOptions
     QualifyBuildTarget qualify_build{};
     PlanningScope scope = PlanningScope::Definition;
     FindMachineInstallation find_machine_installation{};
+    InspectPackageNaming inspect_package_naming{};
 };
 
 struct PlannedDependency
