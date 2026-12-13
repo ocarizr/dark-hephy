@@ -237,7 +237,9 @@ pipeline both {
         }
 
         const auto first = artifact::export_zip(product, output);
-        Assert::IsTrue(first.path == output / "Harbor-Win64-Development.zip");
+        Assert::IsTrue(first.path.filename() == "Harbor-Win64-Development.zip");
+        Assert::IsTrue(fs::equivalent(first.path.parent_path(), output),
+                       L"The export belongs to the requested directory.");
         Assert::IsTrue(first.archive == artifact::measure(first.path));
         Assert::IsTrue(first.content == artifact::content_identity(manifest));
         Assert::IsTrue(first.archive == artifact::verify_zip(first.path, manifest.files));
