@@ -304,4 +304,12 @@
     <DisplayString>{name} ({role})</DisplayString>
     <Expand><Item Name="Evidence">evidence</Item></Expand>
   </Type>
+  <Type Name="dh::artifacts::ZipExport">
+    <DisplayString>{path} ({archive.bytes} bytes)</DisplayString>
+    <Expand>
+      <Item Name="Path">path</Item>
+      <Item Name="Archive evidence">archive</Item>
+      <Item Name="Content identity">content</Item>
+    </Expand>
+  </Type>
 </AutoVisualizer>

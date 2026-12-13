@@ -31,6 +31,7 @@ enum class BuildStepField
     Boot,
     Strict,
     Name,
+    Archive,
 };
 
 enum class StoreField
@@ -70,7 +71,8 @@ constexpr FieldSpec<BuildStepField> build_fields[]{
     {BuildStepField::Role, "role"},         {BuildStepField::Configuration, "configuration"},
     {BuildStepField::Platform, "platform"}, {BuildStepField::Target, "target"},
     {BuildStepField::Scenes, "scenes"},     {BuildStepField::Boot, "boot"},
-    {BuildStepField::Strict, "strict"},     {BuildStepField::Name, "name"}};
+    {BuildStepField::Strict, "strict"},     {BuildStepField::Name, "name"},
+    {BuildStepField::Archive, "archive"}};
 constexpr build::BuildRole build_roles[]{build::BuildRole::Game, build::BuildRole::Editor,
                                          build::BuildRole::Client, build::BuildRole::Server,
                                          build::BuildRole::Program};
@@ -1335,7 +1337,7 @@ class Reader
         {
             const auto field_start = location();
             const auto field = read_field(build_fields, seen, !explicit_values());
-            if ((field == BuildStepField::Name &&
+            if (((field == BuildStepField::Name || field == BuildStepField::Archive) &&
                  (!explicit_values() || step.operation != Operation::Package)) ||
                 (step.operation == Operation::Build &&
                  (field == BuildStepField::Scenes || field == BuildStepField::Boot ||
@@ -1395,6 +1397,16 @@ class Reader
             case BuildStepField::Boot:
                 step.package.boot = reference_field("a scene reference");
                 break;
+            case BuildStepField::Archive: {
+                const auto literal = identifier_value("a bare archive format");
+                if (literal.value != "zip")
+                {
+                    fail("unknown package archive format: " + literal.value, literal.source);
+                }
+
+                step.package.archive = Located<PackageArchive>{PackageArchive::Zip, literal.source};
+                break;
+            }
             case BuildStepField::Name: {
                 auto name = string_field();
                 step.package.name = Located<PackageName>{{std::move(name.value)}, name.source};

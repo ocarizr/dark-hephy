@@ -52,6 +52,7 @@ struct ResolvedPackageOptions
     std::optional<bool> strict;
     std::optional<std::string> name{};
     std::optional<std::string> source_revision{};
+    std::optional<PackageArchive> archive{};
     bool operator==(const ResolvedPackageOptions &) const = default;
 };
 

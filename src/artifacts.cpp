@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstring>
 #include <limits>
 #include <optional>
 #include <set>
@@ -235,7 +236,7 @@ constexpr auto lock_poll_interval = std::chrono::milliseconds(100);
 class DirectoryPins
 {
   public:
-    explicit DirectoryPins(const fs::path &root)
+    explicit DirectoryPins(const fs::path &root, bool create = true)
     {
         try
         {
@@ -244,7 +245,7 @@ class DirectoryPins
             {
                 require_component(utf8(component));
                 current /= component;
-                if (!is_share_root(current) && inspect_path(current) == PathKind::Missing)
+                if (create && !is_share_root(current) && inspect_path(current) == PathKind::Missing)
                 {
                     fs::create_directory(current);
                 }
@@ -528,6 +529,523 @@ void validate_files(const FileInventory &files)
 }
 
 #ifdef _WIN32
+// Stored entries have a canonical layout. Sizes equal the uncompressed sizes,
+// names use UTF-8, and timestamps are fixed to the first valid DOS date.
+constexpr std::uint32_t local_signature = 0x04034b50;
+constexpr std::uint32_t central_signature = 0x02014b50;
+constexpr std::uint32_t zip64_end_signature = 0x06064b50;
+constexpr std::uint32_t zip64_locator_signature = 0x07064b50;
+constexpr std::uint32_t end_signature = 0x06054b50;
+constexpr std::uint16_t zip_version = 20;
+constexpr std::uint16_t zip64_version = 45;
+constexpr std::uint16_t utf8_flag = 1 << 11;
+constexpr std::uint16_t stored_method = 0;
+constexpr std::uint16_t first_dos_date = (1 << 5) | 1;
+constexpr std::uint16_t zip64_extra_id = 1;
+constexpr std::uint32_t zip32_limit = UINT32_MAX;
+constexpr std::uint16_t zip16_limit = UINT16_MAX;
+constexpr size_t local_crc_offset = 14;
+constexpr std::uint32_t crc_polynomial = 0xedb88320;
+constexpr std::uint64_t zip64_end_body_bytes = 44;
+
+constexpr auto crc_table = [] {
+    std::array<std::uint32_t, 256> table{};
+    std::uint32_t index = 0;
+    for (auto &entry : table)
+    {
+        auto crc = index++;
+        for (int bit = 0; bit != 8; ++bit)
+        {
+            crc = (crc >> 1) ^ ((crc & 1) ? crc_polynomial : 0);
+        }
+
+        entry = crc;
+    }
+
+    return table;
+}();
+
+class EntryDigest
+{
+  public:
+    void add(std::span<const unsigned char> bytes)
+    {
+        hash.add(bytes);
+        for (const auto byte : bytes)
+        {
+            crc = (crc >> 8) ^ crc_table[(crc ^ byte) & 0xff];
+        }
+    }
+
+    std::uint32_t verify(const FileEvidence &evidence, std::string_view name)
+    {
+        if (hash.finish() != evidence.sha256)
+        {
+            throw std::runtime_error("ZIP entry digest mismatch: " + std::string(name));
+        }
+
+        return ~crc;
+    }
+
+  private:
+    Sha256 hash;
+    std::uint32_t crc = UINT32_MAX;
+};
+
+struct ZipEntry
+{
+    std::string_view name;
+    std::uint64_t bytes;
+    std::uint64_t offset;
+    std::uint32_t crc = 0;
+};
+
+class ZipRecord
+{
+  public:
+    void word(std::uint16_t value)
+    {
+        integer(value);
+    }
+
+    void dword(std::uint32_t value)
+    {
+        integer(value);
+    }
+
+    void qword(std::uint64_t value)
+    {
+        integer(value);
+    }
+
+    void name(std::string_view value)
+    {
+        bytes.insert(bytes.end(), value.begin(), value.end());
+    }
+
+    std::vector<unsigned char> bytes;
+
+  private:
+    template <class UInt> void integer(UInt value)
+    {
+        for (size_t byte = 0; byte != sizeof(UInt); ++byte)
+        {
+            bytes.push_back(static_cast<unsigned char>(value & 0xff));
+            value >>= 8;
+        }
+    }
+};
+
+ZipRecord entry_record(const ZipEntry &entry, bool central)
+{
+    const bool large_size = entry.bytes >= zip32_limit;
+    const bool large_offset = central && entry.offset >= zip32_limit;
+    const auto version = large_size || large_offset ? zip64_version : zip_version;
+    const auto extra_data = static_cast<std::uint16_t>((large_size ? 2 * sizeof(std::uint64_t) : 0) +
+                                                       (large_offset ? sizeof(std::uint64_t) : 0));
+    const auto size_field = large_size ? zip32_limit : static_cast<std::uint32_t>(entry.bytes);
+    ZipRecord record;
+    record.dword(central ? central_signature : local_signature);
+    if (central)
+    {
+        record.word(version); // Created on a DOS-compatible system.
+    }
+
+    record.word(version);
+    record.word(utf8_flag);
+    record.word(stored_method);
+    record.word(0); // DOS time.
+    record.word(first_dos_date);
+    record.dword(entry.crc);
+    record.dword(size_field);
+    record.dword(size_field);
+    record.word(static_cast<std::uint16_t>(entry.name.size()));
+    record.word(extra_data ? static_cast<std::uint16_t>(2 * sizeof(std::uint16_t) + extra_data) : 0);
+    if (central)
+    {
+        record.word(0);  // Comment length.
+        record.word(0);  // Disk number.
+        record.word(0);  // Internal attributes.
+        record.dword(0); // External attributes. All members are regular files.
+        record.dword(large_offset ? zip32_limit : static_cast<std::uint32_t>(entry.offset));
+    }
+
+    record.name(entry.name);
+    if (extra_data)
+    {
+        record.word(zip64_extra_id);
+        record.word(extra_data);
+    }
+
+    if (large_size)
+    {
+        record.qword(entry.bytes);
+        record.qword(entry.bytes);
+    }
+
+    if (large_offset)
+    {
+        record.qword(entry.offset);
+    }
+
+    return record;
+}
+
+ZipRecord end_records(size_t count, std::uint64_t start, std::uint64_t end)
+{
+    const auto size = end - start;
+    ZipRecord record;
+    if (count >= zip16_limit || size >= zip32_limit || start >= zip32_limit)
+    {
+        record.dword(zip64_end_signature);
+        record.qword(zip64_end_body_bytes);
+        record.word(zip64_version);
+        record.word(zip64_version);
+        record.dword(0); // This disk.
+        record.dword(0); // Central directory disk.
+        record.qword(count);
+        record.qword(count);
+        record.qword(size);
+        record.qword(start);
+        record.dword(zip64_locator_signature);
+        record.dword(0); // End record disk.
+        record.qword(end);
+        record.dword(1); // Total disks.
+    }
+
+    const auto short_count = static_cast<std::uint16_t>(std::min<size_t>(count, zip16_limit));
+    record.dword(end_signature);
+    record.word(0);
+    record.word(0);
+    record.word(short_count);
+    record.word(short_count);
+    record.dword(static_cast<std::uint32_t>(std::min<std::uint64_t>(size, zip32_limit)));
+    record.dword(static_cast<std::uint32_t>(std::min<std::uint64_t>(start, zip32_limit)));
+    record.word(0); // Archive comment length.
+    return record;
+}
+
+std::uint64_t file_position(const File &file, const fs::path &path, DWORD origin = FILE_CURRENT,
+                            std::uint64_t offset = 0)
+{
+    LARGE_INTEGER result{};
+    if (offset > static_cast<std::uint64_t>(std::numeric_limits<LONGLONG>::max()) ||
+        !SetFilePointerEx(file.get(), LARGE_INTEGER{.QuadPart = static_cast<LONGLONG>(offset)}, &result,
+                          origin))
+    {
+        windows_error("Cannot seek ZIP file", path);
+    }
+
+    return static_cast<std::uint64_t>(result.QuadPart);
+}
+
+DWORD read_zip_bytes(const File &file, const fs::path &path, std::span<unsigned char> bytes)
+{
+    DWORD count = 0;
+    if (!ReadFile(file.get(), bytes.data(), static_cast<DWORD>(bytes.size()), &count, nullptr))
+    {
+        windows_error("Cannot read ZIP data", path);
+    }
+
+    return count;
+}
+
+void read_exact(const File &file, const fs::path &path, std::span<unsigned char> bytes)
+{
+    if (read_zip_bytes(file, path, bytes) != bytes.size())
+    {
+        throw std::runtime_error("Truncated ZIP data or staged input: " + utf8(path));
+    }
+}
+
+void require_eof(const File &file, const fs::path &path)
+{
+    std::array<unsigned char, 1> extra{};
+    if (read_zip_bytes(file, path, extra) != 0)
+    {
+        throw std::runtime_error("Unexpected trailing ZIP data or staged input: " + utf8(path));
+    }
+}
+
+void write_record(const File &file, const fs::path &path, const ZipRecord &record)
+{
+    write_bytes(file, record.bytes.data(), static_cast<DWORD>(record.bytes.size()), path);
+}
+
+void check_zip_name_lengths(const FileInventory &inventory)
+{
+    for (const auto &[name, evidence] : inventory)
+    {
+        if (name.size() > zip16_limit)
+        {
+            throw std::invalid_argument("Artifact path exceeds the ZIP filename limit: " + name);
+        }
+    }
+}
+
+void check_zip_stage(const fs::path &root, const FileInventory &inventory, DirectoryPins *pins,
+                     const std::function<void()> &checkpoint)
+{
+    size_t observed = 0;
+    for (const auto &entry : fs::recursive_directory_iterator(root))
+    {
+        if (checkpoint)
+        {
+            checkpoint();
+        }
+
+        if (inspect_path(entry.path()) == PathKind::Directory)
+        {
+            if (pins)
+            {
+                pins->pin(entry.path());
+            }
+
+            continue;
+        }
+
+        const auto name = utf8(entry.path().lexically_relative(root));
+        if (!inventory.contains(name))
+        {
+            throw std::runtime_error("Unexpected staged artifact file: " + name);
+        }
+
+        ++observed;
+    }
+
+    if (observed != inventory.size())
+    {
+        throw std::runtime_error("Missing staged artifact files");
+    }
+}
+
+template <class Transfer>
+void transfer_entry(std::span<unsigned char> buffer, std::uint64_t bytes,
+                    const std::function<void()> &checkpoint, const Transfer &transfer)
+{
+    while (bytes != 0)
+    {
+        if (checkpoint)
+        {
+            checkpoint();
+        }
+
+        const auto chunk = static_cast<size_t>(std::min<std::uint64_t>(bytes, buffer.size()));
+        transfer(buffer.first(chunk));
+        bytes -= chunk;
+    }
+}
+
+void write_zip(const File &output, const fs::path &path, const fs::path &stage,
+               const FileInventory &inventory, const std::function<void()> &checkpoint)
+{
+    std::vector<ZipEntry> entries;
+    entries.reserve(inventory.size());
+    std::vector<unsigned char> buffer(copy_buffer_bytes);
+    for (const auto &[name, evidence] : inventory)
+    {
+        if (checkpoint)
+        {
+            checkpoint();
+        }
+
+        const auto source = stage / from_utf8(name);
+        const File input(source, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING);
+        ZipEntry entry{name, evidence.bytes, file_position(output, path)};
+        write_record(output, path, entry_record(entry, false));
+        EntryDigest digest;
+        transfer_entry(buffer, entry.bytes, checkpoint, [&](auto chunk) {
+            read_exact(input, source, chunk);
+            digest.add(chunk);
+            write_bytes(output, chunk.data(), static_cast<DWORD>(chunk.size()), path);
+        });
+        require_eof(input, source);
+        entry.crc = digest.verify(evidence, name);
+        const auto end = file_position(output, path);
+        file_position(output, path, FILE_BEGIN, entry.offset + local_crc_offset);
+        ZipRecord crc;
+        crc.dword(entry.crc);
+        write_record(output, path, crc);
+        file_position(output, path, FILE_BEGIN, end);
+        entries.push_back(entry);
+    }
+
+    const auto central_start = file_position(output, path);
+    for (const auto &entry : entries)
+    {
+        if (checkpoint)
+        {
+            checkpoint();
+        }
+
+        write_record(output, path, entry_record(entry, true));
+    }
+
+    write_record(output, path, end_records(entries.size(), central_start, file_position(output, path)));
+    flush(output, path);
+}
+
+class ZipReader
+{
+  public:
+    ZipReader(const File &input, const fs::path &path) : input(input), path(path)
+    {
+    }
+
+    void read(std::span<unsigned char> bytes)
+    {
+        read_exact(input, path, bytes);
+        hash.add(bytes);
+        position += bytes.size();
+    }
+
+    void expect(const ZipRecord &expected)
+    {
+        std::vector<unsigned char> actual(expected.bytes.size());
+        read(actual);
+        if (actual != expected.bytes)
+        {
+            throw std::runtime_error("ZIP structure does not match the inventory: " + utf8(path));
+        }
+    }
+
+    FileEvidence finish()
+    {
+        require_eof(input, path);
+        return {position, hash.finish()};
+    }
+
+    std::uint64_t position = 0;
+
+  private:
+    const File &input;
+    const fs::path &path;
+    Sha256 hash;
+};
+
+FileEvidence read_zip(const File &input, const fs::path &path, const FileInventory &inventory,
+                      const std::function<void()> &checkpoint)
+{
+    ZipReader reader(input, path);
+    std::vector<ZipEntry> entries;
+    entries.reserve(inventory.size());
+    std::vector<unsigned char> buffer(copy_buffer_bytes);
+    // Walk records from byte zero using independently known names and sizes. ZIP offsets
+    // and lengths are never trusted for reads. Every central and end record is checked.
+    for (const auto &[name, evidence] : inventory)
+    {
+        if (checkpoint)
+        {
+            checkpoint();
+        }
+
+        ZipEntry entry{name, evidence.bytes, reader.position};
+        auto expected = entry_record(entry, false);
+        std::vector<unsigned char> header(expected.bytes.size());
+        reader.read(header);
+        const auto crc_bytes = std::span(header).subspan<local_crc_offset, sizeof(entry.crc)>();
+        for (size_t byte = 0; byte != crc_bytes.size(); ++byte)
+        {
+            entry.crc |= static_cast<std::uint32_t>(crc_bytes[byte]) << (byte * 8);
+        }
+
+        expected = entry_record(entry, false);
+        if (header != expected.bytes)
+        {
+            throw std::runtime_error("Invalid ZIP local record: " + std::string(name));
+        }
+
+        EntryDigest digest;
+        transfer_entry(buffer, entry.bytes, checkpoint, [&](auto chunk) {
+            reader.read(chunk);
+            digest.add(chunk);
+        });
+        if (entry.crc != digest.verify(evidence, name))
+        {
+            throw std::runtime_error("ZIP entry CRC mismatch: " + std::string(name));
+        }
+
+        entries.push_back(entry);
+    }
+
+    const auto central_start = reader.position;
+    for (const auto &entry : entries)
+    {
+        if (checkpoint)
+        {
+            checkpoint();
+        }
+
+        reader.expect(entry_record(entry, true));
+    }
+
+    reader.expect(end_records(entries.size(), central_start, reader.position));
+    return reader.finish();
+}
+
+fs::path zip_temporary_path(const fs::path &directory)
+{
+    std::array<unsigned char, 16> token{};
+    if (BCryptGenRandom(nullptr, token.data(), static_cast<ULONG>(token.size()),
+                        BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
+    {
+        throw std::runtime_error("Cannot reserve a private ZIP filename");
+    }
+
+    std::string name = ".archive-";
+    for (const auto byte : token)
+    {
+        name += lower_hex[byte >> 4];
+        name += lower_hex[byte & 15];
+    }
+
+    return directory / (name + ".tmp");
+}
+
+class PrivateZip
+{
+  public:
+    explicit PrivateZip(const fs::path &directory)
+        : path(zip_temporary_path(directory)), file(path, GENERIC_WRITE | DELETE, FILE_SHARE_READ, CREATE_NEW)
+    {
+    }
+
+    ~PrivateZip()
+    {
+        if (!committed)
+        {
+            FILE_DISPOSITION_INFO remove{TRUE};
+            SetFileInformationByHandle(file.get(), FileDispositionInfo, &remove, sizeof(remove));
+        }
+    }
+
+    void commit(const fs::path &destination)
+    {
+        const auto target = win32_path(destination).native();
+        const auto bytes = target.size() * sizeof(wchar_t);
+        std::vector<unsigned char> storage(sizeof(FILE_RENAME_INFO) + bytes);
+        auto *rename = reinterpret_cast<FILE_RENAME_INFO *>(storage.data());
+        rename->ReplaceIfExists = FALSE;
+        rename->RootDirectory = nullptr;
+        rename->FileNameLength = static_cast<DWORD>(bytes);
+        std::memcpy(rename->FileName, target.data(), bytes);
+
+        if (!SetFileInformationByHandle(file.get(), FileRenameInfo, rename,
+                                        static_cast<DWORD>(storage.size())))
+        {
+            windows_error("Cannot commit ZIP export without replacement", destination);
+        }
+
+        committed = true;
+    }
+
+    const fs::path path;
+    const File file;
+
+  private:
+    bool committed = false;
+};
+
 constexpr unsigned content_identity_schema = 1;
 
 std::string files_json(const FileInventory &files)
@@ -1068,6 +1586,91 @@ const Manifest &VerifiedProduct::manifest() const
 const fs::path &VerifiedProduct::stage() const
 {
     return stage_path;
+}
+
+std::string zip_filename(std::string_view stem)
+{
+    validate_logical_name(stem);
+    return std::string(stem) + ".zip";
+}
+
+FileEvidence verify_zip(const fs::path &path, const FileInventory &inventory,
+                        const std::function<void()> &checkpoint)
+{
+#ifdef _WIN32
+    validate_files(inventory);
+    check_zip_name_lengths(inventory);
+    const auto absolute = fs::absolute(path).make_preferred();
+    require_component(utf8(absolute.filename()));
+    const DirectoryPins pins(absolute.parent_path(), false);
+    const File file(absolute, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING);
+    return read_zip(file, absolute, inventory, checkpoint);
+#else
+    (void)path;
+    (void)inventory;
+    (void)checkpoint;
+    throw std::runtime_error("Verified ZIP export requires Windows");
+#endif
+}
+
+ZipExport export_zip(const VerifiedProduct &product, const fs::path &directory,
+                     const std::function<void()> &checkpoint)
+{
+#ifdef _WIN32
+    const auto &manifest = product.manifest();
+    validate_manifest(manifest);
+    const auto &inventory = manifest.files;
+    check_zip_name_lengths(inventory);
+    const auto name =
+        zip_filename(manifest.logical_name ? *manifest.logical_name
+                                           : default_logical_name(manifest.product, manifest.origin));
+    const auto stage_path = fs::absolute(product.stage()).make_preferred();
+    const auto output_path = fs::absolute(directory).make_preferred();
+    check_directories(stage_path, true);
+    check_directories(output_path, false);
+    DirectoryPins source_pins(stage_path, false);
+    const auto stage = fs::canonical(stage_path);
+    const auto output = fs::weakly_canonical(output_path);
+    if (contains_path(stage, output) || contains_path(output, stage))
+    {
+        throw std::invalid_argument("ZIP export directory overlaps the verified artifact stage");
+    }
+
+    check_zip_stage(stage, inventory, &source_pins, checkpoint);
+    const DirectoryPins output_pins(output_path);
+    if (fs::canonical(output_path) != output)
+    {
+        throw std::invalid_argument("ZIP export directory changed during preparation");
+    }
+
+    const auto destination = output / from_utf8(name);
+    if (inspect_path(destination) != PathKind::Missing)
+    {
+        throw std::runtime_error("ZIP export already exists: " + utf8(destination));
+    }
+
+    const auto content = identify_content(manifest);
+    // Keep the incomplete file beside the export directory, on the same pinned volume.
+    PrivateZip archive(output.parent_path());
+    write_zip(archive.file, archive.path, stage, inventory, checkpoint);
+    const File reopened(archive.path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                        OPEN_EXISTING);
+    const auto evidence = read_zip(reopened, archive.path, inventory, checkpoint);
+    check_zip_stage(stage, inventory, nullptr, checkpoint);
+    if (checkpoint)
+    {
+        checkpoint();
+    }
+
+    ZipExport result{destination, evidence, content};
+    archive.commit(destination);
+    return result;
+#else
+    (void)product;
+    (void)directory;
+    (void)checkpoint;
+    throw std::runtime_error("Verified ZIP export requires Windows");
+#endif
 }
 
 Receipt publish_verified(PublicationProvider &provider, const PublicationRequest &request,

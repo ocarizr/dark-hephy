@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 from typing import NamedTuple
+from zipfile import ZIP_STORED, ZipFile
 
 import pytest
 
@@ -692,9 +693,9 @@ def test_win64_scene_inventory_through_cli(build: LauncherBuild, destination: st
     definition.write_text(
         'format 2\nengine unreal { project = "fixture/Shore.uproject" '
         f'scenes = {{ quay = "{REQUESTED}" farther = "{SECOND}" }} }}\n'
-        "pipeline exact { package { scenes = [@quay] boot = @quay strict = true } "
+        "pipeline exact { package { scenes = [@quay] boot = @quay strict = true archive = zip } "
         "publish { to = @qa } publish { to = @qa } }\n"
-        "pipeline verify { package { scenes = [@quay] boot = @quay strict = true } }\n"
+        'pipeline verify { package { name = "Shore QA" scenes = [@quay] boot = @quay strict = true archive = zip } }\n'
         "pipeline selected { package { scenes = [@quay, @farther] boot = @quay strict = false } }\n"
         "pipeline edges { package package { scenes = [@quay] strict = true } validate publish { to = @qa } }\n"
         f'store qa {{ provider = directory path = "{store_path}" }}\n',
@@ -734,6 +735,14 @@ def test_win64_scene_inventory_through_cli(build: LauncherBuild, destination: st
         "boot": {"name": "quay", "asset_id": REQUESTED},
         "strict": True,
         "name": "Shore-Win64-Development",
+        "archive": {"format": "zip", "path": "exports/Shore-Win64-Development.zip"},
+    }
+    assert "exports/Shore-Win64-Development.zip" in cli("plan", "exact").stdout
+    custom = cli("plan", "verify", "--json")
+    assert custom.returncode == 0, custom.stderr
+    assert json.loads(custom.stdout)["steps"][0]["package"]["archive"] == {
+        "format": "zip",
+        "path": "exports/Shore QA.zip",
     }
 
     publish_steps = json.loads(plan.stdout)["steps"][1:]
@@ -793,7 +802,9 @@ def test_win64_scene_inventory_through_cli(build: LauncherBuild, destination: st
         assert (step / "inventory.json").is_file(), native.stdout + native.stderr
         inventory = read_json(step / "inventory.json")
         assert inventory["engine"] == build.label
-        assert inventory["name"] == "Shore-Win64-Development"
+        assert inventory["name"] == (
+            "Shore QA" if workflow == "verify" else "Shore-Win64-Development"
+        )
         assert inventory["mode"] == "Windows x64 / Win64 Development legacy Pak"
         assert source_digests(descriptor.parent) == before
         assert (native.returncode, inventory["status"]) == (status, result), inventory
@@ -851,6 +862,55 @@ def test_win64_scene_inventory_through_cli(build: LauncherBuild, destination: st
         assert sha256(step / "stage" / pak) == inventory["files"][pak]
 
         assert SHARED.lower() in inventory["observed"]
+        if workflow in {"exact", "verify"} and status == 0:
+            archive = step / "exports" / (inventory["name"] + ".zip")
+            (report,) = (
+                json.loads(line)
+                for line in native.stdout.splitlines()
+                if line.startswith('{"action":"export_zip"')
+            )
+            files = {
+                PureWindowsPath(name).as_posix(): digest
+                for name, digest in inventory["files"].items()
+            }
+            content = {
+                "schema": 1,
+                "product": "game-package",
+                "role": "game",
+                "files": [
+                    {
+                        "path": name,
+                        "bytes": (step / "stage" / name).stat().st_size,
+                        "sha256": files[name],
+                    }
+                    for name in sorted(files)
+                ],
+            }
+            assert report == {
+                "action": "export_zip",
+                "package_step": 1,
+                "path": archive.as_posix(),
+                "bytes": archive.stat().st_size,
+                "sha256": sha256(archive),
+                "content_sha256": hashlib.sha256(
+                    json.dumps(
+                        content, separators=(",", ":"), ensure_ascii=False
+                    ).encode()
+                ).hexdigest(),
+            }
+            with ZipFile(archive) as exported:
+                assert exported.namelist() == sorted(files)
+                for entry in exported.infolist():
+                    assert entry.compress_type == ZIP_STORED
+                    with exported.open(entry) as data:
+                        assert (
+                            hashlib.file_digest(data, "sha256").hexdigest()
+                            == files[entry.filename]
+                        )
+        else:
+            assert "export_zip" not in native.stdout
+            assert not (step / "exports").exists()
+
         return inventory
 
     positive = package_case("positive", "exact", 0, "verified")

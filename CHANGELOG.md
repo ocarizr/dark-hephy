@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.5.5
+
+### Added
+
+- Export a strict Win64 package to a local ZIP or ZIP64 archive with `archive = zip`. Reopen and verify the archive against the staged file inventory before committing it, and report the archive SHA-256 separately from the package content identity. [Verified ZIP exports](docs/providers.md#verified-zip-exports)
+
 ## 0.5.4
 
 ### Added

@@ -71,7 +71,7 @@ build_field   = ( "role" | "configuration" | "platform" ), "=", enum_value
               | "target", "=", string_value ;
 package_field = "name", "=", string_value
               | "scenes", "=", ref_array | "boot", "=", ref_value
-              | "strict", "=", bool_value ;
+              | "strict", "=", bool_value | "archive", "=", "zip" ;
 ref_array     = "[", [ ref_value, { ",", ref_value } ], "]" ;
 
 identifier    = lower, { lower | digit | "_" } ;
@@ -89,7 +89,7 @@ escape        = "\", ( '"' | "\" | "/" | "${" ) ;
 
 The input must be UTF-8 with valid Unicode scalar values. An optional UTF-8 BOM is permitted at the beginning of the file. ASCII space, tab, LF, CRLF and `#` comments through the end of a line may separate tokens. Whitespace and comments cannot occur inside a lexical token. Identifiers and numeric tokens use maximal matching and require a boundary before an adjacent identifier character. Tokens and names are case-sensitive. A reference is a single token. `@engine.default` is the only dotted reference. Fields and scene map entries are separated by token boundaries, with commas used only between array elements. Trailing commas are errors. A supplied scene list must contain at least one element. An empty list is diagnosed at its opening bracket.
 
-A `string_char` is an unescaped Unicode scalar other than a double quote, backslash or U+0000 through U+001F. A raw dollar immediately followed by a source `{` is also excluded. The `\"`, `\\` and `\/` escapes decode to double quote, backslash and slash. Strings cannot span lines, and other escapes, including JSON `\n` and `\u`, are errors. Integer literals are base 10 and must fit signed 64 bits. There is no unary plus, separator or leading zero on a multi-digit integer. Integer literals are accepted in variable initializers and parameter defaults. The edition number is a header token, and a version pin such as `"3.13.2"` is a string. The boolean literals are bare `true` and `false`. Bare identifiers in enum and provider positions are interpreted only in the field's domain. An identifier spelling such as `test` is allowed in a declaration name where the namespace permits it.
+A `string_char` is an unescaped Unicode scalar other than a double quote, backslash or U+0000 through U+001F. A raw dollar immediately followed by a source `{` is also excluded. The `\"`, `\` and `\/` escapes decode to double quote, backslash and slash. Strings cannot span lines, and other escapes, including JSON `\n` and `\u`, are errors. Integer literals are base 10 and must fit signed 64 bits. There is no unary plus, separator or leading zero on a multi-digit integer. Integer literals are accepted in variable initializers and parameter defaults. The edition number is a header token, and a version pin such as `"3.13.2"` is a string. The boolean literals are bare `true` and `false`. Bare identifiers in enum and provider positions are interpreted only in the field's domain. An identifier spelling such as `test` is allowed in a declaration name where the namespace permits it.
 
 ### String templates
 
@@ -245,6 +245,12 @@ Omitting the name uses the qualified project target when one is selected, or the
 
 JSON plans and named doctor reports show the stem in `package.name` and `publish.name` where applicable. Run reports record it in `package-result.json` for ordinary packages or `inventory.json` for selected-scene packages. Providers own their output extensions. Upgrading a format 2 definition adds naming evidence while preserving Unreal output filenames, immutable content keys, directory drop paths and historical receipt bytes. Format 1 retains its existing behavior.
 
+### Export a verified package as ZIP
+
+Set `archive = zip` in a format 2 package with `strict = true` and explicit scenes. The [interpolated drop example](../examples/interpolated-drop/Build.dh) requests the export and publishes the staged files to a directory store. Either action can be used on its own. The usual Win64 legacy Pak qualification applies, including any requested boot check.
+
+`plan --json` and named `doctor --json` show `package.archive.format` and `package.archive.path`. That path is relative to the package step. With an output directory of `run`, the first package in the interpolated example with build number 42 writes `run/step-1/exports/Harbor-Win64-Development-42.zip`. The run prints an `export_zip` JSON event with the package step, full path, archive bytes, archive SHA-256 and original content SHA-256. [Verified ZIP exports](providers.md#verified-zip-exports)
+
 ## Secret stores and inputs
 
 Declare a named `secret_store` with provider `azure_key_vault` or `aws_secrets_manager`. Declare a `secret` that points to one store, then reference that secret input from a `consume_secret` step. These aliases allow forward references and have their own namespaces. One workflow can consume several declared inputs, once per input. See the [operator guide and examples](secret-stores.md) for pinned grants, identity and runtime behavior.
@@ -279,6 +285,7 @@ The catalog below covers the shipped user-pipeline operations. The type column s
 | `package.scenes` | Optional ordered, nonempty array of distinct scene references. | Array of quoted scene aliases. Omitted delegates selection to project settings. |
 | `package.boot` | Optional scene reference that must also occur in this package's explicit `scenes` array. | Quoted scene alias. Omitted leaves the boot map unoverridden. |
 | `package.strict` | Optional boolean. `true` requires explicit `scenes` and requests verification. | Same spelling. Omitted requests no strict verification. |
+| `package.archive` | Optional literal `zip` in format 2. Requires `strict = true` and the usual strict package eligibility. | Omitted by default. |
 | `publish.to` | Required store reference. Publish consumes the nearest preceding package in the same pipeline, which must have `strict = true`. | Quoted store name. No default. |
 
 Declaration and field order have no effect on binding. Pipeline step order and scene array order are preserved. Built-in workflow lookup is unchanged. `preflight`, `validate`, `test` and `package` are built-in workflow names, and `lightbake` is reserved. A declared pipeline named `build` overrides the built-in one-step Game Development build. Built-in `preflight` runs the internal Editor build, then validation and the adapter smoke test. Built-in `validate`, `test` and `package` each run their corresponding step. There is no implicit `default` workflow.
