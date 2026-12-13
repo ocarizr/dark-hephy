@@ -71,14 +71,14 @@ Use the [sample SDK profile](../examples/ci/ue59-source/netfx-worker-profile.jso
 
 ## Preview a managed machine install
 
-Use the [source CI definition](../examples/ci/ue59-source/Build.dh) with a disposable copy of the checked-in `fixtures/unreal/HarborGame` directory in the same workspace. The definition includes Editor, Game, Client and Server workflows with a leading `setup` step. Use `build_editor` if the baseline also lacks the VC++ runtime and the approved profile grants only MSVC and Windows SDK. From that workspace, use the generated profile to preview it. Existing schema 1 profiles can omit `managedInstall` and keep their `prepare` grants for worker-local custom dependencies.
+Use the [source CI definition](../examples/ci/ue59-source/Build.dh) with a disposable copy of the checked-in `fixtures/unreal/HarborGame` directory in the same workspace. The definition includes Editor, Game, Client and Server workflows with a leading `setup` step. Start with `build_editor` when the baseline lacks the VC++ runtime. Its machine phase can provision MSVC, the Windows SDK and the .NET Framework SDK from the approved profile. Re-probe the runtime under the standard worker account before scheduling packages. From that workspace, use the generated profile to preview it. Existing schema 1 profiles can omit `managedInstall` and keep their `prepare` grants for worker-local custom dependencies.
 
 Each managed recipe covers one of `msvc`, `windows_sdk`, `netfx_sdk` or `unreal_vc_runtime`. A grant must match the recipe name, revision, platform and component. For each missing requirement, exactly one compatible recipe may have a matching grant. A satisfied prerequisite needs no grant. Use a readable absolute path on local NTFS for the pinned executable. Checkout actions remain scoped to the engine checkout. If checkout setup needs to build the editor or ShaderCompileWorker, the plan includes the machine prerequisites for those actions.
 
 ~~~powershell
 $env:DARKHEPHY_PROFILE = 'D:/WorkerConfig/ue59.json'
-darkhephy doctor build_game --engine 'D:/WorkerEngines/UE-5.9.0'
-darkhephy plan build_game --engine 'D:/WorkerEngines/UE-5.9.0' --json
+darkhephy doctor build_editor --engine 'D:/WorkerEngines/UE-5.9.0'
+darkhephy plan build_editor --engine 'D:/WorkerEngines/UE-5.9.0' --json
 ~~~
 
 With the verified payload in place, previews mark each missing component as preparable. This excerpt shows an SDK action when only that component is missing. The actual action also includes the executable and layout digests.
@@ -107,7 +107,7 @@ Use two identities on the same Windows x64 worker. The administrator stage calls
 ~~~powershell
 # Render one argument list from the immutable job parameters.
 $darkhephy = 'D:/WorkerTools/DarkHephy/darkhephy.exe'
-$workflow = 'build_game'
+$workflow = 'build_editor'
 $common = @($workflow, '--file', 'D:/WorkerJobs/Harbor/Build.dh',
             '--engine', 'D:/WorkerEngines/UE-5.9.0', '--input', 'configuration=development')
 $env:DARKHEPHY_PROFILE = 'D:/WorkerConfig/ue59.json'
@@ -120,7 +120,7 @@ exit $LASTEXITCODE
 ~~~powershell
 # Standard stage on the same worker, scheduled only after the administrator stage exits 0.
 # $darkhephy, $common and DARKHEPHY_PROFILE come from the same job parameters.
-& $darkhephy run @common --out 'D:/WorkerJobs/HarborResults/build-game'
+& $darkhephy run @common --out 'D:/WorkerJobs/HarborResults/build-editor'
 exit $LASTEXITCODE
 ~~~
 
@@ -163,7 +163,7 @@ The machine phase emits one JSON record per attempted action. Records identify t
 
 One machine-wide Windows lock covers the administrator phase across accounts, sessions, profiles and checkouts. Waiters recheck the current source, requirements, protected profile and pinned inputs after acquiring ownership. A shared installer runs once per phase, and each component it supplies is verified independently. A retry after a known failure or cancellation can reuse prerequisites that current probes verify and requests only the ones still missing. If vendor Setup left a partial instance, follow the `profile --modify` guidance above.
 
-The 64-bit worker stores a single recovery value in `HKLMSOFTWAREDarkHephy.ManagedMachine.v1`. Administrators and SYSTEM can write it, and the standard worker reads it. The value holds the recovery state, Windows boot identity, covered component set and applicable restart code. Dark Hephy commits it before launching the installer and updates it after the tree stops. The value is cleared after a covering administrator phase re-probes and verifies its source and all recorded prerequisites. No authorization, profile path, installer arguments or diagnostics are stored there. An invalid, unreadable or conflicting record blocks execution. Quarantine and inspect that worker, recover a known-good worker image if the state cannot be established, and requalify it before returning it to the pool.
+The 64-bit worker stores a single recovery value in `HKLM\SOFTWARE\DarkHephy.ManagedMachine.v1`. Administrators and SYSTEM can write it, and the standard worker reads it. The value holds the recovery state, Windows boot identity, covered component set and applicable restart code. Dark Hephy commits it before launching the installer and updates it after the tree stops. The value is cleared after a covering administrator phase re-probes and verifies its source and all recorded prerequisites. No authorization, profile path, installer arguments or diagnostics are stored there. An invalid, unreadable or conflicting record blocks execution. Quarantine and inspect that worker, recover a known-good worker image if the state cannot be established, and requalify it before returning it to the pool.
 
 Recovery records written by 0.5.0 include the OS loader's boot sequence so a full Restart can be recognized when Windows retains the boot environment GUID. The earlier record format has only the GUID. If an earlier pending install still cannot establish a boot boundary, quarantine the worker and recover it using a known-good image. [Windows boot sequence field](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntddk/ns-ntddk-kuser_shared_data)
 
@@ -235,4 +235,4 @@ Use a resettable Windows x64 VM or an ephemeral Windows x64 CI agent. Start from
 - Begin with the target MSVC toolset and Windows SDK absent. Record preexisting runtimes, including any VC++ Redistributable supplied by the base image. Leave generated Unreal products and GitDependencies payloads absent for the initial checkout probe.
 - Record the Windows image, checkout revision, worker permissions, toolchain and SDK evidence before and after the later qualification and reset the worker between runs.
 
-The repository configures a preprovisioned GitHub Actions `windows-2025-vs2026` runner for Dark Hephy's own build and test jobs. The engine CI examples declare operator-provided workers. The checked-in configuration identifies no disposable worker with the baseline and approved Epic access above. For the fresh-worker run, inventory the guest and record the result of each gate in the [Milestone 5 acceptance matrix](provisioning-acceptance.md). PROV-01 uses disposable fixtures and read-only inspection of the existing development checkout. A successful inspection establishes the reported prerequisite evidence. Fresh-machine provisioning and the toolchain that UBT selects require separate execution evidence.
+The repository configures a preprovisioned GitHub Actions `windows-2025-vs2026` runner for Dark Hephy's own build and test jobs. The engine CI examples declare operator-provided workers. The checked-in configuration identifies no disposable worker with the baseline and approved Epic access above. For the fresh-worker run, inventory the guest and record the result of each gate in the [Cold-worker acceptance procedure](provisioning-acceptance.md#milestone-6-phase-a). PROV-01 uses disposable fixtures and read-only inspection of the existing development checkout. A successful inspection establishes the reported prerequisite evidence. Fresh-machine provisioning and the toolchain that UBT selects require separate execution evidence.

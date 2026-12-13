@@ -190,3 +190,20 @@ python -m pytest python/tests/test_unreal_native_qualification.py -k harbor_pack
 ~~~
 
 Retain the definition and source revision, doctor and plan reports, both phases' exit records, environment reports, the Editor build result and receipt, and each package's UAT log, target receipt and launch manifest. Check the compiler and Windows SDK that UBT reports and compare the stage and archive launch binaries. Delete only the disposable project and stage and archive payloads after collecting evidence. The prepared-host runs qualify reuse. The simulated cold and failure fixtures exercise policy and action sequencing. A new vendor install and post-install UBT selection on a cold worker require separate evidence.
+
+
+## PROV-09 cold source qualification
+
+On the isolated Windows worker, materialize HarborGame before either identity runs a pipeline. Run the helper from the same Dark Hephy source tree used to build the candidate. The destination must be new and sit next to the CI definition. The engine argument enables available plugins needed by the maps.
+
+~~~powershell
+python python/unreal_qualification_fixture.py materialize C:/WorkerInputs/Harbor/HarborGame --engine C:/WorkerEngines/UE-5.9.0
+~~~
+
+Build `HarborGameEditor` under the standard worker after the administrator phase verifies the cold machine prerequisites. Under that same standard account, generate the maps once with the built Editor. Give the map generator a new evidence directory.
+
+~~~powershell
+python python/unreal_qualification_fixture.py maps C:/WorkerInputs/Harbor/HarborGame/HarborGame.uproject C:/WorkerEngines/UE-5.9.0 C:/WorkerResults/map-evidence
+~~~
+
+Require the map command to exit successfully before starting ordinary Client and Server packaging. Retain the map generator's logs next to the target receipts and package evidence. Use a fresh project copy for a new cold qualification. [CI worker handoff](ci.md#source-build-on-a-disposable-windows-worker) · [Cold-worker acceptance procedure](provisioning-acceptance.md#milestone-6-phase-a)

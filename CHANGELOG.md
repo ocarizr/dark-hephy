@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.5.2
+
+### Changed
+
+- Qualify unattended provisioning from a cold Windows worker through HarborGame Editor and ordinary Win64 Development Client and Server packages. The same candidate managed both approved Microsoft installers and verified warm and setup-free reuse on the pinned UE 5.9.0 source checkout. [Provisioning acceptance](docs/provisioning-acceptance.md#milestone-6-phase-a)
+
 ## 0.5.1
 
 ### Added
