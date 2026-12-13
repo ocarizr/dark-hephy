@@ -43,10 +43,14 @@ $password = [guid]::NewGuid().ToString('N') + 'aA1!'
 $workspace = (Resolve-Path -LiteralPath $env:GITHUB_WORKSPACE).ProviderPath
 $scratch = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP $name)).FullName
 $user = $null
-$task = $null
 try {
     $user = New-LocalUser -Name $name -Password (ConvertTo-SecureString $password -AsPlainText -Force)
     $account = "$env:COMPUTERNAME\$name"
+    $users = 'S-1-5-32-545'
+    if (!(Get-LocalGroupMember -SID $users | Where-Object SID -eq $user.SID)) {
+        Add-LocalGroupMember -SID $users -Member $account
+    }
+
     $sid = "*$($user.SID)"
     foreach ($path in @($workspace, $scratch)) {
         icacls.exe $path /grant "$($sid):(OI)(CI)M" /q
@@ -62,28 +66,32 @@ try {
         Path = $env:PATH
     } | ConvertTo-Json | Set-Content -LiteralPath "$scratch/settings.json" -Encoding utf8NoBOM
     $arguments = '-NoLogo -NoProfile -File "{0}" -AsWorker -Scratch "{1}"' -f $PSCommandPath, $scratch
-    $action = New-ScheduledTaskAction -Execute (Join-Path $PSHOME 'pwsh.exe') -Argument $arguments
-    $task = Register-ScheduledTask -TaskName $name -Action $action -User $account -Password $password -RunLevel Limited
-    Start-ScheduledTask -InputObject $task
+    $credential = [pscredential]::new($account, (ConvertTo-SecureString $password -AsPlainText -Force))
+    $launch = @{
+        FilePath = Join-Path $PSHOME 'pwsh.exe'
+        ArgumentList = $arguments
+        Credential = $credential
+        WorkingDirectory = $workspace
+        LoadUserProfile = $true
+        WindowStyle = 'Hidden'
+        RedirectStandardOutput = "$scratch/session.stdout.log"
+        RedirectStandardError = "$scratch/session.stderr.log"
+        PassThru = $true
+    }
+    $process = Start-Process @launch
+    if (!$process.WaitForExit(600000)) {
+        Stop-Process -Id $process.Id -Force
+        throw 'The standard Windows worker exceeded the ten-minute test timeout.'
+    }
 
-    $deadline = (Get-Date).AddMinutes(10)
-    while (!(Test-Path -LiteralPath "$scratch/exit.txt")) {
-        if ((Get-Date) -ge $deadline) {
-            Get-ScheduledTaskInfo -TaskName $name | Out-Host
-            throw 'The standard Windows worker did not report a test result.'
-        }
-
-        Start-Sleep -Seconds 2
+    if (!(Test-Path -LiteralPath "$scratch/exit.txt")) {
+        Get-Content -LiteralPath "$scratch/session.stdout.log", "$scratch/session.stderr.log"
+        throw ('The standard Windows worker exited without a test result. Process status {0}.' -f $process.ExitCode)
     }
 
     Get-Content -LiteralPath "$scratch/pytest.log"
     $result = [int](Get-Content -LiteralPath "$scratch/exit.txt" -Raw)
 } finally {
-    if ($task) {
-        Stop-ScheduledTask -InputObject $task -ErrorAction SilentlyContinue
-        Unregister-ScheduledTask -InputObject $task -Confirm:$false
-    }
-
     if ($user) {
         icacls.exe $workspace /remove:g $sid /q
         Remove-LocalUser -InputObject $user
