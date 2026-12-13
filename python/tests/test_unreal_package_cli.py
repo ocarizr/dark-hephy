@@ -191,7 +191,18 @@ def test_directory_store_interruption_and_competing_publishers(destination):
         wait_for_checkpoint(retry, publisher)
         assert private_copy() == orphan
         assert not (orphan / "interrupted.marker").exists()
-        prepared = committed_drop(staging, staged, "qualification-game")
+        identity = {
+            "engine": "unreal",
+            "role": "game",
+            "configuration": "development",
+            "platform": "windows",
+            "architecture": "x64",
+            "target": "Harbor",
+            "engine_build": "fixture-engine-build",
+        }
+        prepared = committed_drop(
+            staging, staged, "unreal-selected-scene-pak", identity
+        )
         prepared_digests = source_digests(prepared)
         contender, competitor = start("contender", stack)
         wait_for_checkpoint(contender, competitor)
@@ -205,7 +216,7 @@ def test_directory_store_interruption_and_competing_publishers(destination):
                 encoding="utf-8", errors="replace"
             )
 
-    drop = committed_drop(store, staged, "qualification-game")
+    drop = committed_drop(store, staged, "unreal-selected-scene-pak", identity)
     assert drop.name == orphan.name
     assert source_digests(drop) == prepared_digests
     assert not orphan.exists()

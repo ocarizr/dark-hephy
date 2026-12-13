@@ -88,7 +88,7 @@ inline Destinations publication_destinations(const fs::path &definition, const D
         {
             if (step.publish)
             {
-                names.insert(step.publish->store);
+                names.insert(step.publish->request.store);
             }
         }
     }

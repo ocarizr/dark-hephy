@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.5.3
+
+### Changed
+
+- Carry typed product, build origin and strict package evidence into publication. The directory provider preserves existing drop paths, receipt bytes and replay behavior. [Artifact providers](docs/providers.md#artifact-stores)
+
 ## 0.5.2
 
 ### Changed

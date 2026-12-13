@@ -5,13 +5,62 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace dh::unreal_detail
+{
+class StrictPackageVerification;
+}
 
 namespace dh::artifacts
 {
+namespace testing
+{
+struct ProductFixture;
+}
+
 inline constexpr std::string_view receipt_filename = "receipt.json";
 inline constexpr std::string_view payload_directory = "files";
+
+struct GamePackage
+{
+    build::BuildRole role;
+    bool operator==(const GamePackage &) const = default;
+};
+
+struct EditorBundle
+{
+    bool operator==(const EditorBundle &) const = default;
+};
+
+struct ToolBundle
+{
+    bool operator==(const ToolBundle &) const = default;
+};
+
+using ProductDescriptor = std::variant<GamePackage, EditorBundle, ToolBundle>;
+
+enum class SourceProvider
+{
+    Git,
+};
+
+std::string_view source_provider_name(SourceProvider provider);
+std::string_view product_name(const ProductDescriptor &product);
+
+struct Origin
+{
+    std::optional<std::string> project{};
+    std::optional<build::Identity> build{};
+    std::optional<std::string> engine_revision{};
+    std::optional<SourceProvider> source_provider{};
+    std::optional<std::string> source_revision{};
+};
 
 struct FileEvidence
 {
@@ -20,27 +69,100 @@ struct FileEvidence
     bool operator==(const FileEvidence &) const = default;
 };
 
-struct VerifiedProduct
+using FileInventory = std::map<std::string, FileEvidence, std::less<>>;
+
+struct StrictGameQualification
 {
-    std::string type;
-    std::filesystem::path stage;
-    std::map<std::string, FileEvidence, std::less<>> files;
-    std::optional<build::Identity> identity{};
-    // Existing schema 1 drops in this namespace can be replayed under this historical type.
-    std::optional<std::string> legacy_type{};
+    std::vector<std::string> scenes;
+    std::optional<std::string> boot_scene;
 };
 
-struct ProductKey
+struct Manifest
 {
-    std::string digest;
-    bool operator==(const ProductKey &) const = default;
+    ProductDescriptor product;
+    Origin origin;
+    FileInventory files;
+    std::optional<StrictGameQualification> strict_game{};
+};
+
+struct ContentIdentity
+{
+    std::string sha256;
+    bool operator==(const ContentIdentity &) const = default;
+};
+
+void validate_manifest(const Manifest &manifest);
+ContentIdentity content_identity(const Manifest &manifest);
+
+// Product-specific verifiers issue this only after qualifying the staged product.
+class VerifiedProduct
+{
+  public:
+    const Manifest &manifest() const;
+    const std::filesystem::path &stage() const;
+
+  private:
+    friend class dh::unreal_detail::StrictPackageVerification;
+    friend class DirectoryProvider;
+    friend struct testing::ProductFixture;
+
+    VerifiedProduct(Manifest manifest, std::filesystem::path stage, bool legacy_schema1);
+
+    Manifest evidence;
+    std::filesystem::path stage_path;
+    bool legacy_schema1;
+};
+
+struct PublicationRequest
+{
+    std::string store;
+    ProductDescriptor product;
+    build::Identity planned_build;
+    std::optional<std::string> logical_name{};
+    bool operator==(const PublicationRequest &) const = default;
+};
+
+struct PublicationLocation
+{
+    std::string key;
+    std::string reference;
 };
 
 struct Receipt
 {
-    ProductKey key;
-    std::filesystem::path directory;
+    ContentIdentity content;
+    PublicationLocation location;
 };
+
+class PublicationProvider
+{
+  public:
+    virtual ~PublicationProvider() = default;
+
+  private:
+    friend Receipt publish_verified(PublicationProvider &, const PublicationRequest &,
+                                    const VerifiedProduct &, const std::function<void()> &);
+
+    virtual PublicationLocation commit(const PublicationRequest &request, const VerifiedProduct &product,
+                                       const std::function<void()> &checkpoint) = 0;
+};
+
+class DirectoryProvider final : public PublicationProvider
+{
+  public:
+    explicit DirectoryProvider(std::filesystem::path destination) : destination(std::move(destination))
+    {
+    }
+
+  private:
+    PublicationLocation commit(const PublicationRequest &request, const VerifiedProduct &product,
+                               const std::function<void()> &checkpoint) override;
+
+    std::filesystem::path destination;
+};
+
+Receipt publish_verified(PublicationProvider &provider, const PublicationRequest &request,
+                         const VerifiedProduct &product, const std::function<void()> &checkpoint = {});
 
 std::string json_string(std::string_view value);
 std::string identity_json(const build::Identity &identity);
@@ -54,6 +176,4 @@ FileEvidence copy_verified_file(const std::filesystem::path &source, const std::
                                 const std::function<void()> &checkpoint);
 #endif
 FileEvidence measure(const std::filesystem::path &file, const std::function<void()> &checkpoint = {});
-Receipt put_verified(const std::filesystem::path &destination, std::string_view store,
-                     const VerifiedProduct &product, const std::function<void()> &checkpoint = {});
 } // namespace dh::artifacts

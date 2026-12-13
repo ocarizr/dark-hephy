@@ -1,5 +1,6 @@
 #include "../src/artifacts.hpp"
 #include "../src/cli_publication.hpp"
+#include "../src/paths.hpp"
 #include <CppUnitTest.h>
 #include <Windows.h>
 #include <atomic>
@@ -12,6 +13,19 @@
 
 namespace fs = std::filesystem;
 namespace artifact = dh::artifacts;
+
+namespace dh::artifacts::testing
+{
+struct ProductFixture
+{
+    static VerifiedProduct verified(const Manifest &manifest, const std::filesystem::path &stage,
+                                    bool legacy_schema1 = false)
+    {
+        return {manifest, stage, legacy_schema1};
+    }
+};
+} // namespace dh::artifacts::testing
+
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 
 namespace tests
@@ -29,12 +43,31 @@ void write(const fs::path &path, std::string_view bytes)
     }
 }
 
+artifact::Manifest test_manifest(artifact::FileInventory files)
+{
+    using namespace dh::build;
+    return {artifact::GamePackage{BuildRole::Game},
+            {.project = "Harbor.uproject",
+             .build = Identity{"unreal", BuildRole::Game, BuildConfiguration::Development,
+                               TargetPlatform::Windows, Architecture::X64, "Harbor", "fixture-engine-build"}},
+            std::move(files),
+            artifact::StrictGameQualification{{"/Game/Maps/Harbor"}, {}}};
+}
+
 struct Fixture
 {
     fs::path root;
     fs::path stage;
     fs::path store;
-    artifact::VerifiedProduct product;
+
+    struct StagedFixture
+    {
+        artifact::Manifest manifest;
+        fs::path stage;
+        bool legacy_schema1 = false;
+    };
+
+    StagedFixture product;
 
     Fixture()
     {
@@ -48,7 +81,7 @@ struct Fixture
         fs::create_directories(stage / "game");
         const auto file = stage / "game/artifact.pak";
         write(file, "abc");
-        product = {"test-game", stage, {{"game/artifact.pak", artifact::measure(file)}}};
+        product = {test_manifest({{"game/artifact.pak", artifact::measure(file)}}), stage};
     }
 
     ~Fixture()
@@ -66,6 +99,40 @@ fs::path environment_path(const wchar_t *name)
     value.resize(length);
     return fs::path(value);
 }
+
+artifact::Receipt publish_directory(const fs::path &destination, std::string store,
+                                    const Fixture::StagedFixture &fixture,
+                                    const std::function<void()> &checkpoint = {})
+{
+    artifact::DirectoryProvider provider(destination);
+    const artifact::PublicationRequest request{std::move(store), fixture.manifest.product,
+                                               fixture.manifest.origin.build.value()};
+    const auto product =
+        artifact::testing::ProductFixture::verified(fixture.manifest, fixture.stage, fixture.legacy_schema1);
+    return artifact::publish_verified(provider, request, product, checkpoint);
+}
+
+fs::path drop_directory(const artifact::Receipt &receipt)
+{
+    return dh::from_utf8(receipt.location.reference).parent_path().make_preferred();
+}
+
+class RecordingProvider final : public artifact::PublicationProvider
+{
+  public:
+    size_t calls = 0;
+    std::optional<std::string> name;
+
+  private:
+    artifact::PublicationLocation commit(const artifact::PublicationRequest &request,
+                                         const artifact::VerifiedProduct &,
+                                         const std::function<void()> &) override
+    {
+        ++calls;
+        name = request.logical_name;
+        return {"test-key", "test-reference"};
+    }
+};
 
 size_t complete_drops(const fs::path &store)
 {
@@ -160,7 +227,8 @@ parameter branch { type = string default = "local" }
 parameter build_number { type = integer default = 1 }
 engine studio { project = "Game" scenes = { harbor = "/Game/Maps/Harbor" } }
 store qa { provider = directory path = "artifacts/${branch}/${build_number}" }
-pipeline drop { package { scenes = [@harbor] strict = true } publish { to = @qa } }
+let verify = true
+pipeline drop { package { scenes = [@harbor] strict = $verify } publish { to = @qa } }
 )",
                       definition, {.explicit_values = {{"branch", "preview"}, {"build_number", "42"}}});
         constexpr dh::Capability capabilities[]{
@@ -173,64 +241,163 @@ pipeline drop { package { scenes = [@harbor] strict = true } publish { to = @qa 
 
         dh::cli::OperatorProfile profile(nullptr);
         const auto destinations = dh::cli::publication_destinations(definition, file, profile, &plan, true);
-        const auto &path = destinations.at(publication.store);
+        const auto &path = destinations.at(publication.request.store);
         Assert::IsTrue(path == fs::canonical(fixture.root) / "artifacts" / "preview" / "42");
         Assert::IsFalse(fs::exists(path));
-        fixture.product.identity = publication.identity;
-        fixture.product.identity->target = "Harbor";
-        fixture.product.identity->engine_build = "1";
-        Assert::IsTrue(fixture.product.identity->matches(publication.identity));
-        const auto receipt = artifact::put_verified(path, publication.store, fixture.product);
-        Assert::IsTrue(receipt.directory.parent_path() == path);
-        Assert::IsTrue(artifact::measure(receipt.directory / "files/game/artifact.pak") ==
-                       fixture.product.files.begin()->second);
+        fixture.product.manifest.origin.build = publication.request.planned_build;
+        fixture.product.manifest.origin.build->target = "Harbor";
+        fixture.product.manifest.origin.build->engine_build = "1";
+        Assert::IsTrue(fixture.product.manifest.origin.build->matches(publication.request.planned_build));
+        artifact::DirectoryProvider provider(path);
+        const auto product =
+            artifact::testing::ProductFixture::verified(fixture.product.manifest, fixture.stage);
+        const auto receipt = artifact::publish_verified(provider, publication.request, product);
+        Assert::IsTrue(drop_directory(receipt).parent_path() == path);
+        Assert::IsTrue(artifact::measure(drop_directory(receipt) / "files/game/artifact.pak") ==
+                       fixture.product.manifest.files.begin()->second);
+    }
+
+    TEST_METHOD(IdentifiesContentIndependentOfOriginAndRejectsInvalidProductRoles)
+    {
+        Fixture fixture;
+        using dh::build::BuildRole;
+        artifact::Manifest manifest{
+            artifact::GamePackage{BuildRole::Game}, {}, fixture.product.manifest.files};
+        const auto first = artifact::content_identity(manifest);
+        constexpr std::string_view canonical =
+            R"({"schema":1,"product":"game-package","role":"game","files":[{"path":"game/artifact.pak","bytes":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}]})";
+        Assert::IsTrue(first.sha256 == artifact::sha256(canonical));
+
+        manifest.origin.project = "AnotherProject";
+        manifest.origin.source_provider = artifact::SourceProvider::Git;
+        manifest.origin.source_revision = "known-source-revision";
+        Assert::IsTrue(artifact::source_provider_name(*manifest.origin.source_provider) == "git");
+        Assert::IsTrue(first == artifact::content_identity(manifest));
+        ++manifest.files.begin()->second.bytes;
+        Assert::IsTrue(first != artifact::content_identity(manifest));
+        --manifest.files.begin()->second.bytes;
+
+        manifest.product = artifact::GamePackage{BuildRole::Client};
+        Assert::IsTrue(first != artifact::content_identity(manifest));
+        manifest.product = artifact::GamePackage{BuildRole::Server};
+        Assert::IsTrue(first != artifact::content_identity(manifest));
+        manifest.product = artifact::EditorBundle{};
+        Assert::IsTrue(first != artifact::content_identity(manifest));
+        manifest.product = artifact::ToolBundle{};
+        Assert::IsTrue(first != artifact::content_identity(manifest));
+
+        manifest.product = artifact::GamePackage{BuildRole::Editor};
+        Assert::ExpectException<std::invalid_argument>([&] { artifact::content_identity(manifest); });
+    }
+
+    TEST_METHOD(ProductSpecificVerificationPrecedesAnyProviderCall)
+    {
+        Fixture fixture;
+        auto manifest = fixture.product.manifest;
+        artifact::PublicationRequest request{"qa", manifest.product, manifest.origin.build.value()};
+        RecordingProvider provider;
+        const auto publish = [&] {
+            const auto product = artifact::testing::ProductFixture::verified(manifest, fixture.stage);
+            return artifact::publish_verified(provider, request, product);
+        };
+
+        manifest.strict_game.reset();
+        Assert::ExpectException<std::invalid_argument>([&] { publish(); });
+
+        using dh::build::BuildRole;
+        manifest.product = request.product = artifact::EditorBundle{};
+        manifest.origin.build->role = request.planned_build.role = BuildRole::Editor;
+        Assert::ExpectException<std::invalid_argument>([&] { publish(); });
+
+        manifest.product = request.product = artifact::ToolBundle{};
+        manifest.origin.build->role = request.planned_build.role = BuildRole::Program;
+        Assert::ExpectException<std::invalid_argument>([&] { publish(); });
+
+        manifest = fixture.product.manifest;
+        request = {"qa", manifest.product, manifest.origin.build.value()};
+        request.planned_build.target = "WrongBuild";
+        Assert::ExpectException<std::runtime_error>([&] { publish(); });
+        request.planned_build = manifest.origin.build.value();
+
+        manifest.strict_game->boot_scene = "/Game/Maps/Unverified";
+        Assert::ExpectException<std::invalid_argument>([&] { publish(); });
+        manifest.strict_game = fixture.product.manifest.strict_game;
+        manifest.origin.source_revision = "";
+        Assert::ExpectException<std::invalid_argument>([&] { publish(); });
+        manifest.origin.source_revision.reset();
+        Assert::AreEqual(size_t{0}, provider.calls);
+
+        request.logical_name = "harbor-preview";
+        const auto first = publish();
+        request.logical_name = "harbor-release";
+        const auto second = publish();
+        Assert::AreEqual(size_t{2}, provider.calls);
+        Assert::IsTrue(provider.name == request.logical_name);
+        Assert::IsTrue(first.content == second.content);
+
+        artifact::DirectoryProvider directory(fixture.store);
+        const auto verified = artifact::testing::ProductFixture::verified(manifest, fixture.stage);
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { artifact::publish_verified(directory, request, verified); });
+        Assert::IsFalse(fs::exists(fixture.store));
     }
 
     TEST_METHOD(CommitsBytesAndReplaysTheSameReceipt)
     {
         Fixture fixture;
-        const auto &file = fixture.product.files.begin()->second;
+        const auto &file = fixture.product.manifest.files.begin()->second;
         Assert::AreEqual("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
                          file.sha256.c_str());
         Assert::IsTrue(file.bytes == 3);
-        const auto first = artifact::put_verified(fixture.store, "qa", fixture.product);
-        const auto second = artifact::put_verified(fixture.store, "qa", fixture.product);
-        Assert::IsTrue(first.key == second.key && first.directory == second.directory);
-        Assert::IsTrue(artifact::measure(first.directory / "files/game/artifact.pak") == file);
+        const auto first = publish_directory(fixture.store, "qa", fixture.product);
+        const auto second = publish_directory(fixture.store, "qa", fixture.product);
+        constexpr std::string_view existing_manifest =
+            R"({"schema":2,"store":"qa","type":"unreal-selected-scene-pak","identity":{"engine":"unreal","role":"game","configuration":"development","platform":"windows","architecture":"x64","target":"Harbor","engine_build":"fixture-engine-build"},"files":[{"path":"game/artifact.pak","bytes":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}]})";
+        const auto existing_key = artifact::sha256(existing_manifest);
+        const auto existing_receipt = "{\"key\":" + artifact::json_string(existing_key) +
+                                      ",\"manifest\":" + std::string(existing_manifest) + "}\n";
+        Assert::IsTrue(first.location.key == existing_key);
+        Assert::IsTrue(artifact::measure(dh::from_utf8(first.location.reference)).sha256 ==
+                       artifact::sha256(existing_receipt));
+        Assert::IsTrue(first.location.key == second.location.key &&
+                       drop_directory(first) == drop_directory(second));
+        Assert::IsTrue(artifact::measure(drop_directory(first) / "files/game/artifact.pak") == file);
         Assert::AreEqual(size_t{1}, complete_drops(fixture.store));
 
-        const auto different_namespace = artifact::put_verified(fixture.store, "release", fixture.product);
-        Assert::IsTrue(first.key != different_namespace.key);
+        const auto different_namespace = publish_directory(fixture.store, "release", fixture.product);
+        Assert::IsTrue(first.location.key != different_namespace.location.key);
+        Assert::IsTrue(first.content == different_namespace.content);
     }
 
     TEST_METHOD(UsesCanonicalIdentityAndFileEvidenceForNewDrops)
     {
         using namespace dh::build;
         Fixture fixture;
-        fixture.product.identity = Identity{"test-engine",
-                                            BuildRole::Game,
-                                            BuildConfiguration::Development,
-                                            TargetPlatform::Windows,
-                                            Architecture::X64,
-                                            "Harbor",
-                                            "1"};
-        const auto development = artifact::put_verified(fixture.store, "qa", fixture.product);
-        const auto repeat = artifact::put_verified(fixture.store, "qa", fixture.product);
-        Assert::IsTrue(development.key == repeat.key && development.directory == repeat.directory);
+        fixture.product.manifest.origin.build = Identity{"test-engine",
+                                                         BuildRole::Game,
+                                                         BuildConfiguration::Development,
+                                                         TargetPlatform::Windows,
+                                                         Architecture::X64,
+                                                         "Harbor",
+                                                         "1"};
+        const auto development = publish_directory(fixture.store, "qa", fixture.product);
+        const auto repeat = publish_directory(fixture.store, "qa", fixture.product);
+        Assert::IsTrue(development.location.key == repeat.location.key &&
+                       drop_directory(development) == drop_directory(repeat));
 
         const auto assert_distinct = [&](const Identity &identity) {
             auto variant = fixture.product;
-            variant.identity = identity;
-            const auto committed = artifact::put_verified(fixture.store, "qa", variant);
-            Assert::IsTrue(development.key != committed.key);
-            Assert::IsTrue(artifact::measure(committed.directory / "files/game/artifact.pak") ==
-                           fixture.product.files.begin()->second);
-            std::ifstream file(committed.directory / artifact::receipt_filename, std::ios::binary);
+            variant.manifest.origin.build = identity;
+            const auto committed = publish_directory(fixture.store, "qa", variant);
+            Assert::IsTrue(development.location.key != committed.location.key);
+            Assert::IsTrue(artifact::measure(drop_directory(committed) / "files/game/artifact.pak") ==
+                           fixture.product.manifest.files.begin()->second);
+            std::ifstream file(drop_directory(committed) / artifact::receipt_filename, std::ios::binary);
             const std::string receipt(std::istreambuf_iterator<char>{file}, {});
             Assert::IsTrue(receipt.find("\"schema\":2") != std::string::npos);
             Assert::IsTrue(receipt.find(artifact::identity_json(identity)) != std::string::npos);
         };
-        const auto base = fixture.product.identity.value();
+        const auto base = fixture.product.manifest.origin.build.value();
         auto variant = base;
         variant.configuration = BuildConfiguration::Shipping;
         assert_distinct(variant);
@@ -242,16 +409,17 @@ pipeline drop { package { scenes = [@harbor] strict = true } publish { to = @qa 
         variant = base;
         variant.engine_build = "2";
         assert_distinct(variant);
-        variant = base;
-        variant.architecture = Architecture::Arm64;
-        assert_distinct(variant);
+        fixture.product.manifest.origin.build->architecture = Architecture::Arm64;
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { publish_directory(fixture.store, "qa", fixture.product); });
+        fixture.product.manifest.origin.build = base;
 
         write(fixture.stage / "game/artifact.pak", "xyz");
         Assert::ExpectException<std::runtime_error>(
-            [&] { artifact::put_verified(fixture.store, "qa", fixture.product); });
-        Assert::AreEqual(size_t{6}, complete_drops(fixture.store));
-        Assert::IsTrue(artifact::measure(development.directory / "files/game/artifact.pak") ==
-                       fixture.product.files.begin()->second);
+            [&] { publish_directory(fixture.store, "qa", fixture.product); });
+        Assert::AreEqual(size_t{5}, complete_drops(fixture.store));
+        Assert::IsTrue(artifact::measure(drop_directory(development) / "files/game/artifact.pak") ==
+                       fixture.product.manifest.files.begin()->second);
     }
 
     TEST_METHOD(ReplaysHistoricalReceiptWithoutChangingIt)
@@ -259,7 +427,7 @@ pipeline drop { package { scenes = [@harbor] strict = true } publish { to = @qa 
         using namespace dh::build;
         Fixture fixture;
         constexpr std::string_view historical_manifest =
-            R"({"schema":1,"store":"qa","type":"test-game","files":[{"path":"game/artifact.pak","bytes":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}]})";
+            R"({"schema":1,"store":"qa","type":"unreal-win64-development-legacy-pak","files":[{"path":"game/artifact.pak","bytes":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}]})";
         const auto key = artifact::sha256(historical_manifest);
         const auto old_drop = fixture.store / key;
         const auto marker = old_drop / artifact::receipt_filename;
@@ -270,24 +438,23 @@ pipeline drop { package { scenes = [@harbor] strict = true } publish { to = @qa 
         write(marker, historical_receipt);
         const auto old_evidence = artifact::measure(marker);
 
-        fixture.product.legacy_type = fixture.product.type;
-        fixture.product.type = "test-game-with-identity";
-        fixture.product.identity =
-            Identity{"test-engine",           BuildRole::Game,   BuildConfiguration::Development,
-                     TargetPlatform::Windows, Architecture::X64, "Harbor"};
-        const auto result = artifact::put_verified(fixture.store, "qa", fixture.product);
-        Assert::IsTrue(result.key.digest == key && result.directory == old_drop);
+        fixture.product.legacy_schema1 = true;
+        fixture.product.manifest.origin.build = Identity{
+            "test-engine",     BuildRole::Game, BuildConfiguration::Development, TargetPlatform::Windows,
+            Architecture::X64, "Harbor",        "fixture-engine-build"};
+        const auto result = publish_directory(fixture.store, "qa", fixture.product);
+        Assert::IsTrue(result.location.key == key && drop_directory(result) == old_drop);
         Assert::IsTrue(artifact::measure(marker) == old_evidence);
         Assert::AreEqual(size_t{1}, complete_drops(fixture.store));
 
         auto shipping = fixture.product;
-        shipping.identity->configuration = BuildConfiguration::Shipping;
-        shipping.legacy_type.reset();
-        const auto qualified = artifact::put_verified(fixture.store, "qa", shipping);
-        Assert::IsTrue(qualified.key.digest != key);
+        shipping.manifest.origin.build->configuration = BuildConfiguration::Shipping;
+        shipping.legacy_schema1 = false;
+        const auto qualified = publish_directory(fixture.store, "qa", shipping);
+        Assert::IsTrue(qualified.location.key != key);
         write(marker, "{}");
         Assert::ExpectException<std::runtime_error>(
-            [&] { artifact::put_verified(fixture.store, "qa", fixture.product); });
+            [&] { publish_directory(fixture.store, "qa", fixture.product); });
         Assert::AreEqual(size_t{2}, complete_drops(fixture.store));
     }
 
@@ -295,7 +462,7 @@ pipeline drop { package { scenes = [@harbor] strict = true } publish { to = @qa 
     {
         Fixture fixture;
         const auto file = fixture.stage / "game/artifact.pak";
-        const auto publish = [&] { artifact::put_verified(fixture.store, "qa", fixture.product); };
+        const auto publish = [&] { publish_directory(fixture.store, "qa", fixture.product); };
         write(file, "xyz");
         Assert::ExpectException<std::runtime_error>(publish);
         fs::remove(file);
@@ -309,14 +476,15 @@ pipeline drop { package { scenes = [@harbor] strict = true } publish { to = @qa 
     TEST_METHOD(FailsClosedOnCommittedReceiptOrPayloadConflict)
     {
         Fixture fixture;
-        auto receipt = artifact::put_verified(fixture.store, "qa", fixture.product);
-        write(receipt.directory / "files/game/artifact.pak", "xyz");
-        const auto publish = [&] { artifact::put_verified(fixture.store, "qa", fixture.product); };
+        auto receipt = publish_directory(fixture.store, "qa", fixture.product);
+        write(drop_directory(receipt) / "files/game/artifact.pak", "xyz");
+        const auto publish = [&] { publish_directory(fixture.store, "qa", fixture.product); };
         Assert::ExpectException<std::runtime_error>(publish);
-        Assert::AreEqual("3608bca1e44ea6c4d268eb6db02260269892c0b42b86bbf1e77a6fa16c3c9282",
-                         artifact::measure(receipt.directory / "files/game/artifact.pak").sha256.c_str());
-        write(receipt.directory / "files/game/artifact.pak", "abc");
-        write(receipt.directory / artifact::receipt_filename, "{}");
+        Assert::AreEqual(
+            "3608bca1e44ea6c4d268eb6db02260269892c0b42b86bbf1e77a6fa16c3c9282",
+            artifact::measure(drop_directory(receipt) / "files/game/artifact.pak").sha256.c_str());
+        write(drop_directory(receipt) / "files/game/artifact.pak", "abc");
+        write(drop_directory(receipt) / artifact::receipt_filename, "{}");
         Assert::ExpectException<std::runtime_error>(publish);
     }
 
@@ -325,11 +493,11 @@ pipeline drop { package { scenes = [@harbor] strict = true } publish { to = @qa 
         Fixture fixture;
         const auto file = fixture.stage / "game/artifact.pak";
         write(file, std::string(3 * 1024 * 1024, 'x'));
-        fixture.product.files.begin()->second = artifact::measure(file);
-        const auto control = artifact::put_verified(fixture.root / "control", "qa", fixture.product);
+        fixture.product.manifest.files.begin()->second = artifact::measure(file);
+        const auto control = publish_directory(fixture.root / "control", "qa", fixture.product);
         unsigned calls = 0;
         Assert::ExpectException<std::runtime_error>([&] {
-            artifact::put_verified(fixture.store, "qa", fixture.product, [&] {
+            publish_directory(fixture.store, "qa", fixture.product, [&] {
                 if (++calls == 2)
                 {
                     Assert::AreEqual(size_t{0}, complete_drops(fixture.store));
@@ -339,16 +507,16 @@ pipeline drop { package { scenes = [@harbor] strict = true } publish { to = @qa 
         });
         Assert::AreEqual(size_t{0}, complete_drops(fixture.store));
 
-        const auto abandoned = fixture.store / ".darkhephy-staging-v1" / control.key.digest;
+        const auto abandoned = fixture.store / ".darkhephy-staging-v1" / control.location.key;
         fs::create_directories(abandoned / "files/game");
         write(abandoned / "files/game/artifact.pak", "partial");
         write(abandoned / artifact::receipt_filename, "uncommitted");
         const auto different_key = fixture.store / ".darkhephy-staging-v1" / std::string(64, 'a');
         fs::create_directory(different_key);
-        const auto recovered = artifact::put_verified(fixture.store, "qa", fixture.product);
+        const auto recovered = publish_directory(fixture.store, "qa", fixture.product);
         Assert::IsFalse(fs::exists(abandoned));
         Assert::IsFalse(fs::exists(different_key));
-        Assert::IsTrue(recovered.key == control.key);
+        Assert::IsTrue(recovered.location.key == control.location.key);
         Assert::AreEqual(size_t{1}, complete_drops(fixture.store));
     }
 
@@ -360,7 +528,7 @@ pipeline drop { package { scenes = [@harbor] strict = true } publish { to = @qa 
         auto proceed = resume.get_future();
         auto first = std::async(std::launch::async, [&] {
             bool paused = false;
-            return artifact::put_verified(fixture.store, "qa", fixture.product, [&] {
+            return publish_directory(fixture.store, "qa", fixture.product, [&] {
                 if (!paused)
                 {
                     paused = true;
@@ -376,12 +544,12 @@ pipeline drop { package { scenes = [@harbor] strict = true } publish { to = @qa 
             Assert::Fail(L"Publisher did not reach the copy checkpoint");
         }
 
-        auto second = std::async(
-            std::launch::async, [&] { return artifact::put_verified(fixture.store, "qa", fixture.product); });
+        auto second = std::async(std::launch::async,
+                                 [&] { return publish_directory(fixture.store, "qa", fixture.product); });
         const auto second_status = second.wait_for(std::chrono::milliseconds(200));
         resume.set_value();
         Assert::IsTrue(second_status == std::future_status::timeout);
-        Assert::IsTrue(first.get().key == second.get().key);
+        Assert::IsTrue(first.get().location.key == second.get().location.key);
         Assert::AreEqual(size_t{1}, complete_drops(fixture.store));
     }
 
@@ -400,11 +568,11 @@ pipeline drop { package { scenes = [@harbor] strict = true } publish { to = @qa 
         const auto root = environment_path(L"DARKHEPHY_TEST_PUBLISH_ROOT");
         const auto store = artifact::resolve_destination(root, root, "qa");
         const auto stage = control.parent_path() / "stage";
-        const artifact::VerifiedProduct product{
-            "qualification-game", stage, {{"artifact.pak", artifact::measure(stage / "artifact.pak")}}};
+        const Fixture::StagedFixture product{
+            test_manifest({{"artifact.pak", artifact::measure(stage / "artifact.pak")}}), stage};
         write(control / "pid", std::to_string(GetCurrentProcessId()));
         unsigned calls = 0;
-        const auto receipt = artifact::put_verified(store, "qa", product, [&] {
+        const auto receipt = publish_directory(store, "qa", product, [&] {
             ++calls;
             if (mode == L"contender")
             {
@@ -457,7 +625,7 @@ pipeline drop { package { scenes = [@harbor] strict = true } publish { to = @qa 
                 std::_Exit(81);
             }
         });
-        write(control / "key", receipt.key.digest);
+        write(control / "key", receipt.location.key);
     }
 
     TEST_METHOD(RejectsHardLinkedSourceAndUnownedStaging)
@@ -465,7 +633,7 @@ pipeline drop { package { scenes = [@harbor] strict = true } publish { to = @qa 
         Fixture fixture;
         const auto link = fixture.root / "link.pak";
         fs::create_hard_link(fixture.stage / "game/artifact.pak", link);
-        const auto publish = [&] { artifact::put_verified(fixture.store, "qa", fixture.product); };
+        const auto publish = [&] { publish_directory(fixture.store, "qa", fixture.product); };
         Assert::ExpectException<std::invalid_argument>(publish);
         Assert::AreEqual(size_t{0}, complete_drops(fixture.store));
 
@@ -474,7 +642,7 @@ pipeline drop { package { scenes = [@harbor] strict = true } publish { to = @qa 
         fs::create_directories(reserved);
         write(reserved / "existing", "keep");
         Assert::ExpectException<std::runtime_error>(
-            [&] { artifact::put_verified(reserved.parent_path(), "qa", fixture.product); });
+            [&] { publish_directory(reserved.parent_path(), "qa", fixture.product); });
         Assert::IsTrue(fs::is_regular_file(reserved / "existing"));
     }
 
@@ -492,9 +660,9 @@ pipeline drop { package { scenes = [@harbor] strict = true } publish { to = @qa 
                                  "game/artifact.pak:ads", "game/Artifact.pak", "Game/extra.pak", "game"})
         {
             auto unsafe = fixture.product;
-            unsafe.files.emplace(name, fixture.product.files.begin()->second);
+            unsafe.manifest.files.emplace(name, fixture.product.manifest.files.begin()->second);
             Assert::ExpectException<std::invalid_argument>(
-                [&] { artifact::put_verified(fixture.store, "qa", unsafe); });
+                [&] { publish_directory(fixture.store, "qa", unsafe); });
             Assert::IsFalse(fs::exists(fixture.store));
         }
     }

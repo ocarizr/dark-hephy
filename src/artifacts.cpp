@@ -5,6 +5,7 @@
 #include <chrono>
 #include <limits>
 #include <optional>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <system_error>
@@ -46,6 +47,7 @@ std::string identity_json(const build::Identity &identity)
 namespace
 {
 constexpr std::string_view lower_hex = "0123456789abcdef";
+constexpr size_t sha256_bytes = 32;
 
 std::string utf8(const fs::path &path)
 {
@@ -223,7 +225,6 @@ constexpr std::string_view lock_filename = ".darkhephy-publish-v1.lock";
 constexpr size_t copy_buffer_bytes = 1024 * 1024;
 constexpr auto lock_timeout = std::chrono::minutes(15);
 constexpr auto lock_poll_interval = std::chrono::milliseconds(100);
-constexpr size_t sha256_bytes = 32;
 
 [[noreturn]] void windows_error(const char *message, const fs::path &path, DWORD error = GetLastError())
 {
@@ -470,31 +471,30 @@ FileEvidence stream_file(const fs::path &source, const fs::path &target,
     return {bytes, hash.finish()};
 }
 
+#endif
+
 struct LessPath
 {
     bool operator()(const fs::path &left, const fs::path &right) const
     {
+#ifdef _WIN32
         return CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_LESS_THAN;
+#else
+        return left < right;
+#endif
     }
 };
 
-void validate_manifest(const VerifiedProduct &product)
+void validate_files(const FileInventory &files)
 {
-    if (product.type.empty() || product.files.empty())
+    if (files.empty())
     {
-        throw std::invalid_argument("Publication requires a nonempty verified product");
-    }
-
-    if ((product.identity && (product.identity->engine.empty() || product.identity->target == std::string{} ||
-                              product.identity->engine_build == std::string{})) ||
-        (product.legacy_type && (!product.identity || product.legacy_type->empty())))
-    {
-        throw std::invalid_argument("Invalid publication identity");
+        throw std::invalid_argument("Artifact manifest has no files");
     }
 
     // Remember the original spelling of directory prefixes as well as files.
     std::map<fs::path, bool, LessPath> entries;
-    for (const auto &[name, evidence] : product.files)
+    for (const auto &[name, evidence] : files)
     {
         if (evidence.sha256.size() != sha256_bytes * 2 ||
             evidence.sha256.find_first_not_of(lower_hex) != std::string::npos)
@@ -527,20 +527,14 @@ void validate_manifest(const VerifiedProduct &product)
     }
 }
 
-std::string manifest(std::string_view store, const VerifiedProduct &product, bool legacy = false)
-{
-    const auto identity = product.identity && !legacy;
-    auto result = std::string(identity ? "{\"schema\":2" : "{\"schema\":1") +
-                  ",\"store\":" + json_string(store) +
-                  ",\"type\":" + json_string(legacy ? product.legacy_type.value() : product.type);
-    if (identity)
-    {
-        result += ",\"identity\":" + identity_json(*product.identity);
-    }
+#ifdef _WIN32
+constexpr unsigned content_identity_schema = 1;
 
-    result += ",\"files\":[";
+std::string files_json(const FileInventory &files)
+{
+    std::string result = "[";
     std::string_view separator;
-    for (const auto &[path, file] : product.files)
+    for (const auto &[path, file] : files)
     {
         result += separator;
         result += "{\"path\":" + json_string(path) + ",\"bytes\":" + std::to_string(file.bytes) +
@@ -548,10 +542,31 @@ std::string manifest(std::string_view store, const VerifiedProduct &product, boo
         separator = ",";
     }
 
-    return result + "]}";
+    return result + ']';
 }
 
-void verify_tree(const fs::path &from, const fs::path &to, const VerifiedProduct &product,
+enum class DirectorySchema
+{
+    Legacy = 1,
+    ResolvedBuild = 2,
+};
+
+std::string directory_manifest(std::string_view store, const Manifest &manifest, DirectorySchema schema)
+{
+    constexpr std::string_view strict_game_type = "unreal-selected-scene-pak";
+    constexpr std::string_view legacy_game_type = "unreal-win64-development-legacy-pak";
+    auto result =
+        "{\"schema\":" + std::to_string(static_cast<unsigned>(schema)) + ",\"store\":" + json_string(store) +
+        ",\"type\":" + json_string(schema == DirectorySchema::Legacy ? legacy_game_type : strict_game_type);
+    if (schema == DirectorySchema::ResolvedBuild)
+    {
+        result += ",\"identity\":" + identity_json(manifest.origin.build.value());
+    }
+
+    return result + ",\"files\":" + files_json(manifest.files) + '}';
+}
+
+void verify_tree(const fs::path &from, const fs::path &to, const FileInventory &files,
                  const std::function<void()> &checkpoint)
 {
     check_directories(from, true);
@@ -564,8 +579,8 @@ void verify_tree(const fs::path &from, const fs::path &to, const VerifiedProduct
         }
 
         auto relative = entry.path().lexically_relative(from);
-        const auto expected = product.files.find(utf8(relative));
-        if (expected == product.files.end())
+        const auto expected = files.find(utf8(relative));
+        if (expected == files.end())
         {
             throw std::runtime_error("Unexpected staged artifact file: " + utf8(relative));
         }
@@ -585,7 +600,7 @@ void verify_tree(const fs::path &from, const fs::path &to, const VerifiedProduct
         ++observed;
     }
 
-    if (observed != product.files.size())
+    if (observed != files.size())
     {
         throw std::runtime_error("Missing staged artifact files");
     }
@@ -722,7 +737,7 @@ void probe_rename(const fs::path &workspace)
     fs::remove(to);
 }
 
-void verify_receipt(const fs::path &directory, const std::string &expected, const VerifiedProduct &product,
+void verify_receipt(const fs::path &directory, const std::string &expected, const FileInventory &inventory,
                     const std::function<void()> &checkpoint)
 {
     const auto path = directory / receipt_filename;
@@ -744,7 +759,7 @@ void verify_receipt(const fs::path &directory, const std::string &expected, cons
         }
     }
 
-    verify_tree(files, {}, product, checkpoint);
+    verify_tree(files, {}, inventory, checkpoint);
 }
 #endif
 } // namespace
@@ -864,21 +879,194 @@ FileEvidence measure(const fs::path &file, const std::function<void()> &checkpoi
 #endif
 }
 
-Receipt put_verified(const fs::path &destination, std::string_view store, const VerifiedProduct &product,
-                     const std::function<void()> &checkpoint)
+std::string_view product_name(const ProductDescriptor &product)
+{
+    if (const auto *game = std::get_if<GamePackage>(&product))
+    {
+        switch (game->role)
+        {
+        case build::BuildRole::Game:
+        case build::BuildRole::Client:
+        case build::BuildRole::Server:
+            return "game-package";
+        default:
+            throw std::invalid_argument("Invalid game package role");
+        }
+    }
+
+    if (std::holds_alternative<EditorBundle>(product))
+    {
+        return "editor-bundle";
+    }
+
+    return "tool-bundle";
+}
+
+std::string_view source_provider_name(SourceProvider provider)
+{
+    switch (provider)
+    {
+    case SourceProvider::Git:
+        return "git";
+    }
+
+    throw std::invalid_argument("Invalid artifact source provider");
+}
+
+void validate_manifest(const Manifest &manifest)
+{
+    product_name(manifest.product);
+    validate_files(manifest.files);
+
+    const auto &origin = manifest.origin;
+    if (origin.project == std::string{} || origin.engine_revision == std::string{} ||
+        origin.source_revision == std::string{})
+    {
+        throw std::invalid_argument("Artifact origin contains empty metadata");
+    }
+
+    if (origin.source_provider)
+    {
+        source_provider_name(*origin.source_provider);
+    }
+
+    if (origin.build)
+    {
+        const auto &identity = *origin.build;
+        const auto *game = std::get_if<GamePackage>(&manifest.product);
+        const auto expected_role =
+            game ? game->role
+                 : (std::holds_alternative<EditorBundle>(manifest.product) ? build::BuildRole::Editor
+                                                                           : build::BuildRole::Program);
+        if (identity.role != expected_role || identity.engine.empty() ||
+            (identity.target && !build::valid_target_name(*identity.target)) ||
+            identity.engine_build == std::string{})
+        {
+            throw std::invalid_argument("Invalid artifact build identity");
+        }
+
+        build::configuration_name(identity.configuration);
+        build::platform_name(identity.platform);
+        build::architecture_name(identity.architecture);
+    }
+
+    if (manifest.strict_game)
+    {
+        const auto &qualification = *manifest.strict_game;
+        const std::set<std::string_view, std::less<>> scenes(qualification.scenes.begin(),
+                                                             qualification.scenes.end());
+        if (!std::holds_alternative<GamePackage>(manifest.product) || scenes.empty() || scenes.contains("") ||
+            scenes.size() != qualification.scenes.size() ||
+            (qualification.boot_scene && !scenes.contains(*qualification.boot_scene)))
+        {
+            throw std::invalid_argument("Invalid strict game package qualification");
+        }
+    }
+}
+
+namespace
+{
+ContentIdentity identify_content(const Manifest &manifest)
 {
 #ifdef _WIN32
-    validate_manifest(product);
-    auto contents = manifest(store, product);
+    auto canonical = "{\"schema\":" + std::to_string(content_identity_schema) +
+                     ",\"product\":" + json_string(product_name(manifest.product));
+    if (const auto *game = std::get_if<GamePackage>(&manifest.product))
+    {
+        canonical += ",\"role\":" + json_string(build::role_name(game->role));
+    }
+
+    canonical += ",\"files\":" + files_json(manifest.files) + '}';
+    return {sha256(canonical)};
+#else
+    (void)manifest;
+    throw std::runtime_error("Artifact content hashing is unavailable on this host");
+#endif
+}
+} // namespace
+
+ContentIdentity content_identity(const Manifest &manifest)
+{
+    validate_manifest(manifest);
+    return identify_content(manifest);
+}
+
+VerifiedProduct::VerifiedProduct(Manifest manifest, fs::path stage, bool legacy_schema1)
+    : evidence(std::move(manifest)), stage_path(std::move(stage)), legacy_schema1(legacy_schema1)
+{
+}
+
+const Manifest &VerifiedProduct::manifest() const
+{
+    return evidence;
+}
+
+const fs::path &VerifiedProduct::stage() const
+{
+    return stage_path;
+}
+
+Receipt publish_verified(PublicationProvider &provider, const PublicationRequest &request,
+                         const VerifiedProduct &product, const std::function<void()> &checkpoint)
+{
+    const auto &manifest = product.manifest();
+    validate_manifest(manifest);
+    if (request.store.empty() || request.logical_name == std::string{} || product.stage().empty())
+    {
+        throw std::invalid_argument("Incomplete artifact publication request");
+    }
+
+    if (manifest.product != request.product || !manifest.origin.build ||
+        !manifest.origin.build->matches(request.planned_build))
+    {
+        throw std::runtime_error("Verified product identity does not match the planned publication");
+    }
+
+    if (const auto *game = std::get_if<GamePackage>(&manifest.product))
+    {
+        const auto &identity = *manifest.origin.build;
+        if (game->role != build::BuildRole::Game || identity.platform != build::TargetPlatform::Windows ||
+            identity.architecture != build::Architecture::X64 ||
+            (identity.configuration != build::BuildConfiguration::Development &&
+             identity.configuration != build::BuildConfiguration::DebugGame &&
+             identity.configuration != build::BuildConfiguration::Shipping) ||
+            !identity.engine_build || !manifest.strict_game)
+        {
+            throw std::invalid_argument("Publication requires a qualified strict game package");
+        }
+    }
+    else
+    {
+        throw std::invalid_argument("No publication verifier is available for " +
+                                    std::string(product_name(manifest.product)));
+    }
+
+    auto content = identify_content(manifest);
+    return {std::move(content), provider.commit(request, product, checkpoint)};
+}
+
+PublicationLocation DirectoryProvider::commit(const PublicationRequest &request,
+                                              const VerifiedProduct &product,
+                                              const std::function<void()> &checkpoint)
+{
+#ifdef _WIN32
+    if (request.logical_name)
+    {
+        throw std::invalid_argument("The directory provider does not support logical artifact names");
+    }
+
+    const auto &manifest = product.manifest();
+    const auto &files = manifest.files;
+    const auto contents = directory_manifest(request.store, manifest, DirectorySchema::ResolvedBuild);
     if (contents.size() >= std::numeric_limits<DWORD>::max() - 256)
     {
         throw std::invalid_argument("Artifact manifest exceeds the supported size");
     }
 
-    const ProductKey key{sha256(contents)};
-    const auto receipt_text = [](const ProductKey &product_key, std::string_view product_manifest) {
-        return "{\"key\":" + json_string(product_key.digest) +
-               ",\"manifest\":" + std::string(product_manifest) + "}\n";
+    const auto key = sha256(contents);
+    const auto receipt_text = [](std::string_view product_key, std::string_view product_manifest) {
+        return "{\"key\":" + json_string(product_key) + ",\"manifest\":" + std::string(product_manifest) +
+               "}\n";
     };
     const auto receipt = receipt_text(key, contents);
     const auto root = fs::absolute(destination);
@@ -907,11 +1095,14 @@ Receipt put_verified(const fs::path &destination, std::string_view store, const 
     check_directories(staging, false);
     fs::create_directory(staging);
     pins.pin(staging);
-    const auto work = staging / key.digest;
-    const auto final = root / key.digest;
-    const auto replay = [&](const ProductKey &committed_key,
-                            const std::string &expected_receipt) -> std::optional<Receipt> {
-        const auto directory = root / committed_key.digest;
+    const auto work = staging / key;
+    const auto final = root / key;
+    const auto location = [](const std::string &key, const fs::path &directory) {
+        return PublicationLocation{key, utf8(directory / receipt_filename)};
+    };
+    const auto replay = [&](const std::string &committed_key,
+                            const std::string &expected_receipt) -> std::optional<PublicationLocation> {
+        const auto directory = root / committed_key;
         const auto kind = inspect_path(directory);
         if (kind == PathKind::Missing)
         {
@@ -924,20 +1115,20 @@ Receipt put_verified(const fs::path &destination, std::string_view store, const 
         }
 
         pins.pin(directory);
-        verify_receipt(directory, expected_receipt, product, checkpoint);
-        verify_tree(fs::absolute(product.stage), {}, product, checkpoint);
+        verify_receipt(directory, expected_receipt, files, checkpoint);
+        verify_tree(fs::absolute(product.stage()), {}, files, checkpoint);
         recover_staging(staging);
-        return Receipt{committed_key, directory};
+        return location(committed_key, directory);
     };
     if (auto committed = replay(key, receipt))
     {
         return std::move(*committed);
     }
 
-    if (product.legacy_type)
+    if (product.legacy_schema1)
     {
-        const auto old_manifest = manifest(store, product, true);
-        const ProductKey old_key{sha256(old_manifest)};
+        const auto old_manifest = directory_manifest(request.store, manifest, DirectorySchema::Legacy);
+        const auto old_key = sha256(old_manifest);
         if (auto committed = replay(old_key, receipt_text(old_key, old_manifest)))
         {
             return std::move(*committed);
@@ -955,8 +1146,8 @@ Receipt put_verified(const fs::path &destination, std::string_view store, const 
     {
         probe_rename(work);
         fs::create_directory(data);
-        verify_tree(fs::absolute(product.stage), data, product, checkpoint);
-        verify_tree(data, {}, product, checkpoint);
+        verify_tree(fs::absolute(product.stage()), data, files, checkpoint);
+        verify_tree(data, {}, files, checkpoint);
         const auto marker = work / receipt_filename;
         {
             const File file(marker, GENERIC_WRITE, 0, CREATE_NEW);
@@ -997,11 +1188,11 @@ Receipt put_verified(const fs::path &destination, std::string_view store, const 
     }
 
     pins.pin(final);
-    verify_receipt(final, receipt, product, {});
-    return {key, final};
+    verify_receipt(final, receipt, files, {});
+    return location(key, final);
 #else
     (void)destination;
-    (void)store;
+    (void)request;
     (void)product;
     (void)checkpoint;
     throw std::runtime_error("Verified directory publication is unavailable on this host");
