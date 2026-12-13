@@ -4,6 +4,19 @@
 
 PROV-09 uses a fresh disposable Windows x64 clone to qualify the pinned UE 5.9.0 source workflow with managed provisioning for both the Microsoft Build Tools layout and the .NET Framework 4.8 Developer Pack.
 
+### December 13 qualification attempt
+
+**Verdict.** Phase A remains pending. The host controller exported the approved checkpoint and started a disposable clone with a new VM ID and two independently verified disk chains. PowerShell Direct rejected the guest administrator credential before the controller could record the cold inventory or run either worker phase. The required next input is authorized administrator access to the guest.
+
+| Evidence | Result |
+| --- | --- |
+| Candidate | Dark Hephy 0.5.2 Release, built with the v145 toolset from tree `d7d6603636630739d6137a29f0aa71651639d493` based on `39e2f02a4fdb0ea8e6b08f04b7afe5c4784cb1cc`. The executable SHA-256 was `3d21c791c88057e3ed8a50c106c96911ebc0cb769ec5fbf919ee5d0f9529b6b2`. |
+| Host and clone | Isolated Hyper-V clone started from `PR49-VerifiedColdBaseline`. Guest inventory, standard-token previews and denial controls are pending. |
+| Live guest gates | Vendor launches and effects, fresh standard verification, controlled recovery, UBT selection, Editor, Client and Server outputs, and warm and external reuse all remain pending. |
+| Local regression checks | Release build and code analysis passed. MSTest reported 128 passed. The full pytest rerun reported 465 passed and 48 skipped. Formatting, version validation and release-note rendering passed. These checks cover the local candidate and deterministic fixtures. |
+
+The host retains the controller, candidate identity and run receipts outside the checkout under `out/prov09`. The source checkpoint, original disks and previous qualification evidence were preserved.
+
 ### Reproduce the unattended source qualification
 
 1. Clone the approved pre-install checkpoint with a new VM ID and an independent disk chain. Preserve the original disks, checkpoint and reusable dependency cache. Allow capacity for the export, clone, Unreal compilation and package outputs. Record the source and clone identities, the exact candidate source tree and executable SHA-256, the Epic revision and changelist, and the approved payload and profile digests. Inventory the compiler, Windows SDK, .NET Framework SDK and generated checkout tools before execution. The cold run requires those components and tools to be absent.
