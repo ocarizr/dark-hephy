@@ -56,7 +56,43 @@ The first run reached UBT but stopped before compiling HarborGame Editor. Both t
 | Contention and restart | A protected fixture on the clone returned 3010. Two processes returned exit 4 with one installer action and one shared recovery result. Both Windows identities were blocked on the same boot. After a full guest Restart, build 0.4.6 still returned 4 because the kernel boot environment GUID matched the saved GUID. The regression fix records and checks the separate Windows boot sequence. |
 | Cancellation and interruption | The workstation's controlled tests exercised cancellation, child termination, retries and independent-process contention. These results establish fixture coverage. |
 
-Host Release code analysis passed. The starting candidate had 122 native tests passed and pytest reported 462 passed and 48 skipped. The opted-in elevated native cases were not activated in the host run. The compact evidence and VM controllers are retained outside the worktree under `out/prov07` on the qualification host. Earlier PR49 and UE-02 evidence supplied reusable inputs and established prior coverage.
+## Recovery retest
+
+The 0.4.7 executable was built from `4c69efad209601164ddc5c3731069ca955d08ff1`. Its SHA-256 was `b328c047653827db74941515d5102141e87b09f433ffc1580757f1a012b9369f`. The original definition, layout, engine revision and profile pins were unchanged. The controller exported the synthetic 0.4.6 recovery record before clearing it on the disposable clone and starting the fixture again.
+
+| Case | Observed result on the clone |
+| --- | --- |
+| Concurrent restart-required fixture | Two administrator processes returned 4, with one installer attempt returning 3010 and the other reporting the shared recovery record. Administrator and standard reruns returned 4 before Restart. |
+| Real restart and privilege handoff | The Windows boot sequence advanced from 8 to 9. The standard rerun returned 3 before administrator verification, with no project output. The covering administrator phase re-probed the installed compiler and SDK and exited 0. |
+| Abrupt interruption | A protected fixture child announced its PID. Killing the provisioning process reaped the child before its completion marker. On the same boot, the standard worker returned 3 and the administrator rerun returned 4. |
+| Restart after interruption | The Windows boot sequence advanced from 9 to 10. The standard rerun returned 3 until the covering administrator re-probe exited 0. |
+
+The restart and interruption installer was a controlled executable. The reboots, worker accounts, recovery journal, mutex, child-process supervision and administrator re-probes used their production Windows paths. Native tests also exercised cooperative cancellation, contention and partial retries with deterministic fixtures.
+
+Release v145 code analysis passed for both builds. The corrected candidate had 123 native tests reported passed and the final pytest suite reported 463 passed and 48 skipped. The elevated opt-in native test bodies did not run on the workstation. The added boot-sequence regression first failed against the original recovery decoder and passed after the fix. Formatting, release version validation and local release-note rendering also passed.
+
+## Repaired worker retry
+
+On the same disposable clone, the independent Microsoft .NET Framework 4.8 Developer Pack installed with exit 0. The standard worker observed registered SDK version `4.8.03928`. The pack was downloaded from Microsoft, had a valid Microsoft Authenticode signature and SHA-256 `b37882cda5610b291b2a984e4c2270f67a448f79d6b1f78337736c95b35c5a7f`. Its installation was a separate operator step. The approved Build Tools layout was reused as staged. [Microsoft .NET Framework 4.8 Developer Pack](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48)
+
+The 0.4.7 warm machine phase returned 0 with zero audited bootstrapper launches. The ensuing standard Editor run advanced past the earlier `SwarmInterface` failure and completed 2,098 actions. UBT selected MSVC 14.50.35739 from `VC/Tools/MSVC/14.50.35717` and Windows SDK 10.0.26100.0. The `HarborGameEditor` receipt identified UE 5.9.0 CL 0, Win64 Development x64, BuildId `3d06ed81-6ca0-4e66-a400-e3e4b39be028`, and SHA-256 `d8c9577ef37ac2d105f3e98850c416a26e2839512bf5d6c3f738a950cb7c2459`. The three project and plugin module products were independently verified from the build result.
+
+The first map commandlet produced asset files but reported missing Cascade and SequencerScripting registrations and exited with errors. The controller retained the initial maps, enabled both plugins for the fixture Editor, and reran the incremental Editor build and map generation successfully. The checked-in engine-aware materializer now enables available SequencerScripting for Editor and continues to enable available Cascade.
+
+The prepared clone completed the following ordinary packages. Receipt validation checked UE 5.9.0 CL 0, x64, Win64 Development and the exact target and role. UAT completed build, cook, stage and archive. UBT reported the same pinned compiler and SDK in both initial package runs. The Client's leading setup prepared AutomationTool, ShaderCompileWorker, UnrealPak and the Shipping bootstrap executable.
+
+| Run | Target | Native executable bytes | Matching stage and archive SHA-256 |
+| --- | --- | ---: | --- |
+| Client | `HarborGameClient` | 218,472,960 | `f55a5cf7a407c863d2c30ce0e8d61d612aa56961c222918480368b99c86b705c` |
+| Server | `HarborGameServer` | 199,629,824 | `0c3923e7224dc863784f6ce3272b882f8aaae0043dc19751b1e42970e8f52285` |
+| Warm Client | `HarborGameClient` | 218,472,960 | `f55a5cf7a407c863d2c30ce0e8d61d612aa56961c222918480368b99c86b705c` |
+| Prepared Client with `setup` omitted | `HarborGameClient` | 218,472,960 | `f55a5cf7a407c863d2c30ce0e8d61d612aa56961c222918480368b99c86b705c` |
+
+Both repeat Client phases returned 0 without checkout preparation. For `package_client_external` the controller used a schema 1 profile with no managed grants and ran only the standard phase. It exercised tools already present on the repaired clone from the earlier jobs. The successful standard Editor and package runs also verified that the worker could continue after the interruption and the covering administrator re-probe.
+
+The release remains **0.4.7**. The system that began cold needed a separate operator installation after UBT failed, and the completed package sequence used 0.4.7 on the repaired worker. Milestone 5 still requires a single unattended cold handoff with the corrected fixture, the .NET Framework SDK present in the baseline, the compiler and Windows SDK absent, and the fixed CLI used throughout.
+
+The compact evidence and VM controllers are retained outside the worktree under `out/prov07` on the qualification host. Earlier PR49 and UE-02 evidence supplied reusable inputs and established prior coverage.
 
 ## Reproduction
 

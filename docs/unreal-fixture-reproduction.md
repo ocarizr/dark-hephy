@@ -39,7 +39,7 @@ python -m pytest python/tests/test_unreal_native_qualification.py -k launcher -s
 
 Pytest prints the fresh evidence directory. It retains the commands, exit codes, native build reports, target receipts, AutomationTool logs, package inventories, and Unreal automation report. The qualification builds Game and Editor Development, generates the maps, runs the two automation tests and checks strict selected-scene legacy Pak packages. Development and DebugGame include boot verification. Shipping verifies inventory and the staged executable digest. The Launcher controls check that Client and Server builds, Editor packaging, and Shipping boot stop before setup or execution.
 
-The standalone materializer accepts `--engine <engine-root>` to enable Cascade where the selected engine provides it. After building the generated project’s Editor target, use the following command to generate asset files. The evidence directory must be new.
+The standalone materializer accepts `--engine <engine-root>` to enable Cascade and Editor-only SequencerScripting where the selected engine provides them. After building the generated project’s Editor target, use the following command to generate asset files. The evidence directory must be new.
 
 ```powershell
 python python/unreal_qualification_fixture.py maps <HarborGame.uproject> <engine-root> <new-evidence-directory>

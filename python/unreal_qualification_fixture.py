@@ -62,13 +62,29 @@ def materialize(
 
 
 def enable_map_dependencies(descriptor: Path, engine: Path) -> None:
+    data = json.loads(descriptor.read_text(encoding="utf-8"))
+    plugins = data.setdefault("Plugins", [])
+    configured = {item["Name"] for item in plugins}
+    original_count = len(plugins)
     cascade = engine / "Engine/Plugins/FX/Cascade/Cascade.uplugin"
-    if cascade.is_file():
-        data = json.loads(descriptor.read_text(encoding="utf-8"))
-        plugins = data.setdefault("Plugins", [])
-        if not any(item["Name"] == "Cascade" for item in plugins):
-            plugins.append({"Name": "Cascade", "Enabled": True})
-            descriptor.write_text(json.dumps(data, indent=4) + "\n", encoding="utf-8")
+    sequencer = (
+        engine
+        / "Engine/Plugins/MovieScene/SequencerScripting/SequencerScripting.uplugin"
+    )
+    if cascade.is_file() and "Cascade" not in configured:
+        plugins.append({"Name": "Cascade", "Enabled": True})
+
+    if sequencer.is_file() and "SequencerScripting" not in configured:
+        plugins.append(
+            {
+                "Name": "SequencerScripting",
+                "Enabled": True,
+                "TargetAllowList": ["Editor"],
+            }
+        )
+
+    if len(plugins) != original_count:
+        descriptor.write_text(json.dumps(data, indent=4) + "\n", encoding="utf-8")
 
 
 def generate_maps(descriptor: Path, engine: Path, evidence: Path) -> None:

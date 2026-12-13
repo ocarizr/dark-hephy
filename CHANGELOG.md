@@ -10,7 +10,7 @@ These sections track versions in source. Published builds appear in [GitHub Rele
 
 ### Changed
 
-- Document the .NET Framework SDK prerequisite observed during HarborGame Editor qualification and provide an unattended administrator-to-standard-worker CI handoff. The approved offline layout installed MSVC and the Windows SDK on a cold VM. The original cold handoff stopped at UnrealBuildTool because the worker lacked the separately supplied .NET Framework SDK, so Milestone 5 remains open. [Provisioning acceptance](docs/provisioning-acceptance.md)
+- Document the .NET Framework SDK prerequisite observed during HarborGame Editor qualification and provide an unattended administrator-to-standard-worker CI handoff. The approved offline layout installed MSVC and the Windows SDK on a cold VM. The first cold handoff stopped at UnrealBuildTool because the worker lacked the .NET Framework SDK. After an operator supplied that SDK, the same VM built HarborGame Editor and produced verified Win64 Development Client and Server packages. Milestone 5 still requires a single unattended cold run on the corrected baseline. [Provisioning acceptance](docs/provisioning-acceptance.md)
 
 ## 0.4.6
 
