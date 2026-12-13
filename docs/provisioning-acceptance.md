@@ -1,10 +1,27 @@
-# Milestone 5 provisioning acceptance
+# Provisioning acceptance
+
+## Milestone 6 Phase A
+
+PROV-09 uses a fresh disposable Windows x64 clone to qualify the pinned UE 5.9.0 source workflow with managed provisioning for both the Microsoft Build Tools layout and the .NET Framework 4.8 Developer Pack.
+
+### Reproduce the unattended source qualification
+
+1. Clone the approved pre-install checkpoint with a new VM ID and an independent disk chain. Preserve the original disks, checkpoint and reusable dependency cache. Allow capacity for the export, clone, Unreal compilation and package outputs. Record the source and clone identities, the exact candidate source tree and executable SHA-256, the Epic revision and changelist, and the approved payload and profile digests. Inventory the compiler, Windows SDK, .NET Framework SDK and generated checkout tools before execution. The cold run requires those components and tools to be absent.
+2. Use the checked-in [fixture materializer](unreal-fixture-reproduction.md#prov-09-cold-source-qualification) and the [CI phase script](ci.md#source-build-on-a-disposable-windows-worker). Generate a protected profile for the approved offline Build Tools layout and the pinned Developer Pack. The profile grants `msvc`, `windows_sdk` and `netfx_sdk` separately. Stage the same immutable inputs for both Windows identities.
+3. Under the standard token, run `Doctor` and `Plan` for `build_editor`. Require the missing rows to be preparable. Attempt standard execution before the machine phase and exercise an administrator invocation without grants and with a changed layout. Compare project and checkout inventories and verify zero audited launches of either named vendor executable. Use a disposable layout or remove the test marker and verify the original approved digest before the vendor run.
+4. Run the administrator `Machine` phase for `build_editor`. Capture separate Security event 4688 counts for the two approved executable paths. The shared Build Tools layout should launch once for MSVC and the Windows SDK and the Developer Pack should launch once for the .NET Framework SDK. Record machine action outcomes and run doctor again in a new standard session. Verify the selected registrations and paths under the worker identity before compiling anything.
+5. Exercise managed recovery on the disposable guest. If the vendor run returns exit 4, verify the same-boot block, restart Windows and verify the standard stage is still blocked until the covering administrator phase succeeds. Use a protected harmless installer fixture to exercise deterministic restart or interruption and label its receipts separately from the vendor install. Record the actual guest boot change and the first successful standard continuation.
+6. Start `build_editor` under the standard token. Retain the named Editor target receipt, checkout action receipts and UBT's compiler and Windows SDK selection. Compare the effective .NET Framework SDK doctor row with UBT's SwarmInterface compile or link inputs. Generate the fixture maps with that Editor and run `package_client` and `package_server` serially in new directories.
+7. Require the ordinary Win64 Development target receipts to identify `HarborGameClient` and `HarborGameServer` for UE 5.9.0 CL 0. Require successful build, cook, stage and archive records. Independently hash the staged and archived native executable for each role and verify equal byte counts and SHA-256 before retaining the receipts.
+8. Repeat the machine phase with process auditing and require zero launches for both executables. Repeat a standard package to prove checkout reuse. Run `package_client_external` with a profile containing no managed grants and start directly under the standard token on the prepared guest. Retain compact evidence outside the guest and clean only disposable outputs once it is verified.
+
+## Milestone 5
 
 PROV-07 covers a disposable Windows x64 worker and the UE 5.9.0 source recipe at Epic revision `3eff67728f3af055923319b71972e86b39cc77bd`, CL 0. Use the [operator guide](unreal-source-prerequisites.md) to prepare the approved layout and the [CI phase script](ci.md#source-build-on-a-disposable-windows-worker) for the handoff.
 
 **Verdict.** Milestone 5 passed for 0.5.0 with the .NET Framework SDK as a worker-image prerequisite. The cold toolchain install and the completed build, package, and recovery runs took place on the same disposable clone across two executable revisions.
 
-## Reviewed contracts
+### Reviewed contracts
 
 | Work item | Contract exercised by qualification |
 | --- | --- |
@@ -15,7 +32,7 @@ PROV-07 covers a disposable Windows x64 worker and the UE 5.9.0 source recipe at
 | PROV-05 · Source lifecycle | The standard worker uses checkout-local tools, builds HarborGame Editor and produces ordinary named Client and Server packages. An externally prepared worker can run an eligible workflow without `setup`. |
 | PROV-06 · Recovery | The machine mutex serializes installers. The recovery record blocks standard execution through a pending or interrupted install. After a full Windows restart, a covering administrator phase must verify prerequisites before work resumes. |
 
-## Run identity
+### Run identity
 
 The qualification host exported `PR49-VerifiedColdBaseline` from the designated Hyper-V VM, imported it as `DarkHephy-PROV07-Qualification` with a new VM ID, and verified that the clone's attached disk chains were independent. The original VM and its checkpoints were preserved. The clone reused the approved protected Microsoft layout, pinned Epic checkout and a copied GitDependencies cache. PR49 installer, UBT and binary results are historical evidence. The PROV-07 receipts identify the new runs separately.
 
@@ -28,7 +45,7 @@ The qualification host exported `PR49-VerifiedColdBaseline` from the designated 
 | Microsoft full-layout SHA-256 | `24c0c034f0052dd280e9cb43a2d0308f919179b26e33a5b59a5cbb71bbc053e5` |
 | Cold approved profile SHA-256 | `32c0071af01b6508e701f80fe42ab6ae82281b2d82879be1d69b1e8305a72a25` |
 
-## Mandatory gates
+### Mandatory gates
 
 Qualification requires every row to pass on the documented scope. Controlled installer evidence may cover restart and interruption when the vendor installer exits normally. Use a guest restart and fresh verification for those controls.
 
@@ -43,7 +60,7 @@ Qualification requires every row to pass on the documented scope. Controlled ins
 | Contention, cancellation and interruption | Jobs converge on the verified state or common pending recovery with one installer launch. Check child termination, locks, recovery status and continuation after cancelling or stopping a worker process. |
 | Restart-required recovery | Fixture or vendor exit 3010/1641 yields CLI exit 4. Verify same-boot administrator and standard blocks, record the changed guest boot time after Restart, require administrator verification and observe successful standard-worker continuation. |
 
-## December 13 cold run
+### December 13 cold run
 
 The first run reached UBT but stopped before compiling HarborGame Editor. Both the 64-bit and 32-bit `NETFXSDK` registry locations were absent. UBT's `SwarmInterface` rules require a .NET Framework SDK independently of the bundled .NET 10 tools and the approved MSVC/Windows SDK offline layout. The operator guide documents the required baseline. The .NET Framework SDK is a worker-image prerequisite. The operator supplied it before retrying the Editor and package workflows on the same clone.
 
@@ -58,7 +75,7 @@ The first run reached UBT but stopped before compiling HarborGame Editor. Both t
 | Contention and restart | A protected fixture on the clone returned 3010. Two processes returned exit 4 with one installer action and one shared recovery result. Both Windows identities were blocked on the same boot. After a full guest Restart, build 0.4.6 still returned 4 because the kernel boot environment GUID matched the saved GUID. The regression fix records and checks the separate Windows boot sequence. |
 | Cancellation and interruption | The workstation's controlled tests exercised cancellation, child termination, retries and independent-process contention. These results establish fixture coverage. |
 
-## Recovery retest
+### Recovery retest
 
 The 0.4.7 executable was built from `4c69efad209601164ddc5c3731069ca955d08ff1`. Its SHA-256 was `b328c047653827db74941515d5102141e87b09f433ffc1580757f1a012b9369f`. The original definition, layout, engine revision and profile pins were unchanged. The controller exported the synthetic 0.4.6 recovery record before clearing it on the disposable clone and starting the fixture again.
 
@@ -73,7 +90,7 @@ The restart and interruption installer was a controlled executable. The reboots,
 
 Release v145 code analysis passed for both builds. The corrected candidate had 123 native tests reported passed and the final pytest suite reported 463 passed and 48 skipped. The elevated opt-in native test bodies did not run on the workstation. The added boot-sequence regression first failed against the original recovery decoder and passed after the fix. Formatting, release version validation and local release-note rendering also passed.
 
-## Repaired worker retry
+### Repaired worker retry
 
 On the same disposable clone, the independent Microsoft .NET Framework 4.8 Developer Pack installed with exit 0. The standard worker observed registered SDK version `4.8.03928`. The pack was downloaded from Microsoft, had a valid Microsoft Authenticode signature and SHA-256 `b37882cda5610b291b2a984e4c2270f67a448f79d6b1f78337736c95b35c5a7f`. Its installation was a separate operator step. The approved Build Tools layout was reused as staged. [Microsoft .NET Framework 4.8 Developer Pack](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48)
 
@@ -96,7 +113,7 @@ The maintainer accepted **Milestone 5 for 0.5.0** with the .NET Framework SDK de
 
 The compact evidence and VM controllers are retained outside the worktree under `out/prov07` on the qualification host. Earlier PR49 and UE-02 evidence supplied reusable inputs and established prior coverage.
 
-## Reproduction
+### Reproduction
 
 1. Clone the approved pre-install checkpoint or create a fresh Windows guest. Verify the source and clone identities and disk paths before starting the clone. Give the administrator and standard worker separate Windows identities. Verify the registered .NET Framework SDK in the worker image. Confirm the pinned compiler family, Windows SDK and generated engine tools are absent before launching the cold handoff.
 2. Stage immutable job inputs and record the CLI revision and SHA-256, definition and handoff digests, approved profile digest, and the independently approved full-layout digest. Give the standard token write access to the checkout, game subdirectory and fresh outputs. Inventory the same paths after the read-only and blocked controls. Verify the actual installer process count from Windows process-creation events. Use a disposable alteration of the layout and restore its approved bytes before launching the vendor installer.

@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.5.2
+
+### Changed
+
+- Document the cold-worker acceptance procedure for the pinned UE 5.9.0 source checkout with managed Build Tools and the .NET Framework 4.8 Developer Pack. [Provisioning acceptance](docs/provisioning-acceptance.md#milestone-6-phase-a)
+
 ## 0.5.1
 
 ### Added
