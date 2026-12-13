@@ -103,8 +103,7 @@ jobs:
               exit $LASTEXITCODE
             }
 
-            $python = (Get-Command python -CommandType Application | Select-Object -First 1).Source
-            & "./$dir/provisioning_worker_fixture.exe" --pytest-as-standard $python
+            & ./.github/scripts/run-windows-cli-tests.ps1
           } else {
             python -m pytest python
           }
