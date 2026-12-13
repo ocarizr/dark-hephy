@@ -105,8 +105,14 @@ int wmain(int argc, wchar_t **argv)
 {
     namespace dhp = dh::provisioning;
     namespace fs = std::filesystem;
-    if (argc == 3 && std::wstring_view(argv[1]) == L"--pytest-as-standard")
+    if (argc >= 2 && std::wstring_view(argv[1]) == L"--pytest-as-standard")
     {
+        if (argc != 3)
+        {
+            std::cerr << "Usage: provisioning_worker_fixture --pytest-as-standard PYTHON_EXE\n";
+            return 1;
+        }
+
         return run_standard_worker_tests(argv[2]);
     }
 
