@@ -487,7 +487,7 @@ TEST_CLASS(ProvisioningTests)
 
     TEST_METHOD(ManagedRecoveryDecodesOnlyKnownStatesAndUsesTheWindowsBootIdentity)
     {
-        const prep::detail::MachineRecoveryData valid{1, 4, 1, 2, 3, 4, ERROR_SUCCESS_REBOOT_REQUIRED, 2};
+        const std::array<unsigned long, 8> valid{1, 4, 1, 2, 3, 4, ERROR_SUCCESS_REBOOT_REQUIRED, 2};
         const auto record = prep::detail::decode_machine_recovery(valid);
         Assert::IsTrue(record.state == prep::MachineRecoveryState::Restart);
         Assert::AreEqual(static_cast<unsigned long>(ERROR_SUCCESS_REBOOT_REQUIRED), record.restart_code);
@@ -502,6 +502,38 @@ TEST_CLASS(ProvisioningTests)
         const auto current = prep::detail::current_machine_boot();
         Assert::IsFalse(current.id == prep::detail::MachineBootId{});
         Assert::IsTrue(current.id == prep::detail::current_machine_boot().id);
+        Assert::IsTrue(current.sequence > 0);
+        Assert::AreEqual(current.sequence, prep::detail::current_machine_boot().sequence);
+    }
+
+    TEST_METHOD(ManagedRecoveryDecodesTheWindowsBootSequence)
+    {
+        using enum prep::MachineInstallOutcome;
+        const prep::detail::MachineRecoveryData valid{2, 4, 1, 2, 3, 4, ERROR_SUCCESS_REBOOT_REQUIRED, 2, 41};
+        const auto record = prep::detail::decode_machine_recovery(valid);
+        Assert::IsTrue(record.state == prep::MachineRecoveryState::Restart);
+        Assert::AreEqual(41ul, record.boot_sequence);
+
+        const auto blocked = [&](unsigned long sequence, bool full, bool administrator) {
+            return prep::detail::machine_recovery_gate(record, {record.boot, sequence, full}, administrator);
+        };
+        for (const auto sequence : {40ul, 41ul})
+        {
+            const auto result = blocked(sequence, true, true);
+            Assert::IsTrue(result && result->outcome == RestartRequired);
+        }
+
+        const auto hybrid = blocked(42, false, true);
+        Assert::IsTrue(hybrid && hybrid->outcome == RestartRequired);
+        const auto standard = blocked(42, true, false);
+        Assert::IsTrue(standard && standard->outcome == Failed);
+        Assert::IsFalse(blocked(42, true, true).has_value());
+
+        auto invalid = valid;
+        invalid.back() = 0;
+        fails_with(prep::Failure::Integrity, [&] { prep::detail::decode_machine_recovery(invalid); });
+        fails_with(prep::Failure::Integrity,
+                   [&] { prep::detail::decode_machine_recovery(std::span(valid).first(8)); });
     }
 
     TEST_METHOD(ManagedRecoveryRequiresADifferentBootAndAnAdministratorReprobe)
@@ -511,7 +543,7 @@ TEST_CLASS(ProvisioningTests)
         constexpr prep::detail::MachineBootId before{1, 2, 3, 4};
         constexpr prep::detail::MachineBootId after{1, 2, 3, 5};
         const auto gate = [](auto state, auto previous, auto current, bool machine_phase) {
-            return prep::detail::machine_recovery_gate({state, previous}, current, machine_phase);
+            return prep::detail::machine_recovery_gate({state, previous}, {current, 1, true}, machine_phase);
         };
 
         for (const auto state : {Installing, Restart})
@@ -524,7 +556,7 @@ TEST_CLASS(ProvisioningTests)
             }
 
             Assert::IsFalse(gate(state, before, after, true).has_value());
-            const auto hybrid = prep::detail::machine_recovery_gate({state, before}, after, true, false);
+            const auto hybrid = prep::detail::machine_recovery_gate({state, before}, {after, 1, false}, true);
             Assert::IsTrue(hybrid && hybrid->outcome == RestartRequired);
             const auto standard = gate(state, before, after, false);
             Assert::IsTrue(standard && standard->outcome == Failed);
@@ -629,7 +661,8 @@ TEST_CLASS(ProvisioningTests)
         Assert::IsTrue(dh::artifacts::measure(payload).sha256 ==
                        dh::artifacts::measure(fixture_binary()).sha256);
         Assert::IsFalse(prep::machine_recovery_blocker().has_value(), L"Use a clean disposable worker");
-        Assert::IsTrue(prep::detail::current_machine_boot().full, L"Start the disposable guest with Restart");
+        const auto boot = prep::detail::current_machine_boot();
+        Assert::IsTrue(boot.full && boot.sequence > 1, L"Start the disposable guest with Restart");
 
         const Worker worker;
         const ManagedFixture fixture(payload, worker.target, "restart");
@@ -654,7 +687,7 @@ TEST_CLASS(ProvisioningTests)
         const auto standard = prep::machine_recovery_blocker();
         Assert::IsTrue(standard && standard->outcome == RestartRequired);
 
-        // Change only the test record's boot identity. No reboot occurs in this test.
+        // Decrement the fixture's saved boot sequence to simulate a reboot.
         HKEY key{};
         constexpr auto recovery_key = L"SOFTWARE\\DarkHephy.ManagedMachine.v1";
         constexpr auto recovery_value = L"Recovery";
@@ -667,8 +700,7 @@ TEST_CLASS(ProvisioningTests)
                                            reinterpret_cast<BYTE *>(data.data()), &size);
         if (read == ERROR_SUCCESS && size == sizeof data)
         {
-            constexpr auto first_boot_word = 2;
-            data[first_boot_word] ^= 1;
+            data.back() = boot.sequence - 1;
         }
 
         const auto saved = read == ERROR_SUCCESS && size == sizeof data

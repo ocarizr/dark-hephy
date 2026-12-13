@@ -99,3 +99,26 @@ def test_program_is_separate_from_native_and_content_only_baseline(tmp_path):
         program.parent / "Source/HarborTool.Target.cs"
     ).read_text(encoding="utf-8")
     assert not list(program.parent.rglob("HarborGame*"))
+
+
+def test_native_fixture_enables_available_headless_map_plugins(tmp_path):
+    engine = tmp_path / "engine"
+    for path in (
+        "Engine/Plugins/FX/Cascade/Cascade.uplugin",
+        "Engine/Plugins/MovieScene/SequencerScripting/SequencerScripting.uplugin",
+    ):
+        descriptor = engine / path
+        descriptor.parent.mkdir(parents=True)
+        descriptor.touch()
+
+    project = materialize(tmp_path / "project", engine=engine)
+    plugins = {
+        item["Name"]: item
+        for item in json.loads(project.read_text(encoding="utf-8"))["Plugins"]
+    }
+    assert plugins["Cascade"]["Enabled"]
+    assert plugins["SequencerScripting"] == {
+        "Name": "SequencerScripting",
+        "Enabled": True,
+        "TargetAllowList": ["Editor"],
+    }

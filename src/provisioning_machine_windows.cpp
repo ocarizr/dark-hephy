@@ -10,6 +10,7 @@
 #include <bit>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <fstream>
 #include <memory>
 #include <sddl.h>
@@ -197,12 +198,16 @@ bool restart_exit(DWORD code)
     return code == ERROR_SUCCESS_REBOOT_REQUIRED || code == ERROR_SUCCESS_REBOOT_INITIATED;
 }
 
-constexpr DWORD recovery_schema = 1;
+constexpr DWORD legacy_recovery_schema = 1;
+constexpr DWORD recovery_schema = 2;
+constexpr std::size_t legacy_recovery_words = 8;
 
 detail::MachineBoot windows_boot()
 {
-    // Ask the kernel for the boot identity. Wall-clock changes, new logons and
-    // new worker processes cannot provide evidence of a restart.
+    // The loader advances KUSER_SHARED_DATA.BootId on boot attempts. The boot
+    // environment GUID can survive a full Windows restart on a Hyper-V guest.
+    constexpr std::uintptr_t user_shared_data = 0x7ffe0000;
+    constexpr std::uintptr_t boot_id_offset = 0x2c4;
     constexpr ULONG boot_information_class = 90;
     constexpr ULONGLONG resumed_boot_flags = (1ull << 1) | (1ull << 2);
 
@@ -230,7 +235,13 @@ detail::MachineBoot windows_boot()
         throw Error(Failure::Unavailable, "Windows returned an empty boot identity. Inspect the worker");
     }
 
-    return {id, (boot.flags & resumed_boot_flags) == 0};
+    const auto sequence = *reinterpret_cast<const volatile ULONG *>(user_shared_data + boot_id_offset);
+    if (sequence == 0)
+    {
+        throw Error(Failure::Unavailable, "Windows returned an empty boot sequence. Inspect the worker");
+    }
+
+    return {id, sequence, (boot.flags & resumed_boot_flags) == 0};
 }
 
 class CloseRegistryKey
@@ -281,13 +292,14 @@ class MachineJournal
             check_status(result, "Cannot read managed installation recovery state");
         }
 
-        if (result == ERROR_MORE_DATA || type != REG_BINARY || size != sizeof data)
+        if (result == ERROR_MORE_DATA || type != REG_BINARY || size > sizeof data ||
+            size % sizeof(data[0]) != 0)
         {
             throw Error(Failure::Integrity,
                         "Managed installation recovery state is invalid. Quarantine and inspect the worker");
         }
 
-        return detail::decode_machine_recovery(data);
+        return detail::decode_machine_recovery(std::span(data).first(size / sizeof(data[0])));
     }
 
     void save(const detail::MachineRecovery &record)
@@ -320,7 +332,8 @@ class MachineJournal
                                                boot[2],
                                                boot[3],
                                                record.restart_code,
-                                               record.components};
+                                               record.components,
+                                               record.boot_sequence};
         check_status(RegSetValueExW(key.get(), recovery_value, 0, REG_BINARY,
                                     reinterpret_cast<const BYTE *>(data.data()), sizeof data),
                      "Cannot save managed installation recovery state");
@@ -1018,15 +1031,23 @@ detail::MachineBoot detail::current_machine_boot()
     return windows_boot();
 }
 
-detail::MachineRecovery detail::decode_machine_recovery(const MachineRecoveryData &data)
+detail::MachineRecovery detail::decode_machine_recovery(std::span<const unsigned long> data)
 {
     using enum MachineRecoveryState;
+    const bool legacy = data.size() == legacy_recovery_words && data.front() == legacy_recovery_schema;
+    const bool current =
+        data.size() == MachineRecoveryData{}.size() && data.front() == recovery_schema && data.back() != 0;
+    if (!legacy && !current)
+    {
+        throw Error(Failure::Integrity,
+                    "Managed installation recovery state is invalid. Quarantine and inspect the worker");
+    }
+
     const auto state = static_cast<MachineRecoveryState>(data[1]);
     const MachineBootId boot{static_cast<unsigned>(data[2]), static_cast<unsigned>(data[3]),
                              static_cast<unsigned>(data[4]), static_cast<unsigned>(data[5])};
     const auto components = static_cast<unsigned>(data[7]);
-    if (data[0] != recovery_schema ||
-        (state != Installing && state != Partial && state != CancelledInstall && state != Restart) ||
+    if ((state != Installing && state != Partial && state != CancelledInstall && state != Restart) ||
         boot == MachineBootId{} || (state == Restart ? !restart_exit(data[6]) : data[6] != 0) ||
         !components || (components & ~supported_components) != 0)
     {
@@ -1034,18 +1055,20 @@ detail::MachineRecovery detail::decode_machine_recovery(const MachineRecoveryDat
                     "Managed installation recovery state is invalid. Quarantine and inspect the worker");
     }
 
-    return {state, boot, data[6], components};
+    return {state, boot, data[6], components, legacy ? 0 : data.back()};
 }
 
 std::optional<MachineInstallResult> detail::machine_recovery_gate(const MachineRecovery &record,
-                                                                  const MachineBootId &current,
-                                                                  bool machine_phase, bool full_boot)
+                                                                  const MachineBoot &current,
+                                                                  bool machine_phase)
 {
     using enum MachineInstallOutcome;
     using enum MachineRecoveryState;
     const bool interrupted = record.state == Installing;
     const bool restart = record.state == Restart;
-    const bool crossed_boot = full_boot && record.boot != current;
+    const bool crossed_boot =
+        current.full &&
+        (record.boot_sequence != 0 ? current.sequence > record.boot_sequence : current.id != record.boot);
     const auto code = restart ? std::optional{record.restart_code} : std::nullopt;
     if (restart && !crossed_boot)
     {
@@ -1087,7 +1110,7 @@ std::optional<MachineInstallResult> machine_recovery_blocker()
     }
 
     const auto boot = detail::current_machine_boot();
-    return detail::machine_recovery_gate(*record, boot.id, false, boot.full);
+    return detail::machine_recovery_gate(*record, boot, false);
 }
 
 std::optional<MachineInstallResult> run_machine_install_phase(std::span<const MachineComponent> components,
@@ -1120,7 +1143,7 @@ std::optional<MachineInstallResult> run_machine_install_phase(std::span<const Ma
             if (previous)
             {
                 const auto boot = detail::current_machine_boot();
-                blocked = detail::machine_recovery_gate(*previous, boot.id, true, boot.full);
+                blocked = detail::machine_recovery_gate(*previous, boot, true);
                 if (blocked)
                 {
                     return;
@@ -1164,7 +1187,7 @@ std::optional<MachineInstallResult> run_machine_install_phase(std::span<const Ma
                             const auto boot = detail::current_machine_boot();
                             auto result =
                                 detail::run_machine_installer(action.install, scratch.path, stop, [&] {
-                                    journal.save({Installing, boot.id, 0, scope});
+                                    journal.save({Installing, boot.id, 0, scope, boot.sequence});
                                     has_record = true;
                                 });
                             if (result.outcome == Interrupted)
@@ -1175,13 +1198,14 @@ std::optional<MachineInstallResult> run_machine_install_phase(std::span<const Ma
 
                             if (result.outcome == RestartRequired)
                             {
-                                journal.save({Restart, boot.id, result.exit_code.value(), scope});
+                                journal.save(
+                                    {Restart, boot.id, result.exit_code.value(), scope, boot.sequence});
                                 result.recovery = Restart;
                             }
                             else
                             {
                                 const auto state = result.outcome == Cancelled ? CancelledInstall : Partial;
-                                journal.save({state, boot.id, 0, scope});
+                                journal.save({state, boot.id, 0, scope, boot.sequence});
                                 result.recovery = state;
                             }
 
