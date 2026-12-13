@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+import microsoft_toolchain_layout as toolchain
 from microsoft_toolchain_layout import (
     BUILD_VERSION,
     CATALOG,
@@ -114,3 +115,39 @@ def test_new_and_existing_instances_respect_build_tools_coexistence(tmp_path):
             instance,
             modify=True,
         )
+
+
+def test_profile_composes_independently_pinned_netfx_pack_and_shared_build_tools(
+    tmp_path, monkeypatch
+):
+    layout = tmp_path / "layout"
+    layout.mkdir()
+    bootstrapper = layout / "vs_BuildTools.exe"
+    bootstrapper.write_bytes(b"bootstrapper")
+    pack = tmp_path / "ndp48-devpack-enu.exe"
+    pack.write_bytes(b"pack")
+    measured = layout_identity(layout)
+    instance = tmp_path / "DH-UE59-BuildTools"
+    approved = hashlib.sha256(b"pack").hexdigest()
+    monkeypatch.setattr(toolchain, "NETFX_DEVELOPER_PACK_SHA256", approved)
+    install = operator_profile(bootstrapper, measured, instance, netfx_pack=pack)[
+        "managedInstall"
+    ]
+    scope = {"revision": "1", "platform": "Win64", "component": "netfx_sdk"}
+    assert install["grants"]["ue59-netfx_sdk"] == scope
+    assert install["recipes"]["ue59-netfx_sdk"] == {
+        **scope,
+        "version": "4.8",
+        "payload": pack.as_posix(),
+        "sha256": approved,
+        "arguments": ["/install", "/quiet", "/norestart"],
+    }
+    unchanged = operator_profile(bootstrapper, measured, instance)["managedInstall"]
+    for key in ("recipes", "grants"):
+        assert {
+            k: v for k, v in install[key].items() if k != "ue59-netfx_sdk"
+        } == unchanged[key]
+
+    pack.write_bytes(b"changed pack")
+    with pytest.raises(ValueError, match="approved executable SHA-256"):
+        operator_profile(bootstrapper, measured, instance, netfx_pack=pack)

@@ -40,7 +40,7 @@ The shared Windows CLI invocation is exercised by the [environment qualification
 
 The [UE 5.9.0 source definition](../examples/ci/ue59-source/Build.dh) selects `engine.default` for HarborGame Editor and ordinary Win64 Client and Server workflows. Use Dark Hephy 0.5.0 or later on a disposable Windows x64 worker with the pinned source checkout, the [approved Microsoft layout](unreal-source-prerequisites.md#prepare-the-microsoft-offline-layout) and access to Epic's dependencies. Stage the [phase script](../examples/ci/ue59-source/Invoke-Ue59Phase.ps1) and the definition in an operator-controlled directory. Materialize HarborGame next to the definition with the fixture helper and its `--engine` option. This enables the map dependencies available in the selected checkout. Grant the standard worker write access to the HarborGame subdirectory, the engine checkout and a separate results directory. Stage the executable and operator profile outside the project with standard-worker read access.
 
-Include the registered .NET Framework SDK in the worker baseline for Editor and package jobs. Record it separately from Unreal's bundled .NET SDK.
+For Editor and package jobs, supply a registered .NET Framework SDK in the worker baseline or use Dark Hephy 0.5.1 or later with the [pinned Developer Pack and operator grant](unreal-source-prerequisites.md#stage-the-pinned-net-framework-sdk-installer). Run doctor under the standard account and record the selected SDK separately from Unreal's bundled .NET SDK.
 
 Have the controller render the same job parameters in both PowerShell 7.3+ sessions. Use absolute paths and bind the job to the same worker instance across the handoff.
 
@@ -70,7 +70,7 @@ exit $LASTEXITCODE
 exit $LASTEXITCODE
 ~~~
 
-The standard worker can also use `-Phase Doctor` or `-Phase Plan` with the same arguments to collect read-only JSON. On exit 4, drain the worker, restart Windows through the controller, and rerun the administrator stage with the same job parameters. Schedule the standard stage only after exit 0. On exit 3, use the reported outcome to diagnose the block. If the VC++ runtime is absent from the base image, package preflight can remain blocked until the runtime is present and independently observed. The Microsoft profile example supplies MSVC and Windows SDK grants.
+The standard worker can also use `-Phase Doctor` or `-Phase Plan` with the same arguments to collect read-only JSON. On exit 4, drain the worker, restart Windows through the controller, and rerun the administrator stage with the same job parameters. Schedule the standard stage only after exit 0. On exit 3, use the reported outcome to diagnose the block. If the VC++ runtime is absent from the base image, package preflight can remain blocked until the runtime is present and independently observed. The Microsoft profile generator supplies MSVC and Windows SDK grants and can add the separate `netfx_sdk` grant.
 
 Generate the HarborGame maps with the [fixture map generator](unreal-fixture-reproduction.md#win64-launcher-execution) and the built Editor, then schedule `package_client` and `package_server` with fresh result paths. For a worker already provisioned externally, select `package_client_external` and use the standard stage directly. Retain plan and doctor JSON, phase exit statuses, setup records, UBT selection, target receipts, and stage/archive hashes per run. [Source operator guide](unreal-source-prerequisites.md) · [Milestone 5 acceptance matrix](provisioning-acceptance.md)
 

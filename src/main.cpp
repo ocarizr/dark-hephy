@@ -1055,7 +1055,11 @@ EnvironmentInspection inspect_workflow_environment(const Options &o, const Defin
                 scoped.capabilities = capabilities;
             }
 
-            auto unreal = resolve_unreal_environment(engine, scoped, catalog, source_engine);
+            const bool builds_checkout_editor = std::ranges::any_of(checkout_actions, [](const auto &action) {
+                return action.name == unreal_requirements::unreal_editor;
+            });
+            auto unreal =
+                resolve_unreal_environment(engine, scoped, catalog, source_engine, builds_checkout_editor);
             dotnet_scope = unreal.dotnet_scope;
             if (unreal.distribution == UnrealDistribution::Source)
             {
@@ -1076,6 +1080,9 @@ EnvironmentInspection inspect_workflow_environment(const Options &o, const Defin
     }
 
     const auto root = worker_dependency_root();
+    const auto source_probe_scope = o.managed_setup_only && provisioning::has_machine_install_authority()
+                                        ? UnrealSourceProbeScope::MachineHandoff
+                                        : UnrealSourceProbeScope::Worker;
     for (const auto &entry : require_resolved(resolution))
     {
         const auto &id = entry.first;
@@ -1090,7 +1097,8 @@ EnvironmentInspection inspect_workflow_environment(const Options &o, const Defin
 
             if (source_engine)
             {
-                return observe_unreal_source_requirement(*source_engine, id, requirement.versions);
+                return observe_unreal_source_requirement(*source_engine, id, requirement.versions,
+                                                         source_probe_scope);
             }
 
             return observe_unreal_requirement(engine, id, requirement.versions, dotnet_scope);
@@ -1695,6 +1703,26 @@ int run_machine_setup(const Options &o, const Definition &file, const ResolvedPl
             return false;
         }
 
+        // A blocked or newly missing prerequisite invalidates the original plan before any installer runs.
+        const auto fresh = inspect();
+        for (const auto &dependency : fresh.requirements)
+        {
+            using enum environment::InspectionState;
+            if (!dependency.machine_component || dependency.inspection.state == satisfied)
+            {
+                continue;
+            }
+
+            if (dependency.inspection.state != missing ||
+                std::ranges::none_of(environment.machine_installs, [&](const auto &action) {
+                    return action.install.scope.component == *dependency.machine_component;
+                }))
+            {
+                throw std::runtime_error("The machine prerequisite " + dependency.id.name +
+                                         " changed. Rerun doctor. " + dependency.inspection.detected.detail);
+            }
+        }
+
         std::vector<const provisioning::MachineInstallRecipe *> completed_installers;
         for (const auto &action : environment.machine_installs)
         {
@@ -1717,7 +1745,8 @@ int run_machine_setup(const Options &o, const Definition &file, const ResolvedPl
                     return environment::inspect(
                         found->inspection.required,
                         observe_unreal_source_requirement(current, found->id,
-                                                          environment::VersionConstraint::exact(*exact)));
+                                                          environment::VersionConstraint::exact(*exact),
+                                                          UnrealSourceProbeScope::MachineHandoff));
                 }
 
                 return found->inspection;
@@ -1760,9 +1789,9 @@ int run_machine_setup(const Options &o, const Definition &file, const ResolvedPl
         for (const auto &planned : environment.requirements)
         {
             if (planned.dependency.machine_component &&
-                std::ranges::none_of(current.requirements, [&](const auto &fresh) {
-                    return fresh.machine_component == planned.dependency.machine_component &&
-                           fresh.inspection.required == planned.dependency.inspection.required;
+                std::ranges::none_of(current.requirements, [&](const auto &dependency) {
+                    return dependency.machine_component == planned.dependency.machine_component &&
+                           dependency.inspection.required == planned.dependency.inspection.required;
                 }))
             {
                 throw std::runtime_error("The source machine requirements changed. Rerun doctor");
@@ -1894,7 +1923,16 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
         }
     }
 
+    const auto inspect_source = [&] {
+        require_machine_recovery_clear();
+        return inspect_source_handoff(o, file, plan, reinspect_unreal_source(*source_engine, plan.host()));
+    };
     stop_if_cancelled();
+    if (source_engine && environment.recipe_version)
+    {
+        verify_source_machine(inspect_source());
+    }
+
     fs::create_directories(out.parent_path());
     if (!fs::create_directory(out))
     {
@@ -1902,10 +1940,6 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
     }
 
     UnrealProcessContext process{{}, cancellation_requested};
-    const auto inspect_source = [&] {
-        require_machine_recovery_clear();
-        return inspect_source_handoff(o, file, plan, reinspect_unreal_source(*source_engine, plan.host()));
-    };
     const auto qualify_step = [&](const ResolvedStep &step) {
         if (step.build && step.build->target)
         {

@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.5.1
+
+### Added
+
+- Report the .NET Framework SDK selected by UnrealBuildTool for Win64 Editor builds and packaging on the pinned UE 5.9.0 source checkout. Managed setup can install the pinned Microsoft .NET Framework 4.8 Developer Pack with a separate operator grant. Both worker stages verify the SDK before continuing. [Source prerequisite guide](docs/unreal-source-prerequisites.md)
+
 ## 0.5.0
 
 ### Added

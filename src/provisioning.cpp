@@ -233,6 +233,16 @@ MachineInstallPreview detail::select_machine_install(MachineComponent component,
             continue;
         }
 
+        if (component == MachineComponent::NetFxSdk &&
+            (recipe.version != netfx_developer_pack_version ||
+             recipe.payload.sha256 != netfx_developer_pack_sha256 ||
+             !std::ranges::equal(recipe.arguments, netfx_developer_pack_arguments)))
+        {
+            unavailable.reason = "Use the approved Microsoft .NET Framework 4.8 Developer Pack pin "
+                                 "and unattended arguments for netfx_sdk";
+            continue;
+        }
+
         const bool compatible_version =
             required.accepts(recipe.version) &&
             (component != MachineComponent::VcRuntime || recipe.version.major == vc_runtime_major);

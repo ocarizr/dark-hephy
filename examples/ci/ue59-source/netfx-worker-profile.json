@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "managedInstall": {
+    "recipes": {
+      "ue59-netfx_sdk": {
+        "revision": "1",
+        "platform": "Win64",
+        "component": "netfx_sdk",
+        "version": "4.8",
+        "payload": "D:/WorkerPayloads/NetFx48/ndp48-devpack-enu.exe",
+        "sha256": "b37882cda5610b291b2a984e4c2270f67a448f79d6b1f78337736c95b35c5a7f",
+        "arguments": ["/install", "/quiet", "/norestart"]
+      }
+    },
+    "grants": {
+      "ue59-netfx_sdk": {
+        "revision": "1",
+        "platform": "Win64",
+        "component": "netfx_sdk"
+      }
+    }
+  }
+}

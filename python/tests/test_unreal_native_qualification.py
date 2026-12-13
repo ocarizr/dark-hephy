@@ -1047,7 +1047,14 @@ def harbor_source_package():
             )
             assert report["environment"]["status"] == "ready"
             if managed:
-                assert report["environment"]["recipe_version"] == 1
+                assert report["environment"]["recipe_version"] == 2
+                netfx = next(
+                    row
+                    for row in report["environment"]["requirements"]
+                    if row["name"] == "netfx_sdk"
+                )
+                assert netfx["inspection"] == "satisfied"
+                assert netfx["disposition"] == "reused"
                 assert report["steps"][0]["setup"]["actions"] == []
 
             lifecycle = report["engine_lifecycle"]

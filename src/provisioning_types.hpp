@@ -28,7 +28,8 @@ enum class MachineComponent
 {
     Msvc,
     WindowsSdk,
-    VcRuntime
+    VcRuntime,
+    NetFxSdk
 };
 
 enum class MachinePlatform
@@ -38,9 +39,14 @@ enum class MachinePlatform
 };
 
 inline constexpr MachineComponent machine_components[]{MachineComponent::Msvc, MachineComponent::WindowsSdk,
-                                                       MachineComponent::VcRuntime};
+                                                       MachineComponent::VcRuntime,
+                                                       MachineComponent::NetFxSdk};
 inline constexpr MachinePlatform machine_platforms[]{MachinePlatform::Win64, MachinePlatform::WinArm64};
 inline constexpr unsigned managed_install_revision = 1;
+inline constexpr environment::Version netfx_developer_pack_version{4, 8};
+inline constexpr std::string_view netfx_developer_pack_sha256 =
+    "b37882cda5610b291b2a984e4c2270f67a448f79d6b1f78337736c95b35c5a7f";
+inline constexpr std::string_view netfx_developer_pack_arguments[]{"/install", "/quiet", "/norestart"};
 
 constexpr std::string_view component_name(MachineComponent component)
 {
@@ -52,6 +58,8 @@ constexpr std::string_view component_name(MachineComponent component)
         return "windows_sdk";
     case MachineComponent::VcRuntime:
         return "unreal_vc_runtime";
+    case MachineComponent::NetFxSdk:
+        return "netfx_sdk";
     }
 
     return {};

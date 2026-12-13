@@ -260,6 +260,13 @@
       <Item Name="Capabilities">capabilities</Item>
     </Expand>
   </Type>
+  <Type Name="dh::unreal_detail::NetFxRegistration">
+    <DisplayString>{location} {root}</DisplayString>
+    <Expand>
+      <Item Name="Registry Location">location</Item>
+      <Item Name="SDK Root">root</Item>
+    </Expand>
+  </Type>
   <Type Name="dh::UnrealTargetCapability">
     <DisplayString>{specification} ({eligibility})</DisplayString>
     <Expand>

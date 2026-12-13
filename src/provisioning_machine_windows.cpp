@@ -189,9 +189,9 @@ constexpr unsigned component_bit(MachineComponent component)
     return 1u << static_cast<unsigned>(component);
 }
 
-constexpr unsigned supported_components = component_bit(MachineComponent::Msvc) |
-                                          component_bit(MachineComponent::WindowsSdk) |
-                                          component_bit(MachineComponent::VcRuntime);
+constexpr unsigned supported_components =
+    component_bit(MachineComponent::Msvc) | component_bit(MachineComponent::WindowsSdk) |
+    component_bit(MachineComponent::VcRuntime) | component_bit(MachineComponent::NetFxSdk);
 
 bool restart_exit(DWORD code)
 {
