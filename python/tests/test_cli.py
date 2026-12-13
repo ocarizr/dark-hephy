@@ -3060,6 +3060,54 @@ def test_installer_preview_requires_explicit_grant_and_never_launches(
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Win64 source recipe")
+def test_editor_reports_ubt_selected_netfx_sdk_before_effects(
+    tmp_path, run, monkeypatch, build_variant_fixture
+):
+    engine, _, write, _, define, _ = build_variant_fixture
+    write(
+        engine / "Engine/Build/Build.version",
+        '{"MajorVersion":5,"MinorVersion":9,"PatchVersion":0,"Changelist":0}',
+    )
+    write(engine / ".git/HEAD", "3eff67728f3af055923319b71972e86b39cc77bd")
+    for key in ("DARKHEPHY_MSVC_ROOT", "DARKHEPHY_WINDOWS_SDK_ROOT"):
+        monkeypatch.setenv(key, str(tmp_path / "missing"))
+
+    autosdk = tmp_path / "AutoSDK"
+    monkeypatch.setenv("UE_SDKS_ROOT", str(autosdk))
+    netfx = autosdk / "HostWin64/Win64/Windows Kits/NETFXSDK/4.6.2"
+    write(netfx / "Include/um/mscoree.h")
+    define('build { role = "editor" }', recipe="")
+
+    def inspect(command):
+        report = json.loads(run(command, "qa", "--json", code=3, stderr=""))
+        return next(
+            row
+            for row in report["environment"]["requirements"]
+            if row["name"] == "netfx_sdk"
+        )
+
+    incomplete = inspect("doctor")
+    assert incomplete == inspect("plan")
+    assert incomplete["scope"] == "machine"
+    assert incomplete["inspection"] == "undetectable"
+    assert "AutoSDK" in incomplete["detail"]
+    output = tmp_path / "effects"
+    run("run", "qa", "--out", output, code=3)
+    assert not output.exists()
+
+    write(netfx / "Include/um/metahost.h")
+    write(netfx / "Lib/um/x64/mscoree.lib")
+    ready = inspect("doctor")
+    assert ready["detected_version"] == "4.6.2"
+    assert ready["disposition"] == "reused"
+
+    (engine / "Engine/Binaries/Win64/UnrealEditor-Cmd.exe").unlink()
+    write(engine / "Engine/Build/BatchFiles/Build.bat")
+    define("setup validate", recipe="")
+    assert inspect("doctor")["disposition"] == "reused"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Win64 source recipe")
 def test_source_recipe_inspects_selected_operations_before_editor_exists(
     tmp_path, run, monkeypatch, build_variant_fixture
 ):
@@ -3094,7 +3142,7 @@ def test_source_recipe_inspects_selected_operations_before_editor_exists(
     assert lifecycle["state"] == "checkout"
     assert lifecycle["changelist"] == 0
     assert lifecycle["source_revision"] == revision
-    assert fresh["recipe_version"] == 1
+    assert fresh["recipe_version"] == 2
     assert fresh == inspect(3, "plan")[1]
     fresh_rows = rows(fresh)
     assert set(fresh_rows) == {
@@ -3171,6 +3219,7 @@ def test_source_recipe_inspects_selected_operations_before_editor_exists(
     define('package { role = "client" }', recipe="")
     _, package = inspect(3)
     assert set(rows(package)) == set(fresh_rows) | set(rows(prepared)) | {
+        "netfx_sdk",
         "unreal_automation_tool",
         "unreal_automation_scripts",
         "unreal_dotnet_desktop",

@@ -293,6 +293,91 @@ struct ManagedFixture
 TEST_CLASS(ProvisioningTests)
 {
   public:
+    TEST_METHOD(NetFxInstallPolicyRequiresThePinnedPackInvocationAndMatchingGrant)
+    {
+        const auto component = prep::MachineComponent::NetFxSdk;
+        const auto scope = prep::MachineInstallScope{prep::managed_install_revision,
+                                                     prep::MachinePlatform::Win64, component};
+        constexpr auto name = "ue59-netfx_sdk";
+        prep::MachineInstallPolicy policy;
+        const prep::MachineInstallRecipe approved{
+            scope,
+            prep::netfx_developer_pack_version,
+            {fixture_binary(), std::string(prep::netfx_developer_pack_sha256)},
+            {"/install", "/quiet", "/norestart"}};
+        auto &recipe = policy.recipes.emplace(name, approved).first->second;
+        const env::VersionConstraint compatible{env::Version{4, 6}};
+        const auto preview = [&] { return prep::preview_machine_install(component, compatible, policy); };
+        Assert::IsTrue(std::get<prep::Unavailable>(preview()).failure == prep::Failure::Denied);
+        policy.grants.emplace(name, managed_scope);
+        Assert::IsTrue(std::get<prep::Unavailable>(preview()).failure == prep::Failure::Denied);
+        policy.grants.at(name) = scope;
+        Assert::IsTrue(std::get<prep::Unavailable>(preview()).failure == prep::Failure::Integrity);
+        for (const auto &change : {env::Version{4, 8, 1}, env::Version{4, 6, 2}})
+        {
+            recipe.version = change;
+            Assert::IsTrue(std::get<prep::Unavailable>(preview()).reason.find("Developer Pack pin") !=
+                           std::string::npos);
+        }
+
+        recipe = approved;
+        recipe.arguments.pop_back();
+        Assert::IsTrue(std::get<prep::Unavailable>(preview()).failure == prep::Failure::Unavailable);
+        recipe = approved;
+        recipe.payload.sha256 = dh::artifacts::measure(recipe.payload.file).sha256;
+        Assert::IsTrue(std::get<prep::Unavailable>(preview()).failure == prep::Failure::Unavailable);
+    }
+
+    TEST_METHOD(NetFxInstallerSuccessRequiresTheSelectedPinAndRetryReusesUsableSdk)
+    {
+        using enum prep::MachineInstallOutcome;
+        const auto pinned = prep::netfx_developer_pack_version;
+        const env::VersionConstraint required{env::Version{4, 6}};
+        const prep::MachineInstallAction action{
+            "ue59-netfx_sdk",
+            {{prep::managed_install_revision, prep::MachinePlatform::Win64, prep::MachineComponent::NetFxSdk},
+             pinned,
+             {},
+             {}},
+            required};
+        std::optional<env::Version> detected;
+        unsigned attempts = 0;
+        unsigned exact_probes = 0;
+        const auto execute = [&](env::Version exposed) {
+            return prep::detail::execute_machine_install(
+                action,
+                [&](auto exact) {
+                    if (exact)
+                    {
+                        Assert::IsTrue(exact == pinned);
+                        ++exact_probes;
+                    }
+
+                    return env::inspect(
+                        required, {detected ? env::ObservationState::present : env::ObservationState::missing,
+                                   detected,
+                                   {}});
+                },
+                [&] {
+                    ++attempts;
+                    detected = exposed;
+                    return prep::MachineInstallResult{Installed, 0UL};
+                },
+                {});
+        };
+        const auto failed = execute({4, 6, 2});
+        Assert::IsTrue(failed.outcome == Failed && failed.reason.find("verify") != std::string::npos);
+        Assert::IsTrue(execute(pinned).outcome == Reused);
+        Assert::AreEqual(1u, attempts);
+        detected.reset();
+        const auto verified = execute(pinned);
+        Assert::IsTrue(verified.outcome == Installed && verified.verified &&
+                       verified.verified->version == pinned);
+        Assert::IsTrue(execute(pinned).outcome == Reused);
+        Assert::AreEqual(2u, attempts);
+        Assert::AreEqual(2u, exact_probes);
+    }
+
     TEST_METHOD(ManagedProcessWaitsForChildAndIndependentlyVerifiesItsResult)
     {
         using enum prep::MachineInstallOutcome;
@@ -509,7 +594,10 @@ TEST_CLASS(ProvisioningTests)
     TEST_METHOD(ManagedRecoveryDecodesTheWindowsBootSequence)
     {
         using enum prep::MachineInstallOutcome;
-        const prep::detail::MachineRecoveryData valid{2, 4, 1, 2, 3, 4, ERROR_SUCCESS_REBOOT_REQUIRED, 2, 41};
+        constexpr auto sdk_scope = (1UL << static_cast<unsigned>(prep::MachineComponent::WindowsSdk)) |
+                                   (1UL << static_cast<unsigned>(prep::MachineComponent::NetFxSdk));
+        const prep::detail::MachineRecoveryData valid{2,         4, 1, 2, 3, 4, ERROR_SUCCESS_REBOOT_REQUIRED,
+                                                      sdk_scope, 41};
         const auto record = prep::detail::decode_machine_recovery(valid);
         Assert::IsTrue(record.state == prep::MachineRecoveryState::Restart);
         Assert::AreEqual(41ul, record.boot_sequence);

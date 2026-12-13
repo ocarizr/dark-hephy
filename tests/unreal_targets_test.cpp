@@ -116,6 +116,33 @@ constexpr auto game_development =
 TEST_CLASS(UnrealTargetTests)
 {
   public:
+    TEST_METHOD(SourceNetFxRequirementFollowsEditorAndPackagingCapabilities)
+    {
+        using namespace dh::environment;
+        constexpr auto platform = dh::UnrealEnvironmentPlatform::Win64;
+        constexpr dh::UnrealBuildIdentity source{
+            dh::UnrealDistribution::Source, {5, 9, 0}, 0, "", {}, "3eff67728f3af055923319b71972e86b39cc77bd"};
+        const RequirementId netfx{RequirementKind::sdk, "netfx_sdk"};
+        const auto resolve = [&](dh::Capability capability) {
+            const std::array capabilities{capability};
+            return dh::resolve_unreal_environment(source, platform, platform, capabilities);
+        };
+        for (const auto capability : {dh::Capability::EditorBuild, dh::Capability::Packaging})
+        {
+            const auto recipe = resolve(capability);
+            const auto &requirements = std::get<ResolvedEnvironment>(recipe.requirements);
+            Assert::IsTrue(requirements.contains(netfx));
+            Assert::IsTrue(requirements.at(netfx).versions.minimum() == Version{4, 6});
+            Assert::IsFalse(requirements.at(netfx).versions.maximum().has_value());
+            Assert::IsTrue(dh::unreal_source_machine_component(netfx).has_value());
+        }
+
+        for (const auto capability : {dh::Capability::Compilation, dh::Capability::AssetValidation})
+        {
+            Assert::IsFalse(std::get<ResolvedEnvironment>(resolve(capability).requirements).contains(netfx));
+        }
+    }
+
     TEST_METHOD(InspectsCheckoutAndIndependentSourceToolReadiness)
     {
         TargetFixture fixture;

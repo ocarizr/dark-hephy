@@ -36,6 +36,7 @@ namespace unreal_requirements
 {
 inline constexpr auto msvc = "msvc";
 inline constexpr auto windows_sdk = "windows_sdk";
+inline constexpr auto netfx_sdk = "netfx_sdk";
 inline constexpr auto unreal_editor = "unreal_editor";
 inline constexpr auto unreal_automation_tool = "unreal_automation_tool";
 inline constexpr auto unreal_dotnet = "unreal_dotnet";
@@ -99,14 +100,22 @@ struct UnrealEnvironmentResolution
 UnrealEnvironmentResolution resolve_unreal_environment(
     const UnrealBuildIdentity &build, UnrealEnvironmentPlatform host, UnrealEnvironmentPlatform target,
     std::span<const Capability> capabilities, std::span<const environment::Recipe> custom = {},
-    std::string_view selected = engine_default_environment);
+    std::string_view selected = engine_default_environment, bool builds_source_editor = false);
 
 UnrealEnvironmentResolution resolve_unreal_environment(const std::filesystem::path &root,
                                                        const WorkflowEnvironment &workflow,
                                                        std::span<const environment::Recipe> custom,
-                                                       const UnrealEngineLifecycle *lifecycle = nullptr);
+                                                       const UnrealEngineLifecycle *lifecycle = nullptr,
+                                                       bool builds_checkout_editor = false);
 
-environment::Observation observe_unreal_source_requirement(const UnrealEngineLifecycle &engine,
-                                                           const environment::RequirementId &id,
-                                                           const environment::VersionConstraint &required);
+enum class UnrealSourceProbeScope
+{
+    Worker,
+    MachineHandoff,
+};
+
+environment::Observation observe_unreal_source_requirement(
+    const UnrealEngineLifecycle &engine, const environment::RequirementId &id,
+    const environment::VersionConstraint &required,
+    UnrealSourceProbeScope scope = UnrealSourceProbeScope::Worker);
 } // namespace dh

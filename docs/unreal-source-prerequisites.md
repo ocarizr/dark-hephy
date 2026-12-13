@@ -1,6 +1,6 @@
 # Unreal Engine 5.9.0 source prerequisites
 
-Source recipe version 1 covers a Windows x64 host and Win64 target with Epic's UE 5.9.0 Git revision `3eff67728f3af055923319b71972e86b39cc77bd` and changelist `0`. The source identity uses the version and changelist in `Engine/Build/Build.version`, the source project layout and Git HEAD. It can resolve on a fresh checkout before UnrealBuildTool or the editor exists. A source archive without Git metadata, an ambiguous Git ref or a different revision returns an unresolved recipe with the supported revision and the standalone custom environment option. The Launcher build uses its own identity and recipe. [Source lifecycle evidence](unreal-target-discovery.md)
+Source recipe version 2 covers a Windows x64 host and Win64 target with Epic's UE 5.9.0 Git revision `3eff67728f3af055923319b71972e86b39cc77bd` and changelist `0`. The source identity uses the version and changelist in `Engine/Build/Build.version`, the source project layout and Git HEAD. It can resolve on a fresh checkout before UnrealBuildTool or the editor exists. A source archive without Git metadata, an ambiguous Git ref or a different revision returns an unresolved recipe with the supported revision and the standalone custom environment option. The Launcher build uses its own identity and recipe. [Source lifecycle evidence](unreal-target-discovery.md)
 
 ## Inspect a selected pipeline
 
@@ -16,12 +16,18 @@ Use a pipeline with the operation to inspect, such as `pipeline inspect_client {
 
 | Selected operation | Machine prerequisites | Checkout prerequisites |
 | --- | --- | --- |
-| Validate or test | x64 VC++ v14 runtime files for the editor and its helpers, including app-local placement where supplied | Editor commandlet and ShaderCompileWorker |
+| Validate or test | x64 VC++ v14 runtime files for the editor and its helpers, including app-local placement where supplied. Setup adds build prerequisites if it must build the missing editor or ShaderCompileWorker. | Editor commandlet and ShaderCompileWorker |
 | Build | x64 MSVC compiler, linker, headers and static CRT libraries, plus the Windows SDK headers, libraries and resource compiler | Win64 UBT source registration, a GitDependencies payload marker, generated UBT and the bundled x64 .NET SDK and Core runtime |
-| Build editor | Same as build | Build prerequisites for a named Editor target. The default editor path uses AutomationTool |
-| Package | Build and editor-launch prerequisites | Build and editor-launch prerequisites, plus AutomationTool, core and Win64 UAT scripts, the bundled .NET Desktop runtime, UnrealPak and the Win64 Shipping BootstrapPackagedGame helper |
+| Build editor | Build prerequisites and the .NET Framework SDK | Build prerequisites for a named Editor target. The default editor path uses AutomationTool |
+| Package | Build and editor-launch prerequisites and the .NET Framework SDK | Build and editor-launch prerequisites, plus AutomationTool, core and Win64 UAT scripts, the bundled .NET Desktop runtime, UnrealPak and the Win64 Shipping BootstrapPackagedGame helper |
 
-The pinned source Editor also needs a registered .NET Framework SDK for UnrealBuildTool's `SwarmInterface` rules. Include the Microsoft .NET Framework 4.8 Developer Pack or equivalent SDK registration in the worker image and verify that the SDK is discoverable under the standard worker. The .NET 10 runtime bundled by Unreal serves a separate purpose. The approved Build Tools layout and the current Dark Hephy preflight cover the documented compiler and Windows SDK checks. A worker can pass those checks and still hit UBT's `Could not find NetFxSDK install dir` error when the .NET Framework SDK is absent. [Microsoft .NET Framework Developer Pack](https://learn.microsoft.com/dotnet/framework/install/guide-for-developers)
+### .NET Framework SDK selection
+
+The pinned source's `SwarmInterface.Build.cs` requires .NET Framework SDK 4.6.0 or newer on Win64 x64. `MicrosoftPlatformSDK.TryGetNetFxSdkInstallDir` tries the `4.6.2`, `4.6.1` and `4.6` directories under `UE_SDKS_ROOT/HostWin64/Win64/Windows Kits/NETFXSDK` in that order. It selects an AutoSDK directory when `Include/um/mscoree.h` exists. UBT next looks for a `KitsInstallationFolder` for those same preferred versions. For each version, registry order is `HKCU\SOFTWARE`, `HKLM\SOFTWARE`, `HKCU\SOFTWARE\Wow6432Node`, then `HKLM\SOFTWARE\Wow6432Node`, under `Microsoft\Microsoft SDKs\NETFXSDK`. The fallback looks up the highest numeric subkey across these locations. A higher subkey with a missing value can hide a lower usable SDK. A newer AutoSDK directory outside the preferred list is ignored.
+
+Doctor and plan inspect the selected SDK's readable, nonempty `mscoree.h`, `metahost.h` and x64 `mscoree.lib`. A usable compatible selection is reused without a grant. A stale selected root or a registration that can shadow the pinned pack needs operator correction before proceeding. Use an absolute `UE_SDKS_ROOT` and absolute registry paths. Investigate the paths and precedence reported by doctor under the account that runs UBT. A .NET Framework runtime registration and the bundled .NET 10 tooling do not provide these native SDK files. [Microsoft .NET Framework Developer Pack](https://learn.microsoft.com/dotnet/framework/install/guide-for-developers)
+
+The elevated handoff verifies machine-wide registrations so an administrator's AutoSDK or HKCU settings cannot certify the standard worker's SDK. The subsequent standard stage verifies its own effective AutoSDK and registry selection before engine work. The administrator stage cannot certify another account's profile, environment, or file access. A worker with all machine prerequisites already usable under its standard account can run directly. If Build Tools still require an administrator stage, prepare a compatible machine-wide SDK or approve the pinned pack for that stage. Use standard-account doctor before and after the handoff and correct any account-specific override that shadows the machine SDK.
 
 The machine probes use the existing Visual Studio layout search and Windows Kits registry evidence. For custom layouts, set `DARKHEPHY_MSVC_ROOT` to the absolute directory containing versioned `VC/Tools/MSVC` entries, or `DARKHEPHY_WINDOWS_SDK_ROOT` to the absolute Windows Kits `10` root. Rows report the observed file, version or corrective action and identify the prerequisite as machine or checkout. The checkout marker is the Win64 zlib static library supplied by GitDependencies. File presence samples preparation and leaves individual modules, the full dependency manifest, payload integrity, runtime DLL loading and toolchain selection to execution qualification.
 
@@ -57,11 +63,17 @@ $profile | Set-Content -Encoding utf8NoBOM D:/WorkerConfig/ue59.json
 
 The generated recipes have separate grants for `msvc` and `windows_sdk` and share one executable, complete layout digest and fixed invocation. The arguments select the dedicated `Microsoft Visual Studio/18/DH-UE59-BuildTools` instance, local channel manifest and explicit component IDs with `--noWeb --quiet --wait --norestart`. Neither the project nor its pipeline inputs can supply those arguments. The profile generator checks the worker's Build Tools instances. A different edition, major version, or channel can coexist. Microsoft allows one Build Tools instance per major version, edition and channel. The generator rejects a conflicting Stable 2026 Build Tools instance or an occupied install path. [Microsoft install parameters](https://learn.microsoft.com/visualstudio/install/use-command-line-parameters-to-install-visual-studio) · [Side-by-side installations](https://learn.microsoft.com/visualstudio/install/install-visual-studio-versions-side-by-side)
 
+### Stage the pinned .NET Framework SDK installer
+
+Acquire the English offline .NET Framework 4.8 Developer Pack (`ndp48-devpack-enu.exe`) used in PROV-07. Verify its Microsoft Authenticode signature and the SHA-256 `b37882cda5610b291b2a984e4c2270f67a448f79d6b1f78337736c95b35c5a7f`. Stage the executable in its own protected directory on the worker under the same ownership and access rules as the Build Tools payload. This installer has an independent `netfx_sdk` grant and uses `/install /quiet /norestart`. Its expected UBT registry version is `4.8`. The Developer Pack release reported in the PROV-07 evidence is `4.8.03928`. [Microsoft Developer Pack download](https://dotnet.microsoft.com/en-us/download/dotnet-framework/thank-you/net48-developer-pack-offline-installer) · [PROV-07 evidence](provisioning-acceptance.md)
+
+Use the [sample SDK profile](../examples/ci/ue59-source/netfx-worker-profile.json) when the worker already has a compatible compiler and Windows SDK. When both payloads are needed, use `--netfx-developer-pack D:/WorkerPayloads/NetFx48/ndp48-devpack-enu.exe` on the `profile` command above to generate the three grants in one profile. Stage the pack alongside the Build Tools directory, outside the approved Build Tools layout tree. Use the same protected profile and workflow at both stages. Preview `build_editor` to check that the SDK and any missing Build Tools are covered before starting the elevated stage.
+
 ## Preview a managed machine install
 
 Use the [source CI definition](../examples/ci/ue59-source/Build.dh) with a disposable copy of the checked-in `fixtures/unreal/HarborGame` directory in the same workspace. The definition includes Editor, Game, Client and Server workflows with a leading `setup` step. Use `build_editor` if the baseline also lacks the VC++ runtime and the approved profile grants only MSVC and Windows SDK. From that workspace, use the generated profile to preview it. Existing schema 1 profiles can omit `managedInstall` and keep their `prepare` grants for worker-local custom dependencies.
 
-Each managed recipe covers one of `msvc`, `windows_sdk` or `unreal_vc_runtime`. A grant must match the recipe name, revision, platform and component. For each missing requirement, exactly one compatible recipe may have a matching grant. A satisfied prerequisite needs no grant. Use a readable absolute path on local NTFS for the pinned executable. Checkout actions remain scoped to the engine checkout. If checkout setup needs to build the editor or ShaderCompileWorker, the plan includes the compiler and SDK those actions require.
+Each managed recipe covers one of `msvc`, `windows_sdk`, `netfx_sdk` or `unreal_vc_runtime`. A grant must match the recipe name, revision, platform and component. For each missing requirement, exactly one compatible recipe may have a matching grant. A satisfied prerequisite needs no grant. Use a readable absolute path on local NTFS for the pinned executable. Checkout actions remain scoped to the engine checkout. If checkout setup needs to build the editor or ShaderCompileWorker, the plan includes the machine prerequisites for those actions.
 
 ~~~powershell
 $env:DARKHEPHY_PROFILE = 'D:/WorkerConfig/ue59.json'
@@ -172,6 +184,8 @@ $env:DARKHEPHY_BINARY = 'out/windows-x64/Release/darkhephy.exe'
 python -m pytest python/tests/test_cli.py -k managed_source_install_policy
 ~~~
 
+PROV-08 exercises NetFx selection, missing and shadowed registrations, incomplete SDK files, the exact payload and grant checks, and post-install verification and reuse with controlled fixtures. The managed Developer Pack invocation, a cold combined install, and the standard-identity Editor and package builds are PROV-09 qualification cases.
+
 The full elevated path is opt-in. On a disposable native Windows x64 VM, build the solution and stage the resulting `provisioning_fixture.exe` in a new protected directory below the drive root. From the already elevated worker PowerShell, set the absolute path to that protected fixture and run the native authority test.
 
 ~~~powershell
@@ -209,12 +223,14 @@ The PROV-04 local checks used deterministic installers and a preinstalled workst
 
 Named doctor and plan returned ready for HarborGame Client Development build and package, and for validation, on the local source checkout. The build, package and validation reports contained 7, 15 and 3 satisfied prerequisites respectively. Inspection observed the bundled Core and Desktop runtimes at 10.0.7 and the machine's VC++ runtime at 14.51.36247. The project paths and timestamps, Git HEAD and tracked status, and sampled engine product hashes and timestamps matched before and after the probes.
 
+With source recipe 2, read-only doctor and plan returned ready for the HarborGame Editor build and Client package, and reported `netfx_sdk` as reused from the existing `4.8` HKLM 32-bit registration. The Game build returned ready without a `netfx_sdk` row. The Unreal checkout status and hashes of `Build.version`, `SwarmInterface.Build.cs` and `MicrosoftPlatformSDK.cs` matched before and after these probes.
+
 ## Fresh-worker baseline
 
 Use a resettable Windows x64 VM or an ephemeral Windows x64 CI agent. Start from a snapshot or image with the following baseline.
 
-- A supported Windows x64 installation with normal Windows updates, Git and the separately inventoried .NET Framework SDK for Editor and package runs.
-- A released or separately built x64 Dark Hephy executable that contains source recipe version 1.
+- A supported Windows x64 installation with normal Windows updates and Git. Inventory existing .NET Framework SDK registrations. Use a baseline without a usable registration when qualifying a cold Developer Pack install.
+- A released or separately built x64 Dark Hephy executable that contains source recipe version 2.
 - A dedicated worker identity with access to the project, its own writable checkout and scratch paths, and approved access to Epic's licensed Git checkout and dependency payloads. Use the operator's approved Microsoft payload source for later toolchain qualification.
 - Begin with the target MSVC toolset and Windows SDK absent. Record preexisting runtimes, including any VC++ Redistributable supplied by the base image. Leave generated Unreal products and GitDependencies payloads absent for the initial checkout probe.
 - Record the Windows image, checkout revision, worker permissions, toolchain and SDK evidence before and after the later qualification and reset the worker between runs.

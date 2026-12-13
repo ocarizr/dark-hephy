@@ -1,5 +1,6 @@
 #include "../src/language.hpp"
 #include "../src/unreal.hpp"
+#include "../src/unreal_detail.hpp"
 #include "../src/unreal_environment.hpp"
 #include <CppUnitTest.h>
 #include <chrono>
@@ -53,6 +54,14 @@ struct ProbeFixture
         stream << "probe fixture";
     }
 };
+
+void write_netfx(const ProbeFixture &fixture, const fs::path &root)
+{
+    for (const auto *file : {"Include/um/mscoree.h", "Include/um/metahost.h", "Lib/um/x64/mscoree.lib"})
+    {
+        fixture.write(root / file);
+    }
+}
 } // namespace
 
 TEST_CLASS(UnrealEnvironmentTests)
@@ -261,7 +270,7 @@ TEST_CLASS(UnrealEnvironmentTests)
             UnrealDistribution::Source, {5, 9, 0}, 0, "", {}, "3eff67728f3af055923319b71972e86b39cc77bd"};
         constexpr Capability compile[]{Capability::Compilation};
         const auto resolution = dh::resolve_unreal_environment(source, win64, win64, compile);
-        Assert::AreEqual(1u, resolution.recipe_version);
+        Assert::AreEqual(2u, resolution.recipe_version);
         Assert::IsTrue(resolution.distribution == UnrealDistribution::Source);
         const auto &requirements = std::get<ResolvedEnvironment>(resolution.requirements);
         const auto &compiler_version = requirements.at(compiler).versions;
@@ -287,6 +296,88 @@ TEST_CLASS(UnrealEnvironmentTests)
         different.changelist = 1;
         Assert::ExpectException<std::invalid_argument>(
             [&] { dh::resolve_unreal_environment(different, win64, win64, {}); });
+    }
+
+    TEST_METHOD(NetFxObservesPreferredAutoSdkThenPreferredRegistryBeforeNumericFallback)
+    {
+        using namespace dh::unreal_detail;
+        using enum dh::environment::ObservationState;
+        const ProbeFixture fixture;
+        const auto auto_sdk = fixture.root / "sdk";
+        const auto kits = auto_sdk / "HostWin64/Win64/Windows Kits/NETFXSDK";
+        const auto registered = fixture.root / "registered";
+        write_netfx(fixture, kits / "4.8.1");
+        write_netfx(fixture, registered);
+        std::map<std::string_view, fs::path> paths{
+            {"4.8", registered}, {"4.8.10", registered}, {"4.8.2", registered}};
+        std::vector<std::string> keys{"4.8", "4.8.10", "4.8.2", "v99.0", "2147483648.0"};
+        const NetFxRegistry registry{[&] { return keys; },
+                                     [&](auto version) -> std::optional<NetFxRegistration> {
+                                         const auto find = paths.find(version);
+                                         return find == paths.end() ? std::nullopt
+                                                                    : std::optional{NetFxRegistration{
+                                                                          find->second, "fixture registry"}};
+                                     }};
+        const auto inspect = [&] { return inspect_netfx_sdk(auto_sdk, registry); };
+        Assert::IsTrue(inspect().version == Version{4, 8, 10});
+        paths.emplace("4.6", registered);
+        paths.emplace("4.6.1", registered);
+        Assert::IsTrue(inspect().version == Version{4, 6, 1});
+        write_netfx(fixture, kits / "4.6");
+        Assert::IsTrue(inspect().version == Version{4, 6});
+        fixture.write(kits / "4.6.2/Include/um/mscoree.h");
+        const auto broken = inspect();
+        Assert::IsTrue(broken.state == undetectable && broken.version == Version{4, 6, 2});
+        Assert::IsTrue(broken.detail.find("metahost.h") != std::string::npos);
+        write_netfx(fixture, kits / "4.6.2");
+        Assert::IsTrue(inspect().state == present && inspect().version == Version{4, 6, 2});
+
+        paths.emplace("4.6.2", fixture.root / "stale registry path");
+        const auto handoff = inspect_netfx_sdk({}, registry);
+        Assert::IsTrue(handoff.state == undetectable && handoff.version == Version{4, 6, 2});
+        paths.erase("4.6.2");
+        paths.erase("4.6.1");
+        paths.erase("4.6");
+        keys.push_back("4.9");
+        Assert::IsTrue(inspect_netfx_sdk({}, registry).state == undetectable);
+    }
+
+    TEST_METHOD(NetFxColdAndRuntimeOnlyAreMissingWhileIncompleteAndIncompatibleAreBlocked)
+    {
+        using namespace dh::unreal_detail;
+        using enum dh::environment::InspectionState;
+        const ProbeFixture fixture;
+        const auto sdk_root = fixture.root / "sdk";
+        const VersionConstraint minimum{Version{4, 6}};
+        std::vector<std::string> keys;
+        std::optional<NetFxRegistration> registration;
+        const NetFxRegistry registry{
+            [&] { return keys; },
+            [&](auto version) { return version == "4.8" ? registration : std::nullopt; }};
+        const auto inspect = [&] {
+            return dh::environment::inspect(minimum, inspect_netfx_sdk({}, registry));
+        };
+        fixture.write(fixture.root / "Microsoft.NET/Framework64/v4.0.30319/clr.dll");
+        write_netfx(fixture, sdk_root);
+        Assert::IsTrue(inspect().state == missing);
+        keys = {"4.8"};
+        Assert::IsTrue(inspect().state == missing);
+        keys = {"4.5.2"};
+        const NetFxRegistry legacy{
+            [&] { return keys; },
+            [&](auto version) -> std::optional<NetFxRegistration> {
+                return version == "4.5.2" ? std::optional{NetFxRegistration{sdk_root, "legacy registry"}}
+                                          : std::nullopt;
+            }};
+        Assert::IsTrue(dh::environment::inspect(minimum, inspect_netfx_sdk({}, legacy)).state ==
+                       incompatible);
+        keys = {"4.8"};
+        registration = NetFxRegistration{sdk_root, "fixture registry"};
+        fs::remove(sdk_root / "Lib/um/x64/mscoree.lib");
+        fixture.write(sdk_root / "Lib/um/x86/mscoree.lib");
+        Assert::IsTrue(inspect().state == undetectable);
+        fixture.write(sdk_root / "Lib/um/x64/mscoree.lib");
+        Assert::IsTrue(inspect().state == satisfied);
     }
 
     TEST_METHOD(ComposesParsedCustomEnvironmentsAndReportsConflictsWithProvenance)

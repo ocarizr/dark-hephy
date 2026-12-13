@@ -1,6 +1,7 @@
 #pragma once
 
 #include "unreal.hpp"
+#include <functional>
 
 namespace dh::unreal_detail
 {
@@ -33,6 +34,21 @@ std::vector<std::string> package_variant_arguments(const ResolvedBuild &build, H
                                                    const std::filesystem::path &stage,
                                                    const std::filesystem::path &archive = {});
 #ifdef _WIN32
+struct NetFxRegistration
+{
+    std::filesystem::path root;
+    std::string_view location;
+};
+
+struct NetFxRegistry
+{
+    std::function<std::vector<std::string>()> versions;
+    std::function<std::optional<NetFxRegistration>(std::string_view)> registration;
+};
+
+environment::Observation inspect_netfx_sdk(const std::filesystem::path &auto_sdk,
+                                           const NetFxRegistry &registry);
+
 int package_selected(const std::filesystem::path &engine_root, HostTarget target,
                      const ResolvedBuild &variant, const ResolvedPackageOptions &options,
                      const std::filesystem::path &source, const std::filesystem::path &output,

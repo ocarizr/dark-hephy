@@ -29,6 +29,9 @@ COMPILER_VERSION = "14.50.35739"
 COMPILER_PACKAGE = "Microsoft.VC.14.50.18.0.Tools.HostX64.TargetX64"
 SDK_VERSION = "10.0.26100.0"
 SDK_PACKAGE = "Win11SDK_10.0.26100"
+NETFX_DEVELOPER_PACK_SHA256 = (
+    "b37882cda5610b291b2a984e4c2270f67a448f79d6b1f78337736c95b35c5a7f"
+)
 MAX_ENTRIES = 8192
 
 
@@ -202,7 +205,9 @@ def verify_instance(modify):
     return instance
 
 
-def operator_profile(executable, approved_layout, instance, *, modify=False):
+def operator_profile(
+    executable, approved_layout, instance, *, modify=False, netfx_pack=None
+):
     if layout_identity(executable.parent) != approved_layout:
         raise ValueError("The staged files differ from the approved layout SHA-256")
 
@@ -247,6 +252,25 @@ def operator_profile(executable, approved_layout, instance, *, modify=False):
         }
         grants[name] = scope
 
+    if netfx_pack is not None:
+        if (
+            netfx_pack.suffix != ".exe"
+            or sha256(netfx_pack) != NETFX_DEVELOPER_PACK_SHA256
+        ):
+            raise ValueError(
+                "The .NET Framework 4.8 Developer Pack does not match the approved executable SHA-256"
+            )
+
+        scope = {"revision": "1", "platform": "Win64", "component": "netfx_sdk"}
+        recipes["ue59-netfx_sdk"] = {
+            **scope,
+            "version": "4.8",
+            "payload": netfx_pack.absolute().as_posix(),
+            "sha256": NETFX_DEVELOPER_PACK_SHA256,
+            "arguments": ["/install", "/quiet", "/norestart"],
+        }
+        grants["ue59-netfx_sdk"] = scope
+
     return {"schema": 1, "managedInstall": {"recipes": recipes, "grants": grants}}
 
 
@@ -260,9 +284,17 @@ def main():
     parser.add_argument(
         "--modify", action="store_true", help="Repair the dedicated existing instance"
     )
+    parser.add_argument(
+        "--netfx-developer-pack",
+        type=Path,
+        help="Add a grant for the pinned .NET Framework 4.8 Developer Pack",
+    )
     options = parser.parse_args()
     if os.name != "nt":
         parser.error("Run this operator command on Windows")
+
+    if options.netfx_developer_pack is not None and options.operation != "profile":
+        parser.error("--netfx-developer-pack requires the profile operation")
 
     root = options.layout.absolute()
     try:
@@ -271,7 +303,11 @@ def main():
             check_catalog(root)
             instance = verify_instance(options.modify)
             profile = operator_profile(
-                executable, options.approved_layout, instance, modify=options.modify
+                executable,
+                options.approved_layout,
+                instance,
+                modify=options.modify,
+                netfx_pack=options.netfx_developer_pack,
             )
             print(json.dumps(profile, indent=2))
         else:

@@ -489,23 +489,43 @@ pipeline qa {
     publish { to = "qa" }
 }
 )");
-        constexpr auto component = MachineComponent::VcRuntime;
         const auto resolved = dh::plan(
             file, "qa", adapters, HostTarget::Windows,
             {.inspect =
                  [](const WorkflowEnvironment &) {
-                     return EnvironmentInspection{
-                         {{{environment::RequirementKind::runtime, std::string(component_name(component))},
-                           environment::inspect({}, {environment::ObservationState::missing, {}, "Missing"}),
-                           true,
-                           component,
-                           DependencyScope::Machine}},
-                         {}};
+                     EnvironmentInspection evidence;
+                     for (const auto component :
+                          {MachineComponent::Msvc, MachineComponent::WindowsSdk, MachineComponent::NetFxSdk})
+                     {
+                         const auto kind = component == MachineComponent::Msvc
+                                               ? environment::RequirementKind::tool
+                                               : environment::RequirementKind::sdk;
+                         evidence.requirements.push_back(
+                             {{kind, std::string(component_name(component))},
+                              environment::inspect({},
+                                                   {environment::ObservationState::missing, {}, "Missing"}),
+                              true,
+                              component,
+                              DependencyScope::Machine});
+                     }
+
+                     return evidence;
                  },
              .find_machine_installation =
                  [](MachineComponent selected, const environment::VersionConstraint &) {
+                     if (selected == MachineComponent::NetFxSdk)
+                     {
+                         return MachineInstallAction{
+                             "developer-pack",
+                             {{managed_install_revision, MachinePlatform::Win64, selected},
+                              netfx_developer_pack_version,
+                              {"developer-pack.exe", {}},
+                              {"/install", "/quiet", "/norestart"}},
+                             {}};
+                     }
+
                      return MachineInstallAction{
-                         "worker-vc-runtime",
+                         std::string(component_name(selected)),
                          {{managed_install_revision, MachinePlatform::Win64, selected},
                           {14, 51},
                           {"pinned.exe", {}},
@@ -513,7 +533,10 @@ pipeline qa {
                          {}};
                  }});
         Assert::IsTrue(resolved.environment().status == EnvironmentPlanStatus::Preparable);
-        Assert::AreEqual(size_t{1}, resolved.environment().machine_installs.size());
+        const auto &installs = resolved.environment().machine_installs;
+        Assert::AreEqual(size_t{3}, installs.size());
+        Assert::IsTrue(installs[0].install.shares_installer_with(installs[2].install));
+        Assert::IsFalse(installs[0].install.shares_installer_with(installs[1].install));
         Assert::IsTrue(resolved.steps().back().publish.has_value());
         bool started = false;
         bool verified = false;

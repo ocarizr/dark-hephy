@@ -14,7 +14,7 @@ using environment::Version;
 using environment::VersionConstraint;
 
 constexpr unsigned launcher_recipe_version = 2;
-constexpr unsigned source_recipe_version = 1;
+constexpr unsigned source_recipe_version = 2;
 constexpr auto source = UnrealDistribution::Source;
 constexpr UnrealBuildIdentity ue590_source{source, {5, 9, 0}, 0,
                                            "",     {},        "3eff67728f3af055923319b71972e86b39cc77bd"};
@@ -190,7 +190,7 @@ Recipe default_recipe(const QualifiedBuild &build, ToolScope scope)
     return result;
 }
 
-Recipe source_recipe(std::span<const Capability> capabilities)
+Recipe source_recipe(std::span<const Capability> capabilities, bool builds_source_editor)
 {
     // This recipe covers the serviced 14.50 line used by BLD-03D and UE-02.
     // Epic bans compiler builds through 14.50.35722, including in the qualified family directory.
@@ -198,11 +198,12 @@ Recipe source_recipe(std::span<const Capability> capabilities)
     constexpr Version maximum_compiler{14, 50, 99999};
     constexpr Version minimum_sdk{10, 0, 22621, 0};
     constexpr Version maximum_sdk{10, 9, 99999, 0};
+    constexpr Version minimum_netfx{4, 6, 0};
     constexpr Version minimum_dotnet{10, 0, 0};
     constexpr Version maximum_dotnet{10, 0, 99999};
     const VersionConstraint dotnet10{minimum_dotnet, maximum_dotnet};
     const auto scope = tool_scope(capabilities);
-    const bool builds = scope == ToolScope::Build || scope == ToolScope::Package;
+    const bool builds = builds_source_editor || scope == ToolScope::Build || scope == ToolScope::Package;
     const bool packages = scope == ToolScope::Package;
     const auto has = [&](Capability capability) {
         return std::ranges::find(capabilities, capability) != capabilities.end();
@@ -218,6 +219,11 @@ Recipe source_recipe(std::span<const Capability> capabilities)
                                     {{RequirementKind::tool, unreal_win64_platform}, {}},
                                     {{RequirementKind::tool, unreal_source_dependencies}, {}},
                                     {{RequirementKind::tool, unreal_build_tool}, {}}});
+    }
+
+    if (packages || builds_source_editor || has(Capability::EditorBuild))
+    {
+        result.requirements.push_back({{RequirementKind::sdk, netfx_sdk}, {minimum_netfx}});
     }
 
     if (packages || has(Capability::EditorBuild))
@@ -307,7 +313,8 @@ environment::Observation observe_unreal_requirement(const std::filesystem::path 
 
 environment::Observation observe_unreal_source_requirement(const UnrealEngineLifecycle &,
                                                            const environment::RequirementId &,
-                                                           const environment::VersionConstraint &)
+                                                           const environment::VersionConstraint &,
+                                                           UnrealSourceProbeScope)
 {
     return {environment::ObservationState::undetectable, {}, "Use a Windows x64 host"};
 }
@@ -318,7 +325,7 @@ UnrealEnvironmentResolution resolve_unreal_environment(const UnrealBuildIdentity
                                                        UnrealEnvironmentPlatform target,
                                                        std::span<const Capability> capabilities,
                                                        std::span<const environment::Recipe> custom,
-                                                       std::string_view selected)
+                                                       std::string_view selected, bool builds_source_editor)
 {
     if (host != win64 || target != win64)
     {
@@ -338,7 +345,7 @@ UnrealEnvironmentResolution resolve_unreal_environment(const UnrealBuildIdentity
                                         "." + source_recipe_guidance());
         }
 
-        catalog.push_back(source_recipe(capabilities));
+        catalog.push_back(source_recipe(capabilities, builds_source_editor));
         return {source_recipe_version, environment::resolve(catalog, std::span(&root, 1)),
                 UnrealDotnetScope::Sdk, source};
     }
@@ -380,6 +387,11 @@ std::optional<provisioning::MachineComponent> unreal_source_machine_component(
         return MachineComponent::WindowsSdk;
     }
 
+    if (id == RequirementId{RequirementKind::sdk, netfx_sdk})
+    {
+        return MachineComponent::NetFxSdk;
+    }
+
     if (id == RequirementId{RequirementKind::runtime, unreal_vc_runtime})
     {
         return MachineComponent::VcRuntime;
@@ -391,7 +403,8 @@ std::optional<provisioning::MachineComponent> unreal_source_machine_component(
 UnrealEnvironmentResolution resolve_unreal_environment(const std::filesystem::path &root,
                                                        const WorkflowEnvironment &workflow,
                                                        std::span<const environment::Recipe> custom,
-                                                       const UnrealEngineLifecycle *lifecycle)
+                                                       const UnrealEngineLifecycle *lifecycle,
+                                                       bool builds_checkout_editor)
 {
     const auto host = current_unreal_environment_platform();
     if (host != win64)
@@ -434,8 +447,11 @@ UnrealEnvironmentResolution resolve_unreal_environment(const std::filesystem::pa
             "",
             {},
             lifecycle->source_revision ? std::string_view(*lifecycle->source_revision) : std::string_view{}};
+        const bool builds_project_editor = std::ranges::any_of(workflow.steps, [](const auto &step) {
+            return step.build && step.build->specification.role == build::BuildRole::Editor;
+        });
         return resolve_unreal_environment(identity, host, target, workflow.capabilities, custom,
-                                          workflow.recipe);
+                                          workflow.recipe, builds_checkout_editor || builds_project_editor);
     }
 
     return resolve_unreal_environment(identify_unreal_environment(root), host, target, workflow.capabilities,
