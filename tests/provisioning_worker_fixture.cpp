@@ -13,6 +13,18 @@ int worker_error(const char *operation)
     return 1;
 }
 
+HANDLE inherit_stream(DWORD stream)
+{
+    const auto process = GetCurrentProcess();
+    HANDLE copy{};
+    if (!DuplicateHandle(process, GetStdHandle(stream), process, &copy, 0, TRUE, DUPLICATE_SAME_ACCESS))
+    {
+        return nullptr;
+    }
+
+    return copy;
+}
+
 int run_standard_worker_tests(const wchar_t *python)
 {
     HANDLE raw_token{};
@@ -44,11 +56,29 @@ int run_standard_worker_tests(const wchar_t *python)
     }
 
     std::wstring command = L"\"" + std::wstring(python) + L"\" -m pytest python";
+    const std::unique_ptr<void, decltype(&CloseHandle)> output(inherit_stream(STD_OUTPUT_HANDLE),
+                                                               CloseHandle);
+    const std::unique_ptr<void, decltype(&CloseHandle)> error(inherit_stream(STD_ERROR_HANDLE), CloseHandle);
+    SECURITY_ATTRIBUTES attributes{sizeof attributes, nullptr, TRUE};
+    const auto raw_input =
+        CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ, &attributes, OPEN_EXISTING, 0, nullptr);
+    const std::unique_ptr<void, decltype(&CloseHandle)> input(
+        raw_input == INVALID_HANDLE_VALUE ? nullptr : raw_input, CloseHandle);
+    if (!output || !error || !input)
+    {
+        return worker_error("Could not inherit the test runner streams");
+    }
+
     STARTUPINFOW startup{};
     startup.cb = sizeof startup;
+    startup.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+    startup.wShowWindow = SW_HIDE;
+    startup.hStdInput = input.get();
+    startup.hStdOutput = output.get();
+    startup.hStdError = error.get();
     PROCESS_INFORMATION child{};
-    if (!CreateProcessAsUserW(standard.get(), python, command.data(), nullptr, nullptr, TRUE, 0, nullptr,
-                              nullptr, &startup, &child))
+    if (!CreateProcessAsUserW(standard.get(), python, command.data(), nullptr, nullptr, TRUE,
+                              CREATE_NEW_CONSOLE, nullptr, nullptr, &startup, &child))
     {
         return worker_error("Could not start pytest as a standard worker");
     }
@@ -60,6 +90,11 @@ int run_standard_worker_tests(const wchar_t *python)
         !GetExitCodeProcess(process.get(), &exit_code))
     {
         return worker_error("Could not obtain the standard worker test result");
+    }
+
+    if (exit_code != 0)
+    {
+        std::cerr << "Standard worker pytest exited with status " << exit_code << '\n';
     }
 
     return static_cast<int>(exit_code);
