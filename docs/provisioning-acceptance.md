@@ -2,6 +2,8 @@
 
 PROV-07 covers a disposable Windows x64 worker and the UE 5.9.0 source recipe at Epic revision `3eff67728f3af055923319b71972e86b39cc77bd`, CL 0. Use the [operator guide](unreal-source-prerequisites.md) to prepare the approved layout and the [CI phase script](ci.md#source-build-on-a-disposable-windows-worker) for the handoff.
 
+**Verdict.** Milestone 5 passed for 0.5.0 with the .NET Framework SDK as a worker-image prerequisite. The cold toolchain install and the completed build, package, and recovery runs took place on the same disposable clone across two executable revisions.
+
 ## Reviewed contracts
 
 | Work item | Contract exercised by qualification |
@@ -43,7 +45,7 @@ Qualification requires every row to pass on the documented scope. Controlled ins
 
 ## December 13 cold run
 
-The first run reached UBT but stopped before compiling HarborGame Editor. Both the 64-bit and 32-bit `NETFXSDK` registry locations were absent. UBT's `SwarmInterface` rules require a .NET Framework SDK independently of the bundled .NET 10 tools and the approved MSVC/Windows SDK offline layout. The operator guide documents the required baseline. The initial cold run leaves Milestone 5 open and selects the 0.4.7 patch.
+The first run reached UBT but stopped before compiling HarborGame Editor. Both the 64-bit and 32-bit `NETFXSDK` registry locations were absent. UBT's `SwarmInterface` rules require a .NET Framework SDK independently of the bundled .NET 10 tools and the approved MSVC/Windows SDK offline layout. The operator guide documents the required baseline. The .NET Framework SDK is a worker-image prerequisite. The operator supplied it before retrying the Editor and package workflows on the same clone.
 
 | Gate | Observed result |
 | --- | --- |
@@ -90,13 +92,13 @@ The prepared clone completed the following ordinary packages. Receipt validation
 
 Both repeat Client phases returned 0 without checkout preparation. For `package_client_external` the controller used a schema 1 profile with no managed grants and ran only the standard phase. It exercised tools already present on the repaired clone from the earlier jobs. The successful standard Editor and package runs also verified that the worker could continue after the interruption and the covering administrator re-probe.
 
-The release remains **0.4.7**. The system that began cold needed a separate operator installation after UBT failed, and the completed package sequence used 0.4.7 on the repaired worker. Milestone 5 still requires a single unattended cold handoff with the corrected fixture, the .NET Framework SDK present in the baseline, the compiler and Windows SDK absent, and the fixed CLI used throughout.
+The maintainer accepted **Milestone 5 for 0.5.0** with the .NET Framework SDK defined as a worker-image prerequisite. The cold 0.4.6 run verified managed compiler and Windows SDK installation. The 0.4.7 qualification build verified recovery and completed the Editor and package sequence on the same clone after the operator supplied the missing baseline SDK. Together these runs constitute the acceptance evidence. They used two executable revisions and included an operator repair between phases. The reproduction starts with the registered .NET Framework SDK present and the compiler and Windows SDK absent.
 
 The compact evidence and VM controllers are retained outside the worktree under `out/prov07` on the qualification host. Earlier PR49 and UE-02 evidence supplied reusable inputs and established prior coverage.
 
 ## Reproduction
 
-1. Clone the approved pre-install checkpoint or create a fresh Windows guest. Verify the source and clone identities and disk paths before starting the clone. Give the administrator and standard worker separate Windows identities. Inventory the expected installed component paths and the engine checkout before launching anything.
+1. Clone the approved pre-install checkpoint or create a fresh Windows guest. Verify the source and clone identities and disk paths before starting the clone. Give the administrator and standard worker separate Windows identities. Verify the registered .NET Framework SDK in the worker image. Confirm the pinned compiler family, Windows SDK and generated engine tools are absent before launching the cold handoff.
 2. Stage immutable job inputs and record the CLI revision and SHA-256, definition and handoff digests, approved profile digest, and the independently approved full-layout digest. Give the standard token write access to the checkout, game subdirectory and fresh outputs. Inventory the same paths after the read-only and blocked controls. Verify the actual installer process count from Windows process-creation events. Use a disposable alteration of the layout and restore its approved bytes before launching the vendor installer.
 3. Run `build_editor` with the shared job parameters. Start with administrator `Machine` and run standard `Worker` only after exit 0. Collect `environment.json`, `source-setup` logs and receipts, Editor build result and target receipt, and UBT's actual selection. Generate the HarborGame maps using the source Editor that was just built. [Fixture preparation](unreal-fixture-reproduction.md#win64-launcher-execution)
 4. Run `package_client` and `package_server` one at a time with new output paths. Verify Build, Cook, Stage and Archive in `uat.stdout.log`. Read the exact target receipt named in `package-result.json`. Hash the binaries independently under `stage/WindowsClient` and `archive/WindowsClient`, and the corresponding `WindowsServer` paths. Repeat the machine phase and warm standard run, then run `package_client_external`.

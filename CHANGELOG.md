@@ -2,15 +2,16 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
-## 0.4.7
+## 0.5.0
+
+### Added
+
+- Qualify managed provisioning for the pinned UE 5.9.0 source checkout on Windows x64. Named doctor and plan report machine and checkout prerequisites. With an approved offline layout and matching operator grants, the administrator phase installs or reuses MSVC and the Windows SDK. The standard worker prepares checkout tools and builds HarborGame Editor and ordinary Win64 Development Client and Server packages.
+- Provide an unattended CI handoff between administrator and standard workers on the same guest. The worker image must already include the .NET Framework SDK. The VM qualification verified cold toolchain installation, then completed the build and package runs after the operator supplied that baseline SDK. It also verified zero installer launches on a warm repeat and a prepared Client run with setup omitted. [Provisioning acceptance](docs/provisioning-acceptance.md)
 
 ### Fixed
 
-- Recognize a full Windows restart during managed provisioning recovery even when the boot environment GUID stays unchanged. An administrator still has to re-probe the worker before a standard job can continue.
-
-### Changed
-
-- Document the .NET Framework SDK prerequisite observed during HarborGame Editor qualification and provide an unattended administrator-to-standard-worker CI handoff. The approved offline layout installed MSVC and the Windows SDK on a cold VM. The first cold handoff stopped at UnrealBuildTool because the worker lacked the .NET Framework SDK. After an operator supplied that SDK, the same VM built HarborGame Editor and produced verified Win64 Development Client and Server packages. Milestone 5 still requires a single unattended cold run on the corrected baseline. [Provisioning acceptance](docs/provisioning-acceptance.md)
+- Recognize a full Windows restart during managed provisioning recovery even when the boot environment GUID stays unchanged. An administrator must re-probe the worker before a standard job can continue. The disposable VM exercised the recovery requirement after an installer requested a reboot and after an interrupted install.
 
 ## 0.4.6
 
