@@ -480,8 +480,14 @@ pipeline setup_studio { environment = "studio" setup }
         using namespace dh;
         using namespace dh::provisioning;
         const auto file = dh::parse(R"(format 1
-engine unreal { project = "Game.uproject" }
-pipeline qa { setup validate }
+engine studio { project = "Game.uproject" scenes = { harbor = "/Game/Harbor" } }
+store qa { provider = "directory" path = "out" }
+pipeline qa {
+    setup
+    validate
+    package { scenes = ["harbor"] strict = true }
+    publish { to = "qa" }
+}
 )");
         constexpr auto component = MachineComponent::VcRuntime;
         const auto resolved = dh::plan(
@@ -508,6 +514,7 @@ pipeline qa { setup validate }
                  }});
         Assert::IsTrue(resolved.environment().status == EnvironmentPlanStatus::Preparable);
         Assert::AreEqual(size_t{1}, resolved.environment().machine_installs.size());
+        Assert::IsTrue(resolved.steps().back().publish.has_value());
         bool started = false;
         bool verified = false;
         Assert::ExpectException<std::invalid_argument>([&] {

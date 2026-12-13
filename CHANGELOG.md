@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.4.6
+
+### Added
+
+- Serialize managed Windows prerequisite installation across jobs and recover from interrupted or partial work using fresh prerequisite inspection. Restart-required runs return exit 4 and block source execution until Windows restarts and the administrator phase verifies recovery. [Operator and CI handoff](docs/unreal-source-prerequisites.md#outcomes-and-continuation)
+
 ## 0.4.5
 
 ### Added

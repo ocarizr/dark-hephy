@@ -7,6 +7,7 @@
 #include <aclapi.h>
 #include <array>
 #include <bcrypt.h>
+#include <bit>
 #include <chrono>
 #include <cstddef>
 #include <fstream>
@@ -34,6 +35,9 @@ constexpr size_t max_layout_entries = 8192;
 constexpr size_t max_profile_size = 1024 * 1024;
 constexpr wchar_t install_mutex_name[] = L"Global\\DarkHephy.ManagedMachineInstall.v1";
 constexpr wchar_t administrator_security[] = L"O:BAG:BAD:P(A;OICI;GA;;;SY)(A;OICI;GA;;;BA)";
+constexpr wchar_t recovery_key[] = L"SOFTWARE\\DarkHephy.ManagedMachine.v1";
+constexpr wchar_t recovery_value[] = L"Recovery";
+constexpr wchar_t recovery_security[] = L"O:BAG:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)(A;;KR;;;AU)";
 
 struct CloseHandleDeleter
 {
@@ -83,59 +87,25 @@ Local administrator_descriptor()
     return Local(descriptor);
 }
 
-class MachineLock
-{
-  public:
-    MachineLock()
-    {
-        const auto descriptor = administrator_descriptor();
-        SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), descriptor.get(), FALSE};
-        mutex.reset(CreateMutexW(&attributes, FALSE, install_mutex_name));
-        if (!mutex)
-        {
-            win_error("Cannot acquire the managed installation lock");
-        }
-
-        const auto wait = WaitForSingleObject(mutex.get(), 0);
-        if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED)
-        {
-            throw Error(Failure::Conflict,
-                        "Another managed installation is active. Wait and inspect the worker again.");
-        }
-    }
-
-    ~MachineLock()
-    {
-        ReleaseMutex(mutex.get());
-    }
-
-  private:
-    Handle mutex;
-};
-
 bool trusted_sid(PSID sid)
 {
     return sid &&
            (IsWellKnownSid(sid, WinLocalSystemSid) || IsWellKnownSid(sid, WinBuiltinAdministratorsSid));
 }
 
-void verify_acl(HANDLE handle)
+void verify_acl(HANDLE handle, SE_OBJECT_TYPE type, DWORD writes)
 {
     PSID owner{};
     PACL dacl{};
     PSECURITY_DESCRIPTOR descriptor{};
-    const auto result =
-        GetSecurityInfo(handle, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-                        &owner, nullptr, &dacl, nullptr, &descriptor);
+    const auto result = GetSecurityInfo(handle, type, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                                        &owner, nullptr, &dacl, nullptr, &descriptor);
     const Local allocation(descriptor);
     if (result != ERROR_SUCCESS)
     {
         win_error("Cannot inspect the managed input ACL", result);
     }
 
-    constexpr DWORD writes = GENERIC_ALL | GENERIC_WRITE | WRITE_DAC | WRITE_OWNER | DELETE |
-                             FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_ATTRIBUTES | FILE_WRITE_EA |
-                             FILE_DELETE_CHILD;
     if (!dacl || !trusted_sid(owner))
     {
         throw Error(Failure::Denied,
@@ -168,6 +138,234 @@ void verify_acl(HANDLE handle)
         throw Error(Failure::Denied, "Only Administrators and SYSTEM may modify managed inputs");
     }
 }
+
+class MachineLock
+{
+  public:
+    MachineLock(const wchar_t *name, bool protected_lock, const Cancellation &stop)
+    {
+        const auto descriptor = protected_lock ? administrator_descriptor() : Local{};
+        SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), descriptor.get(), FALSE};
+        mutex.reset(CreateMutexW(protected_lock ? &attributes : nullptr, FALSE, name));
+        if (!mutex)
+        {
+            win_error("Cannot open the managed installation lock");
+        }
+
+        if (protected_lock)
+        {
+            verify_acl(mutex.get(), SE_KERNEL_OBJECT,
+                       WRITE_OWNER | WRITE_DAC | DELETE | GENERIC_ALL | GENERIC_WRITE | MUTEX_MODIFY_STATE);
+        }
+
+        for (;;)
+        {
+            detail::check_cancellation(stop);
+            const auto wait = WaitForSingleObject(mutex.get(), poll_ms);
+            if (wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED)
+            {
+                return;
+            }
+
+            if (wait != WAIT_TIMEOUT)
+            {
+                win_error("Cannot wait for the managed installation lock");
+            }
+        }
+    }
+
+    ~MachineLock()
+    {
+        ReleaseMutex(mutex.get());
+    }
+
+  private:
+    Handle mutex;
+};
+
+constexpr unsigned component_bit(MachineComponent component)
+{
+    return 1u << static_cast<unsigned>(component);
+}
+
+constexpr unsigned supported_components = component_bit(MachineComponent::Msvc) |
+                                          component_bit(MachineComponent::WindowsSdk) |
+                                          component_bit(MachineComponent::VcRuntime);
+
+bool restart_exit(DWORD code)
+{
+    return code == ERROR_SUCCESS_REBOOT_REQUIRED || code == ERROR_SUCCESS_REBOOT_INITIATED;
+}
+
+constexpr DWORD recovery_schema = 1;
+
+detail::MachineBoot windows_boot()
+{
+    // Ask the kernel for the boot identity. Wall-clock changes, new logons and
+    // new worker processes cannot provide evidence of a restart.
+    constexpr ULONG boot_information_class = 90;
+    constexpr ULONGLONG resumed_boot_flags = (1ull << 1) | (1ull << 2);
+
+    struct BootInformation
+    {
+        GUID identifier;
+        ULONG firmware;
+        ULONGLONG flags;
+    };
+
+    using QuerySystemInformation = LONG(NTAPI *)(ULONG, void *, ULONG, ULONG *);
+    const auto module = GetModuleHandleW(L"ntdll.dll");
+    const auto symbol = module ? GetProcAddress(module, "NtQuerySystemInformation") : nullptr;
+    const auto query = std::bit_cast<QuerySystemInformation>(symbol);
+    BootInformation boot{};
+    ULONG size{};
+    if (!query || query(boot_information_class, &boot, sizeof boot, &size) != 0 || size != sizeof boot)
+    {
+        throw Error(Failure::Unavailable, "Cannot verify the Windows boot identity. Inspect the worker");
+    }
+
+    const auto id = std::bit_cast<detail::MachineBootId>(boot.identifier);
+    if (id == detail::MachineBootId{})
+    {
+        throw Error(Failure::Unavailable, "Windows returned an empty boot identity. Inspect the worker");
+    }
+
+    return {id, (boot.flags & resumed_boot_flags) == 0};
+}
+
+class CloseRegistryKey
+{
+  public:
+    void operator()(HKEY key) const
+    {
+        RegCloseKey(key);
+    }
+};
+
+class MachineJournal
+{
+  public:
+    explicit MachineJournal(bool write)
+    {
+        HKEY opened{};
+        const auto rights = KEY_READ | KEY_WOW64_64KEY | (write ? KEY_SET_VALUE : 0);
+        const auto result =
+            RegOpenKeyExW(HKEY_LOCAL_MACHINE, recovery_key, REG_OPTION_OPEN_LINK, rights, &opened);
+        if (result != ERROR_FILE_NOT_FOUND)
+        {
+            check_status(result, "Cannot open the managed installation recovery key");
+            key.reset(opened);
+            verify_key();
+        }
+    }
+
+    std::optional<detail::MachineRecovery> read() const
+    {
+        if (!key)
+        {
+            return {};
+        }
+
+        detail::MachineRecoveryData data{};
+        DWORD type{};
+        DWORD size = sizeof data;
+        const auto result = RegQueryValueExW(key.get(), recovery_value, nullptr, &type,
+                                             reinterpret_cast<BYTE *>(data.data()), &size);
+        if (result == ERROR_FILE_NOT_FOUND)
+        {
+            return {};
+        }
+
+        if (result != ERROR_MORE_DATA)
+        {
+            check_status(result, "Cannot read managed installation recovery state");
+        }
+
+        if (result == ERROR_MORE_DATA || type != REG_BINARY || size != sizeof data)
+        {
+            throw Error(Failure::Integrity,
+                        "Managed installation recovery state is invalid. Quarantine and inspect the worker");
+        }
+
+        return detail::decode_machine_recovery(data);
+    }
+
+    void save(const detail::MachineRecovery &record)
+    {
+        if (!key)
+        {
+            PSECURITY_DESCRIPTOR raw{};
+            if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(recovery_security, SDDL_REVISION_1,
+                                                                      &raw, nullptr))
+            {
+                win_error("Cannot create the managed installation recovery ACL");
+            }
+
+            const Local descriptor(raw);
+            SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), descriptor.get(), FALSE};
+            HKEY opened{};
+            check_status(RegCreateKeyExW(HKEY_LOCAL_MACHINE, recovery_key, 0, nullptr,
+                                         REG_OPTION_NON_VOLATILE, KEY_READ | KEY_SET_VALUE | KEY_WOW64_64KEY,
+                                         &attributes, &opened, nullptr),
+                         "Cannot create the managed installation recovery key");
+            key.reset(opened);
+            verify_key();
+        }
+
+        const auto &boot = record.boot;
+        const detail::MachineRecoveryData data{recovery_schema,
+                                               static_cast<DWORD>(record.state),
+                                               boot[0],
+                                               boot[1],
+                                               boot[2],
+                                               boot[3],
+                                               record.restart_code,
+                                               record.components};
+        check_status(RegSetValueExW(key.get(), recovery_value, 0, REG_BINARY,
+                                    reinterpret_cast<const BYTE *>(data.data()), sizeof data),
+                     "Cannot save managed installation recovery state");
+        flush();
+    }
+
+    void clear()
+    {
+        check_status(RegDeleteValueW(key.get(), recovery_value),
+                     "Cannot clear managed installation recovery state");
+        flush();
+    }
+
+  private:
+    std::unique_ptr<std::remove_pointer_t<HKEY>, CloseRegistryKey> key;
+
+    static void check_status(LSTATUS result, std::string_view message)
+    {
+        if (result != ERROR_SUCCESS)
+        {
+            win_error(message, static_cast<DWORD>(result));
+        }
+    }
+
+    void verify_key() const
+    {
+        constexpr DWORD writes = GENERIC_ALL | GENERIC_WRITE | WRITE_DAC | WRITE_OWNER | DELETE |
+                                 KEY_SET_VALUE | KEY_CREATE_SUB_KEY | KEY_CREATE_LINK;
+        verify_acl(key.get(), SE_REGISTRY_KEY, writes);
+        // Reject a preexisting symbolic-link key, including a broken target.
+        DWORD size{};
+        const auto link = RegQueryValueExW(key.get(), L"SymbolicLinkValue", nullptr, nullptr, nullptr, &size);
+        if (link != ERROR_FILE_NOT_FOUND)
+        {
+            throw Error(
+                Failure::Integrity,
+                "Managed installation recovery key is conflicting. Quarantine and inspect the worker");
+        }
+    }
+
+    void flush() const
+    {
+        check_status(RegFlushKey(key.get()), "Cannot commit managed installation recovery state");
+    }
+};
 
 class LockedInputs
 {
@@ -212,7 +410,10 @@ class LockedInputs
 
         if (protected_input)
         {
-            verify_acl(handle.get());
+            constexpr DWORD writes = GENERIC_ALL | GENERIC_WRITE | WRITE_DAC | WRITE_OWNER | DELETE |
+                                     FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_ATTRIBUTES |
+                                     FILE_WRITE_EA | FILE_DELETE_CHILD;
+            verify_acl(handle.get(), SE_FILE_OBJECT, writes);
         }
 
         handles.push_back(std::move(handle));
@@ -544,7 +745,8 @@ std::string read_machine_install_profile(const fs::path &path)
 }
 
 MachineInstallResult detail::run_machine_installer(const MachineInstallRecipe &recipe,
-                                                   const fs::path &scratch, const Cancellation &stop)
+                                                   const fs::path &scratch, const Cancellation &stop,
+                                                   const std::function<void()> &before_launch)
 {
     check_cancellation(stop);
     const Handle job(CreateJobObjectW(nullptr, nullptr));
@@ -608,14 +810,24 @@ MachineInstallResult detail::run_machine_installer(const MachineInstallRecipe &r
     check_cancellation(stop);
     constexpr DWORD flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW;
     const auto directory = file.parent_path();
+    if (before_launch)
+    {
+        before_launch();
+    }
+
     if (!CreateProcessW(file.c_str(), command.data(), nullptr, nullptr, TRUE, flags, environment.data(),
                         directory.c_str(), &startup.StartupInfo, &created))
     {
-        win_error("Cannot launch the approved executable under the worker identity");
+        const auto error = GetLastError();
+        return {MachineInstallOutcome::Failed,
+                {},
+                "Cannot launch the approved executable under the worker identity (Windows error " +
+                    std::to_string(error) + ")"};
     }
 
     const Handle process(created.hProcess);
     CloseHandle(created.hThread);
+
     writer.reset();
     const auto deadline = std::chrono::steady_clock::now() + machine_timeout;
     MachineInstallResult result{MachineInstallOutcome::Failed};
@@ -625,17 +837,6 @@ MachineInstallResult detail::run_machine_installer(const MachineInstallRecipe &r
         for (;;)
         {
             capture(reader.get(), result.diagnostics, truncated);
-            const bool cancelled = stop && stop();
-            if (cancelled || std::chrono::steady_clock::now() >= deadline)
-            {
-                stop_tree(job.get());
-                result.outcome = cancelled ? MachineInstallOutcome::Cancelled : MachineInstallOutcome::Failed;
-                result.reason =
-                    cancelled ? "Managed installation cancelled. Inspect the worker for partial changes"
-                              : "Managed installation timed out. Inspect the worker for partial changes";
-                break;
-            }
-
             if (!active_processes(job.get()))
             {
                 capture(reader.get(), result.diagnostics, truncated);
@@ -650,17 +851,23 @@ MachineInstallResult detail::run_machine_installer(const MachineInstallRecipe &r
                 {
                     result.outcome = MachineInstallOutcome::Installed;
                 }
-                else if (exit == ERROR_SUCCESS_REBOOT_REQUIRED || exit == ERROR_SUCCESS_REBOOT_INITIATED)
-                {
-                    result.outcome = MachineInstallOutcome::RestartRequired;
-                    result.reason = "Restart the worker and rerun doctor before continuing";
-                }
-                else
+                else if (!restart_exit(exit))
                 {
                     result.reason =
                         "Installer failed. Inspect the worker for partial changes and correct the failure";
                 }
 
+                break;
+            }
+
+            const bool cancelled = stop && stop();
+            if (cancelled || std::chrono::steady_clock::now() >= deadline)
+            {
+                stop_tree(job.get());
+                result.outcome = cancelled ? MachineInstallOutcome::Cancelled : MachineInstallOutcome::Failed;
+                result.reason =
+                    cancelled ? "Managed installation cancelled. Inspect the worker for partial changes"
+                              : "Managed installation timed out. Inspect the worker for partial changes";
                 break;
             }
 
@@ -677,8 +884,25 @@ MachineInstallResult detail::run_machine_installer(const MachineInstallRecipe &r
         }
         catch (const std::exception &stopping_error)
         {
+            result.outcome = MachineInstallOutcome::Interrupted;
             result.reason += ". ";
             result.reason += stopping_error.what();
+        }
+    }
+
+    DWORD exit{};
+    if (result.outcome != MachineInstallOutcome::Interrupted)
+    {
+        if (!GetExitCodeProcess(process.get(), &exit))
+        {
+            result.outcome = MachineInstallOutcome::Interrupted;
+            result.reason = "Installer exit status could not be read. Inspect the worker";
+        }
+        else if (restart_exit(exit))
+        {
+            result.outcome = MachineInstallOutcome::RestartRequired;
+            result.exit_code = exit;
+            result.reason = "Restart Windows on this worker, then rerun --managed-setup-only";
         }
     }
 
@@ -732,6 +956,7 @@ MachineInstallResult detail::execute_machine_install(const MachineInstallAction 
             }
 
             result.verified = verified.detected;
+            result.recovery.reset();
         }
 
         return result;
@@ -780,48 +1005,214 @@ void detail::verify_machine_install_inputs(const MachineInstallAction &action,
     }
 }
 
-MachineInstallResult install_machine_component(const MachineInstallAction &action,
-                                               const MachinePolicyReader &policy, const MachineProbe &probe,
-                                               const Cancellation &stop, bool already_launched)
+void detail::with_machine_install_lock(const wchar_t *name, bool protected_lock, const Cancellation &stop,
+                                       const std::function<void()> &work)
+{
+    const MachineLock lock(name, protected_lock, stop);
+    check_cancellation(stop);
+    work();
+}
+
+detail::MachineBoot detail::current_machine_boot()
+{
+    return windows_boot();
+}
+
+detail::MachineRecovery detail::decode_machine_recovery(const MachineRecoveryData &data)
+{
+    using enum MachineRecoveryState;
+    const auto state = static_cast<MachineRecoveryState>(data[1]);
+    const MachineBootId boot{static_cast<unsigned>(data[2]), static_cast<unsigned>(data[3]),
+                             static_cast<unsigned>(data[4]), static_cast<unsigned>(data[5])};
+    const auto components = static_cast<unsigned>(data[7]);
+    if (data[0] != recovery_schema ||
+        (state != Installing && state != Partial && state != CancelledInstall && state != Restart) ||
+        boot == MachineBootId{} || (state == Restart ? !restart_exit(data[6]) : data[6] != 0) ||
+        !components || (components & ~supported_components) != 0)
+    {
+        throw Error(Failure::Integrity,
+                    "Managed installation recovery state is invalid. Quarantine and inspect the worker");
+    }
+
+    return {state, boot, data[6], components};
+}
+
+std::optional<MachineInstallResult> detail::machine_recovery_gate(const MachineRecovery &record,
+                                                                  const MachineBootId &current,
+                                                                  bool machine_phase, bool full_boot)
 {
     using enum MachineInstallOutcome;
+    using enum MachineRecoveryState;
+    const bool interrupted = record.state == Installing;
+    const bool restart = record.state == Restart;
+    const bool crossed_boot = full_boot && record.boot != current;
+    const auto code = restart ? std::optional{record.restart_code} : std::nullopt;
+    if (restart && !crossed_boot)
+    {
+        return MachineInstallResult{
+            RestartRequired, code, "Restart Windows on this worker, then rerun --managed-setup-only", {}, {},
+            record.state};
+    }
+
+    if (interrupted && !crossed_boot)
+    {
+        return MachineInstallResult{
+            machine_phase ? RestartRequired : Failed,
+            {},
+            machine_phase
+                ? "The previous installer was interrupted. Restart Windows, then rerun --managed-setup-only"
+                : "Installation is active or was interrupted. Wait for the managed phase or have an "
+                  "administrator rerun --managed-setup-only to determine if a restart is needed",
+            {},
+            {},
+            record.state};
+    }
+
+    if (!machine_phase)
+    {
+        return MachineInstallResult{
+            Failed, code, "Run --managed-setup-only on this worker to re-probe and finish recovery",
+            {},     {},   record.state};
+    }
+
+    return {};
+}
+
+std::optional<MachineInstallResult> machine_recovery_blocker()
+{
+    const auto record = MachineJournal(false).read();
+    if (!record)
+    {
+        return {};
+    }
+
+    const auto boot = detail::current_machine_boot();
+    return detail::machine_recovery_gate(*record, boot.id, false, boot.full);
+}
+
+std::optional<MachineInstallResult> run_machine_install_phase(std::span<const MachineComponent> components,
+                                                              const MachineInstallWork &work,
+                                                              const Cancellation &stop)
+{
+    using enum MachineInstallOutcome;
+    using enum MachineRecoveryState;
     try
     {
-        if (!has_machine_install_authority())
-        {
-            return {
-                Failed, {}, "Managed machine installation requires an already elevated administrator worker"};
-        }
+        const auto verify_authority = [] {
+            if (!has_machine_install_authority())
+            {
+                throw Error(Failure::Denied,
+                            "Managed machine installation requires an already elevated administrator worker");
+            }
+        };
+        verify_authority();
+        std::optional<MachineInstallResult> blocked;
+        detail::with_machine_install_lock(install_mutex_name, true, stop, [&] {
+            verify_authority();
+            unsigned scope = 0;
+            for (const auto component : components)
+            {
+                scope |= component_bit(component);
+            }
 
-        const MachineLock lock;
-        return detail::execute_machine_install(
-            action, probe,
-            [&] {
-                const auto &file = action.install.payload.file;
-                LockedInputs inputs;
-                inputs.lock_layout(file, stop);
-                const auto fresh = inspect_component(action, probe);
-                if (fresh.state == environment::InspectionState::satisfied)
+            MachineJournal journal(true);
+            const auto previous = journal.read();
+            if (previous)
+            {
+                const auto boot = detail::current_machine_boot();
+                blocked = detail::machine_recovery_gate(*previous, boot.id, true, boot.full);
+                if (blocked)
                 {
-                    return MachineInstallResult{Reused, {}, {}, {}, fresh.detected};
+                    return;
                 }
 
-                if (fresh.state != environment::InspectionState::missing)
+                if ((previous->components & scope) != previous->components)
                 {
-                    throw Error(Failure::Conflict,
-                                "The machine prerequisite changed during installer verification");
+                    blocked = MachineInstallResult{
+                        Failed,
+                        {},
+                        "Rerun --managed-setup-only with a source workflow that verifies all prerequisites "
+                        "from the interrupted or incomplete phase",
+                        {},
+                        {},
+                        previous->state};
+                    return;
                 }
+            }
 
-                detail::verify_machine_install_inputs(action, policy, stop);
+            bool has_record = previous.has_value();
+            const auto install = [&](const MachineInstallAction &action, const MachinePolicyReader &policy,
+                                     const MachineProbe &probe,
+                                     bool already_launched) -> MachineInstallResult {
+                try
+                {
+                    detail::check_cancellation(stop);
+                    if ((scope & component_bit(action.install.scope.component)) == 0)
+                    {
+                        throw Error(Failure::Conflict,
+                                    "The machine component is outside the verification scope");
+                    }
+
+                    const auto &file = action.install.payload.file;
+                    LockedInputs inputs;
+                    inputs.lock_layout(file, stop);
+                    detail::verify_machine_install_inputs(action, policy, stop);
+                    return detail::execute_machine_install(
+                        action, probe,
+                        [&] {
+                            const InstallerScratch scratch(file.parent_path().parent_path());
+                            const auto boot = detail::current_machine_boot();
+                            auto result =
+                                detail::run_machine_installer(action.install, scratch.path, stop, [&] {
+                                    journal.save({Installing, boot.id, 0, scope});
+                                    has_record = true;
+                                });
+                            if (result.outcome == Interrupted)
+                            {
+                                result.recovery = Installing;
+                                return result;
+                            }
+
+                            if (result.outcome == RestartRequired)
+                            {
+                                journal.save({Restart, boot.id, result.exit_code.value(), scope});
+                                result.recovery = Restart;
+                            }
+                            else
+                            {
+                                const auto state = result.outcome == Cancelled ? CancelledInstall : Partial;
+                                journal.save({state, boot.id, 0, scope});
+                                result.recovery = state;
+                            }
+
+                            return result;
+                        },
+                        stop, already_launched);
+                }
+                catch (const Error &error)
+                {
+                    return {error.failure == Failure::Cancelled ? Cancelled : Failed, {}, error.what()};
+                }
+            };
+            if (work(install))
+            {
                 detail::check_cancellation(stop);
-                const InstallerScratch scratch(file.parent_path().parent_path());
-                return detail::run_machine_installer(action.install, scratch.path, stop);
-            },
-            stop, already_launched);
+                if (has_record)
+                {
+                    journal.clear();
+                }
+            }
+        });
+        return blocked;
+    }
+    catch (const Error &error)
+    {
+        return MachineInstallResult{
+            error.failure == Failure::Cancelled ? Cancelled : Failed, {}, error.what()};
     }
     catch (const std::exception &error)
     {
-        return {Failed, {}, error.what()};
+        return MachineInstallResult{Failed, {}, error.what()};
     }
 }
 } // namespace dh::provisioning

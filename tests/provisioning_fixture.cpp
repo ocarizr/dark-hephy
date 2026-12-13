@@ -17,8 +17,26 @@ constexpr auto cancelled_child_delay_ms = 3000;
 
 int install_fixture(const fs::path &target, std::wstring_view mode)
 {
-    std::ofstream(target / "child-started") << "started\n";
-    Sleep(mode == L"cancel" ? cancelled_child_delay_ms : child_delay_ms);
+    std::ofstream(target / "child-started") << GetCurrentProcessId() << '\n';
+    if (mode == L"gated")
+    {
+        constexpr DWORD poll_ms = 20;
+        constexpr DWORD timeout_ms = 30'000;
+        for (DWORD elapsed = 0; !fs::exists(target / "allow-finish"); elapsed += poll_ms)
+        {
+            if (elapsed >= timeout_ms)
+            {
+                return 9;
+            }
+
+            Sleep(poll_ms);
+        }
+    }
+    else
+    {
+        Sleep(mode == L"cancel" ? cancelled_child_delay_ms : child_delay_ms);
+    }
+
     if (mode == L"missing")
     {
         return 0;

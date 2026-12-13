@@ -135,21 +135,27 @@ An example on fixed local NTFS is `D:\WorkerPayloads\26100\sdksetup.exe`, with `
 
 ### Outcomes and continuation
 
-The machine phase prints one JSON record per attempted action. Records identify the recipe and component and carry a typed outcome, the installer exit code when available, verification evidence for successful actions, and bounded diagnostics.
+The machine phase emits one JSON record per attempted action. Records identify the recipe and component and carry the outcome, the installer exit code when available, verification evidence for successful actions, and bounded diagnostics. A run stopped by the recovery record emits a machine-scoped `managed_machine_recovery` record, including the recovery state and any retained restart exit code.
 
-| Outcome | Operator action |
+| Outcome | CLI status and operator action |
 | --- | --- |
-| `installed` | The installer exited 0 and an independent inspection observed the approved component version. Resume under a standard worker after the entire phase succeeds. |
-| `reused` | Fresh inspection observed a satisfied prerequisite while processing the plan. No launch was needed. |
-| `restart_required` | The installer returned 3010 or 1641. Restart the worker, rerun doctor and the same machine phase, then resume under a standard worker after a zero exit. |
-| `failed` | Correct the reported policy, authority, version or installer problem. After launch, inspect the machine for partial changes before retrying. |
-| `cancelled` | Cancellation stops the job tree. Inspect the machine for partial changes before retrying. |
+| `installed` or `reused` | The installer exited 0 and inspection verified the approved version, or fresh inspection found a satisfied prerequisite and no launch was needed. The complete machine phase must exit 0 before the standard phase starts. |
+| `restart_required` | Exit 4. The installer returned 3010 or 1641, or the previous worker stopped before the installer outcome was known. Have CI or the operator restart Windows on this worker. Rerun doctor and the covering machine phase after Windows restarts. |
+| `failed` | Exit 3. Correct the policy, authority, version or installer problem shown. After an installer ran, inspect the worker and installer logs for partial changes before retrying. |
+| `cancelled` | Exit 3. Waiting is cancellable. An in-flight cancellation stops the installer job tree. Check the worker for partial changes before retrying. |
+| `interrupted` | Exit 3 when the current run cannot confirm a stopped tree or determine the installer result. A subsequent administrator phase on the same boot returns 4. |
 
-Exit 0 means the machine phase verified its requirements. Exit 3 means the environment is blocked or the machine phase stopped on failure, cancellation or restart. The phase does not persist restart state across invocations. Follow the restart instruction before resuming a workflow. Dark Hephy re-probes current machine state on each invocation. [Windows Installer exit codes](https://learn.microsoft.com/en-us/windows/win32/msi/error-codes)
+One machine-wide Windows lock covers the administrator phase across accounts, sessions, profiles and checkouts. Waiters recheck the current source, requirements, protected profile and pinned inputs after acquiring ownership. A shared installer runs once per phase, and each component it supplies is verified independently. A retry after a known failure or cancellation can reuse prerequisites that current probes verify and requests only the ones still missing. If vendor Setup left a partial instance, follow the `profile --modify` guidance above.
+
+The 64-bit worker stores a single recovery value in `HKLMSOFTWAREDarkHephy.ManagedMachine.v1`. Administrators and SYSTEM can write it, and the standard worker reads it. The value holds the recovery state, Windows boot identity, covered component set and applicable restart code. Dark Hephy commits it before launching the installer and updates it after the tree stops. The value is cleared after a covering administrator phase re-probes and verifies its source and all recorded prerequisites. No authorization, profile path, installer arguments or diagnostics are stored there. An invalid, unreadable or conflicting record blocks execution. Quarantine and inspect that worker, recover a known-good worker image if the state cannot be established, and requalify it before returning it to the pool.
+
+The standard source phase stops while recovery is outstanding, even if files appear installed or the active profile changes. A known pending restart returns 4 on the same boot. A record from an active or interrupted install blocks the standard phase with exit 3 and directs the operator to the administrator phase. After a full restart, the standard phase still requires successful administrator re-verification. Use Windows **Restart**. A new process, session or Fast Startup resume cannot establish the required boot boundary. Check, plan and doctor remain read-only, and their observations can show satisfied files while execution is blocked. [Windows Installer exit codes](https://learn.microsoft.com/en-us/windows/win32/msi/error-codes) · [Registry durability](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regflushkey)
 
 ### Controlled qualification
 
 The native `ProvisioningTests` suite uses a harmless installer executable. It launches a child, exits before the child, and has the child write headers and version metadata to a disposable test directory. The independent dependency probe reads those files. The standard-worker tests cover job completion, bounded diagnostics, literal arguments, a denied grant, changed arguments and payload, reuse, success without the component, nonzero and restart exit codes, and cancellation of the remaining child tree. The CLI contract exercises read-only plan and doctor, an insufficient worker token, a machine-only invocation with an already satisfied environment, and downstream nonexecution. No actual MSVC or Windows SDK installer is part of this fixture.
+
+PROV-06 adds standard-token tests with independent Windows processes using a test-named mutex and disposable installer files. They exercise contention, cancellation during a lock wait, verified reuse, partial retries, and job child termination after abrupt worker exit. The recovery tests exercise the Windows boot-identity query and simulate a changed boot identifier, including the refusal to proceed after a resume. The CLI contract covers stopping before engine work. The protected machine registry write path, cross-session contention and a real reboot are disposable-worker qualification cases for PROV-07.
 
 To reproduce the standard-worker check from Developer PowerShell, run the native test and the selected CLI contract.
 
@@ -164,10 +170,10 @@ The full elevated path is opt-in. On a disposable native Windows x64 VM, build t
 
 ~~~powershell
 $env:DARKHEPHY_MANAGED_TEST_FIXTURE = 'C:/ManagedTestPayload/provisioning_fixture.exe'
-vstest.console.exe out/windows-x64/Release/provisioning_test.dll /Tests:ManagedAuthorityBoundaryUsesTheActualWorkerToken /Settings:build/tests.runsettings
+vstest.console.exe out/windows-x64/Release/provisioning_test.dll /Tests:ManagedAuthorityBoundaryUsesTheActualWorkerToken,ManagedRestartRecordSurvivesAnEarlyRerunOnAnOptInDisposableWorker /Settings:build/tests.runsettings
 ~~~
 
-The test compares the staged and built fixture digests before opting in to administrator execution. It writes its result to the disposable test directory. Restore the VM snapshot after the run.
+The tests compare the staged and built fixture digests before administrator execution. The restart test exercises the protected recovery value, refuses an early rerun, and simulates a full restart by changing the recorded boot identity. Use a clean disposable guest and restore its snapshot after the run.
 
 Local qualification used the standard workstation token with MSBuild 18.11 and the v145 toolset. Release code analysis and formatting checks passed, with 113 native tests passed and pytest reporting 457 passed and 48 skipped. It exercised the production argument, process-tree, policy recheck and verification code with disposable fixture files, plus the CLI authority denial and read-only contracts. A disposable elevated worker was unavailable. The full protected-layout launch and real toolchain installers remain unqualified.
 
