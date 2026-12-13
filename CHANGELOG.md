@@ -6,7 +6,7 @@ These sections track versions in source. Published builds appear in [GitHub Rele
 
 ### Changed
 
-- Document the cold-worker acceptance procedure for the pinned UE 5.9.0 source checkout with managed Build Tools and the .NET Framework 4.8 Developer Pack. [Provisioning acceptance](docs/provisioning-acceptance.md#milestone-6-phase-a)
+- Qualify unattended provisioning from a cold Windows worker through HarborGame Editor and ordinary Win64 Development Client and Server packages. The same candidate managed both approved Microsoft installers and verified warm and setup-free reuse on the pinned UE 5.9.0 source checkout. [Provisioning acceptance](docs/provisioning-acceptance.md#milestone-6-phase-a)
 
 ## 0.5.1
 

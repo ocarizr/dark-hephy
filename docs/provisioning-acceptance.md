@@ -4,18 +4,31 @@
 
 PROV-09 uses a fresh disposable Windows x64 clone to qualify the pinned UE 5.9.0 source workflow with managed provisioning for both the Microsoft Build Tools layout and the .NET Framework 4.8 Developer Pack.
 
-### December 13 qualification attempt
+### December 13 qualification
 
-**Verdict.** Phase A remains pending. The host controller exported the approved checkpoint and started a disposable clone with a new VM ID and two independently verified disk chains. PowerShell Direct rejected the guest administrator credential before the controller could record the cold inventory or run either worker phase. The required next input is authorized administrator access to the guest.
+**Verdict.** Phase A passed. The controller completed the cold-to-package sequence with a single Dark Hephy 0.5.2 Release candidate. The exported checkpoint started as a disposable clone with a new VM ID and two independently verified disk chains. Guest administrator access was established before the cold inventory.
 
 | Evidence | Result |
 | --- | --- |
 | Candidate | Dark Hephy 0.5.2 Release, built with the v145 toolset from tree `d7d6603636630739d6137a29f0aa71651639d493` based on `39e2f02a4fdb0ea8e6b08f04b7afe5c4784cb1cc`. The executable SHA-256 was `3d21c791c88057e3ed8a50c106c96911ebc0cb769ec5fbf919ee5d0f9529b6b2`. |
-| Host and clone | Isolated Hyper-V clone started from `PR49-VerifiedColdBaseline`. Guest inventory, standard-token previews and denial controls are pending. |
-| Live guest gates | Vendor launches and effects, fresh standard verification, controlled recovery, UBT selection, Editor, Client and Server outputs, and warm and external reuse all remain pending. |
+| Host and clone | Started an independent Hyper-V clone from `PR49-VerifiedColdBaseline`. Windows build 26300 had the pinned UE revision at CL 0, with no compiler family, Windows SDK, .NET Framework SDK, or sampled checkout tools. Standard doctor and plan exited 0. Standard execution, missing grants and a changed layout each returned 3. The project and checkout fingerprints matched, and both audited vendor launch counts were zero. |
+| Managed install and independent probe | The administrator phase exited 0. Security events counted one Build Tools launch and one Developer Pack launch. Dark Hephy installed MSVC 14.50.35739 and .NET Framework SDK 4.8.0, then verified Windows SDK 10.0.26100. A new standard session passed the prerequisite probe and selected SDK 4.8 through the 32-bit HKLM registration. |
+| Recovery fixture on the same clone | Concurrent restart-required attempts converged on one fixture installer launch. A separate interruption terminated the fixture child. Windows boot sequence advanced from 7 to 8 and from 8 to 9. Standard execution was blocked before the covering administrator phase exited 0 after each restart. Both Microsoft installers had already exited 0. |
+| Standard checkout and Editor | GitDependencies and UBT preparation succeeded. The Win64 Development `HarborGameEditor` build completed 2,191 actions and verified three project and plugin binaries. UBT selected compiler 14.50.35739 from family 14.50.35717 and Windows SDK 10.0.26100.0. Its SwarmInterface compile and link response files reference the .NET Framework SDK 4.8 include and x64 library paths. The Editor generated the HarborGame fixture maps. |
+| Ordinary Client and Server | The standard worker prepared the remaining checkout tools and completed both Win64 Development packages. Each receipt identified the exact HarborGame target, UE 5.9.0 CL 0 and x64. Each UAT log confirmed build, cook, stage and archive success. Postflight independently measured both binaries for each run. |
+| Warm and prepared-worker runs | The warm machine phase exited 0 with zero audited launches for either installer. The standard Client rerun reused checkout tools. The setup-free Client run started under the standard account with a grant-free profile on the prepared worker. Both repeated Client runs verified the same native executable hash as the first Client run. |
 | Local regression checks | Release build and code analysis passed. MSTest reported 128 passed. The full pytest rerun reported 465 passed and 48 skipped. Formatting, version validation and release-note rendering passed. These checks cover the local candidate and deterministic fixtures. |
 
-The host retains the controller, candidate identity and run receipts outside the checkout under `out/prov09`. The source checkpoint, original disks and previous qualification evidence were preserved.
+The Editor receipt recorded BuildId `c7685dca-9bad-40eb-b8ac-60f62c48e69b` and SHA-256 `d5e591789c68ca8dd4f30448bdb6106bc9834d373e644362bbed6beb7cd767b7`.
+
+| Run | Target | Native executable bytes | Matching stage and archive SHA-256 |
+| --- | --- | ---: | --- |
+| Cold Client | `HarborGameClient` | 223,240,704 | `d8e5ee6730e70decc5b1c19f23634a4fb8552ec822fd458aae88653c8548b44e` |
+| Cold Server | `HarborGameServer` | 204,390,912 | `0e9fbd8aa0a1a96ffdaa312a3d4be0929dab3b70f40aadf4e8a660b216077a90` |
+| Warm Client | `HarborGameClient` | 223,240,704 | `d8e5ee6730e70decc5b1c19f23634a4fb8552ec822fd458aae88653c8548b44e` |
+| Prepared worker, setup omitted | `HarborGameClient` | 223,240,704 | `d8e5ee6730e70decc5b1c19f23634a4fb8552ec822fd458aae88653c8548b44e` |
+
+The initial evidence collector stopped at a Windows path comparison after the last package exited 0. A separate read-only postflight normalized the engine path and verified the original receipts, host-captured UBT output, and stage and archive files. The controller and compact evidence are retained outside the checkout under `out/prov09`. The source checkpoint, original disks and previous qualification evidence were preserved.
 
 ### Reproduce the unattended source qualification
 
