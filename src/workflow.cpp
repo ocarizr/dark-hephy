@@ -1,4 +1,5 @@
 #include "workflow.hpp"
+#include "paths.hpp"
 #include <algorithm>
 #include <set>
 #include <stdexcept>
@@ -286,9 +287,120 @@ ResolvedScene bind_scene(const Definition &file, const SceneReference &reference
     return {alias->first, alias->second.value, reference.source};
 }
 
+void validate_package_name(std::string_view name, SourceLocation source)
+{
+    try
+    {
+        artifacts::validate_logical_name(name);
+    }
+    catch (const std::invalid_argument &error)
+    {
+        throw std::invalid_argument(at_source(source, "package.name: " + std::string(error.what())));
+    }
+}
+
+template <typename Resolve> std::string render_package_name(const PackageName &name, const Resolve &resolve)
+{
+    std::string result;
+    size_t start = 0;
+    for (const auto &part : name.interpolations)
+    {
+        result.append(name.literal, start, part.literal_offset - start);
+        result += resolve(part);
+        start = part.literal_offset;
+    }
+
+    result.append(name.literal, start, std::string::npos);
+    return result;
+}
+
+std::optional<std::string> package_context_value(BuildContextVariable key, const EngineResource &engine,
+                                                 const build::Identity &identity,
+                                                 const PackageNamingEvidence &evidence)
+{
+    switch (key)
+    {
+    case BuildContextVariable::Project:
+        return path_utf8(from_utf8(engine.project).stem());
+    case BuildContextVariable::Engine:
+        return identity.engine == "unreal" ? "Unreal" : identity.engine;
+    case BuildContextVariable::EngineVersion:
+        return evidence.engine_version;
+    case BuildContextVariable::Target:
+        return identity.target ? identity.target : evidence.target;
+    case BuildContextVariable::Role:
+        return build::role_label(identity.role);
+    case BuildContextVariable::Platform:
+        return std::string(build::native_platform_name(identity.platform));
+    case BuildContextVariable::Configuration:
+        return std::string(build::configuration_label(identity.configuration));
+    case BuildContextVariable::Revision:
+        return evidence.source_revision;
+    case BuildContextVariable::Changelist:
+        return evidence.source_changelist ? std::optional(std::to_string(*evidence.source_changelist))
+                                          : std::nullopt;
+    }
+
+    throw std::logic_error("Unknown build-context variable");
+}
+
+void resolve_package_name(const Step &step, const EngineResource &engine, const ResolvedBuild &build,
+                          const InspectPackageNaming &inspect, ResolvedPackageOptions &package)
+{
+    auto identity = build.identity(engine.provider);
+    if (!step.package.name)
+    {
+        // Stock Unreal targets are shared across projects. Explicit target names keep their spelling.
+        if (!build.specification.target && identity.target &&
+            *identity.target == "Unreal" + build::role_label(identity.role))
+        {
+            identity.target.reset();
+        }
+
+        auto name = artifacts::default_logical_name(artifacts::GamePackage{identity.role},
+                                                    {.project = engine.project, .build = identity});
+        validate_package_name(name, step.source);
+        package.name = std::move(name);
+        return;
+    }
+
+    const auto &field = *step.package.name;
+    if (unbound(field.source))
+    {
+        throw std::invalid_argument(at_source(field.source, "package.name requires a runtime input"));
+    }
+
+    const auto &parts = field.value.interpolations;
+    const auto evidence = inspect && !parts.empty() ? inspect(build, parts) : PackageNamingEvidence{};
+    auto name = render_package_name(field.value, [&](const ContextInterpolation &part) {
+        if (auto value = package_context_value(part.key, engine, identity, evidence);
+            value && !value->empty())
+        {
+            return std::move(*value);
+        }
+
+        const auto binding = std::ranges::find(build_context_bindings, part.key, &BuildContextBinding::key);
+        const auto reason =
+            part.key == BuildContextVariable::Changelist ? " (no project source changelist evidence)" : "";
+        throw std::invalid_argument(at_source(part.source, "build-context variable '" +
+                                                               std::string(binding->name) +
+                                                               "' is unavailable for package.name" + reason));
+    });
+    validate_package_name(name, field.source);
+    package.name = std::move(name);
+    package.source_revision = evidence.source_revision;
+}
+
 ResolvedPackageOptions bind_package(const Definition &file, const PackageOptions &options)
 {
     ResolvedPackageOptions result;
+    if (options.name)
+    {
+        const auto &name = *options.name;
+        const auto shape = render_package_name(name.value, [](const ContextInterpolation &) { return "_"; });
+        validate_package_name(shape, name.source);
+    }
+
     if (options.scenes)
     {
         if (options.scenes->value.empty())
@@ -938,10 +1050,10 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
             }
 
             auto identity = producer.build.value().identity(adapter.provider);
-            resolved.publish =
-                PublishEffect{{store->first, artifacts::GamePackage{identity.role}, std::move(identity)},
-                              store->second.path.value,
-                              package_step};
+            resolved.publish = PublishEffect{{store->first, artifacts::GamePackage{identity.role},
+                                              std::move(identity), producer.package.name},
+                                             store->second.path.value,
+                                             package_step};
         }
 
         if (step.operation == Operation::ConsumeSecret)
@@ -993,6 +1105,12 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
                     throw std::invalid_argument(at_source(step.source, error.what()));
                 }
             }
+        }
+
+        if (step.operation == Operation::Package && file.edition == DefinitionEdition::Format2)
+        {
+            resolve_package_name(step, file.engine, *resolved.build, options.inspect_package_naming,
+                                 resolved.package);
         }
 
         result.resolved_steps.push_back(std::move(resolved));

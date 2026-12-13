@@ -709,12 +709,6 @@ std::optional<BuildConfiguration> configuration(std::string_view name)
     return named(name, configurations);
 }
 
-std::string_view configuration_label(BuildConfiguration value)
-{
-    return std::ranges::find(configurations, value, &std::pair<std::string_view, BuildConfiguration>::second)
-        ->first;
-}
-
 std::optional<TargetRules> target_rules(std::string_view text, std::string_view target)
 {
     try

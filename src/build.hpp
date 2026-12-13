@@ -82,6 +82,9 @@ std::string_view role_name(BuildRole role);
 bool valid_target_name(std::string_view name);
 std::string_view configuration_name(BuildConfiguration configuration);
 std::string_view platform_name(TargetPlatform platform);
+std::string_view native_platform_name(TargetPlatform platform);
+std::string_view configuration_label(BuildConfiguration configuration);
+std::string role_label(BuildRole role);
 
 // Applies portable rules to a caller-supplied host. Throws std::invalid_argument for an invalid
 // request. Project and toolchain availability are adapter decisions.

@@ -26,6 +26,49 @@ dh::Definition qa_definition()
 TEST_CLASS(WorkflowTests)
 {
   public:
+    TEST_METHOD(PackageNamesUseEachProductAndPublicParameter)
+    {
+        const auto definition = dh::parse(R"(format 2
+engine unreal { project = "HarborGame.uproject" }
+parameter build_number { type = integer default = 42 }
+pipeline drops {
+    package { name = "${project}-${platform}-${configuration}-${build_number}" }
+    package { role = client target = "MarinaClient" name = "${target}-${role}" }
+    package { role = server target = "MarinaServer" }
+}
+)");
+        const dh::PlanningOptions options{.qualify_build = [](const auto &specification, const auto &) {
+            return specification.target.value();
+        }};
+        const auto plan = dh::plan(definition, "drops", adapters, dh::HostTarget::Windows, options);
+        Assert::IsTrue(plan.steps()[0].package.name == "HarborGame-Win64-Development-42");
+        Assert::IsTrue(plan.steps()[1].package.name == "MarinaClient-Client");
+        Assert::IsTrue(plan.steps()[2].package.name == "MarinaServer-Win64-Development");
+    }
+
+    TEST_METHOD(PublicationInheritsTheNameOfItsNearestStrictPackage)
+    {
+        const auto definition = dh::parse(R"(format 2
+engine studio { project = "HarborGame.uproject" scenes = { harbor = "/Game/Maps/Harbor" } }
+store qa { provider = directory path = "qa" }
+pipeline drops {
+    package { name = "first" scenes = [@harbor] strict = true }
+    publish { to = @qa }
+    package { name = "${project}-${changelist}" scenes = [@harbor] strict = true }
+    publish { to = @qa }
+}
+)");
+        const dh::PlanningOptions options{.inspect_package_naming = [](const auto &, auto) {
+            return dh::PackageNamingEvidence{.source_changelist = 314};
+        }};
+        const auto plan = dh::plan(definition, "drops", adapters, dh::HostTarget::Windows, options);
+        Assert::IsTrue(plan.steps()[1].publish->request.logical_name == "first");
+        Assert::IsTrue(plan.steps()[3].publish->request.logical_name == "HarborGame-314");
+        Assert::IsTrue(plan.steps()[3].publish->package_step == 3);
+        Assert::IsTrue(plan.steps()[1].publish->request.planned_build ==
+                       plan.steps()[3].publish->request.planned_build);
+    }
+
     TEST_METHOD(SecretStoresUseTheirOwnNamespaceAndBindOnlyTheSelectedStep)
     {
         const auto definition = dh::parse(R"(format 2

@@ -38,6 +38,39 @@ struct ModuleFixture
 TEST_CLASS(LanguageTests)
 {
   public:
+    TEST_METHOD(PackageNameBindsPublicInputsAndBuildContext)
+    {
+        const auto file = dh::parse(R"(format 2
+engine unreal { project = "HarborGame.uproject" }
+parameter build_number { type = integer default = 42 }
+pipeline drops {
+    let suffix = "qa"
+    package { name = "${project}-${build_number}-${suffix}" }
+}
+)");
+        const auto &name = file.pipelines.at("drops").steps.at(0).package.name;
+        Assert::IsTrue(name.has_value());
+        Assert::IsTrue(name->value.literal == "-42-qa");
+        Assert::AreEqual(size_t{1}, name->value.interpolations.size());
+        Assert::IsTrue(name->value.interpolations.front().key == dh::BuildContextVariable::Project);
+    }
+
+    TEST_METHOD(PackageNameIsOnlyAFormatTwoPackageField)
+    {
+        Assert::ExpectException<std::invalid_argument>([] {
+            dh::parse(R"(format 1
+engine unreal { project = "HarborGame.uproject" }
+pipeline drops { package { name = "release" } }
+)");
+        });
+        Assert::ExpectException<std::invalid_argument>([] {
+            dh::parse(R"(format 2
+engine unreal { project = "HarborGame.uproject" }
+pipeline drops { build { name = "release" } }
+)");
+        });
+    }
+
     TEST_METHOD(EngineBindingPreservesPortableSteps)
     {
         auto unreal = dh::parse(

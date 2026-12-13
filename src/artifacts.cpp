@@ -913,8 +913,72 @@ std::string_view source_provider_name(SourceProvider provider)
     throw std::invalid_argument("Invalid artifact source provider");
 }
 
+void validate_logical_name(std::string_view name)
+{
+    try
+    {
+        require_component(name);
+    }
+    catch (const std::invalid_argument &)
+    {
+        throw std::invalid_argument("Unsafe artifact name: expected a single portable filename stem");
+    }
+
+    if (invalid_utf8(name))
+    {
+        throw std::invalid_argument("Invalid UTF-8 in artifact name");
+    }
+
+    // UTF-8 encodes C1 control characters as C2 80 through C2 9F.
+    for (size_t byte = name.find('\xc2'); byte != name.npos; byte = name.find('\xc2', byte + 1))
+    {
+        const auto next = static_cast<unsigned char>(name[byte + 1]);
+        if (next >= 0x80 && next <= 0x9f)
+        {
+            throw std::invalid_argument("Control character in artifact name");
+        }
+    }
+
+    if (name.find("${") != name.npos)
+    {
+        throw std::invalid_argument("Unresolved interpolation in artifact name");
+    }
+}
+
+std::string default_logical_name(const ProductDescriptor &product, const Origin &origin)
+{
+    if (!origin.project || !origin.build)
+    {
+        throw std::invalid_argument("Default artifact name requires a project and resolved build");
+    }
+
+    const auto &identity = *origin.build;
+    auto base = identity.target ? *identity.target : utf8(from_utf8(*origin.project).stem());
+    const auto suffix = std::holds_alternative<EditorBundle>(product)
+                            ? build::role_label(build::BuildRole::Editor)
+                            : build::role_label(identity.role);
+    if (!identity.target && identity.role != build::BuildRole::Game)
+    {
+        const auto fold = [](char c) { return c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c; };
+        if (base.size() < suffix.size() ||
+            !std::ranges::equal(std::string_view(base).substr(base.size() - suffix.size()), suffix, {}, fold,
+                                fold))
+        {
+            base += suffix;
+        }
+    }
+
+    return base + "-" + std::string(build::native_platform_name(identity.platform)) + "-" +
+           std::string(build::configuration_label(identity.configuration));
+}
+
 void validate_manifest(const Manifest &manifest)
 {
+    if (manifest.logical_name)
+    {
+        validate_logical_name(*manifest.logical_name);
+    }
+
     product_name(manifest.product);
     validate_files(manifest.files);
 
@@ -1011,9 +1075,19 @@ Receipt publish_verified(PublicationProvider &provider, const PublicationRequest
 {
     const auto &manifest = product.manifest();
     validate_manifest(manifest);
-    if (request.store.empty() || request.logical_name == std::string{} || product.stage().empty())
+    if (request.store.empty() || product.stage().empty())
     {
         throw std::invalid_argument("Incomplete artifact publication request");
+    }
+
+    if (request.logical_name)
+    {
+        validate_logical_name(*request.logical_name);
+    }
+
+    if (manifest.logical_name && manifest.logical_name != request.logical_name)
+    {
+        throw std::invalid_argument("Verified product name does not match the planned publication");
     }
 
     if (manifest.product != request.product || !manifest.origin.build ||
@@ -1050,11 +1124,6 @@ PublicationLocation DirectoryProvider::commit(const PublicationRequest &request,
                                               const std::function<void()> &checkpoint)
 {
 #ifdef _WIN32
-    if (request.logical_name)
-    {
-        throw std::invalid_argument("The directory provider does not support logical artifact names");
-    }
-
     const auto &manifest = product.manifest();
     const auto &files = manifest.files;
     const auto contents = directory_manifest(request.store, manifest, DirectorySchema::ResolvedBuild);

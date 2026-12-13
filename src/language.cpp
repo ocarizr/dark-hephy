@@ -30,6 +30,7 @@ enum class BuildStepField
     Scenes,
     Boot,
     Strict,
+    Name,
 };
 
 enum class StoreField
@@ -69,7 +70,7 @@ constexpr FieldSpec<BuildStepField> build_fields[]{
     {BuildStepField::Role, "role"},         {BuildStepField::Configuration, "configuration"},
     {BuildStepField::Platform, "platform"}, {BuildStepField::Target, "target"},
     {BuildStepField::Scenes, "scenes"},     {BuildStepField::Boot, "boot"},
-    {BuildStepField::Strict, "strict"}};
+    {BuildStepField::Strict, "strict"},     {BuildStepField::Name, "name"}};
 constexpr build::BuildRole build_roles[]{build::BuildRole::Game, build::BuildRole::Editor,
                                          build::BuildRole::Client, build::BuildRole::Server,
                                          build::BuildRole::Program};
@@ -304,60 +305,6 @@ std::string_view token_name(SourceToken kind)
     }
 
     throw std::logic_error("Unknown source token");
-}
-
-std::optional<size_t> invalid_utf8(std::string_view text)
-{
-    constexpr unsigned char continuation_mask = 0xc0;
-    constexpr unsigned char continuation_prefix = 0x80;
-    for (size_t start = 0; start < text.size();)
-    {
-        const auto lead = static_cast<unsigned char>(text[start]);
-        if (lead < 0x80)
-        {
-            ++start;
-            continue;
-        }
-
-        size_t length = 0;
-        if (lead >= 0xc2 && lead <= 0xdf)
-        {
-            length = 2;
-        }
-        else if (lead >= 0xe0 && lead <= 0xef)
-        {
-            length = 3;
-        }
-        else if (lead >= 0xf0 && lead <= 0xf4)
-        {
-            length = 4;
-        }
-
-        if (!length || length > text.size() - start)
-        {
-            return start;
-        }
-
-        const auto second = static_cast<unsigned char>(text[start + 1]);
-        // Reject overlong encodings, surrogate code points and values above U+10FFFF.
-        if ((lead == 0xe0 && second < 0xa0) || (lead == 0xed && second > 0x9f) ||
-            (lead == 0xf0 && second < 0x90) || (lead == 0xf4 && second > 0x8f))
-        {
-            return start;
-        }
-
-        for (size_t index = 1; index < length; ++index)
-        {
-            if ((static_cast<unsigned char>(text[start + index]) & continuation_mask) != continuation_prefix)
-            {
-                return start;
-            }
-        }
-
-        start += length;
-    }
-
-    return std::nullopt;
 }
 
 class Reader
@@ -1388,9 +1335,11 @@ class Reader
         {
             const auto field_start = location();
             const auto field = read_field(build_fields, seen, !explicit_values());
-            if (step.operation == Operation::Build &&
-                (field == BuildStepField::Scenes || field == BuildStepField::Boot ||
-                 field == BuildStepField::Strict))
+            if ((field == BuildStepField::Name &&
+                 (!explicit_values() || step.operation != Operation::Package)) ||
+                (step.operation == Operation::Build &&
+                 (field == BuildStepField::Scenes || field == BuildStepField::Boot ||
+                  field == BuildStepField::Strict)))
             {
                 const auto entry = std::ranges::find(build_fields, field, &FieldSpec<BuildStepField>::field);
                 fail("unknown field: " + std::string(entry->spelling), field_start);
@@ -1446,6 +1395,11 @@ class Reader
             case BuildStepField::Boot:
                 step.package.boot = reference_field("a scene reference");
                 break;
+            case BuildStepField::Name: {
+                auto name = string_field();
+                step.package.name = Located<PackageName>{{std::move(name.value)}, name.source};
+                break;
+            }
             case BuildStepField::Strict: {
                 if (const auto source = field_read())
                 {
@@ -2372,6 +2326,16 @@ void append_scalar(std::string &text, const VariableValue &value)
     }
 }
 
+void require_public_scalar(const VariableValue &value, const VariableReference &reference)
+{
+    const auto type = value_type(value);
+    if (std::ranges::find(resource_kinds, type) != std::end(resource_kinds))
+    {
+        binding_error(reference.source, "cannot interpolate " + std::string(type_name(type)) + " '" +
+                                            reference.name + "': expected a public scalar");
+    }
+}
+
 VariableValue bind_template(const StringTemplate &value, const Definition &file, const VariableScope &scope,
                             const BoundImports &imports, const VariableScope *globals, TemplateBinding mode)
 {
@@ -2381,12 +2345,7 @@ VariableValue bind_template(const StringTemplate &value, const Definition &file,
     for (const auto &[offset, reference] : value.interpolations)
     {
         const auto &substitution = lookup_value(file, scope, imports, globals, reference);
-        const auto type = value_type(substitution);
-        if (std::ranges::find(resource_kinds, type) != std::end(resource_kinds))
-        {
-            binding_error(reference.source, "cannot interpolate " + std::string(type_name(type)) + " '" +
-                                                reference.name + "': expected a public scalar");
-        }
+        require_public_scalar(substitution, reference);
 
         if (std::holds_alternative<UnboundInput>(substitution))
         {
@@ -2570,6 +2529,83 @@ class FieldBinder
         }
     }
 
+    void bind_package_name(std::optional<Located<PackageName>> &name) const
+    {
+        if (!name || !deferred_string(name->source))
+        {
+            return;
+        }
+
+        auto &field = *name;
+        const auto expand = [&](const VariableReference &reference, bool direct) {
+            const auto contextual =
+                std::ranges::find(build_context_bindings, reference.name, &BuildContextBinding::name);
+            if (reference.alias.empty() && contextual != std::end(build_context_bindings))
+            {
+                if (scope.contains(reference.name) || (globals && globals->contains(reference.name)) ||
+                    file.secret_inputs.contains(reference.name))
+                {
+                    binding_error(reference.source, "ambiguous build-context variable '" + reference.name +
+                                                        "' in package.name");
+                }
+
+                if (direct && contextual->type != ValueType::String)
+                {
+                    binding_error(reference.source, "package.name requires a string; interpolate '" +
+                                                        reference.name + "' in a quoted template");
+                }
+
+                field.value.interpolations.push_back(
+                    {field.value.literal.size(), contextual->key, reference.source.span});
+                return;
+            }
+
+            if (reference.alias.empty() && file.secret_inputs.contains(reference.name) &&
+                !scope.contains(reference.name) && (!globals || !globals->contains(reference.name)))
+            {
+                binding_error(reference.source,
+                              "cannot use secret input '" + reference.name + "' in package.name");
+            }
+
+            const auto &value = lookup_value(file, scope, imports, globals, reference);
+            if (direct)
+            {
+                require_type(value, ValueType::String, reference.source);
+            }
+            else
+            {
+                require_public_scalar(value, reference);
+            }
+
+            if (std::holds_alternative<UnboundInput>(value))
+            {
+                field.source.token = SourceToken::UnboundInput;
+                field.value.literal += '_';
+                return;
+            }
+
+            append_scalar(field.value.literal, value);
+        };
+
+        const auto &read = reads.at(field.source.byte);
+        if (const auto *reference = std::get_if<VariableReference>(&read))
+        {
+            expand(*reference, true);
+            return;
+        }
+
+        const auto &value = std::get<StringTemplate>(read);
+        size_t start = 0;
+        for (const auto &[offset, reference] : value.interpolations)
+        {
+            field.value.literal.append(value.literal, start, offset - start);
+            expand(reference, false);
+            start = offset;
+        }
+
+        field.value.literal.append(value.literal, start, std::string::npos);
+    }
+
     void require(SourceLocation source, bool valid, std::string_view message) const
     {
         if (deferred_string(source) && !valid)
@@ -2638,6 +2674,7 @@ void bind_definition_fields(Definition &file, const std::string &source_file, co
 
             fields.bind(step.package.boot, ValueType::Scene);
             fields.bind(step.package.strict, ValueType::Boolean);
+            fields.bind_package_name(step.package.name);
             fields.bind(step.publish_to, ValueType::Store);
             if (step.package.scenes)
             {

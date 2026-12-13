@@ -121,6 +121,47 @@ std::string_view platform_name(TargetPlatform platform)
     throw std::invalid_argument("Unknown build target platform");
 }
 
+std::string_view native_platform_name(TargetPlatform platform)
+{
+    switch (platform)
+    {
+    case TargetPlatform::Windows:
+        return "Win64";
+    case TargetPlatform::Linux:
+        return "Linux";
+    case TargetPlatform::MacOS:
+        return "Mac";
+    }
+
+    throw std::invalid_argument("Unknown build target platform");
+}
+
+std::string_view configuration_label(BuildConfiguration configuration)
+{
+    switch (configuration)
+    {
+    case BuildConfiguration::Debug:
+        return "Debug";
+    case BuildConfiguration::DebugGame:
+        return "DebugGame";
+    case BuildConfiguration::Development:
+        return "Development";
+    case BuildConfiguration::Test:
+        return "Test";
+    case BuildConfiguration::Shipping:
+        return "Shipping";
+    }
+
+    throw std::invalid_argument("Unknown build configuration");
+}
+
+std::string role_label(BuildRole role)
+{
+    auto label = std::string(role_name(role));
+    label.front() = static_cast<char>(label.front() - 'a' + 'A');
+    return label;
+}
+
 BuildSpecification resolve(BuildOperation operation, const BuildOptions &options, HostTarget host)
 {
     if (operation != BuildOperation::Build && operation != BuildOperation::Package)

@@ -115,10 +115,18 @@
     </Expand>
   </Type>
   <Type Name="dh::PackageOptions">
-    <Expand><Item Name="Scenes">scenes</Item><Item Name="Boot">boot</Item><Item Name="Strict">strict</Item></Expand>
+    <Expand><Item Name="Scenes">scenes</Item><Item Name="Boot">boot</Item><Item Name="Strict">strict</Item><Item Name="Name">name</Item></Expand>
+  </Type>
+  <Type Name="dh::PackageName">
+    <DisplayString>{literal}</DisplayString>
+    <Expand><Item Name="Literal">literal</Item><Item Name="Context Reads">interpolations</Item></Expand>
+  </Type>
+  <Type Name="dh::ContextInterpolation">
+    <DisplayString>{key} at byte {source.byte}</DisplayString>
+    <Expand><Item Name="Key">key</Item><Item Name="Literal Offset">literal_offset</Item><Item Name="Source">source</Item></Expand>
   </Type>
   <Type Name="dh::ResolvedPackageOptions">
-    <Expand><Item Name="Scenes">scenes</Item><Item Name="Boot">boot</Item><Item Name="Strict">strict</Item></Expand>
+    <Expand><Item Name="Scenes">scenes</Item><Item Name="Boot">boot</Item><Item Name="Strict">strict</Item><Item Name="Name">name</Item><Item Name="Project Revision">source_revision</Item></Expand>
   </Type>
   <Type Name="dh::ResolvedScene">
     <DisplayString>{name} = {asset_id}</DisplayString>

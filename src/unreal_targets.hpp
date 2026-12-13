@@ -31,6 +31,7 @@ struct UnrealEngineLifecycle
     UnrealEngineState state = UnrealEngineState::Unknown;
     std::optional<unsigned> changelist;
     std::optional<environment::Version> source_version;
+    std::optional<environment::Version> version{};
     std::optional<std::string> source_revision;
     std::optional<std::string> editor_build_id;
     std::filesystem::path project_files;
@@ -46,6 +47,7 @@ struct UnrealEngineLifecycle
 };
 
 UnrealEngineLifecycle inspect_unreal_engine(const std::filesystem::path &root, HostTarget host);
+std::optional<std::string> unreal_project_revision(const std::filesystem::path &project);
 std::string_view unreal_distribution_name(UnrealBuildDistribution distribution);
 std::string_view unreal_engine_state_name(UnrealEngineState state);
 enum class UnrealProjectKind

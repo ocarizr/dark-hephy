@@ -36,7 +36,6 @@ struct InstalledVariant
 std::string read(const std::filesystem::path &path);
 std::optional<build::BuildRole> role(std::string_view name);
 std::optional<build::BuildConfiguration> configuration(std::string_view name);
-std::string_view configuration_label(build::BuildConfiguration value);
 std::optional<TargetRules> target_rules(std::string_view text, std::string_view target);
 std::vector<InstalledVariant> installed_variants(std::string_view ini, std::string_view platform);
 bool has_installed_override(std::string_view ini);

@@ -317,7 +317,7 @@ bool is_git_object_id(std::string_view text)
            text.find_first_not_of('0') != text.npos;
 }
 
-std::optional<std::string> source_revision(const fs::path &root)
+std::optional<std::string> git_head_revision(const fs::path &root)
 {
     auto git = root / ".git";
     constexpr auto gitdir = "gitdir: "sv;
@@ -437,6 +437,13 @@ UnrealEngineLifecycle inspect_lifecycle(const fs::path &root, HostTarget host, c
             throw std::runtime_error("Unreal Build.version does not declare a valid changelist");
         }
 
+        const auto minor = version_component(fields, "MinorVersion");
+        const auto patch = version_component(fields, "PatchVersion");
+        if (minor && patch)
+        {
+            evidence.version = environment::Version{5, *minor, *patch};
+        }
+
         if (fs::exists(root / installed_marker))
         {
             if (!fs::is_regular_file(root / installed_marker))
@@ -449,12 +456,7 @@ UnrealEngineLifecycle inspect_lifecycle(const fs::path &root, HostTarget host, c
         else if (fs::is_regular_file(root / ubt_source / source_project))
         {
             evidence.distribution = UnrealBuildDistribution::SourceBuilt;
-            const auto minor = version_component(fields, "MinorVersion");
-            const auto patch = version_component(fields, "PatchVersion");
-            if (minor && patch)
-            {
-                evidence.source_version = environment::Version{5, *minor, *patch};
-            }
+            evidence.source_version = evidence.version;
         }
         else
         {
@@ -475,7 +477,7 @@ UnrealEngineLifecycle inspect_lifecycle(const fs::path &root, HostTarget host, c
         // Revision is optional evidence. A source archive or unreadable Git metadata can lack it.
         try
         {
-            evidence.source_revision = source_revision(root);
+            evidence.source_revision = git_head_revision(root);
         }
         catch (const std::runtime_error &)
         {
@@ -789,7 +791,7 @@ std::optional<UnrealDiscoveredTarget> stock_receipt(const fs::path &root, const 
     std::string stem(name);
     if (config != BuildConfiguration::Development)
     {
-        stem += "-" + std::string(platform.name) + "-" + std::string(metadata::configuration_label(config));
+        stem += "-" + std::string(platform.name) + "-" + std::string(configuration_label(config));
     }
 
     const auto receipt = directory / (stem + ".target");
@@ -1007,6 +1009,40 @@ std::string describe(const BuildSpecification &spec)
 UnrealEngineLifecycle inspect_unreal_engine(const fs::path &root, HostTarget host)
 {
     return inspect_lifecycle(root, host, native_platform(host));
+}
+
+std::optional<std::string> unreal_project_revision(const fs::path &project)
+{
+    try
+    {
+        if (!fs::is_regular_file(project))
+        {
+            return {};
+        }
+
+        auto directory = fs::canonical(project).parent_path();
+        for (;;)
+        {
+            if (fs::exists(fs::symlink_status(directory / ".git")))
+            {
+                return git_head_revision(directory);
+            }
+
+            const auto parent = directory.parent_path();
+            if (parent == directory || parent.empty())
+            {
+                break;
+            }
+
+            directory = parent;
+        }
+    }
+    catch (const std::runtime_error &)
+    {
+        // Missing or unreadable source metadata is unavailable evidence.
+    }
+
+    return {};
 }
 
 std::string_view unreal_distribution_name(UnrealBuildDistribution distribution)

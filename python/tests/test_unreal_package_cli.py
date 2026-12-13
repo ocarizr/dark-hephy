@@ -733,6 +733,7 @@ def test_win64_scene_inventory_through_cli(build: LauncherBuild, destination: st
         "scenes": [{"name": "quay", "asset_id": REQUESTED}],
         "boot": {"name": "quay", "asset_id": REQUESTED},
         "strict": True,
+        "name": "Shore-Win64-Development",
     }
 
     publish_steps = json.loads(plan.stdout)["steps"][1:]
@@ -748,6 +749,7 @@ def test_win64_scene_inventory_through_cli(build: LauncherBuild, destination: st
                 "provider": "directory",
                 "to": "qa",
                 "package_step": 1,
+                "name": "Shore-Win64-Development",
                 "identity": {
                     "engine": "unreal",
                     "role": "game",
@@ -791,6 +793,7 @@ def test_win64_scene_inventory_through_cli(build: LauncherBuild, destination: st
         assert (step / "inventory.json").is_file(), native.stdout + native.stderr
         inventory = read_json(step / "inventory.json")
         assert inventory["engine"] == build.label
+        assert inventory["name"] == "Shore-Win64-Development"
         assert inventory["mode"] == "Windows x64 / Win64 Development legacy Pak"
         assert source_digests(descriptor.parent) == before
         assert (native.returncode, inventory["status"]) == (status, result), inventory

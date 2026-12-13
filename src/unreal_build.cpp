@@ -373,7 +373,7 @@ std::vector<std::string> build_arguments(const UnrealTools &tools, const Resolve
         return {utf8(build_tool_path(tools.root)),
                 *build.target,
                 std::string(build_platform_name(host)),
-                std::string(metadata::configuration_label(spec.configuration)),
+                std::string(build::configuration_label(spec.configuration)),
                 "-Project=" + utf8(project),
                 work_without_makefile,
                 wait_for_unreal_build,

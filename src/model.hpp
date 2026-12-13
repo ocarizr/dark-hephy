@@ -166,6 +166,53 @@ using VariableValue =
     std::variant<std::string, bool, std::int64_t, build::BuildRole, build::BuildConfiguration,
                  build::TargetPlatform, ResourceValue, UnboundInput>;
 
+enum class BuildContextVariable
+{
+    Project,
+    Engine,
+    EngineVersion,
+    Target,
+    Role,
+    Platform,
+    Configuration,
+    Revision,
+    Changelist,
+};
+
+struct BuildContextBinding
+{
+    BuildContextVariable key;
+    std::string_view name;
+    ValueType type = ValueType::String;
+};
+
+inline constexpr BuildContextBinding build_context_bindings[]{
+    {BuildContextVariable::Project, "project"},
+    {BuildContextVariable::Engine, "engine"},
+    {BuildContextVariable::EngineVersion, "engine_version"},
+    {BuildContextVariable::Target, "target"},
+    {BuildContextVariable::Role, "role"},
+    {BuildContextVariable::Platform, "platform"},
+    {BuildContextVariable::Configuration, "configuration"},
+    {BuildContextVariable::Revision, "revision"},
+    {BuildContextVariable::Changelist, "changelist", ValueType::Integer},
+};
+
+struct ContextInterpolation
+{
+    size_t literal_offset;
+    BuildContextVariable key;
+    SourceLocation source;
+    bool operator==(const ContextInterpolation &) const = default;
+};
+
+struct PackageName
+{
+    std::string literal;
+    std::vector<ContextInterpolation> interpolations{};
+    bool operator==(const PackageName &) const = default;
+};
+
 struct Variable
 {
     VariableSource source;
@@ -187,6 +234,7 @@ struct PackageOptions
     std::optional<Located<std::vector<SceneReference>>> scenes;
     std::optional<SceneReference> boot;
     std::optional<Located<bool>> strict;
+    std::optional<Located<PackageName>> name{};
     bool operator==(const PackageOptions &) const = default;
 };
 
