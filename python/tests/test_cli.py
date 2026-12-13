@@ -1920,6 +1920,40 @@ def test_check_accepts_multiple_strict_package_publications(tmp_path, run):
     assert not (tmp_path / "artifacts").exists()
 
 
+def test_publish_binds_to_the_nearest_package_after_runtime_strict_resolution(
+    tmp_path, run
+):
+    (tmp_path / "Build.dh").write_text(
+        """format 2
+parameter verify { type = boolean default = true }
+engine unreal { project = "Harbor.uproject" scenes = { quay = "/Game/Quay" } }
+store qa { provider = directory path = "artifacts/qa" }
+pipeline qa {
+    package { scenes = [@quay] strict = true }
+    package { scenes = [@quay] strict = $verify }
+    publish { to = @qa }
+}
+""",
+        encoding="utf-8",
+    )
+    run("check", "--input", "verify=true")
+    rejected = subprocess.run(
+        [
+            Path(os.environ["DARKHEPHY_BINARY"]).resolve(strict=True),
+            "check",
+            "--input",
+            "verify=false",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert rejected.returncode == 2
+    assert "nearest preceding package to use strict = true" in rejected.stderr
+    assert not (tmp_path / "artifacts").exists()
+
+
 def test_unknown_workflow_is_a_definition_error(project, run):
     run("plan", "absent", code=2)
 

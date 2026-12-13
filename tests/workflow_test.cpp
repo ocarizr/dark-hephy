@@ -183,9 +183,13 @@ store qa { provider = directory path = $output })"};
             Assert::IsTrue(package.scenes[1].name == "harbor" &&
                            package.scenes[1].asset_id == "/Game/Maps/Harbor");
             Assert::IsTrue(package.boot->name == "harbor");
-            Assert::IsTrue(steps[2].publish->store == "qa" && steps[2].publish->path == "artifacts/qa");
+            Assert::IsTrue(steps[2].publish->request.store == "qa" &&
+                           steps[2].publish->path == "artifacts/qa");
             Assert::AreEqual(size_t{2}, steps[2].publish->package_step);
-            Assert::IsTrue(steps[2].publish->identity == steps[1].build->identity("unreal"));
+            Assert::IsTrue(steps[2].publish->request.planned_build == steps[1].build->identity("unreal"));
+            Assert::IsTrue(
+                steps[2].publish->request.product ==
+                dh::artifacts::ProductDescriptor{dh::artifacts::GamePackage{dh::build::BuildRole::Game}});
         }
     }
 
@@ -320,13 +324,13 @@ engine unreal { project = "Game.uproject" scenes = { harbor = "/Game/Maps/Harbor
                                 Architecture::X64,
                                 "Harbor",
                                 "1"};
-        Assert::IsTrue(observed.matches(steps[1].publish->identity));
-        Assert::IsTrue(observed.matches(steps[3].publish->identity));
-        Assert::IsFalse(observed.matches(steps[6].publish->identity));
+        Assert::IsTrue(observed.matches(steps[1].publish->request.planned_build));
+        Assert::IsTrue(observed.matches(steps[3].publish->request.planned_build));
+        Assert::IsFalse(observed.matches(steps[6].publish->request.planned_build));
         auto wrong_target = observed;
         wrong_target.target = "WrongTarget";
-        Assert::IsFalse(wrong_target.matches(steps[3].publish->identity));
-        Assert::IsTrue(steps[6].publish->identity.configuration == BuildConfiguration::Shipping);
+        Assert::IsFalse(wrong_target.matches(steps[3].publish->request.planned_build));
+        Assert::IsTrue(steps[6].publish->request.planned_build.configuration == BuildConfiguration::Shipping);
         Assert::IsFalse(steps[4].package.boot.has_value());
 
         std::vector<size_t> publishes;

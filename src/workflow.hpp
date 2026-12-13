@@ -1,4 +1,5 @@
 #pragma once
+#include "artifacts.hpp"
 #include "host_target.hpp"
 #include "model.hpp"
 #include "provisioning_types.hpp"
@@ -54,10 +55,9 @@ struct ResolvedPackageOptions
 
 struct PublishEffect
 {
-    std::string store;
+    artifacts::PublicationRequest request;
     std::string path;
     size_t package_step; // One-based, as in the run evidence.
-    build::Identity identity;
     bool operator==(const PublishEffect &) const = default;
 };
 

@@ -24,9 +24,7 @@ using dh::unreal_detail::utf8;
 constexpr auto stage_directory = "stage";
 constexpr auto windows_game_stage = "Windows";
 constexpr auto staged_binaries_directory = "Binaries/Win64";
-constexpr auto selected_product_type = "unreal-selected-scene-pak";
 constexpr auto stock_game_target = "UnrealGame";
-constexpr auto legacy_product_type = "unreal-win64-development-legacy-pak";
 constexpr const char *project_inputs[]{"Config",    "Content", "Source",       "Plugins",  "Build",
                                        "Platforms", "Shaders", "Localization", "Binaries", "Restricted"};
 
@@ -472,7 +470,7 @@ std::string stage_path(const fs::path &path)
 struct StageInventory
 {
     std::map<std::string, ObservedPackage> packages;
-    std::map<std::string, dh::artifacts::FileEvidence, std::less<>> files;
+    dh::artifacts::FileInventory files;
 };
 
 void inspect_stage(const dh::UnrealTools &tools, const fs::path &output, const fs::path &stage,
@@ -831,6 +829,38 @@ void validate_unreal_package_output(const fs::path &project, const fs::path &out
 
 namespace dh::unreal_detail
 {
+class StrictPackageVerification
+{
+  public:
+    static artifacts::VerifiedProduct product(const fs::path &source, const fs::path &stage,
+                                              build::Identity identity, artifacts::FileInventory files,
+                                              const ResolvedPackageOptions &options,
+                                              std::string engine_revision, bool legacy_schema1)
+    {
+        artifacts::StrictGameQualification qualification;
+        for (const auto &scene : options.scenes)
+        {
+            if (std::ranges::find(qualification.scenes, scene.asset_id) == qualification.scenes.end())
+            {
+                qualification.scenes.push_back(scene.asset_id);
+            }
+        }
+
+        if (options.boot)
+        {
+            qualification.boot_scene = options.boot->asset_id;
+        }
+
+        artifacts::Manifest manifest{artifacts::GamePackage{identity.role},
+                                     {.project = utf8(source.filename()),
+                                      .build = std::move(identity),
+                                      .engine_revision = std::move(engine_revision)},
+                                     std::move(files),
+                                     std::move(qualification)};
+        return {std::move(manifest), stage, legacy_schema1};
+    }
+};
+
 int package_selected(const fs::path &engine_root, HostTarget target, const ResolvedBuild &variant,
                      const ResolvedPackageOptions &options, const fs::path &source, const fs::path &output,
                      std::optional<dh::artifacts::VerifiedProduct> *verified,
@@ -1026,12 +1056,14 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
                     ok ? (strict ? "verified" : "selection-checked") : "failed", booted, errors);
     if (ok && strict && verified)
     {
-        const auto legacy = !variant.specification.target &&
-                                    identity.configuration == dh::build::BuildConfiguration::Development
-                                ? std::optional<std::string>(legacy_product_type)
-                                : std::nullopt;
-        verified->emplace(dh::artifacts::VerifiedProduct{
-            selected_product_type, stage, std::move(inventory.files), std::move(identity), legacy});
+        const bool legacy_schema1 =
+            !variant.specification.target && identity.configuration == build::BuildConfiguration::Development;
+        const auto qualified_engine = qualified_unreal_identity(build->build);
+        verified->emplace(StrictPackageVerification::product(
+            source, stage, std::move(identity), std::move(inventory.files), options,
+            qualified_engine.source_revision.empty() ? std::to_string(qualified_engine.changelist)
+                                                     : std::string(qualified_engine.source_revision),
+            legacy_schema1));
     }
 
     return ok ? 0 : 1;

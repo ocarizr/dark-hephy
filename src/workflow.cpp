@@ -359,7 +359,7 @@ bool has_explicit_build_request(const Step &step)
            step.build.platform || step.build.target;
 }
 
-auto bind_publish(const Definition &file, const Step &step, const Step *package)
+auto bind_publish_store(const Definition &file, const Step &step)
 {
     if (!step.publish_to)
     {
@@ -378,14 +378,18 @@ auto bind_publish(const Definition &file, const Step &step, const Step *package)
         throw std::invalid_argument(at_source(to.source, "unknown store: " + to.value));
     }
 
+    return store;
+}
+
+void require_game_package_producer(const Step &publication, const Step *package)
+{
     if (!package || !package->package.strict ||
         (bound(package->package.strict) && !package->package.strict->value))
     {
         throw std::invalid_argument(
-            at_source(to.source, "publish requires the nearest preceding package to use strict = true"));
+            at_source(publication.publish_to->source,
+                      "publish requires the nearest preceding package to use strict = true"));
     }
-
-    return store;
 }
 } // namespace
 
@@ -595,7 +599,8 @@ void validate_workflow_steps(const Definition &file, const std::vector<Step> &st
         }
         else if (step.operation == Operation::Publish)
         {
-            bind_publish(file, step, package_step ? &steps[package_step - 1] : nullptr);
+            bind_publish_store(file, step);
+            require_game_package_producer(step, package_step ? &steps[package_step - 1] : nullptr);
         }
         else if (step.operation == Operation::ConsumeSecret)
         {
@@ -922,10 +927,21 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
         };
         if (step.operation == Operation::Publish)
         {
-            const auto store = bind_publish(file, step, &steps.at(package_step - 1));
-            const auto &package = result.resolved_steps.at(package_step - 1).build.value();
-            resolved.publish = PublishEffect{store->first, store->second.path.value, package_step,
-                                             package.identity(adapter.provider)};
+            const auto store = bind_publish_store(file, step);
+            require_game_package_producer(step, package_step ? &steps[package_step - 1] : nullptr);
+            const auto &producer = result.resolved_steps.at(package_step - 1);
+            if (producer.package.strict != true)
+            {
+                throw std::invalid_argument(
+                    at_source(step.publish_to->source,
+                              "publish requires the nearest preceding package to use strict = true"));
+            }
+
+            auto identity = producer.build.value().identity(adapter.provider);
+            resolved.publish =
+                PublishEffect{{store->first, artifacts::GamePackage{identity.role}, std::move(identity)},
+                              store->second.path.value,
+                              package_step};
         }
 
         if (step.operation == Operation::ConsumeSecret)

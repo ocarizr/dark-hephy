@@ -148,13 +148,22 @@
     <Expand><Item Name="Provider">provider</Item><Item Name="Project">project</Item><Item Name="Scenes">scenes</Item></Expand>
   </Type>
   <Type Name="dh::PublishEffect">
-    <DisplayString>Package step {package_step} to {store}</DisplayString>
-    <Expand><Item Name="Store">store</Item><Item Name="Configured Path">path</Item><Item Name="Package Step">package_step</Item></Expand>
+    <DisplayString>Package step {package_step} to {request.store}</DisplayString>
+    <Expand><Item Name="Request">request</Item><Item Name="Configured Path">path</Item><Item Name="Package Step">package_step</Item></Expand>
   </Type>
-  <Type Name="dh::artifacts::ProductKey"><DisplayString>{digest}</DisplayString></Type>
+  <Type Name="dh::artifacts::ContentIdentity"><DisplayString>{sha256}</DisplayString></Type>
+  <Type Name="dh::artifacts::PublicationRequest">
+    <DisplayString>{product} to {store}</DisplayString>
+    <Expand>
+      <Item Name="Product">product</Item>
+      <Item Name="Store">store</Item>
+      <Item Name="Logical Name">logical_name</Item>
+      <Item Name="Planned Build">planned_build</Item>
+    </Expand>
+  </Type>
   <Type Name="dh::artifacts::Receipt">
-    <DisplayString>{key} at {directory}</DisplayString>
-    <Expand><Item Name="Key">key</Item><Item Name="Directory">directory</Item></Expand>
+    <DisplayString>{location.key} at {location.reference}</DisplayString>
+    <Expand><Item Name="Content Identity">content</Item><Item Name="Provider Location">location</Item></Expand>
   </Type>
   <Type Name="dh::environment::RequirementId">
     <DisplayString>{kind} {name}</DisplayString>
@@ -227,11 +236,20 @@
     </Expand>
   </Type>
   <Type Name="dh::artifacts::VerifiedProduct">
-    <DisplayString>{type} at {stage}</DisplayString>
+    <DisplayString>{evidence.product} at {stage_path}</DisplayString>
     <Expand>
-      <Item Name="Build Identity">identity</Item>
+      <Item Name="Manifest">evidence</Item>
+      <Item Name="Stage">stage_path</Item>
+      <Item Name="Legacy Schema 1 Replay">legacy_schema1</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::artifacts::Manifest">
+    <DisplayString>{product} with {files}</DisplayString>
+    <Expand>
+      <Item Name="Product">product</Item>
+      <Item Name="Origin">origin</Item>
       <Item Name="Files">files</Item>
-      <Item Name="Legacy Receipt Type">legacy_type</Item>
+      <Item Name="Strict Game Qualification">strict_game</Item>
     </Expand>
   </Type>
   <Type Name="dh::UnrealEngineLifecycle">
