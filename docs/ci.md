@@ -38,7 +38,41 @@ The shared Windows CLI invocation is exercised by the [environment qualification
 
 ## Source build on a disposable Windows worker
 
-The [UE 5.9.0 source CI definition](../examples/ci/ue59-source/Build.dh) uses the HarborGame fixture and requests a Win64 Game Development build with a leading `setup`. Use Dark Hephy 0.4.6 or later and a resettable Windows x64 guest with Epic checkout access and an operator-approved local Microsoft layout. Run `--managed-setup-only` as the administrator worker, then run the pipeline as the standard worker on the same guest after a machine-phase exit of 0. On exit 4, drain the worker, restart Windows through the CI controller or operator, and rerun the administrator phase with the same job inputs. Wait for exit 0 before scheduling checkout, build or publication. On exit 3, hold the worker for inspection or a managed retry as directed by the JSON outcome. Keep the profile and layout outside the project checkout and retain the plan, setup records, phase exit statuses and UBT selection with the target receipt. [Recipe, worker instructions and qualification](unreal-source-prerequisites.md#prepare-the-microsoft-offline-layout)
+The [UE 5.9.0 source definition](../examples/ci/ue59-source/Build.dh) selects `engine.default` for HarborGame Editor and ordinary Win64 Client and Server workflows. Use a disposable Windows x64 worker with the pinned source checkout, the [approved Microsoft layout](unreal-source-prerequisites.md#prepare-the-microsoft-offline-layout) and access to Epic's dependencies. Stage the [phase script](../examples/ci/ue59-source/Invoke-Ue59Phase.ps1) and the definition in an operator-controlled directory. Copy the HarborGame fixture next to the definition and grant the standard worker write access to the HarborGame subdirectory, the engine checkout and a separate results directory. Stage the executable and operator profile outside the project with standard-worker read access.
+
+Include the registered .NET Framework SDK in the worker baseline for Editor and package jobs. Record it separately from Unreal's bundled .NET SDK.
+
+Have the controller render the same job parameters in both PowerShell 7.3+ sessions. Use absolute paths and bind the job to the same worker instance across the handoff.
+
+~~~powershell
+$job = @{
+    DarkHephy = 'C:/WorkerTools/DarkHephy/darkhephy.exe'
+    Definition = 'C:/WorkerInputs/Harbor/Build.dh'
+    Engine = 'C:/WorkerEngines/UE-5.9.0'
+    Profile = 'C:/WorkerConfig/ue59.json'
+    Pipeline = 'build_editor'
+    Configuration = 'development'
+}
+$phaseScript = 'C:/WorkerInputs/Harbor/Invoke-Ue59Phase.ps1'
+~~~
+
+Run the phase script under the identity assigned to each stage. Capture stdout, stderr and the exit code for each invocation.
+
+~~~powershell
+# Elevated administrator on the selected worker.
+& $phaseScript @job -Phase Machine
+exit $LASTEXITCODE
+~~~
+
+~~~powershell
+# Standard worker, scheduled after the administrator phase exits 0.
+& $phaseScript @job -Phase Worker -OutputDirectory 'C:/WorkerResults/job-101-editor'
+exit $LASTEXITCODE
+~~~
+
+The standard worker can also use `-Phase Doctor` or `-Phase Plan` with the same arguments to collect read-only JSON. On exit 4, drain the worker, restart Windows through the controller, and rerun the administrator stage with the same job parameters. Schedule the standard stage only after exit 0. On exit 3, use the reported outcome to diagnose the block. If the VC++ runtime is absent from the base image, package preflight can remain blocked until the runtime is present and independently observed. The Microsoft profile example supplies MSVC and Windows SDK grants.
+
+Generate the HarborGame maps with the built Editor, then schedule `package_client` and `package_server` with fresh result paths. For a worker already provisioned externally, select `package_client_external` and use the standard stage directly. Retain plan and doctor JSON, phase exit statuses, setup records, UBT selection, target receipts, and stage/archive hashes per run. [Source operator guide](unreal-source-prerequisites.md) · [Milestone 5 acceptance matrix](provisioning-acceptance.md)
 
 ## Trigger inputs
 

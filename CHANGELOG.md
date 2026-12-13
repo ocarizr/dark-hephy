@@ -2,6 +2,16 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.4.7
+
+### Fixed
+
+- Recognize a full Windows restart during managed provisioning recovery even when the boot environment GUID stays unchanged. An administrator still has to re-probe the worker before a standard job can continue.
+
+### Changed
+
+- Document the .NET Framework SDK prerequisite observed during HarborGame Editor qualification and provide an unattended administrator-to-standard-worker CI handoff. The approved offline layout installed MSVC and the Windows SDK on a cold VM. The original cold handoff stopped at UnrealBuildTool because the worker lacked the separately supplied .NET Framework SDK, so Milestone 5 remains open. [Provisioning acceptance](docs/provisioning-acceptance.md)
+
 ## 0.4.6
 
 ### Added

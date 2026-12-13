@@ -27,3 +27,8 @@ pipeline package_server {
   setup
   package { role = server target = "HarborGameServer" configuration = $configuration }
 }
+
+pipeline package_client_external {
+  environment = @engine.default
+  package { role = client target = "HarborGameClient" configuration = $configuration }
+}

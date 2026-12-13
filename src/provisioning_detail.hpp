@@ -32,11 +32,12 @@ void run_installer(const std::filesystem::path &file, const std::filesystem::pat
 
 #if defined(_WIN32) && defined(_M_X64)
 using MachineBootId = std::array<unsigned, 4>;
-using MachineRecoveryData = std::array<unsigned long, 8>;
+using MachineRecoveryData = std::array<unsigned long, 9>;
 
 struct MachineBoot
 {
     MachineBootId id;
+    unsigned long sequence;
     bool full;
 };
 
@@ -48,13 +49,13 @@ struct MachineRecovery
     MachineBootId boot;
     unsigned long restart_code{};
     unsigned components{};
+    unsigned long boot_sequence{};
 };
 
-MachineRecovery decode_machine_recovery(const MachineRecoveryData &data);
+MachineRecovery decode_machine_recovery(std::span<const unsigned long> data);
 
 std::optional<MachineInstallResult> machine_recovery_gate(const MachineRecovery &record,
-                                                          const MachineBootId &current, bool machine_phase,
-                                                          bool full_boot = true);
+                                                          const MachineBoot &current, bool machine_phase);
 void with_machine_install_lock(const wchar_t *name, bool protected_lock, const Cancellation &stop,
                                const std::function<void()> &work);
 
