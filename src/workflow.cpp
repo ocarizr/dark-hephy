@@ -462,6 +462,17 @@ ResolvedPackageOptions bind_package(const Definition &file, const PackageOptions
         }
     }
 
+    if (options.archive)
+    {
+        if (!options.strict || (bound(options.strict) && !options.strict->value))
+        {
+            throw std::invalid_argument(
+                at_source(options.archive->source, "archive = zip requires strict = true"));
+        }
+
+        result.archive = options.archive->value;
+    }
+
     return result;
 }
 

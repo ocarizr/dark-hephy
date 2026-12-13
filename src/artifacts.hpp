@@ -117,6 +117,22 @@ class VerifiedProduct
     bool legacy_schema1;
 };
 
+inline constexpr std::string_view zip_export_directory = "exports";
+std::string zip_filename(std::string_view stem);
+
+struct ZipExport
+{
+    std::filesystem::path path;
+    FileEvidence archive;
+    ContentIdentity content;
+};
+
+// Verifies the stored ZIP dialect produced by export_zip against an independent inventory.
+FileEvidence verify_zip(const std::filesystem::path &path, const FileInventory &inventory,
+                        const std::function<void()> &checkpoint = {});
+ZipExport export_zip(const VerifiedProduct &product, const std::filesystem::path &directory,
+                     const std::function<void()> &checkpoint = {});
+
 struct PublicationRequest
 {
     std::string store;

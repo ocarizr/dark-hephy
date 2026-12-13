@@ -229,11 +229,17 @@ using VariableScope = std::map<std::string, Variable, std::less<>>;
 
 using SceneReference = Located<std::string>;
 
+enum class PackageArchive
+{
+    Zip,
+};
+
 struct PackageOptions
 {
     std::optional<Located<std::vector<SceneReference>>> scenes;
     std::optional<SceneReference> boot;
     std::optional<Located<bool>> strict;
+    std::optional<Located<PackageArchive>> archive{};
     std::optional<Located<PackageName>> name{};
     bool operator==(const PackageOptions &) const = default;
 };

@@ -20,6 +20,7 @@ pipeline qa_drop {
         name = "${project}-${platform}-${configuration}-${build_number}"
         scenes = [@harbor]
         strict = true
+        archive = zip
     }
     publish { to = @qa }
 }

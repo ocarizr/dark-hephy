@@ -389,6 +389,15 @@ void print_package_options(const dh::ResolvedPackageOptions &options)
     if (options.name)
     {
         std::cout << separator << "\"name\":" << artifacts::json_string(*options.name);
+        separator = ",";
+    }
+
+    if (options.archive)
+    {
+        const auto path = std::string(artifacts::zip_export_directory) + "/" +
+                          artifacts::zip_filename(options.name.value());
+        std::cout << separator << "\"archive\":{\"format\":\"zip\",\"path\":" << artifacts::json_string(path)
+                  << '}';
     }
 
     std::cout << '}';
@@ -785,6 +794,12 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
             if (show_build_specs && step.build)
             {
                 print_build(*step.build, false);
+            }
+
+            if (step.package.archive)
+            {
+                std::cout << " -> " << artifacts::zip_export_directory << '/'
+                          << artifacts::zip_filename(step.package.name.value());
             }
 
             if (step.publish)
@@ -2018,13 +2033,32 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
         }
 
         const auto requested = publication_products.find(index);
-        auto *verified = requested == publication_products.end() ? nullptr : &requested->second;
+        std::optional<artifacts::VerifiedProduct> archive_product;
+        auto *verified = requested != publication_products.end() ? &requested->second
+                         : step.package.archive                  ? &archive_product
+                                                                 : nullptr;
         std::cout << name << " -> " << product << std::endl;
         if (dh::execute(engine.tools, step, plan.host(), engine.project, product, verified, process) != 0)
         {
             stop_if_cancelled();
             std::cerr << name << " failed\n";
             return 1;
+        }
+
+        if (step.package.archive)
+        {
+            if (!verified || !verified->has_value())
+            {
+                throw std::logic_error("ZIP export did not receive a verified package product");
+            }
+
+            const auto archive = artifacts::export_zip(**verified, product / artifacts::zip_export_directory,
+                                                       stop_if_cancelled);
+            std::cout << "{\"action\":\"export_zip\",\"package_step\":" << index
+                      << ",\"path\":" << artifacts::json_string(path_utf8(archive.path))
+                      << ",\"bytes\":" << archive.archive.bytes
+                      << ",\"sha256\":" << artifacts::json_string(archive.archive.sha256)
+                      << ",\"content_sha256\":" << artifacts::json_string(archive.content.sha256) << "}\n";
         }
 
         return 0;

@@ -4412,3 +4412,32 @@ def test_shipped_typed_drop_preserves_store_and_publish_checks(
     )
     run("check", code=2)
     assert not (tmp_path / "artifacts").exists()
+
+
+@pytest.mark.parametrize(
+    ("definition", "diagnostic"),
+    [
+        (
+            "format 2\npipeline qa { package { archive = zip } }",
+            "archive = zip requires strict = true",
+        ),
+        ('format 2\npipeline qa { package { archive = "zip" } }', "expected"),
+        ("format 2\npipeline qa { package { archive = tar } }", "unknown"),
+        ("format 2\npipeline qa { build { archive = zip } }", "unknown field"),
+        ("format 1\npipeline qa { package { archive = zip } }", "unknown field"),
+    ],
+)
+def test_archive_selection_requires_format_two_and_strict_package(
+    tmp_path, definition, diagnostic
+):
+    edition, pipeline = definition.split("\n", 1)
+    (tmp_path / "Build.dh").write_text(
+        f'{edition}\nengine unreal {{ project = "Harbor.uproject" }}\n{pipeline}\n',
+        encoding="utf-8",
+    )
+    binary = Path(os.environ["DARKHEPHY_BINARY"]).resolve(strict=True)
+    result = subprocess.run(
+        [binary, "check"], cwd=tmp_path, capture_output=True, text=True, timeout=15
+    )
+    assert result.returncode == 2
+    assert diagnostic in result.stderr
