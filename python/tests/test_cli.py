@@ -3362,6 +3362,10 @@ def test_managed_source_install_policy_is_scoped_and_read_only(
 
     assert snapshot == {p: p.stat().st_mtime_ns for p in tmp_path.rglob("*")}
 
+    assert not (tmp_path / "blocked").exists()
+    assert not (tmp_path / "Native & Project" / "engine-visited.txt").exists()
+    assert not list(tmp_path.rglob("checkout-side-effect.txt"))
+
     for replacement, reason in (
         (None, "grant"),
         ({**grants["worker-sdk"], "revision": "2"}, "grant"),

@@ -140,6 +140,14 @@ struct Child
                                       CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process) != 0);
     }
 
+    DWORD status() const
+    {
+        Assert::AreEqual(static_cast<DWORD>(WAIT_OBJECT_0), WaitForSingleObject(process.hProcess, 12'000));
+        DWORD code{};
+        Assert::IsTrue(GetExitCodeProcess(process.hProcess, &code) != 0);
+        return code;
+    }
+
     ~Child()
     {
         TerminateProcess(process.hProcess, 1);
@@ -203,6 +211,38 @@ struct Worker
         return std::get<prep::Action>(std::move(result));
     }
 };
+
+struct ManagedProcessFixture
+{
+    const Worker worker;
+    const fs::path program = fixture_binary("provisioning_worker_fixture.exe");
+    const fs::path payload = fixture_binary();
+
+    Child launch(std::wstring_view label, std::wstring_view mode = L"success") const
+    {
+        return Child(program, L"\"" + program.wstring() + L"\" --managed-worker \"" +
+                                  worker.directory.wstring() + L"\" \"" + payload.wstring() + L"\" " +
+                                  std::wstring(label) + L" " + std::wstring(mode));
+    }
+
+    std::vector<std::string> launches() const
+    {
+        std::ifstream log(worker.directory / "launches");
+        std::vector<std::string> entries;
+        std::string entry;
+        while (std::getline(log, entry))
+        {
+            entries.push_back(entry);
+        }
+
+        return entries;
+    }
+};
+
+constexpr DWORD fixture_installed = 10;
+constexpr DWORD fixture_reused = 11;
+constexpr DWORD fixture_cancelled = 12;
+constexpr DWORD fixture_failed = 13;
 
 constexpr auto managed_scope = prep::MachineInstallScope{
     prep::managed_install_revision, prep::MachinePlatform::Win64, prep::MachineComponent::WindowsSdk};
@@ -380,6 +420,124 @@ TEST_CLASS(ProvisioningTests)
         Assert::AreEqual(0u, launches);
     }
 
+    TEST_METHOD(ManagedWorkersWaitAcrossProcessesAndOneReusesTheVerifiedInstall)
+    {
+        const ManagedProcessFixture fixture;
+        const auto installer = fixture.launch(L"owner", L"gated");
+        wait_for_file(fixture.worker.target / "child-started");
+
+        const auto contender = fixture.launch(L"observer");
+        wait_for_file(fixture.worker.directory / "observer-waiting");
+        const auto cancelled = fixture.launch(L"cancelled");
+        wait_for_file(fixture.worker.directory / "cancelled-waiting");
+        write(fixture.worker.directory / "cancelled-cancel", "");
+        Assert::AreEqual(fixture_cancelled, cancelled.status());
+        const auto revoked = fixture.launch(L"revoked");
+        wait_for_file(fixture.worker.directory / "revoked-waiting");
+        write(fixture.worker.directory / "revoked-revoke", "");
+        Assert::IsTrue(fixture.launches() == std::vector<std::string>{"owner"});
+
+        write(fixture.worker.target / "allow-finish", "");
+        Assert::AreEqual(fixture_installed, installer.status());
+        Assert::AreEqual(fixture_reused, contender.status());
+        Assert::AreEqual(fixture_failed, revoked.status());
+        Assert::IsTrue(fixture.launches() == std::vector<std::string>{"owner"});
+    }
+
+    TEST_METHOD(ManagedWorkerDeathKillsTheInstallerChildAndReleasesTheLock)
+    {
+        const ManagedProcessFixture fixture;
+        const auto owner = fixture.launch(L"owner", L"gated");
+        const auto pid_file = fixture.worker.target / "child-started";
+        wait_for_file(pid_file);
+        DWORD pid{};
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!pid)
+        {
+            std::ifstream(pid_file) >> pid;
+            Assert::IsTrue(std::chrono::steady_clock::now() < deadline);
+            std::this_thread::yield();
+        }
+
+        const auto child = OpenProcess(SYNCHRONIZE, FALSE, pid);
+        Assert::IsNotNull(child);
+        const auto recovering = fixture.launch(L"recovering");
+        wait_for_file(fixture.worker.directory / "recovering-waiting");
+        Assert::IsTrue(TerminateProcess(owner.process.hProcess, ERROR_OPERATION_ABORTED) != 0);
+        Assert::AreEqual(static_cast<DWORD>(ERROR_OPERATION_ABORTED), owner.status());
+        const auto child_status = WaitForSingleObject(child, 8000);
+        CloseHandle(child);
+
+        Assert::AreEqual(static_cast<DWORD>(WAIT_OBJECT_0), child_status);
+        Assert::AreEqual(fixture_installed, recovering.status());
+        Assert::IsTrue(fixture.launches() == (std::vector<std::string>{"owner", "recovering"}));
+    }
+
+    TEST_METHOD(ManagedRetryReusesVerifiedPartialProgressWithoutAnInstallerSuccessMarker)
+    {
+        const ManagedProcessFixture fixture;
+        Assert::AreEqual(fixture_failed, fixture.launch(L"owner", L"fail").status());
+        Assert::AreEqual(fixture_reused, fixture.launch(L"reconcile").status());
+
+        fs::remove(fixture.worker.target / "include/fixture.h");
+        fs::remove(fixture.worker.target / "version.txt");
+        Assert::AreEqual(fixture_installed, fixture.launch(L"repair").status());
+        Assert::IsTrue(fixture.launches() == (std::vector<std::string>{"owner", "repair"}));
+    }
+
+    TEST_METHOD(ManagedRecoveryDecodesOnlyKnownStatesAndUsesTheWindowsBootIdentity)
+    {
+        const prep::detail::MachineRecoveryData valid{1, 4, 1, 2, 3, 4, ERROR_SUCCESS_REBOOT_REQUIRED, 2};
+        const auto record = prep::detail::decode_machine_recovery(valid);
+        Assert::IsTrue(record.state == prep::MachineRecoveryState::Restart);
+        Assert::AreEqual(static_cast<unsigned long>(ERROR_SUCCESS_REBOOT_REQUIRED), record.restart_code);
+
+        for (const auto corrupt_word : {0u, 1u, 6u, 7u})
+        {
+            auto corrupt = valid;
+            corrupt[corrupt_word] = 99;
+            fails_with(prep::Failure::Integrity, [&] { prep::detail::decode_machine_recovery(corrupt); });
+        }
+
+        const auto current = prep::detail::current_machine_boot();
+        Assert::IsFalse(current.id == prep::detail::MachineBootId{});
+        Assert::IsTrue(current.id == prep::detail::current_machine_boot().id);
+    }
+
+    TEST_METHOD(ManagedRecoveryRequiresADifferentBootAndAnAdministratorReprobe)
+    {
+        using enum prep::MachineInstallOutcome;
+        using enum prep::MachineRecoveryState;
+        constexpr prep::detail::MachineBootId before{1, 2, 3, 4};
+        constexpr prep::detail::MachineBootId after{1, 2, 3, 5};
+        const auto gate = [](auto state, auto previous, auto current, bool machine_phase) {
+            return prep::detail::machine_recovery_gate({state, previous}, current, machine_phase);
+        };
+
+        for (const auto state : {Installing, Restart})
+        {
+            for (const auto machine_phase : {true, false})
+            {
+                const auto same = gate(state, before, before, machine_phase);
+                const auto expected = machine_phase || state == Restart ? RestartRequired : Failed;
+                Assert::IsTrue(same && same->outcome == expected);
+            }
+
+            Assert::IsFalse(gate(state, before, after, true).has_value());
+            const auto hybrid = prep::detail::machine_recovery_gate({state, before}, after, true, false);
+            Assert::IsTrue(hybrid && hybrid->outcome == RestartRequired);
+            const auto standard = gate(state, before, after, false);
+            Assert::IsTrue(standard && standard->outcome == Failed);
+        }
+
+        for (const auto state : {Partial, CancelledInstall})
+        {
+            Assert::IsFalse(gate(state, before, before, true).has_value());
+            const auto standard = gate(state, before, before, false);
+            Assert::IsTrue(standard && standard->outcome == Failed);
+        }
+    }
+
     TEST_METHOD(ManagedInstallRequiresObservedSuccessAndReportsFailedOrRestartingExitCodes)
     {
         using enum prep::MachineInstallOutcome;
@@ -419,10 +577,14 @@ TEST_CLASS(ProvisioningTests)
             fails_with(prep::Failure::Denied,
                        [&] { static_cast<void>(prep::read_machine_install_profile(unprotected_profile)); });
             const ManagedFixture installer(fixture_binary(), worker.target, "success");
-            const auto result = prep::install_machine_component(
-                installer.action, [&] { return installer.policy; }, [&](auto) { return installer.probe(); });
-            Assert::IsTrue(result.outcome == Failed &&
-                           result.reason.find("administrator") != std::string::npos);
+            bool entered = false;
+            const auto result = prep::run_machine_install_phase({}, [&](const auto &) {
+                entered = true;
+                return false;
+            });
+            Assert::IsFalse(entered);
+            Assert::IsTrue(result && result->outcome == Failed &&
+                           result->reason.find("administrator") != std::string::npos);
             Assert::IsTrue(fs::is_empty(worker.target));
             return;
         }
@@ -439,10 +601,95 @@ TEST_CLASS(ProvisioningTests)
         Assert::IsTrue(dh::artifacts::measure(payload).sha256 ==
                        dh::artifacts::measure(fixture_binary()).sha256);
         const ManagedFixture installer(payload, worker.target, "success");
-        const auto result = prep::install_machine_component(
-            installer.action, [&] { return installer.policy; }, [&](auto) { return installer.probe(); });
-        Assert::IsTrue(result.outcome == Installed, dh::from_utf8(result.reason).c_str());
-        Assert::IsTrue(installer.probe().state == env::InspectionState::satisfied);
+        const std::array components{managed_scope.component};
+        const auto blocked =
+            prep::run_machine_install_phase(components, [&](const prep::MachineInstall &install) {
+                const auto result = install(
+                    installer.action, [&] { return installer.policy; },
+                    [&](auto) { return installer.probe(); }, false);
+                Assert::IsTrue(result.outcome == Installed, dh::from_utf8(result.reason).c_str());
+                Assert::IsTrue(installer.probe().state == env::InspectionState::satisfied);
+                return true;
+            });
+        Assert::IsFalse(blocked.has_value(), blocked ? dh::from_utf8(blocked->reason).c_str() : L"");
+    }
+
+    TEST_METHOD(ManagedRestartRecordSurvivesAnEarlyRerunOnAnOptInDisposableWorker)
+    {
+        using enum prep::MachineInstallOutcome;
+        const auto *protected_fixture = _wgetenv(L"DARKHEPHY_MANAGED_TEST_FIXTURE");
+        if (!protected_fixture || !prep::has_machine_install_authority())
+        {
+            Logger::WriteMessage(
+                L"Set DARKHEPHY_MANAGED_TEST_FIXTURE on a disposable elevated Windows worker.");
+            return;
+        }
+
+        const fs::path payload(protected_fixture);
+        Assert::IsTrue(dh::artifacts::measure(payload).sha256 ==
+                       dh::artifacts::measure(fixture_binary()).sha256);
+        Assert::IsFalse(prep::machine_recovery_blocker().has_value(), L"Use a clean disposable worker");
+        Assert::IsTrue(prep::detail::current_machine_boot().full, L"Start the disposable guest with Restart");
+
+        const Worker worker;
+        const ManagedFixture fixture(payload, worker.target, "restart");
+        const std::array components{managed_scope.component};
+        const auto install_fixture = [&](const prep::MachineInstall &install) {
+            return install(
+                fixture.action, [&] { return fixture.policy; }, [&](auto) { return fixture.probe(); }, false);
+        };
+        const auto launch = prep::run_machine_install_phase(components, [&](const auto &install) {
+            Assert::IsTrue(install_fixture(install).outcome == RestartRequired);
+            return false;
+        });
+        Assert::IsFalse(launch.has_value(), launch ? dh::from_utf8(launch->reason).c_str() : L"");
+        Assert::IsTrue(fixture.probe().state == env::InspectionState::satisfied);
+        bool entered = false;
+        const auto early = prep::run_machine_install_phase(components, [&](const auto &) {
+            entered = true;
+            return false;
+        });
+        Assert::IsFalse(entered);
+        Assert::IsTrue(early && early->outcome == RestartRequired);
+        const auto standard = prep::machine_recovery_blocker();
+        Assert::IsTrue(standard && standard->outcome == RestartRequired);
+
+        // Change only the test record's boot identity. No reboot occurs in this test.
+        HKEY key{};
+        constexpr auto recovery_key = L"SOFTWARE\\DarkHephy.ManagedMachine.v1";
+        constexpr auto recovery_value = L"Recovery";
+        Assert::AreEqual(static_cast<LSTATUS>(ERROR_SUCCESS),
+                         RegOpenKeyExW(HKEY_LOCAL_MACHINE, recovery_key, 0,
+                                       KEY_QUERY_VALUE | KEY_SET_VALUE | KEY_WOW64_64KEY, &key));
+        prep::detail::MachineRecoveryData data{};
+        DWORD size = sizeof data;
+        const auto read = RegQueryValueExW(key, recovery_value, nullptr, nullptr,
+                                           reinterpret_cast<BYTE *>(data.data()), &size);
+        if (read == ERROR_SUCCESS && size == sizeof data)
+        {
+            constexpr auto first_boot_word = 2;
+            data[first_boot_word] ^= 1;
+        }
+
+        const auto saved = read == ERROR_SUCCESS && size == sizeof data
+                               ? RegSetValueExW(key, recovery_value, 0, REG_BINARY,
+                                                reinterpret_cast<const BYTE *>(data.data()), size)
+                               : ERROR_INVALID_DATA;
+        RegCloseKey(key);
+        Assert::AreEqual(static_cast<LSTATUS>(ERROR_SUCCESS), saved);
+
+        const auto post_boot = prep::machine_recovery_blocker();
+        Assert::IsTrue(post_boot && post_boot->outcome == Failed);
+        const std::array unrelated{prep::MachineComponent::VcRuntime};
+        const auto wrong_scope =
+            prep::run_machine_install_phase(unrelated, [](const auto &) { return false; });
+        Assert::IsTrue(wrong_scope && wrong_scope->outcome == Failed);
+        const auto recovered = prep::run_machine_install_phase(components, [&](const auto &install) {
+            Assert::IsTrue(install_fixture(install).outcome == Reused);
+            return fixture.probe().state == env::InspectionState::satisfied;
+        });
+        Assert::IsFalse(recovered.has_value(), recovered ? dh::from_utf8(recovered->reason).c_str() : L"");
+        Assert::IsFalse(prep::machine_recovery_blocker().has_value());
     }
 
     TEST_METHOD(ActivatesLegacyStagedGrantAndReusesVerifiedSdk)

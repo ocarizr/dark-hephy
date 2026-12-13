@@ -359,10 +359,17 @@ std::string read_machine_install_profile(const fs::path &)
     throw Error(Failure::Unavailable, "Managed machine installation requires Windows x64");
 }
 
-MachineInstallResult install_machine_component(const MachineInstallAction &, const MachinePolicyReader &,
-                                               const MachineProbe &, const Cancellation &, bool)
+std::optional<MachineInstallResult> run_machine_install_phase(std::span<const MachineComponent>,
+                                                              const MachineInstallWork &,
+                                                              const Cancellation &)
 {
-    return {MachineInstallOutcome::Failed, {}, "Managed machine installation requires Windows x64"};
+    return MachineInstallResult{
+        MachineInstallOutcome::Failed, {}, "Managed machine installation requires Windows x64"};
+}
+
+std::optional<MachineInstallResult> machine_recovery_blocker()
+{
+    return {};
 }
 #endif
 

@@ -1,5 +1,6 @@
 #pragma once
 #include "provisioning.hpp"
+#include <array>
 
 namespace dh::provisioning::detail
 {
@@ -30,11 +31,39 @@ void run_installer(const std::filesystem::path &file, const std::filesystem::pat
 #endif
 
 #if defined(_WIN32) && defined(_M_X64)
+using MachineBootId = std::array<unsigned, 4>;
+using MachineRecoveryData = std::array<unsigned long, 8>;
+
+struct MachineBoot
+{
+    MachineBootId id;
+    bool full;
+};
+
+MachineBoot current_machine_boot();
+
+struct MachineRecovery
+{
+    MachineRecoveryState state;
+    MachineBootId boot;
+    unsigned long restart_code{};
+    unsigned components{};
+};
+
+MachineRecovery decode_machine_recovery(const MachineRecoveryData &data);
+
+std::optional<MachineInstallResult> machine_recovery_gate(const MachineRecovery &record,
+                                                          const MachineBootId &current, bool machine_phase,
+                                                          bool full_boot = true);
+void with_machine_install_lock(const wchar_t *name, bool protected_lock, const Cancellation &stop,
+                               const std::function<void()> &work);
+
 void verify_machine_install_inputs(const MachineInstallAction &action, const MachinePolicyReader &policy,
                                    const Cancellation &stop);
 
 // Machine installer process primitive. The caller owns approval and locks its inputs.
 MachineInstallResult run_machine_installer(const MachineInstallRecipe &recipe,
-                                           const std::filesystem::path &scratch, const Cancellation &stop);
+                                           const std::filesystem::path &scratch, const Cancellation &stop,
+                                           const std::function<void()> &before_launch = {});
 #endif
 } // namespace dh::provisioning::detail

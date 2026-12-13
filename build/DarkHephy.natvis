@@ -85,7 +85,11 @@
   </Type>
   <Type Name="dh::provisioning::MachineInstallResult">
     <DisplayString>{outcome}</DisplayString>
-    <Expand><Item Name="Exit Code">exit_code</Item><Item Name="Reason">reason</Item><Item Name="Diagnostics">diagnostics</Item><Item Name="Verification">verified</Item></Expand>
+    <Expand><Item Name="Exit Code">exit_code</Item><Item Name="Reason">reason</Item><Item Name="Diagnostics">diagnostics</Item><Item Name="Verification">verified</Item><Item Name="Recovery State">recovery</Item></Expand>
+  </Type>
+  <Type Name="dh::provisioning::detail::MachineRecovery">
+    <DisplayString>{state}</DisplayString>
+    <Expand><Item Name="Boot Identifier">boot</Item><Item Name="Restart Code">restart_code</Item></Expand>
   </Type>
   <Type Name="dh::HostProfile">
     <Expand><Item Name="Effects">effects</Item><Item Name="Allowed Store Roots">allowed_roots</Item><Item Name="Preparation Grants">preparation</Item><Item Name="Machine Install Policy">machine_install</Item></Expand>

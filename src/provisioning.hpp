@@ -1,6 +1,7 @@
 #pragma once
 #include "provisioning_types.hpp"
 #include <functional>
+#include <span>
 #include <stdexcept>
 
 namespace dh::provisioning
@@ -46,7 +47,16 @@ enum class MachineInstallOutcome
     Reused,
     RestartRequired,
     Failed,
-    Cancelled
+    Cancelled,
+    Interrupted
+};
+
+enum class MachineRecoveryState : unsigned
+{
+    Installing = 1,
+    Partial,
+    CancelledInstall,
+    Restart
 };
 
 struct MachineInstallResult
@@ -56,12 +66,19 @@ struct MachineInstallResult
     std::string reason{};
     std::string diagnostics{};
     std::optional<environment::Observation> verified{};
+    std::optional<MachineRecoveryState> recovery{};
 };
 
-MachineInstallResult install_machine_component(const MachineInstallAction &action,
-                                               const MachinePolicyReader &current_policy,
-                                               const MachineProbe &probe, const Cancellation &stop = {},
-                                               bool already_launched = false);
+using MachineInstall = std::function<MachineInstallResult(
+    const MachineInstallAction &, const MachinePolicyReader &, const MachineProbe &, bool)>;
+// Return true from the work callback only after fresh verification of the entire machine handoff.
+using MachineInstallWork = std::function<bool(const MachineInstall &)>;
+std::optional<MachineInstallResult> run_machine_install_phase(std::span<const MachineComponent> components,
+                                                              const MachineInstallWork &work,
+                                                              const Cancellation &stop = {});
+
+// A read-only barrier for source workflow execution on the standard worker.
+std::optional<MachineInstallResult> machine_recovery_blocker();
 
 // The caller supplies current operator policy, independently of the proposed action.
 Outcome prepare(const Action &action, const std::filesystem::path &root, const Grants &grants,
