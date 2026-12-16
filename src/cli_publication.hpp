@@ -141,8 +141,9 @@ inline Destinations publication_destinations(const fs::path &definition, const D
         try
         {
             auto path = artifacts::resolve_destination(base, root, store.path.value);
-            if (artifacts::contains_path(path, base) || artifacts::contains_path(base / ".git", path) ||
-                artifacts::contains_path(base / state_directory, path))
+            if (artifacts::contains_physical_path(path, base) ||
+                artifacts::contains_physical_path(base / ".git", path) ||
+                artifacts::contains_physical_path(base / state_directory, path))
             {
                 throw std::invalid_argument("Artifact store overlaps the definition or reserved state: " +
                                             name);
@@ -150,8 +151,8 @@ inline Destinations publication_destinations(const fs::path &definition, const D
 
             for (const auto &[other, destination] : result)
             {
-                if (artifacts::contains_path(destination, path) ||
-                    artifacts::contains_path(path, destination))
+                if (artifacts::contains_physical_path(destination, path) ||
+                    artifacts::contains_physical_path(path, destination))
                 {
                     throw std::invalid_argument("Overlapping artifact stores: " + other + " and " + name);
                 }

@@ -807,6 +807,13 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
                 const auto &effect = *step.publish;
                 std::cout << " package step " << effect.package_step << " -> " << effect.request.store << " ("
                           << path_utf8(destinations.at(effect.request.store)) << ')';
+                if (const auto &archive = effect.request.archive)
+                {
+                    std::cout << " ZIP ("
+                              << (archive->transfer == artifacts::DirectoryTransfer::Move ? "move" : "copy")
+                              << (archive->latest ? ", latest)" : ")");
+                }
+
                 print_build(*plan.steps()[effect.package_step - 1].build, false);
                 std::cout << " (" << effect.request.planned_build.engine << ' '
                           << build::architecture_name(effect.request.planned_build.architecture) << ')';
@@ -868,6 +875,14 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
                 destination != destinations.end())
             {
                 std::cout << ",\"path\":" << dh::artifacts::json_string(path_utf8(destination->second));
+            }
+
+            if (const auto &archive = effect.request.archive)
+            {
+                std::cout << ",\"archive\":\"zip\",\"transfer\":"
+                          << artifacts::json_string(
+                                 archive->transfer == artifacts::DirectoryTransfer::Move ? "move" : "copy")
+                          << ",\"latest\":" << (archive->latest ? "true" : "false");
             }
 
             std::cout << ",\"package_step\":" << effect.package_step
@@ -1912,8 +1927,8 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
     const auto dependency_root = worker_dependency_root();
     const auto overlaps_worker_files = [&](const fs::path &path) {
         const auto overlaps = [&](const fs::path &protected_path) {
-            return artifacts::contains_path(path, protected_path) ||
-                   artifacts::contains_path(protected_path, path);
+            return artifacts::contains_physical_path(path, protected_path) ||
+                   artifacts::contains_physical_path(protected_path, path);
         };
         return (std::ranges::any_of(environment.requirements,
                                     [](const auto &row) { return !row.dependency.from_engine; }) &&
@@ -1927,6 +1942,7 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
     }
 
     std::map<size_t, std::optional<dh::artifacts::VerifiedProduct>> publication_products;
+    std::map<size_t, artifacts::ZipExport> publication_exports;
     for (const auto &step : plan.steps())
     {
         if (step.publish)
@@ -1938,9 +1954,10 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
 
             const auto &store = destinations.at(step.publish->request.store);
             const auto &project = installed->project;
-            if (dh::artifacts::contains_path(store, resolved_out) ||
-                dh::artifacts::contains_path(resolved_out, store) ||
-                dh::artifacts::contains_path(store, fs::canonical(project)) || overlaps_worker_files(store))
+            if (dh::artifacts::contains_physical_path(store, resolved_out) ||
+                dh::artifacts::contains_physical_path(resolved_out, store) ||
+                dh::artifacts::contains_physical_path(store, fs::canonical(project)) ||
+                overlaps_worker_files(store))
             {
                 throw std::invalid_argument(
                     "Artifact store overlaps the run output, Unreal project or operator dependency files");
@@ -2009,9 +2026,37 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
                 throw std::logic_error("Publish did not receive a verified package product");
             }
 
-            artifacts::DirectoryProvider provider(destinations.at(effect.request.store));
+            const artifacts::ZipExport *archive = nullptr;
+            if (effect.request.archive)
+            {
+                auto found = publication_exports.find(effect.package_step);
+                if (found == publication_exports.end())
+                {
+                    const auto exports = out / (step_directory_prefix + std::to_string(effect.package_step)) /
+                                         artifacts::zip_export_directory;
+                    found = publication_exports
+                                .emplace(effect.package_step,
+                                         artifacts::export_zip(*verified, exports, stop_if_cancelled))
+                                .first;
+                }
+
+                archive = &found->second;
+            }
+
+            artifacts::DirectoryProvider provider(destinations.at(effect.request.store), archive);
             const auto receipt =
                 artifacts::publish_verified(provider, effect.request, *verified, stop_if_cancelled);
+            if (receipt.location.export_cleanup_pending)
+            {
+                std::cerr << "Archive committed; disposable ZIP cleanup is pending: " << archive->path
+                          << '\n';
+            }
+            else if (effect.request.archive &&
+                     effect.request.archive->transfer == artifacts::DirectoryTransfer::Move)
+            {
+                publication_exports.erase(effect.package_step);
+            }
+
             std::cout << name << " -> " << from_utf8(receipt.location.reference).make_preferred()
                       << std::endl;
             return 0;
@@ -2059,6 +2104,10 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
                       << ",\"bytes\":" << archive.archive.bytes
                       << ",\"sha256\":" << artifacts::json_string(archive.archive.sha256)
                       << ",\"content_sha256\":" << artifacts::json_string(archive.content.sha256) << "}\n";
+            if (requested != publication_products.end())
+            {
+                publication_exports.emplace(index, archive);
+            }
         }
 
         return 0;

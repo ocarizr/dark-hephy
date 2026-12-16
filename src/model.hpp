@@ -1,4 +1,5 @@
 #pragma once
+#include "artifact_options.hpp"
 #include "build.hpp"
 #include "environment.hpp"
 #include <cstddef>
@@ -261,6 +262,7 @@ struct Step
     SourceLocation source{};
     BuildRequest build{};
     std::optional<Located<std::string>> secret_input{};
+    std::optional<Located<PackageArchive>> publish_archive{};
     bool operator==(const Step &) const = default;
 };
 
@@ -304,6 +306,7 @@ struct StoreResource
 {
     Located<std::string> provider;
     Located<std::string> path;
+    artifacts::ArchivePublication archive{};
 };
 
 enum class SecretProvider

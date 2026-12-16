@@ -2,6 +2,7 @@
   <PropertyGroup Label="Globals"><ProjectGuid>{670D0A84-F70C-4538-8279-7BE71EB83207}</ProjectGuid><NativeKind>StaticLibrary</NativeKind></PropertyGroup>
   <Import Project="native-common.props" />
   <ItemGroup>
+    <ClInclude Include="../src/artifact_options.hpp" />
     <ClInclude Include="../src/artifacts.hpp" />
     <ClCompile Include="../src/artifacts.cpp" />
     <ProjectReference Include="build_specification.vcxproj"><Project>{670D0A84-F70C-4538-8279-7BE71EB83215}</Project></ProjectReference>

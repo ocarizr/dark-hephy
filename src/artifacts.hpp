@@ -1,6 +1,8 @@
 #pragma once
 
+#include "artifact_options.hpp"
 #include "build.hpp"
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -120,11 +122,26 @@ class VerifiedProduct
 inline constexpr std::string_view zip_export_directory = "exports";
 std::string zip_filename(std::string_view stem);
 
-struct ZipExport
+class ZipExport
 {
-    std::filesystem::path path;
-    FileEvidence archive;
-    ContentIdentity content;
+  public:
+    const std::filesystem::path path;
+    const FileEvidence archive;
+    const ContentIdentity content;
+
+  private:
+    friend class DirectoryProvider;
+    friend ZipExport export_zip(const VerifiedProduct &, const std::filesystem::path &,
+                                const std::function<void()> &);
+
+    ZipExport(std::filesystem::path path, FileEvidence archive, ContentIdentity content,
+              std::array<std::uint32_t, 3> file_identity)
+        : path(std::move(path)), archive(std::move(archive)), content(std::move(content)),
+          file_identity(file_identity)
+    {
+    }
+
+    std::array<std::uint32_t, 3> file_identity;
 };
 
 // Verifies the stored ZIP dialect produced by export_zip against an independent inventory.
@@ -139,6 +156,7 @@ struct PublicationRequest
     ProductDescriptor product;
     build::Identity planned_build;
     std::optional<std::string> logical_name{};
+    std::optional<ArchivePublication> archive{};
     bool operator==(const PublicationRequest &) const = default;
 };
 
@@ -146,6 +164,7 @@ struct PublicationLocation
 {
     std::string key;
     std::string reference;
+    bool export_cleanup_pending = false;
 };
 
 struct Receipt
@@ -170,7 +189,8 @@ class PublicationProvider
 class DirectoryProvider final : public PublicationProvider
 {
   public:
-    explicit DirectoryProvider(std::filesystem::path destination) : destination(std::move(destination))
+    explicit DirectoryProvider(std::filesystem::path destination, const ZipExport *archive = nullptr)
+        : destination(std::move(destination)), archive(archive)
     {
     }
 
@@ -178,7 +198,10 @@ class DirectoryProvider final : public PublicationProvider
     PublicationLocation commit(const PublicationRequest &request, const VerifiedProduct &product,
                                const std::function<void()> &checkpoint) override;
 
+    PublicationLocation commit_archive(const PublicationRequest &request, const VerifiedProduct &product,
+                                       const std::function<void()> &checkpoint);
     std::filesystem::path destination;
+    const ZipExport *archive;
 };
 
 Receipt publish_verified(PublicationProvider &provider, const PublicationRequest &request,
@@ -189,6 +212,7 @@ std::string identity_json(const build::Identity &identity);
 std::filesystem::path resolve_destination(const std::filesystem::path &base,
                                           const std::filesystem::path &root, std::string_view configured);
 bool contains_path(const std::filesystem::path &root, const std::filesystem::path &candidate);
+bool contains_physical_path(const std::filesystem::path &root, const std::filesystem::path &candidate);
 void validate_path_component(std::string_view component);
 #ifdef _WIN32
 std::string sha256(std::string_view contents);

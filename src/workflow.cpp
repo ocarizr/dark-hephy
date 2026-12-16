@@ -514,6 +514,31 @@ void require_game_package_producer(const Step &publication, const Step *package)
                       "publish requires the nearest preceding package to use strict = true"));
     }
 }
+
+std::optional<artifacts::ArchivePublication> bind_archive_publication(const Step &step, const Step *package,
+                                                                      const StoreResource *store)
+{
+    if (step.publish_archive)
+    {
+        if (!package || !package->package.archive)
+        {
+            throw std::invalid_argument(
+                at_source(step.publish_archive->source,
+                          "archive publication requires archive = zip on the nearest preceding package"));
+        }
+
+        return store ? store->archive : artifacts::ArchivePublication{};
+    }
+
+    if (store && store->archive != artifacts::ArchivePublication{})
+    {
+        throw std::invalid_argument(
+            at_source(step.publish_to->source,
+                      "directory transfer = move or latest = true requires archive publication"));
+    }
+
+    return {};
+}
 } // namespace
 
 build::Identity ResolvedBuild::identity(std::string_view engine) const
@@ -722,8 +747,10 @@ void validate_workflow_steps(const Definition &file, const std::vector<Step> &st
         }
         else if (step.operation == Operation::Publish)
         {
-            bind_publish_store(file, step);
-            require_game_package_producer(step, package_step ? &steps[package_step - 1] : nullptr);
+            const auto store = bind_publish_store(file, step);
+            const auto *package = package_step ? &steps[package_step - 1] : nullptr;
+            require_game_package_producer(step, package);
+            bind_archive_publication(step, package, store == file.stores.end() ? nullptr : &store->second);
         }
         else if (step.operation == Operation::ConsumeSecret)
         {
@@ -1061,10 +1088,12 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
             }
 
             auto identity = producer.build.value().identity(adapter.provider);
-            resolved.publish = PublishEffect{{store->first, artifacts::GamePackage{identity.role},
-                                              std::move(identity), producer.package.name},
-                                             store->second.path.value,
-                                             package_step};
+            resolved.publish =
+                PublishEffect{{store->first, artifacts::GamePackage{identity.role}, std::move(identity),
+                               producer.package.name,
+                               bind_archive_publication(step, &steps[package_step - 1], &store->second)},
+                              store->second.path.value,
+                              package_step};
         }
 
         if (step.operation == Operation::ConsumeSecret)

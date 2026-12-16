@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.5.6
+
+### Added
+
+- Publish verified ZIP and ZIP64 packages as immutable directory drops on local Windows storage and qualified SMB shares. Format 2 pipelines can choose copy or move and optionally update a latest pointer. [Shared-folder archive publication](docs/providers.md#shared-folder-archive-publication)
+
 ## 0.5.5
 
 ### Added

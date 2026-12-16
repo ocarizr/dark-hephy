@@ -425,10 +425,9 @@ void flush(const File &file, const fs::path &path)
     }
 }
 
-FileEvidence stream_file(const fs::path &source, const fs::path &target,
-                         const std::function<void()> &checkpoint)
+FileEvidence stream_open_file(const File &read, const fs::path &source, const fs::path &target,
+                              const std::function<void()> &checkpoint)
 {
-    const File read(source, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING);
     std::optional<File> write;
     if (!target.empty())
     {
@@ -472,6 +471,23 @@ FileEvidence stream_file(const fs::path &source, const fs::path &target,
     return {bytes, hash.finish()};
 }
 
+FileEvidence stream_file(const fs::path &source, const fs::path &target,
+                         const std::function<void()> &checkpoint)
+{
+    const File read(source, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING);
+    return stream_open_file(read, source, target, checkpoint);
+}
+
+std::array<std::uint32_t, 3> file_identity(const File &file, const fs::path &path)
+{
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(file.get(), &info))
+    {
+        windows_error("Cannot identify artifact file", path);
+    }
+
+    return {info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow};
+}
 #endif
 
 struct LessPath
@@ -1153,6 +1169,35 @@ void require_exclusion(const fs::path &path)
     }
 }
 
+class StoreLock
+{
+  public:
+    StoreLock(const fs::path &path, const std::function<void()> &checkpoint)
+        : file(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_ALWAYS)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + lock_timeout;
+        while (!try_lock(file))
+        {
+            if (checkpoint)
+            {
+                checkpoint();
+            }
+
+            if (std::chrono::steady_clock::now() >= deadline)
+            {
+                throw std::runtime_error("Timed out waiting for the artifact store lock");
+            }
+
+            std::this_thread::sleep_for(lock_poll_interval);
+        }
+
+        require_exclusion(path);
+    }
+
+  private:
+    const File file;
+};
+
 void rename_exclusive(const fs::path &from, const fs::path &to)
 {
     if (!MoveFileExW(win32_path(from).c_str(), win32_path(to).c_str(), MOVEFILE_WRITE_THROUGH))
@@ -1255,6 +1300,187 @@ void probe_rename(const fs::path &workspace)
     fs::remove(to);
 }
 
+constexpr std::string_view builds_directory = "builds";
+constexpr std::string_view archive_manifest_filename = "manifest.json";
+constexpr std::string_view latest_filename = "latest.json";
+constexpr size_t latest_digest_length = sha256_bytes * 2;
+constexpr size_t latest_record_limit = 256;
+
+bool is_digest(std::string_view text)
+{
+    return text.size() == latest_digest_length && text.find_first_not_of(lower_hex) == std::string_view::npos;
+}
+
+void write_document(const fs::path &path, std::string_view text)
+{
+    const File file(path, GENERIC_WRITE, 0, CREATE_NEW);
+    write_bytes(file, text.data(), static_cast<DWORD>(text.size()), path);
+    flush(file, path);
+}
+
+std::string read_document(const fs::path &path, size_t limit)
+{
+    const File file(path, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING);
+    std::string text(limit + 1, '\0');
+    DWORD count = 0;
+    if (!ReadFile(file.get(), text.data(), static_cast<DWORD>(text.size()), &count, nullptr) || count > limit)
+    {
+        throw std::runtime_error("Cannot read artifact document: " + utf8(path));
+    }
+
+    text.resize(count);
+    return text;
+}
+
+void rename_replace(const fs::path &from, const fs::path &to)
+{
+    if (!MoveFileExW(win32_path(from).c_str(), win32_path(to).c_str(),
+                     MOVEFILE_WRITE_THROUGH | MOVEFILE_REPLACE_EXISTING))
+    {
+        windows_error("Atomic latest update failed", to);
+    }
+}
+
+void probe_replace(const fs::path &work)
+{
+    const auto from = work / "replace-from";
+    const auto to = work / "replace-to";
+    write_document(from, "new");
+    write_document(to, "old");
+    rename_replace(from, to);
+    if (inspect_path(from) != PathKind::Missing || read_document(to, 3) != "new")
+    {
+        throw std::runtime_error("Destination did not expose the expected latest replacement");
+    }
+
+    fs::remove(to);
+}
+
+std::string latest_record(std::string_view key)
+{
+    return "{\"schema\":1,\"key\":" + json_string(key) + ",\"receipt\":" +
+           json_string(std::string(builds_directory) + '/' + std::string(key) + '/' +
+                       std::string(receipt_filename)) +
+           "}\n";
+}
+
+std::string read_latest(const fs::path &root)
+{
+    const auto path = root / latest_filename;
+    if (inspect_path(path) == PathKind::Missing)
+    {
+        return {};
+    }
+
+    constexpr std::string_view prefix = "{\"schema\":1,\"key\":\"";
+    const auto text = read_document(path, latest_record_limit);
+    const auto key =
+        std::string_view(text).substr(std::min(prefix.size(), text.size()), latest_digest_length);
+    if (!is_digest(key) || latest_record(key) != text)
+    {
+        throw std::runtime_error("Conflicting artifact latest pointer");
+    }
+
+    const auto build = root / builds_directory / key;
+    check_directories(build, true);
+    const File receipt(build / receipt_filename, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING);
+    return text;
+}
+
+void advance_latest(const fs::path &work, const fs::path &root, const std::string &key)
+{
+    const auto pending = work / latest_filename;
+    const auto latest = root / latest_filename;
+    const auto text = latest_record(key);
+    write_document(pending, text);
+    try
+    {
+        rename_replace(pending, latest);
+    }
+    catch (const fs::filesystem_error &)
+    {
+        // A lost SMB response can follow a successful server-side rename.
+        if (read_latest(root) != text)
+        {
+            throw;
+        }
+    }
+}
+
+std::optional<std::string> verify_archive_drop(const fs::path &directory, const fs::path &archive_name,
+                                               const FileEvidence &expected, const std::string &manifest,
+                                               const std::string &receipt_prefix,
+                                               const std::function<void()> &checkpoint)
+{
+    const auto receipt = directory / receipt_filename;
+    const auto manifest_path = directory / archive_manifest_filename;
+    const auto zip = directory / archive_name;
+    const auto text = read_document(receipt, receipt_prefix.size() + latest_digest_length + 4);
+    constexpr std::string_view suffix = "}\n";
+    if (!text.starts_with(receipt_prefix) || !text.ends_with(suffix))
+    {
+        throw std::runtime_error("Conflicting committed archive receipt: " + utf8(receipt));
+    }
+
+    const auto previous = std::string_view(text).substr(receipt_prefix.size(),
+                                                        text.size() - receipt_prefix.size() - suffix.size());
+    std::optional<std::string> latest_predecessor;
+    if (previous.size() == latest_digest_length + 2 && previous.front() == '"' && previous.back() == '"' &&
+        is_digest(previous.substr(1, latest_digest_length)))
+    {
+        latest_predecessor = previous.substr(1, latest_digest_length);
+    }
+    else if (previous != "null")
+    {
+        throw std::runtime_error("Conflicting latest predecessor in archive receipt: " + utf8(receipt));
+    }
+
+    for (const auto &entry : fs::directory_iterator(directory))
+    {
+        if (entry.path() != receipt && entry.path() != manifest_path && entry.path() != zip)
+        {
+            throw std::runtime_error("Unexpected entry in committed archive drop: " + utf8(entry.path()));
+        }
+    }
+
+    if (read_document(manifest_path, manifest.size()) != manifest ||
+        stream_file(zip, {}, checkpoint) != expected)
+    {
+        throw std::runtime_error("Conflicting committed archive evidence: " + utf8(directory));
+    }
+
+    return latest_predecessor;
+}
+
+class ArchiveScratch
+{
+  public:
+    explicit ArchiveScratch(fs::path path) : path(std::move(path))
+    {
+        if (!fs::create_directory(this->path))
+        {
+            throw std::runtime_error("Could not claim private archive staging: " + utf8(this->path));
+        }
+    }
+
+    ~ArchiveScratch()
+    {
+        try
+        {
+            remove_orphan(path);
+        }
+        catch (const std::exception &)
+        {
+            // The next lock holder reclaims the marked staging.
+        }
+    }
+
+    ArchiveScratch(const ArchiveScratch &) = delete;
+    ArchiveScratch &operator=(const ArchiveScratch &) = delete;
+
+    const fs::path path;
+};
+
 void verify_receipt(const fs::path &directory, const std::string &expected, const FileInventory &inventory,
                     const std::function<void()> &checkpoint)
 {
@@ -1319,6 +1545,32 @@ bool contains_path(const fs::path &root, const fs::path &candidate)
     }
 
     return true;
+}
+
+bool contains_physical_path(const fs::path &root, const fs::path &candidate)
+{
+    if (contains_path(root, candidate))
+    {
+        return true;
+    }
+
+    // Compare existing ancestors as filesystem objects. Drive letters, UNC spellings
+    // and Windows short names may refer to a directory with a different lexical path.
+    for (auto current = candidate; !current.empty(); current = current.parent_path())
+    {
+        std::error_code ignored;
+        if (fs::equivalent(root, current, ignored))
+        {
+            return true;
+        }
+
+        if (current == current.root_path() || is_share_root(current))
+        {
+            break;
+        }
+    }
+
+    return false;
 }
 
 fs::path resolve_destination(const fs::path &base, const fs::path &root, std::string_view configured)
@@ -1662,7 +1914,7 @@ ZipExport export_zip(const VerifiedProduct &product, const fs::path &directory,
         checkpoint();
     }
 
-    ZipExport result{destination, evidence, content};
+    ZipExport result{destination, evidence, content, file_identity(archive.file, archive.path)};
     archive.commit(destination);
     return result;
 #else
@@ -1727,6 +1979,11 @@ PublicationLocation DirectoryProvider::commit(const PublicationRequest &request,
                                               const std::function<void()> &checkpoint)
 {
 #ifdef _WIN32
+    if (request.archive)
+    {
+        return commit_archive(request, product, checkpoint);
+    }
+
     const auto &manifest = product.manifest();
     const auto &files = manifest.files;
     const auto contents = directory_manifest(request.store, manifest, DirectorySchema::ResolvedBuild);
@@ -1744,25 +2001,7 @@ PublicationLocation DirectoryProvider::commit(const PublicationRequest &request,
     const auto root = fs::absolute(destination);
     check_directories(root, false);
     DirectoryPins pins(root);
-    const auto lock_path = root / lock_filename;
-    const File lock(lock_path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_ALWAYS);
-    const auto deadline = std::chrono::steady_clock::now() + lock_timeout;
-    while (!try_lock(lock))
-    {
-        if (checkpoint)
-        {
-            checkpoint();
-        }
-
-        if (std::chrono::steady_clock::now() >= deadline)
-        {
-            throw std::runtime_error("Timed out waiting for the artifact store lock");
-        }
-
-        std::this_thread::sleep_for(lock_poll_interval);
-    }
-
-    require_exclusion(lock_path);
+    const StoreLock lock(root / lock_filename, checkpoint);
     const auto staging = root / private_directory;
     check_directories(staging, false);
     fs::create_directory(staging);
@@ -1870,4 +2109,164 @@ PublicationLocation DirectoryProvider::commit(const PublicationRequest &request,
     throw std::runtime_error("Verified directory publication is unavailable on this host");
 #endif
 }
+#ifdef _WIN32
+PublicationLocation DirectoryProvider::commit_archive(const PublicationRequest &request,
+                                                      const VerifiedProduct &product,
+                                                      const std::function<void()> &checkpoint)
+{
+    const auto &manifest = product.manifest();
+    const auto &options = request.archive.value();
+    const bool moving = options.transfer == DirectoryTransfer::Move;
+    const auto content = identify_content(manifest);
+    if (!archive || archive->content != content)
+    {
+        throw std::invalid_argument("Archive publication requires the verified ZIP for the package");
+    }
+
+    const auto name =
+        zip_filename(request.logical_name ? *request.logical_name
+                                          : default_logical_name(manifest.product, manifest.origin));
+    const auto filename = from_utf8(name);
+    if (archive->path.filename() != filename)
+    {
+        throw std::invalid_argument("Verified ZIP name does not match the planned archive publication");
+    }
+
+    const auto root = fs::absolute(destination).make_preferred();
+    const auto stage = fs::absolute(product.stage()).make_preferred();
+    const auto exports = archive->path.parent_path();
+    for (const auto &source : {stage, exports})
+    {
+        if (contains_physical_path(root, source) || contains_physical_path(source, root))
+        {
+            throw std::invalid_argument("Artifact destination overlaps the verified stage or ZIP exports");
+        }
+    }
+
+    // The original stage is neither transferred nor cleaned up by this provider.
+    const DirectoryPins export_pins(exports, false);
+    check_directories(root, false);
+    DirectoryPins pins(root);
+    const StoreLock lock(root / lock_filename, checkpoint);
+    const auto builds = root / builds_directory;
+    const auto staging = root / private_directory;
+    check_directories(builds, false);
+    check_directories(staging, false);
+    fs::create_directory(builds);
+    fs::create_directory(staging);
+    pins.pin(builds);
+    pins.pin(staging);
+    recover_staging(staging);
+
+    const auto build_manifest = directory_manifest(request.store, manifest, DirectorySchema::ResolvedBuild);
+    const auto key = sha256(build_manifest);
+    const auto manifest_text = build_manifest + '\n';
+    const auto receipt_prefix =
+        "{\"schema\":1,\"key\":" + json_string(key) + ",\"content_sha256\":" + json_string(content.sha256) +
+        ",\"manifest_sha256\":" + json_string(sha256(manifest_text)) +
+        ",\"archive\":{\"path\":" + json_string(name) +
+        ",\"bytes\":" + std::to_string(archive->archive.bytes) +
+        ",\"sha256\":" + json_string(archive->archive.sha256) + "},\"previous_latest_sha256\":";
+    if (manifest_text.size() >= std::numeric_limits<DWORD>::max() ||
+        receipt_prefix.size() > latest_record_limit * 4)
+    {
+        throw std::invalid_argument("Archive publication evidence exceeds the supported size");
+    }
+
+    const auto final = builds / key;
+    const bool replay = inspect_path(final) != PathKind::Missing;
+    std::optional<File> source;
+    if (!replay || !moving || inspect_path(archive->path) != PathKind::Missing)
+    {
+        // Hold a single source handle across verification and optional cleanup.
+        source.emplace(archive->path, GENERIC_READ | (moving ? DELETE : DWORD{0}), FILE_SHARE_READ,
+                       OPEN_EXISTING);
+        if (file_identity(*source, archive->path) != archive->file_identity)
+        {
+            throw std::runtime_error("The original disposable ZIP was replaced: " + utf8(archive->path));
+        }
+    }
+
+    const auto verify = [&](const fs::path &directory) {
+        return verify_archive_drop(directory, filename, archive->archive, manifest_text, receipt_prefix,
+                                   checkpoint);
+    };
+    std::optional<ArchiveScratch> work;
+    if (!replay)
+    {
+        const auto predecessor = options.latest ? json_string(sha256(read_latest(root))) : "null";
+        work.emplace(staging / key);
+        probe_rename(work->path);
+        if (options.latest)
+        {
+            probe_replace(work->path);
+        }
+
+        const auto drop = work->path / "drop";
+        fs::create_directory(drop);
+        if (stream_open_file(*source, archive->path, drop / filename, checkpoint) != archive->archive)
+        {
+            throw std::runtime_error("Verified ZIP changed before publication");
+        }
+
+        write_document(drop / archive_manifest_filename, manifest_text);
+        write_document(drop / receipt_filename, receipt_prefix + predecessor + "}\n");
+        verify(drop);
+        if (checkpoint)
+        {
+            checkpoint();
+        }
+
+        try
+        {
+            rename_exclusive(drop, final);
+        }
+        catch (const fs::filesystem_error &)
+        {
+            if (inspect_path(final) != PathKind::Directory)
+            {
+                throw;
+            }
+        }
+    }
+    else if (source && stream_open_file(*source, archive->path, {}, checkpoint) != archive->archive)
+    {
+        throw std::runtime_error("Verified ZIP changed before replay");
+    }
+
+    pins.pin(final);
+    const auto predecessor = verify(final);
+    PublicationLocation location{key, utf8(final / receipt_filename)};
+    if (options.latest && predecessor && *predecessor == sha256(read_latest(root)))
+    {
+        if (!work)
+        {
+            work.emplace(staging / key);
+            probe_replace(work->path);
+        }
+
+        if (checkpoint)
+        {
+            checkpoint();
+        }
+
+        advance_latest(work->path, root, key);
+    }
+    else if (checkpoint)
+    {
+        checkpoint();
+    }
+
+    // The archive and any requested pointer update are committed. Report cleanup
+    // failure separately so callers can reconcile it without reclassifying the drop.
+    if (moving && source)
+    {
+        FILE_DISPOSITION_INFO disposition{TRUE};
+        location.export_cleanup_pending = !SetFileInformationByHandle(source->get(), FileDispositionInfo,
+                                                                      &disposition, sizeof(disposition));
+    }
+
+    return location;
+}
+#endif
 } // namespace dh::artifacts

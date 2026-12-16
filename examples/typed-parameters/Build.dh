@@ -14,6 +14,7 @@ engine unreal {
 }
 
 store qa { provider = directory path = $qa_path }
+store archives { provider = directory path = "artifacts/archives" transfer = copy latest = true }
 
 pipeline qa_drop {
     package {
@@ -25,4 +26,15 @@ pipeline qa_drop {
     publish { to = $destination }
 
     let verify = true
+}
+
+pipeline qa_archive {
+    package {
+        configuration = $flavor
+        scenes = [@night, $harbor_scene]
+        boot = $harbor_scene
+        strict = true
+        archive = zip
+    }
+    publish { to = @archives archive = zip }
 }
