@@ -826,6 +826,12 @@ int execute(const UnrealTools &tools, const ResolvedStep &step, HostTarget targe
             artifacts::validate_logical_name(*step.package.name);
         }
 
+        if (step.package.content_policy)
+        {
+            require_content_policy_diagnostic(*step.package.content_policy, !step.package.scenes.empty(),
+                                              verified || step.package.archive.has_value());
+        }
+
         validate_package_variant(variant.specification, step.package);
         if (!step.package.scenes.empty() || step.package.boot || step.package.strict.value_or(false))
         {

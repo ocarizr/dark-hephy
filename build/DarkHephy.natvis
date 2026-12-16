@@ -5,6 +5,12 @@
     <DisplayString>@{name} at byte {source.byte}</DisplayString>
     <Expand><Item Name="Policy">policy</Item><Item Name="Source">source</Item></Expand>
   </Type>
+  <Type Name="dh::content::Finding">
+    <DisplayString>{kind} {severity} at {path}</DisplayString>
+    <Expand>
+      <Item Name="Reason">reason</Item>
+    </Expand>
+  </Type>
   <Type Name="dh::content::Policy">
     <Expand><Item Name="Editor Content">editor_content</Item><Item Name="Restricted Content">restricted_content</Item><Item Name="Restricted Paths">restricted_paths</Item><Item Name="Allowed Paths">allowed_paths</Item></Expand>
   </Type>

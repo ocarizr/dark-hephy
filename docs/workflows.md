@@ -194,6 +194,33 @@ After preparation, the run inspects its requirements again and checks applicable
 
 The run writes `environment.json` under the run output for a custom environment or explicit setup. It records attempted actions in plan order, including installed, reused and failed outcomes, and records the final requirement inspections when reached. A no-op setup reports an empty preparation list. Blocked runs rejected before the output directory is claimed report the reasons on the console. An error or cancellation stops subsequent steps and publication. A run can retain dependencies that were successfully installed before a later action failed. On retry, satisfied requirements are reused. Ctrl+C requests cancellation. A running engine process can finish before the CLI stops at the next launch or step boundary.
 
+## Review packaged content
+
+Select a [format 2 content policy](language-format-2.md#content-policies) on a Win64 Game package with explicit scenes. Detection supports Pak and IoStore, including companion Pak files and plugin mounts, on qualified UE 5.9.0 Launcher and pinned source installations. It supports the selected-scene configurations and their normal boot and strict inventory checks. The workflow must be free of publication and ZIP export. Execution rejects any selected `block` rule before setup. `check` and `plan` preview the selection without cooking or writing reports.
+
+```text
+format 2
+engine unreal {
+    project = "HarborGame.uproject"
+    scenes = { harbor = "/Game/Maps/Harbor" }
+}
+content_policy review {
+    editor_content = report
+    restricted_content = report
+    restricted_paths = ["/Game/Prototypes/"]
+    allowed_paths = ["/Game/Prototypes/Shared/"]
+}
+pipeline inspect_content {
+    package { scenes = [@harbor] container = iostore content_policy = @review }
+}
+```
+
+Run `darkhephy run inspect_content --engine PATH --out review-run` and open `review-run/step-1/content-report.json`. A concise console summary shows whether detection completed and how many findings it recorded. Packages are evaluated from the staged container listings, including both expected dependencies and unexpected packages. The Unreal catalog covers the installed `/Engine/BasicShapes/` and the reviewed `/Engine/Editor*/` resource directories. A project exception only suppresses a restricted-path finding.
+
+The report records normalized policy rules, build identity, observed container mode, counts and findings ordered by canonical package ID and rule kind. Each finding includes its severity, matched path, reason and whether the package was expected. Its evidence points to the staged container, entry and retained listing. Use the adjacent `inventory.json` to inspect inventory failures and package verification results. An incomplete inventory may yield partial findings and is reported as `incomplete`, even when the finding count is zero.
+
+`complete` describes the evidence available to the detector. Report findings leave the normal package exit status unchanged. A strict mismatch, missing required map, unusable inventory or failed requested boot still fails the run. This diagnostic workflow produces no verified publication product and grants no content-based acceptance.
+
 ## Publish a verified QA package
 
 Copy [the Harbor example](../examples/project/Build.dh) into your game checkout as `Build.dh`. Update the project path and map IDs to match your game. The example uses two `/Game` map package names, selects both maps, boots into `harbor`, verifies the package strictly and publishes the verified stage to the `qa` directory store.

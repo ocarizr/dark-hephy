@@ -24,6 +24,26 @@ TEST_CLASS(ContentPolicyTests)
                        std::vector<std::string>{"/game/prototype/keep/", "/game/prototype/shared"});
     }
 
+    TEST_METHOD(DetectionAppliesScopedExceptionsAndKeepsIndependentFindings)
+    {
+        const auto policy =
+            std::get<Policy>(normalize_policy({.editor_content = Severity::Block,
+                                               .restricted_content = Severity::Report,
+                                               .restricted_paths = {"/ENGINE/BasicShapes/", "/Game/Private"},
+                                               .allowed_paths = {"/Engine/BasicShapes/Cube"}}));
+        constexpr EditorRule rules[]{{"/engine/basicshapes/", "Prototype geometry"}};
+        const auto cube = detect(policy, "/Engine/BasicShapes/CUBE", rules);
+        Assert::IsTrue(cube.size() == 1 && cube[0].kind == FindingKind::EditorContent &&
+                       cube[0].severity == Severity::Block && cube[0].reason == "Prototype geometry");
+        const auto sphere = detect(policy, "/engine/basicshapes/sphere", rules);
+        Assert::IsTrue(sphere.size() == 2 && sphere[1].kind == FindingKind::RestrictedContent &&
+                       sphere[1].severity == Severity::Report && sphere[1].path == "/engine/basicshapes/");
+        Assert::IsTrue(detect(policy, "/Engine/BasicShapesExtra/Sphere", rules).empty());
+        Assert::IsTrue(detect(policy, "/Game/PrivateAsset", rules).empty());
+        Assert::IsTrue(detect(policy, "/Game/Private", rules).size() == 1);
+        Assert::IsTrue(detect(Policy{}, "/Engine/BasicShapes/Cube", rules).empty());
+    }
+
     TEST_METHOD(ExceptionsCannotEscapeOrCancelRestrictions)
     {
         for (const auto *path : {"/Game/Prototype2/Shared", "/Game/Prototype/", "/Game/", "/Game/Prototype"})

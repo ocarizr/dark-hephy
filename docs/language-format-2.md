@@ -348,7 +348,7 @@ pipeline release_game {
 
 Package configuration and strict packaging are independent of the policy. Packages without a policy keep their existing behavior. Format 1 has no content-policy declarations or package field.
 
-`check` validates the declaration and reports each package selection. If a policy parameter requires runtime input, `check` reports that requirement. `plan` resolves the selection using the supplied inputs and shows the policy and its enforcement status. Inventory, detection and enforcement are pending. Running any workflow with a policy-bearing package fails before setup, build or publication. A successful check or plan establishes DSL validity only.
+`check` validates the declaration and reports each package selection. If a policy parameter requires runtime input, `check` reports that requirement. `plan` resolves the selection using the supplied inputs and shows the policy and its enforcement status. A report-only policy such as `@prototype` can run with explicit scenes in a qualified [packaged content review](workflows.md#review-packaged-content). Block rules such as those in `@production` can be inspected in a plan. A run that selects them fails before setup or build while enforcement is unavailable.
 
 ## Diagnostics
 

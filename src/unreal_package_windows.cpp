@@ -9,6 +9,7 @@
 #include <cwctype>
 #include <fstream>
 #include <iomanip>
+#include <iostream>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -873,6 +874,92 @@ std::optional<std::string> staged_target(const fs::path &engine, const fs::path 
     return targets.size() == 1 ? std::optional(*targets.begin()) : std::nullopt;
 }
 
+std::string_view container_name(dh::PackageContainer container)
+{
+    using dh::PackageContainer;
+    switch (container)
+    {
+    case PackageContainer::Pak:
+        return "pak";
+    case PackageContainer::IoStore:
+        return "iostore";
+    case PackageContainer::ProjectDefault:
+        return "project_default";
+    }
+
+    throw std::logic_error("Unknown package container");
+}
+
+void write_observed_evidence(std::ostream &report, const ObservedPackage &evidence)
+{
+    report << "{\"archive\":" << json_string(evidence.archive)
+           << ",\"entry\":" << json_string(evidence.package.entry)
+           << ",\"listing\":" << json_string(evidence.listing) << '}';
+}
+
+void write_sequence(std::ostream &report, std::string_view field, const auto &values)
+{
+    report << ",\n" << json_string(field) << ":[";
+    std::string_view comma;
+    for (const auto &value : values)
+    {
+        report << comma << json_string(value);
+        comma = ",";
+    }
+
+    report << ']';
+}
+
+void write_content_report(const fs::path &output, const dh::ResolvedContentPolicy &selection,
+                          const dh::build::Identity &identity, const dh::ExpectedPackages &expected,
+                          const StageInventory &inventory, bool complete)
+{
+    namespace content = dh::content;
+    constexpr auto report_file = "content-report.json";
+    const auto status = complete ? "complete" : "incomplete";
+    const auto &policy = selection.policy;
+    std::ostringstream report;
+    report << "{\n\"schema\":1,\n\"mode\":\"detection_only\",\n\"status\":" << json_string(status)
+           << ",\n\"identity\":" << dh::artifacts::identity_json(identity)
+           << ",\n\"inventory\":\"inventory.json\",\n\"container\":"
+           << (inventory.mode ? json_string(container_name(*inventory.mode)) : "null")
+           << ",\n\"policy\":{\"name\":" << json_string(selection.name) << ','
+           << json_string(content::editor_content_field) << ':'
+           << json_string(content::severity_name(policy.editor_content)) << ','
+           << json_string(content::restricted_content_field) << ':'
+           << json_string(content::severity_name(policy.restricted_content));
+    write_sequence(report, content::restricted_paths_field, policy.restricted_paths);
+    write_sequence(report, content::allowed_paths_field, policy.allowed_paths);
+    report << "},\n\"findings\":[";
+
+    size_t count = 0;
+    size_t editor = 0;
+    for (const auto &[id, evidence] : inventory.packages)
+    {
+        for (const auto &finding : dh::unreal_content_findings(policy, id))
+        {
+            report << (count == 0 ? "" : ",") << "\n{\"package_id\":" << json_string(id)
+                   << ",\"kind\":" << json_string(content::finding_kind_name(finding.kind))
+                   << ",\"matched_path\":" << json_string(finding.path)
+                   << ",\"reason\":" << json_string(finding.reason)
+                   << ",\"severity\":" << json_string(content::severity_name(finding.severity))
+                   << ",\"expected\":" << (expected.contains(id) ? "true" : "false") << ",\"evidence\":";
+            write_observed_evidence(report, evidence);
+            report << '}';
+            ++count;
+            editor += finding.kind == content::FindingKind::EditorContent;
+        }
+    }
+
+    report << "],\n\"counts\":{\"packages_scanned\":" << inventory.packages.size()
+           << ",\"editor_content\":" << editor << ",\"restricted_content\":" << count - editor
+           << ",\"findings\":" << count << "}\n}\n";
+    write_evidence(output / report_file, report.str());
+    std::cout << "Content detection @" << selection.name << " (" << status << ", diagnostic only): " << count
+              << " finding(s) across " << inventory.packages.size() << " observed package(s). See "
+              << report_file << ".\n";
+}
+
 void write_inventory(const fs::path &output, const SelectedPackageBuild &build,
                      const dh::build::Identity &identity, const fs::path &boot_executable,
                      const dh::ExpectedPackages &expected, const StageInventory &inventory,
@@ -881,19 +968,6 @@ void write_inventory(const fs::path &output, const SelectedPackageBuild &build,
                      const std::optional<std::string> &name, dh::PackageContainer requested)
 {
     using dh::PackageContainer;
-    const auto mode = [](PackageContainer container) -> std::string_view {
-        switch (container)
-        {
-        case PackageContainer::Pak:
-            return "pak";
-        case PackageContainer::IoStore:
-            return "iostore";
-        case PackageContainer::ProjectDefault:
-            return "project_default";
-        }
-
-        throw std::logic_error("Unknown package container");
-    };
     const auto format = inventory.mode.value_or(requested);
     const auto config = dh::build::configuration_label(identity.configuration);
     std::ostringstream report;
@@ -903,8 +977,8 @@ void write_inventory(const fs::path &output, const SelectedPackageBuild &build,
                           (format == PackageContainer::Pak       ? " legacy Pak"
                            : format == PackageContainer::IoStore ? " IoStore"
                                                                  : " project default"))
-           << ",\n\"requested_container\":" << json_string(mode(requested))
-           << ",\n\"container\":" << (inventory.mode ? json_string(mode(*inventory.mode)) : "null")
+           << ",\n\"requested_container\":" << json_string(container_name(requested))
+           << ",\n\"container\":" << (inventory.mode ? json_string(container_name(*inventory.mode)) : "null")
            << ",\n\"role\":" << json_string(dh::build::role_name(identity.role))
            << ",\n\"configuration\":" << json_string(dh::build::configuration_name(identity.configuration))
            << ",\n\"platform\":" << json_string(dh::build::platform_name(identity.platform))
@@ -950,28 +1024,15 @@ void write_inventory(const fs::path &output, const SelectedPackageBuild &build,
     separator = "";
     for (const auto &[id, evidence] : inventory.packages)
     {
-        report << separator << '\n'
-               << json_string(id) << ":{\"archive\":" << json_string(evidence.archive)
-               << ",\"entry\":" << json_string(evidence.package.entry)
-               << ",\"listing\":" << json_string(evidence.listing) << '}';
+        report << separator << '\n' << json_string(id) << ':';
+        write_observed_evidence(report, evidence);
         separator = ",";
     }
 
-    auto sequence = [&](std::string_view field, const auto &values) {
-        report << ",\n" << json_string(field) << ":[";
-        std::string_view comma;
-        for (const auto &value : values)
-        {
-            report << comma << json_string(value);
-            comma = ",";
-        }
-
-        report << ']';
-    };
     report << '}';
-    sequence("missing", comparison.missing);
-    sequence("unexpected", comparison.unexpected);
-    sequence("errors", errors);
+    write_sequence(report, "missing", comparison.missing);
+    write_sequence(report, "unexpected", comparison.unexpected);
+    write_sequence(report, "errors", errors);
     report << "\n}\n";
     write_evidence(output / "inventory.json", report.str());
 }
@@ -1035,10 +1096,17 @@ EngineAdapter unreal_package_adapter(const fs::path &root, HostTarget target)
             static constexpr Capability capabilities[]{
                 Capability::EditorBuild,      Capability::AssetValidation, Capability::AutomationTests,
                 Capability::Compilation,      Capability::Packaging,       Capability::PackageSceneSelection,
-                Capability::PackageBootScene, Capability::StrictPackage,   Capability::PackageIoStore};
-            const std::span<const Capability> supported = capabilities;
-            return {unreal_provider,
-                    supports_io_store(*build) ? supported : supported.first(supported.size() - 1)};
+                Capability::PackageBootScene, Capability::StrictPackage};
+            static constexpr auto ue59_capabilities = [] {
+                std::array<Capability, std::size(capabilities) + 2> extended{};
+                std::ranges::copy(capabilities, extended.begin());
+                extended[std::size(capabilities)] = Capability::PackageIoStore;
+                extended.back() = Capability::PackageContentDetection;
+                return extended;
+            }();
+            return {unreal_provider, supports_io_store(*build)
+                                         ? std::span<const Capability>(ue59_capabilities)
+                                         : capabilities};
         }
         catch (const std::runtime_error &)
         {
@@ -1127,6 +1195,11 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
             "Unreal selected packaging requires a qualified engine and container mode");
     }
 
+    if (options.content_policy && !supports_io_store(*build))
+    {
+        throw std::invalid_argument("Unreal content detection requires a qualified UE 5.9.0 installation");
+    }
+
     const auto tools = locate(engine_root, target);
     dh::validate_unreal_package_output(source, output);
     create_fresh_directory(output);
@@ -1140,6 +1213,16 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
     fs::path boot_executable;
     auto identity = variant.identity(unreal_provider);
     identity.engine_build = build->label;
+    bool inventory_complete = false;
+    const auto write_reports = [&](std::string_view status) {
+        write_inventory(output, *build, identity, boot_executable, expected, inventory, comparison, status,
+                        booted, errors, options.name, requested);
+        if (options.content_policy)
+        {
+            write_content_report(output, *options.content_policy, identity, expected, inventory,
+                                 inventory_complete);
+        }
+    };
     const auto project = output / "project" / source.filename();
     try
     {
@@ -1205,8 +1288,7 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
     catch (const std::exception &e)
     {
         errors.emplace_back(e.what());
-        write_inventory(output, *build, identity, boot_executable, expected, inventory, comparison, "failed",
-                        booted, errors, options.name, requested);
+        write_reports("failed");
         return 1;
     }
 
@@ -1230,6 +1312,8 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
                 errors.emplace_back("Selected package is not a map: " + id);
             }
         }
+
+        inventory_complete = errors.empty() && comparison.missing.empty();
     }
     catch (const std::exception &e)
     {
@@ -1312,9 +1396,7 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
     }
 
     const bool ok = errors.empty() && comparison.missing.empty() && (!strict || comparison.verified());
-    write_inventory(output, *build, identity, boot_executable, expected, inventory, comparison,
-                    ok ? (strict ? "verified" : "selection-checked") : "failed", booted, errors, options.name,
-                    requested);
+    write_reports(ok ? (strict ? "verified" : "selection-checked") : "failed");
     if (ok && strict && verified)
     {
         const bool legacy_schema1 = *inventory.mode == PackageContainer::Pak &&

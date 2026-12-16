@@ -643,6 +643,8 @@ std::string_view capability_name(Capability capability)
         return "strict_package";
     case Capability::PackageIoStore:
         return "package_iostore";
+    case Capability::PackageContentDetection:
+        return "package_content_detection";
     }
 
     throw std::logic_error("Unknown capability");
@@ -833,10 +835,34 @@ std::optional<ResolvedContentPolicy> resolve_content_policy(
     return ResolvedContentPolicy{name, policy->second.value, reference->source};
 }
 
-[[noreturn]] static void fail_content_policy_execution(const ResolvedContentPolicy &policy)
+static bool has_block_rules(const content::Policy &policy)
 {
-    throw std::invalid_argument(at_source(policy.source, "package uses content_policy @" + policy.name +
-                                                             "; content policy enforcement is unavailable"));
+    return policy.editor_content == content::Severity::Block ||
+           policy.restricted_content == content::Severity::Block;
+}
+
+void require_content_policy_diagnostic(const ResolvedContentPolicy &selection, bool has_scenes,
+                                       bool artifact_effects)
+{
+    std::string_view reason;
+    if (has_block_rules(selection.policy))
+    {
+        reason = "content policy enforcement is unavailable for block rules";
+    }
+    else if (artifact_effects)
+    {
+        reason = "content policy detection requires a pipeline without publication or archive export";
+    }
+    else if (!has_scenes)
+    {
+        reason = "content policy detection requires explicit scenes";
+    }
+
+    if (!reason.empty())
+    {
+        throw std::invalid_argument(at_source(
+            selection.source, "package uses content_policy @" + selection.name + "; " + std::string(reason)));
+    }
 }
 
 void require_content_policy_execution_supported(const Definition &file, std::string_view workflow)
@@ -847,11 +873,15 @@ void require_content_policy_execution_supported(const Definition &file, std::str
         return;
     }
 
-    for (const auto &step : pipeline->second.steps)
+    const auto &steps = pipeline->second.steps;
+    const bool artifacts = std::ranges::any_of(steps, [](const auto &step) {
+        return step.operation == Operation::Publish || step.package.archive.has_value();
+    });
+    for (const auto &step : steps)
     {
         if (const auto policy = resolve_content_policy(file, step.package.content_policy))
         {
-            fail_content_policy_execution(*policy);
+            require_content_policy_diagnostic(*policy, step.package.scenes.has_value(), artifacts);
         }
     }
 }
@@ -1210,6 +1240,11 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
         {
             package_step = result.resolved_steps.size() + 1;
             resolved.package = bind_package(file, step.package);
+            const auto &policy = resolved.package.content_policy;
+            if (policy && !resolved.package.scenes.empty() && !has_block_rules(policy->policy))
+            {
+                require(Capability::PackageContentDetection, policy->source);
+            }
         }
 
         if (!missing.empty())
@@ -1271,11 +1306,15 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
 int execute_plan(const ResolvedPlan &plan, const std::function<int(const ResolvedStep &, size_t)> &perform,
                  const VerifyEnvironment &verify)
 {
+    const bool artifacts = std::ranges::any_of(plan.steps(), [](const auto &step) {
+        return step.operation == Operation::Publish || step.package.archive.has_value();
+    });
     for (const auto &step : plan.steps())
     {
         if (step.package.content_policy)
         {
-            fail_content_policy_execution(*step.package.content_policy);
+            require_content_policy_diagnostic(*step.package.content_policy, !step.package.scenes.empty(),
+                                              artifacts);
         }
     }
 

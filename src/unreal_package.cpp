@@ -7,19 +7,7 @@
 
 namespace
 {
-std::string lowercase(std::string_view text)
-{
-    std::string result(text);
-    for (auto &c : result)
-    {
-        if (c >= 'A' && c <= 'Z')
-        {
-            c = static_cast<char>(c + ('a' - 'A'));
-        }
-    }
-
-    return result;
-}
+using dh::content::fold_ascii_case;
 
 std::string_view pak_message(std::string_view line)
 {
@@ -138,7 +126,26 @@ std::string package_id(std::string_view name)
         throw std::runtime_error("Invalid or unsupported Unreal package ID: " + std::string(name));
     }
 
-    return lowercase(name);
+    return fold_ascii_case(name);
+}
+
+std::vector<content::Finding> unreal_content_findings(const content::Policy &policy, std::string_view id)
+{
+    // Reviewed against the Engine/Content directories in both UE 5.9.0 distributions.
+    static constexpr content::EditorRule catalog[]{
+        {"/engine/basicshapes/", "Engine basic shapes and materials used for grayboxing"},
+        {"/engine/editor/", "Engine editor resources"},
+        {"/engine/editorblueprintresources/", "Blueprint editor resources"},
+        {"/engine/editorkismetresources/", "Kismet editor resources"},
+        {"/engine/editorlandscaperesources/", "Landscape editor resources"},
+        {"/engine/editormaterials/", "Engine editor materials"},
+        {"/engine/editormeshes/", "Engine editor and preview meshes"},
+        {"/engine/editorresources/", "Engine editor icons and resources"},
+        {"/engine/editorshapes/", "Engine editor shapes"},
+        {"/engine/editorshellmaterials/", "Engine editor shell materials"},
+        {"/engine/editorsounds/", "Engine editor sounds"},
+    };
+    return content::detect(policy, id, catalog);
 }
 
 void require_unreal_game_map(std::string_view asset_id)
@@ -402,7 +409,7 @@ std::map<std::string, PakPackage> parse_pak_listing(std::string_view log, std::s
                                                     PakListingFormat format)
 {
     constexpr auto path_base = staged_mount;
-    const auto project_name = lowercase(project);
+    const auto project_name = fold_ascii_case(project);
     std::map<std::string, PakPackage> packages;
     std::set<std::string> sidecars;
     std::string mount, line;
@@ -502,7 +509,7 @@ std::map<std::string, PakPackage> parse_pak_listing(std::string_view log, std::s
             path = mount + path;
         }
 
-        path = lowercase(std::string_view(path).substr(path_base.size()));
+        path = fold_ascii_case(std::string_view(path).substr(path_base.size()));
         if (!safe_relative_entry(path))
         {
             throw std::runtime_error("Unsafe UnrealPak entry: " + std::string(entry));
@@ -574,8 +581,8 @@ std::map<std::string, PakPackage> parse_io_store_listing(std::string_view csv, s
     constexpr std::string_view hex = "0123456789abcdef";
     std::set<std::string> chunks;
     std::map<std::string, PakPackage> packages;
-    const auto project_name = lowercase(project);
-    const bool global = lowercase(container) == "global";
+    const auto project_name = fold_ascii_case(project);
+    const bool global = fold_ascii_case(container) == "global";
     bool has_metadata = false;
     while (!csv.empty())
     {
@@ -616,7 +623,7 @@ std::map<std::string, PakPackage> parse_io_store_listing(std::string_view csv, s
 
         listing_number(offset);
         const auto data_size = listing_number(size);
-        const auto path = lowercase(normalize_path(filename));
+        const auto path = fold_ascii_case(normalize_path(filename));
         const bool unnamed = filename.size() == type.size() + 2 && filename.starts_with('<') &&
                              filename.ends_with('>') && filename.substr(1, type.size()) == type;
         if (!unnamed && (!path.starts_with(staged_mount) ||
@@ -663,7 +670,7 @@ std::map<std::string, PakPackage> parse_io_store_listing(std::string_view csv, s
 
         const auto significant = raw_package_id.find_first_not_of('0');
         if (significant == raw_package_id.npos ||
-            lowercase(package_hash.substr(2)) != lowercase(raw_package_id.substr(significant)) ||
+            fold_ascii_case(package_hash.substr(2)) != fold_ascii_case(raw_package_id.substr(significant)) ||
             (!package_name.empty() && package_id(package_name) != id) ||
             !packages.emplace(id, PakPackage{std::string(filename), map}).second)
         {
@@ -684,7 +691,7 @@ bool package_booted(std::string_view log, std::string_view package)
     const auto id = package_id(package);
     const auto object = id.substr(id.rfind('/') + 1);
     const auto marker = "logworld: bringing world " + id + "." + object + " up for play";
-    const auto text = lowercase(log);
+    const auto text = fold_ascii_case(log);
     const auto start = text.find("logworld: bringing world ");
     return start != text.npos && std::string_view(text).substr(start).starts_with(marker) &&
            (start + marker.size() == text.size() ||

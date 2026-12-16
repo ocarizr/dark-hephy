@@ -490,6 +490,92 @@ def test_ue59_selected_container_inventory(distribution, mode):
     assert not list((work / "bad").rglob("*.zip"))
 
 
+@pytest.mark.parametrize("mode", ["pak", "iostore"])
+def test_ue59_packaged_content_detection(mode):
+    engine, work = qualification_paths("DARKHEPHY_QUALIFY_UE59_CONTENT_DETECTION")
+    descriptor = materialize(work / "p", engine=engine)
+    (work / "Build.dh").write_text(
+        f'format 2\nengine unreal {{ project = "p/{descriptor.name}" '
+        f'scenes = {{ quay = "{REQUESTED}" missing = "/Game/Maps/Missing" }} }}\n'
+        "content_policy review {\n"
+        "  editor_content = report restricted_content = report\n"
+        '  restricted_paths = ["/Engine/BasicShapes/", "/Game/Maps/", "/GAME/Materials/Shared"]\n'
+        '  allowed_paths = ["/Engine/BasicShapes/CUBE", "/Game/Maps/Requested"]\n'
+        "}\n"
+        "pipeline editor { build { role = editor } }\n"
+        "pipeline inspect {\n"
+        f'  package {{ target = "HarborGame" scenes = [@quay] container = {mode} '
+        "content_policy = @review }\n"
+        "}\n"
+        "pipeline missing {\n"
+        f'  package {{ target = "HarborGame" scenes = [@missing] container = {mode} '
+        "content_policy = @review }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    run_cli(engine, work, "editor", "run", "editor", "--out", "editor")
+    generate_maps(descriptor, engine, work / "maps")
+    with (descriptor.parent / "Config/DefaultEditor.ini").open(
+        "a", encoding="utf-8"
+    ) as config:
+        config.write(f"\n[AlwaysCookMaps]\n+Map={UNRELATED}\n")
+
+    run_cli(engine, work, "inspect", "run", "inspect", "--out", "diagnostic")
+    step = work / "diagnostic/step-1"
+    inventory = read_json(step / "inventory.json")
+    report = read_json(step / "content-report.json")
+    assert inventory["status"] == "selection-checked"
+    assert report["mode"] == "detection_only" and report["status"] == "complete"
+    assert report["container"] == inventory["container"] == mode
+    assert report["inventory"] == "inventory.json"
+    assert report["identity"] == inventory["identity"]
+    assert report["policy"] == {
+        "name": "review",
+        "editor_content": "report",
+        "restricted_content": "report",
+        "restricted_paths": [
+            "/engine/basicshapes/",
+            "/game/maps/",
+            "/game/materials/shared",
+        ],
+        "allowed_paths": ["/engine/basicshapes/cube", REQUESTED.lower()],
+    }
+    findings = {(row["package_id"], row["kind"]): row for row in report["findings"]}
+    assert list(findings) == sorted(findings)
+    cube = "/engine/basicshapes/cube"
+    assert (cube, "restricted_content") not in findings
+    assert (REQUESTED.lower(), "restricted_content") not in findings
+    assert findings[cube, "editor_content"]["matched_path"] == "/engine/basicshapes/"
+    assert findings[cube, "editor_content"]["expected"] is True
+    assert findings[SHARED.lower(), "restricted_content"]["expected"] is True
+    assert findings[UNRELATED.lower(), "restricted_content"]["expected"] is False
+    for (package, _), row in findings.items():
+        assert row["reason"] and row["severity"] == "report"
+        assert row["evidence"] == inventory["observed"][package]
+        assert (step / row["evidence"]["listing"]).is_file()
+        assert (step / "stage" / row["evidence"]["archive"]).is_file()
+
+    assert report["counts"] == {
+        "packages_scanned": len(inventory["observed"]),
+        "editor_content": sum(kind == "editor_content" for _, kind in findings),
+        "restricted_content": sum(kind == "restricted_content" for _, kind in findings),
+        "findings": len(report["findings"]),
+    }
+    assert report["counts"]["findings"] == len(findings)
+    assert "complete, diagnostic only" in (work / "inspect.stdout.log").read_text(
+        encoding="utf-8"
+    )
+    assert not list(step.rglob("*.zip"))
+
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        run_cli(engine, work, "missing", "run", "missing", "--out", "missing")
+
+    assert error.value.returncode == 1
+    incomplete = read_json(work / "missing/step-1/content-report.json")
+    assert incomplete["status"] == "incomplete"
+    assert read_json(work / "missing/step-1/inventory.json")["status"] == "failed"
+
+
 def test_harbor_strict_ue59_final():
     engine, work = qualification_paths(UE59.variable)
     verify_launcher_final(engine, work)

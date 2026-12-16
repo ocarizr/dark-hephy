@@ -11,6 +11,22 @@ namespace tests
 TEST_CLASS(UnrealTests)
 {
   public:
+    TEST_METHOD(ReviewedEditorAndPrototypeRulesKeepRuntimeAssetsOutOfFindings)
+    {
+        const dh::content::Policy policy{.editor_content = dh::content::Severity::Report};
+        for (const auto *package : {"/Engine/BasicShapes/Cube", "/Engine/BasicShapes/Sphere",
+                                    "/Engine/EditorMeshes/EditorSphere", "/Engine/EditorResources/Icon"})
+        {
+            Assert::IsTrue(dh::unreal_content_findings(policy, package).size() == 1);
+        }
+
+        for (const auto *package : {"/Engine/EngineMaterials/DefaultMaterial", "/Engine/EngineMeshes/Sphere",
+                                    "/Engine/BasicShapesExtra/Cube", "/Game/BasicShapes/Cube"})
+        {
+            Assert::IsTrue(dh::unreal_content_findings(policy, package).empty());
+        }
+    }
+
     TEST_METHOD(IoStoreAndPakAgreeOnPluginMountAndMapIdentity)
     {
         const std::string entry = "Engine/Plugins/Runtime/Waves/Content/Maps/Quay.umap";
@@ -34,6 +50,14 @@ TEST_CLASS(UnrealTests)
         const std::array<std::uint64_t, 2> partitions{1, 9};
         const auto packages = dh::parse_io_store_listing(io, "Harbor", "Harbor-Windows", 2, partitions);
         Assert::IsTrue(pak.at("/waves/maps/quay").map && packages.at("/waves/maps/quay").map);
+        const auto policy = std::get<dh::content::Policy>(dh::content::normalize_policy(
+            {.restricted_content = dh::content::Severity::Report, .restricted_paths = {"/Waves/Maps/"}}));
+        for (const auto *inventory : {&pak, &packages})
+        {
+            const auto findings = dh::unreal_content_findings(policy, inventory->begin()->first);
+            Assert::IsTrue(findings.size() == 1 && findings.front().path == "/waves/maps/");
+        }
+
         auto unsafe = io;
         unsafe.replace(unsafe.find(entry), entry.size(), "Engine/Plugins/../Waves/Content/Maps/Quay.umap");
         Assert::ExpectException<std::runtime_error>(

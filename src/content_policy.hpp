@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -33,6 +34,33 @@ struct Policy
     std::vector<std::string> allowed_paths{};
     bool operator==(const Policy &) const = default;
 };
+
+// Unreal virtual package paths are case-insensitive for policy matching.
+std::string fold_ascii_case(std::string_view path);
+
+enum class FindingKind
+{
+    EditorContent,
+    RestrictedContent,
+};
+
+std::string_view finding_kind_name(FindingKind kind);
+
+struct EditorRule
+{
+    std::string_view path, reason;
+};
+
+struct Finding
+{
+    FindingKind kind;
+    Severity severity;
+    std::string_view path, reason;
+};
+
+// The policy and editor catalog supply the storage for the returned rule evidence.
+std::vector<Finding> detect(const Policy &policy, std::string_view package,
+                            std::span<const EditorRule> editor_rules);
 
 enum class PolicyField
 {
