@@ -76,13 +76,21 @@ function Assert-NetworkScope {
                 $application = $rule | Get-NetFirewallApplicationFilter
                 $service = $rule | Get-NetFirewallServiceFilter
                 $address = $rule | Get-NetFirewallAddressFilter
-                if ($application.Program -in @('Any', 'System') -and $service.Service -in @('Any', 'LanmanServer') -and
+                # A Store package SID binds the rule to that app's traffic.
+                $packageBound = $application.Package -match '^S-1-15-2-(?:\d+-){6}\d+$'
+                if (-not $packageBound -and $application.Program -in @('Any', 'System') -and
+                    $service.Service -in @('Any', 'LanmanServer') -and
                     ($rule.Profile -ne 'Private' -or @($address.RemoteAddress).Count -ne 1 -or
-                    @($address.RemoteAddress)[0] -notin @($BuildAddress, "$BuildAddress/32"))) { $rule }
+                    @($address.RemoteAddress)[0] -notin @($BuildAddress, "$BuildAddress/32"))) {
+                    "Review existing TCP 445 allow rule locally: $($rule.DisplayName) [$($rule.Name)]; " +
+                        "Profile=$($rule.Profile); Port=$($port.LocalPort -join ','); " +
+                        "Program=$($application.Program); Service=$($service.Service); " +
+                        "RemoteAddress=$($address.RemoteAddress -join ',')"
+                }
             }
         })
     if ($broad.Count) {
-        $broad | ForEach-Object { Write-Warning "Review existing TCP 445 allow rule locally: $($_.Name)" }
+        $broad | ForEach-Object { Write-Warning $_ }
         throw 'An existing TCP 445 allow rule can exceed the requested scope. Review it in Windows Firewall before setup.'
     }
 }

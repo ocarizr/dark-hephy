@@ -94,9 +94,18 @@ def test_ipv4_scope_and_firewall_port_matching():
 
 
 @pytest.mark.parametrize(
-    "remote, category, enabled, inbound, inbound_rules, local_rules, expected",
+    "remote, category, enabled, inbound, inbound_rules, local_rules, expected, package",
     [
-        ("192.168.1.20", "Private", "True", "Block", "True", "True", "preflight-pass"),
+        (
+            "192.168.1.20",
+            "Private",
+            "True",
+            "Block",
+            "True",
+            "True",
+            "preflight-pass",
+            "Any",
+        ),
         (
             "Any",
             "Private",
@@ -105,6 +114,7 @@ def test_ipv4_scope_and_firewall_port_matching():
             "True",
             "True",
             "can exceed the requested scope",
+            "Any",
         ),
         (
             "Any",
@@ -114,6 +124,7 @@ def test_ipv4_scope_and_firewall_port_matching():
             "True",
             "True",
             "interface index 1 with network category 'Public'",
+            "Any",
         ),
         (
             "Any",
@@ -123,6 +134,7 @@ def test_ipv4_scope_and_firewall_port_matching():
             "True",
             "True",
             "Private (Enabled=False, DefaultInboundAction=Block)",
+            "Any",
         ),
         (
             "Any",
@@ -132,6 +144,7 @@ def test_ipv4_scope_and_firewall_port_matching():
             "True",
             "True",
             "Private (Enabled=True, DefaultInboundAction=Allow)",
+            "Any",
         ),
         (
             "Any",
@@ -141,12 +154,32 @@ def test_ipv4_scope_and_firewall_port_matching():
             "True",
             "False",
             "AllowLocalFirewallRules=False",
+            "Any",
         ),
-        ("Any", "Private", "True", "Block", "False", "True", "AllowInboundRules=False"),
+        (
+            "Any",
+            "Private",
+            "True",
+            "Block",
+            "False",
+            "True",
+            "AllowInboundRules=False",
+            "Any",
+        ),
+        (
+            "Any",
+            "Private",
+            "True",
+            "Block",
+            "True",
+            "True",
+            "preflight-pass",
+            "S-1-15-2-4292807980-2381230043-3108820062-1451069988-2614848061-670482394-695399705",
+        ),
     ],
 )
 def test_host_preflight_with_mocked_network(
-    remote, category, enabled, inbound, inbound_rules, local_rules, expected
+    remote, category, enabled, inbound, inbound_rules, local_rules, expected, package
 ):
     script = ps_literal(KIT / "Set-QualificationShare.ps1")
     module = ps_literal(KIT / "QualificationShare.psm1")
@@ -158,9 +191,9 @@ def test_host_preflight_with_mocked_network(
         "function Get-ItemProperty { @{ EditionID='Professional' } }; "
         "function Test-Path { $false }; function Get-LocalUser {}; function Get-SmbShare {}; "
         "function Get-NetFirewallRule { param($PolicyStore, $Enabled, $Direction, $Action) "
-        "if ($PolicyStore -eq 'ActiveStore') { [pscustomobject]@{ Name='fixture'; Profile='Private' } } }; "
+        "if ($PolicyStore -eq 'ActiveStore') { [pscustomobject]@{ Name='fixture'; DisplayName='Test rule'; Profile='Private' } } }; "
         "function Get-NetFirewallPortFilter { @{ Protocol='TCP'; LocalPort='445' } }; "
-        "function Get-NetFirewallApplicationFilter { @{ Program='System' } }; "
+        f"function Get-NetFirewallApplicationFilter {{ @{{ Program='Any'; Package='{package}' }} }}; "
         "function Get-NetFirewallServiceFilter { @{ Service='LanmanServer' } }; "
         f"function Get-NetFirewallAddressFilter {{ @{{ RemoteAddress='{remote}' }} }}; "
         "function Get-NetIPAddress { @{ AddressState='Preferred'; PrefixLength=24; InterfaceIndex=1 } }; "
