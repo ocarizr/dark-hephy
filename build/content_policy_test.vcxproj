@@ -1,0 +1,9 @@
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup Label="Globals"><ProjectGuid>{670D0A84-F70C-4538-8279-7BE71EB83218}</ProjectGuid><NativeKind>DynamicLibrary</NativeKind><ProjectSubType>NativeUnitTestProject</ProjectSubType></PropertyGroup>
+  <Import Project="native-common.props" />
+  <ItemGroup>
+    <ClCompile Include="../tests/content_policy_test.cpp" />
+    <ProjectReference Include="content_policy.vcxproj"><Project>{670D0A84-F70C-4538-8279-7BE71EB83217}</Project></ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

@@ -45,6 +45,18 @@ struct ResolvedScene
     bool operator==(const ResolvedScene &) const = default;
 };
 
+struct ResolvedContentPolicy
+{
+    std::string name;
+    content::Policy policy;
+    SourceLocation source;
+    bool operator==(const ResolvedContentPolicy &) const = default;
+};
+
+std::optional<ResolvedContentPolicy> resolve_content_policy(
+    const Definition &file, const std::optional<ContentPolicyReference> &reference);
+void require_content_policy_execution_supported(const Definition &file, std::string_view workflow);
+
 struct ResolvedPackageOptions
 {
     std::vector<ResolvedScene> scenes;
@@ -53,6 +65,7 @@ struct ResolvedPackageOptions
     std::optional<std::string> name{};
     std::optional<std::string> source_revision{};
     std::optional<PackageArchive> archive{};
+    std::optional<ResolvedContentPolicy> content_policy{};
     bool operator==(const ResolvedPackageOptions &) const = default;
 };
 

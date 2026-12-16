@@ -26,6 +26,62 @@ dh::Definition qa_definition()
 TEST_CLASS(WorkflowTests)
 {
   public:
+    TEST_METHOD(ContentPoliciesBindPerPackageAndGuardAllEffects)
+    {
+        const auto definition = dh::parse(R"(format 2
+engine studio { project = "Harbor.uproject" scenes = { harbor = "/Game/Maps/Harbor" } }
+pipeline qa {
+    setup
+    package { configuration = shipping scenes = [@harbor] strict = true content_policy = @prototype }
+}
+pipeline production {
+    let selected = @production
+    package { configuration = development content_policy = $selected }
+    package { content_policy = @prototype }
+    package
+}
+content_policy prototype {
+    editor_content = report
+    restricted_content = report
+    restricted_paths = ["/Game/Temporary/"]
+    allowed_paths = ["/game/temporary/Keep"]
+}
+content_policy production { editor_content = block }
+)");
+        dh::validate_bindings(definition, dh::HostTarget::Windows);
+        const dh::PlanningOptions options{
+            .qualify_build = [](const auto &, const auto &) { return "Harbor"; }};
+        const auto qa = dh::plan(definition, "qa", adapters, dh::HostTarget::Windows, options);
+        const auto production =
+            dh::plan(definition, "production", adapters, dh::HostTarget::Windows, options);
+        Assert::IsTrue(qa.steps()[1].package.strict == true);
+        Assert::IsTrue(qa.steps()[1].package.content_policy->name == "prototype");
+        Assert::IsTrue(production.steps()[0].package.content_policy->policy.editor_content ==
+                       dh::content::Severity::Block);
+        Assert::IsTrue(production.steps()[1].package.content_policy->policy ==
+                       qa.steps()[1].package.content_policy->policy);
+        Assert::IsFalse(production.steps()[2].package.content_policy.has_value());
+        bool effect = false;
+        try
+        {
+            dh::execute_plan(
+                qa,
+                [&](const auto &, size_t) {
+                    effect = true;
+                    return 0;
+                },
+                [&](const auto &) { effect = true; });
+            Assert::Fail(L"Expected the content policy execution guard");
+        }
+        catch (const std::invalid_argument &error)
+        {
+            Assert::IsTrue(std::string_view(error.what()).find("content policy enforcement is unavailable") !=
+                           std::string_view::npos);
+        }
+
+        Assert::IsFalse(effect);
+    }
+
     TEST_METHOD(PackageNamesUseEachProductAndPublicParameter)
     {
         const auto definition = dh::parse(R"(format 2
