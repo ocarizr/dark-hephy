@@ -40,6 +40,7 @@ enum class StoreField
     Path,
     Transfer,
     Latest,
+    Credential,
 };
 
 enum class PublishField
@@ -89,7 +90,8 @@ constexpr build::TargetPlatform build_platforms[]{build::TargetPlatform::Windows
 constexpr FieldSpec<StoreField> store_fields[]{{StoreField::Provider, "provider"},
                                                {StoreField::Path, "path"},
                                                {StoreField::Transfer, "transfer"},
-                                               {StoreField::Latest, "latest"}};
+                                               {StoreField::Latest, "latest"},
+                                               {StoreField::Credential, "credential"}};
 constexpr FieldSpec<PublishField> publish_fields[]{{PublishField::To, "to"},
                                                    {PublishField::Archive, "archive"}};
 
@@ -501,12 +503,24 @@ class Reader
                 json_object([&](const std::string &name) {
                     std::string root;
                     json_object([&](const std::string &field) {
-                        if (field != "allowedRoot")
+                        if (field == "allowedRoot")
+                        {
+                            root = quoted();
+                        }
+                        else if (field == "credential")
+                        {
+                            auto alias = quoted();
+                            if (!valid_identifier(alias))
+                            {
+                                fail("invalid profile store credential alias");
+                            }
+
+                            result.smb_credentials.emplace(name, std::move(alias));
+                        }
+                        else
                         {
                             fail("unknown profile store field: " + field);
                         }
-
-                        root = quoted();
                     });
                     if (root.empty())
                     {
@@ -1265,6 +1279,17 @@ class Reader
             if (!explicit_values() && (field == StoreField::Transfer || field == StoreField::Latest))
             {
                 fail(field == StoreField::Transfer ? "unknown field: transfer" : "unknown field: latest");
+            }
+
+            if (field == StoreField::Credential)
+            {
+                if (!explicit_values())
+                {
+                    fail("unknown field: credential");
+                }
+
+                result.credential = reference_value("a secret input reference");
+                continue;
             }
 
             if (field == StoreField::Transfer)

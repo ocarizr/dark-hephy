@@ -39,6 +39,7 @@ struct HostProfile
 {
     std::set<std::string, std::less<>> effects;
     std::map<std::string, std::string, std::less<>> allowed_roots;
+    std::map<std::string, std::string, std::less<>> smb_credentials{};
     provisioning::Grants preparation;
     std::optional<SecretAccess> secrets;
     provisioning::MachineInstallPolicy machine_install;

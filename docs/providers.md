@@ -59,6 +59,26 @@ The provider serializes publishers with an exclusive byte-range lock. It checks 
 
 Copy is the default. Move verifies and commits the same destination bytes, completes any latest update, then deletes only the original file identity of the disposable ZIP export. The source stage and build evidence remain available. If the OS denies ZIP cleanup after commit, the CLI reports that cleanup is pending and returns the committed receipt. A retry can reconcile a committed move with its ZIP already gone. A later publish step can regenerate an export from the verified stage.
 
+#### Explicit UNC authentication
+
+Omit the `credential` field when the worker already has access through a drive mapping or its Windows session. To sign in with separate outbound credentials, declare a secret input and reference it on the UNC archive store.
+
+~~~dh
+secret_store worker_secrets { provider = azure_key_vault }
+secret qa_login { store = @worker_secrets }
+
+store qa {
+    provider = directory
+    path = "//fileserver/qa/Harbor"
+    credential = @qa_login
+    latest = true
+}
+~~~
+
+The operator profile must grant `read_secret` and `publish`, in addition to the normal run effects. Its `stores.qa` entry specifies the UNC `allowedRoot` and `"credential": "qa_login"`. Give the matching `secretAccess` grant the exact definition, workflow and publish step ordinal, with `"consumer": "smb"`. Use the existing Azure Key Vault or AWS Secrets Manager fields to pin a secret version. The text value is a JSON object with `username` and `password`. The account can be a Windows `DOMAIN\user` or a user principal name. Keep the operator profile, worker script and Python interpreter outside the project checkout.
+
+Planning checks the permitted path and identifies the secret alias without resolving the remote share or fetching the secret. At publication the trusted secret worker sends the credential through a private process pipe. Dark Hephy opens an isolated Windows network logon for the UNC operation and releases it when publication ends. This mode requires a locally staged project and run output. It creates no drive mapping and accepts no credentials in paths, public parameters or command arguments. [Secret store and profile details](secret-stores.md)
+
 ### Directory QA drops
 
 The CLI publishes strict selected-scene Win64 Game packages with legacy Pak on a qualified Unreal Launcher installation. Development, Shipping and DebugGame can publish. Development and DebugGame can also require boot verification. Each publish binds to its nearest preceding package step, whose strict setting must resolve to true. After a successful strict comparison and any requested boot check, the producer supplies the selected scene IDs, optional boot evidence and staged file inventory. Publication checks the product and resolved build against the plan before calling the directory provider. Client and Server packages, Editor bundles and tool bundles require their own qualified producers before they can publish.

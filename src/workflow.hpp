@@ -56,14 +56,6 @@ struct ResolvedPackageOptions
     bool operator==(const ResolvedPackageOptions &) const = default;
 };
 
-struct PublishEffect
-{
-    artifacts::PublicationRequest request;
-    std::string path;
-    size_t package_step; // One-based, as in the run evidence.
-    bool operator==(const PublishEffect &) const = default;
-};
-
 struct ResolvedBuild
 {
     build::BuildSpecification specification;
@@ -78,6 +70,15 @@ struct SecretBinding
     std::string store;
     SecretProvider provider;
     bool operator==(const SecretBinding &) const = default;
+};
+
+struct PublishEffect
+{
+    artifacts::PublicationRequest request;
+    std::string path;
+    size_t package_step; // One-based, as in the run evidence.
+    std::optional<SecretBinding> credential{};
+    bool operator==(const PublishEffect &) const = default;
 };
 
 struct ResolvedStep

@@ -209,6 +209,8 @@ Receipt publish_verified(PublicationProvider &provider, const PublicationRequest
 
 std::string json_string(std::string_view value);
 std::string identity_json(const build::Identity &identity);
+std::filesystem::path authorize_destination(const std::filesystem::path &base,
+                                            const std::filesystem::path &root, std::string_view configured);
 std::filesystem::path resolve_destination(const std::filesystem::path &base,
                                           const std::filesystem::path &root, std::string_view configured);
 bool contains_path(const std::filesystem::path &root, const std::filesystem::path &candidate);

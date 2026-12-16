@@ -1573,7 +1573,7 @@ bool contains_physical_path(const fs::path &root, const fs::path &candidate)
     return false;
 }
 
-fs::path resolve_destination(const fs::path &base, const fs::path &root, std::string_view configured)
+fs::path authorize_destination(const fs::path &base, const fs::path &root, std::string_view configured)
 {
     if (configured.empty() || configured.find('\\') != std::string_view::npos ||
         configured.starts_with("//?/") || configured.starts_with("//./"))
@@ -1595,12 +1595,19 @@ fs::path resolve_destination(const fs::path &base, const fs::path &root, std::st
 
     const auto destination = (base / path).make_preferred();
     const auto anchor = root.lexically_normal().make_preferred();
-    check_directories(anchor, true);
     if (!contains_path(anchor, destination))
     {
         throw std::invalid_argument("Artifact destination is outside the allowed root: " + utf8(destination));
     }
 
+    return destination;
+}
+
+fs::path resolve_destination(const fs::path &base, const fs::path &root, std::string_view configured)
+{
+    const auto destination = authorize_destination(base, root, configured);
+    const auto anchor = root.lexically_normal().make_preferred();
+    check_directories(anchor, true);
     check_directories(destination, false);
     auto resolved = fs::weakly_canonical(destination).make_preferred();
     const auto canonical_anchor = fs::canonical(anchor).make_preferred();

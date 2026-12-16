@@ -72,7 +72,7 @@ std::wstring environment_block(const UnrealProcessContext &context)
 
 int launch(const fs::path &exe, const std::vector<std::string> &args, const UnrealProcessContext &context,
            const fs::path &log, unsigned timeout_ms, const fs::path &working_directory,
-           std::string_view windows_command_tail, ProcessOutput output)
+           std::string_view windows_command_tail, ProcessOutput output, std::span<std::byte> private_response)
 {
     if (context.cancelled && context.cancelled())
     {
@@ -80,6 +80,12 @@ int launch(const fs::path &exe, const std::vector<std::string> &args, const Unre
     }
 
 #ifdef _WIN32
+    if (!private_response.empty() && (output != ProcessOutput::Discard || !log.empty() || timeout_ms == 0))
+    {
+        throw std::invalid_argument(
+            "Private process responses require a timeout and discarded diagnostic streams");
+    }
+
     auto environment = environment_block(context);
     auto quote = [](const std::wstring &value) {
         std::wstring out = L"\"";
@@ -115,6 +121,8 @@ int launch(const fs::path &exe, const std::vector<std::string> &args, const Unre
     const bool discard = output == ProcessOutput::Discard;
     HANDLE capture = INVALID_HANDLE_VALUE;
     HANDLE input = INVALID_HANDLE_VALUE;
+    HANDLE pipe_read = nullptr;
+    HANDLE pipe_write = nullptr;
     if (!log.empty() || discard)
     {
         SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
@@ -141,8 +149,23 @@ int launch(const fs::path &exe, const std::vector<std::string> &args, const Unre
             }
         }
 
+        if (!private_response.empty() &&
+            (!CreatePipe(&pipe_read, &pipe_write, &attributes, static_cast<DWORD>(private_response.size())) ||
+             !SetHandleInformation(pipe_read, HANDLE_FLAG_INHERIT, 0)))
+        {
+            CloseHandle(capture);
+            CloseHandle(input);
+            if (pipe_read)
+            {
+                CloseHandle(pipe_read);
+                CloseHandle(pipe_write);
+            }
+
+            throw std::runtime_error("Could not open the private process response pipe");
+        }
+
         startup.dwFlags = STARTF_USESTDHANDLES;
-        startup.hStdOutput = capture;
+        startup.hStdOutput = pipe_write ? pipe_write : capture;
         startup.hStdError = capture;
         startup.hStdInput = discard ? input : nullptr;
     }
@@ -165,8 +188,18 @@ int launch(const fs::path &exe, const std::vector<std::string> &args, const Unre
         CloseHandle(capture);
     }
 
+    if (pipe_write)
+    {
+        CloseHandle(pipe_write);
+    }
+
     if (!started)
     {
+        if (pipe_read)
+        {
+            CloseHandle(pipe_read);
+        }
+
         throw std::runtime_error("Could not start " + exe.string());
     }
 
@@ -184,9 +217,25 @@ int launch(const fs::path &exe, const std::vector<std::string> &args, const Unre
     }
 
     CloseHandle(process.hProcess);
+    if (pipe_read)
+    {
+        DWORD available = 0;
+        DWORD count = 0;
+        if (code == 0 &&
+            (!PeekNamedPipe(pipe_read, nullptr, 0, nullptr, &available, nullptr) || !available ||
+             available >= private_response.size() ||
+             !ReadFile(pipe_read, private_response.data(), available, &count, nullptr) || count != available))
+        {
+            code = 1;
+        }
+
+        CloseHandle(pipe_read);
+    }
+
     return static_cast<int>(code);
 #else
-    if (timeout_ms != 0 || !working_directory.empty() || !windows_command_tail.empty())
+    if (timeout_ms != 0 || !working_directory.empty() || !windows_command_tail.empty() ||
+        !private_response.empty())
     {
         throw std::logic_error("This Unreal invocation mode is unavailable on this host");
     }

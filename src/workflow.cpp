@@ -530,11 +530,11 @@ std::optional<artifacts::ArchivePublication> bind_archive_publication(const Step
         return store ? store->archive : artifacts::ArchivePublication{};
     }
 
-    if (store && store->archive != artifacts::ArchivePublication{})
+    if (store && (store->archive != artifacts::ArchivePublication{} || store->credential))
     {
         throw std::invalid_argument(
             at_source(step.publish_to->source,
-                      "directory transfer = move or latest = true requires archive publication"));
+                      "directory transfer = move, latest = true or credential requires archive publication"));
     }
 
     return {};
@@ -702,14 +702,8 @@ build::BuildSpecification bind_build_request(const Step &step, HostTarget host)
     }
 }
 
-SecretBinding bind_secret(const Definition &file, const Step &step)
+SecretBinding bind_secret(const Definition &file, const Located<std::string> &reference)
 {
-    if (!step.secret_input)
-    {
-        throw std::invalid_argument("consume_secret requires an input reference");
-    }
-
-    const auto &reference = *step.secret_input;
     const auto secret = file.secret_inputs.find(reference.value);
     if (secret == file.secret_inputs.end())
     {
@@ -725,6 +719,16 @@ SecretBinding bind_secret(const Definition &file, const Step &step)
     }
 
     return {secret->first, store->first, store->second.value};
+}
+
+SecretBinding bind_secret(const Definition &file, const Step &step)
+{
+    if (!step.secret_input)
+    {
+        throw std::invalid_argument("consume_secret requires an input reference");
+    }
+
+    return bind_secret(file, *step.secret_input);
 }
 
 void validate_workflow_steps(const Definition &file, const std::vector<Step> &steps, HostTarget host)
@@ -788,6 +792,11 @@ void validate_bindings(const Definition &file, HostTarget host)
             throw std::invalid_argument(
                 at_source(store.provider.source,
                           "unsupported store provider for " + name + ": " + store.provider.value));
+        }
+
+        if (store.credential)
+        {
+            bind_secret(file, *store.credential);
         }
     }
 
@@ -1094,6 +1103,10 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
                                bind_archive_publication(step, &steps[package_step - 1], &store->second)},
                               store->second.path.value,
                               package_step};
+            if (store->second.credential)
+            {
+                resolved.publish->credential = bind_secret(file, *store->second.credential);
+            }
         }
 
         if (step.operation == Operation::ConsumeSecret)

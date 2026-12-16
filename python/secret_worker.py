@@ -1,5 +1,6 @@
 """Operator-installed read-only secret retrieval and isolated child invocation."""
 
+import json
 import logging
 import os
 from pathlib import Path
@@ -140,6 +141,61 @@ def consume(provider, scope, identifier, version, consumer, identity=""):
         return CONSUMER_FAILURE
 
 
+def smb_credential_response(value):
+    credentials = json.loads(value)
+    if not isinstance(credentials, dict) or set(credentials) != {
+        "username",
+        "password",
+    }:
+        raise ValueError("Invalid SMB credential object")
+
+    account = credentials["username"]
+    password = credentials["password"]
+    if not all(
+        isinstance(field, str) and field and "\0" not in field
+        for field in (account, password)
+    ):
+        raise ValueError("Invalid SMB credential fields")
+
+    domain, separator, user = account.partition("\\")
+    if not separator:
+        user, domain = domain, ""
+
+    if not user or "\\" in user or (separator and not domain):
+        raise ValueError("Invalid Windows account")
+
+    response = f"{user}\0{domain}\0{password}\0".encode("utf-16-le")
+    if len(response) >= 2048:
+        raise ValueError("SMB credential exceeds the private channel limit")
+
+    return response
+
+
+def respond_smb(provider, scope, identifier, version, identity):
+    if os.name != "nt":
+        return READ_FAILURE
+
+    import ctypes
+    import msvcrt
+
+    get_file_type = ctypes.windll.kernel32.GetFileType
+    get_file_type.argtypes = [ctypes.c_void_p]
+    get_file_type.restype = ctypes.c_uint32
+    file_type_pipe = 3
+    if get_file_type(msvcrt.get_osfhandle(sys.stdout.fileno())) != file_type_pipe:
+        return READ_FAILURE
+
+    try:
+        response = smb_credential_response(
+            read_secret(provider, scope, identifier, version, identity)
+        )
+        sys.stdout.buffer.write(response)
+        sys.stdout.buffer.flush()
+        return 0
+    except Exception:
+        return READ_FAILURE
+
+
 def main(args):
     logging.disable(logging.CRITICAL)
     os.chdir(Path(__file__).resolve().parent)
@@ -152,6 +208,9 @@ def main(args):
 
         print("Secret read probe passed")
         return 0
+
+    if len(args) == 6 and args[0] == "--smb":
+        return respond_smb(*args[1:])
 
     if len(args) != 6:
         return READ_FAILURE

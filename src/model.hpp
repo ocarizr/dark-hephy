@@ -307,6 +307,7 @@ struct StoreResource
     Located<std::string> provider;
     Located<std::string> path;
     artifacts::ArchivePublication archive{};
+    std::optional<Located<std::string>> credential{};
 };
 
 enum class SecretProvider
