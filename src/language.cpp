@@ -38,11 +38,15 @@ enum class StoreField
 {
     Provider,
     Path,
+    Transfer,
+    Latest,
+    Credential,
 };
 
 enum class PublishField
 {
     To,
+    Archive,
 };
 
 enum class EnvironmentMember
@@ -84,8 +88,12 @@ constexpr build::TargetPlatform build_platforms[]{build::TargetPlatform::Windows
                                                   build::TargetPlatform::Linux, build::TargetPlatform::MacOS};
 
 constexpr FieldSpec<StoreField> store_fields[]{{StoreField::Provider, "provider"},
-                                               {StoreField::Path, "path"}};
-constexpr FieldSpec<PublishField> publish_fields[]{{PublishField::To, "to"}};
+                                               {StoreField::Path, "path"},
+                                               {StoreField::Transfer, "transfer"},
+                                               {StoreField::Latest, "latest"},
+                                               {StoreField::Credential, "credential"}};
+constexpr FieldSpec<PublishField> publish_fields[]{{PublishField::To, "to"},
+                                                   {PublishField::Archive, "archive"}};
 
 constexpr FieldSpec<EnvironmentMember> environment_members[]{{EnvironmentMember::Extends, "extends"},
                                                              {EnvironmentMember::Tool, "tool"},
@@ -495,12 +503,24 @@ class Reader
                 json_object([&](const std::string &name) {
                     std::string root;
                     json_object([&](const std::string &field) {
-                        if (field != "allowedRoot")
+                        if (field == "allowedRoot")
+                        {
+                            root = quoted();
+                        }
+                        else if (field == "credential")
+                        {
+                            auto alias = quoted();
+                            if (!valid_identifier(alias))
+                            {
+                                fail("invalid profile store credential alias");
+                            }
+
+                            result.smb_credentials.emplace(name, std::move(alias));
+                        }
+                        else
                         {
                             fail("unknown profile store field: " + field);
                         }
-
-                        root = quoted();
                     });
                     if (root.empty())
                     {
@@ -1077,7 +1097,7 @@ class Reader
             }
             else if (step.operation == Operation::Publish)
             {
-                step.publish_to = publish();
+                publish(step);
             }
             else if (step.operation == Operation::ConsumeSecret)
             {
@@ -1256,6 +1276,42 @@ class Reader
         while (!remaining().starts_with("}"))
         {
             const auto field = read_field(store_fields, seen);
+            if (!explicit_values() && (field == StoreField::Transfer || field == StoreField::Latest))
+            {
+                fail(field == StoreField::Transfer ? "unknown field: transfer" : "unknown field: latest");
+            }
+
+            if (field == StoreField::Credential)
+            {
+                if (!explicit_values())
+                {
+                    fail("unknown field: credential");
+                }
+
+                result.credential = reference_value("a secret input reference");
+                continue;
+            }
+
+            if (field == StoreField::Transfer)
+            {
+                using artifacts::DirectoryTransfer;
+                const auto transfer = identifier_value("a bare directory transfer mode");
+                if (transfer.value != "copy" && transfer.value != "move")
+                {
+                    fail("unknown directory transfer: " + transfer.value, transfer.source);
+                }
+
+                result.archive.transfer =
+                    transfer.value == "move" ? DirectoryTransfer::Move : DirectoryTransfer::Copy;
+                continue;
+            }
+
+            if (field == StoreField::Latest)
+            {
+                result.archive.latest = boolean_value().value;
+                continue;
+            }
+
             auto value = field == StoreField::Provider && explicit_values()
                              ? identifier_value("a bare store provider ID")
                              : string_field();
@@ -1289,24 +1345,68 @@ class Reader
         return result;
     }
 
-    Located<std::string> publish()
+    void publish(Step &step)
     {
         expect("{");
         std::set<PublishField> seen;
-        if (explicit_values() && remaining().starts_with('}'))
+        while (!explicit_values() || !remaining().starts_with('}'))
+        {
+            const auto field = read_field(publish_fields, seen);
+            if (field == PublishField::To)
+            {
+                step.publish_to = reference_field("a store reference");
+            }
+            else
+            {
+                if (!explicit_values())
+                {
+                    fail("unknown field: archive");
+                }
+
+                step.publish_archive = zip_format();
+            }
+
+            if (!explicit_values())
+            {
+                break;
+            }
+        }
+
+        if (!step.publish_to)
         {
             fail("missing required field: to");
         }
 
-        Located<std::string> to;
-        do
-        {
-            read_field(publish_fields, seen);
-            to = reference_field("a store reference");
-        } while (explicit_values() && !remaining().starts_with('}'));
-
         expect("}");
-        return to;
+    }
+
+    Located<PackageArchive> zip_format()
+    {
+        const auto literal = identifier_value("a bare archive format");
+        if (literal.value != "zip")
+        {
+            fail("unknown package archive format: " + literal.value, literal.source);
+        }
+
+        return {PackageArchive::Zip, literal.source};
+    }
+
+    Located<bool> boolean_value()
+    {
+        const auto start = location();
+        if (explicit_values() && value_kind() != SourceToken::Boolean)
+        {
+            wrong_type("a boolean");
+        }
+
+        const bool value = remaining().starts_with("true");
+        if (!value && !remaining().starts_with("false"))
+        {
+            fail("expected a boolean", start);
+        }
+
+        expect(value ? "true" : "false");
+        return {value, span(start, SourceToken::Boolean)};
     }
 
     template <typename Value, size_t N>
@@ -1398,13 +1498,7 @@ class Reader
                 step.package.boot = reference_field("a scene reference");
                 break;
             case BuildStepField::Archive: {
-                const auto literal = identifier_value("a bare archive format");
-                if (literal.value != "zip")
-                {
-                    fail("unknown package archive format: " + literal.value, literal.source);
-                }
-
-                step.package.archive = Located<PackageArchive>{PackageArchive::Zip, literal.source};
+                step.package.archive = zip_format();
                 break;
             }
             case BuildStepField::Name: {
@@ -1419,20 +1513,7 @@ class Reader
                     break;
                 }
 
-                const auto start = location();
-                if (explicit_values() && value_kind() != SourceToken::Boolean)
-                {
-                    wrong_type("a boolean");
-                }
-
-                const bool value = remaining().starts_with("true");
-                if (!value && !remaining().starts_with("false"))
-                {
-                    fail("expected a boolean", start);
-                }
-
-                expect(value ? "true" : "false");
-                step.package.strict = Located<bool>{value, span(start, SourceToken::Boolean)};
+                step.package.strict = boolean_value();
                 break;
             }
             }

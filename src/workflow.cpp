@@ -514,6 +514,31 @@ void require_game_package_producer(const Step &publication, const Step *package)
                       "publish requires the nearest preceding package to use strict = true"));
     }
 }
+
+std::optional<artifacts::ArchivePublication> bind_archive_publication(const Step &step, const Step *package,
+                                                                      const StoreResource *store)
+{
+    if (step.publish_archive)
+    {
+        if (!package || !package->package.archive)
+        {
+            throw std::invalid_argument(
+                at_source(step.publish_archive->source,
+                          "archive publication requires archive = zip on the nearest preceding package"));
+        }
+
+        return store ? store->archive : artifacts::ArchivePublication{};
+    }
+
+    if (store && (store->archive != artifacts::ArchivePublication{} || store->credential))
+    {
+        throw std::invalid_argument(
+            at_source(step.publish_to->source,
+                      "directory transfer = move, latest = true or credential requires archive publication"));
+    }
+
+    return {};
+}
 } // namespace
 
 build::Identity ResolvedBuild::identity(std::string_view engine) const
@@ -677,14 +702,8 @@ build::BuildSpecification bind_build_request(const Step &step, HostTarget host)
     }
 }
 
-SecretBinding bind_secret(const Definition &file, const Step &step)
+SecretBinding bind_secret(const Definition &file, const Located<std::string> &reference)
 {
-    if (!step.secret_input)
-    {
-        throw std::invalid_argument("consume_secret requires an input reference");
-    }
-
-    const auto &reference = *step.secret_input;
     const auto secret = file.secret_inputs.find(reference.value);
     if (secret == file.secret_inputs.end())
     {
@@ -700,6 +719,16 @@ SecretBinding bind_secret(const Definition &file, const Step &step)
     }
 
     return {secret->first, store->first, store->second.value};
+}
+
+SecretBinding bind_secret(const Definition &file, const Step &step)
+{
+    if (!step.secret_input)
+    {
+        throw std::invalid_argument("consume_secret requires an input reference");
+    }
+
+    return bind_secret(file, *step.secret_input);
 }
 
 void validate_workflow_steps(const Definition &file, const std::vector<Step> &steps, HostTarget host)
@@ -722,8 +751,10 @@ void validate_workflow_steps(const Definition &file, const std::vector<Step> &st
         }
         else if (step.operation == Operation::Publish)
         {
-            bind_publish_store(file, step);
-            require_game_package_producer(step, package_step ? &steps[package_step - 1] : nullptr);
+            const auto store = bind_publish_store(file, step);
+            const auto *package = package_step ? &steps[package_step - 1] : nullptr;
+            require_game_package_producer(step, package);
+            bind_archive_publication(step, package, store == file.stores.end() ? nullptr : &store->second);
         }
         else if (step.operation == Operation::ConsumeSecret)
         {
@@ -761,6 +792,11 @@ void validate_bindings(const Definition &file, HostTarget host)
             throw std::invalid_argument(
                 at_source(store.provider.source,
                           "unsupported store provider for " + name + ": " + store.provider.value));
+        }
+
+        if (store.credential)
+        {
+            bind_secret(file, *store.credential);
         }
     }
 
@@ -1061,10 +1097,16 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
             }
 
             auto identity = producer.build.value().identity(adapter.provider);
-            resolved.publish = PublishEffect{{store->first, artifacts::GamePackage{identity.role},
-                                              std::move(identity), producer.package.name},
-                                             store->second.path.value,
-                                             package_step};
+            resolved.publish =
+                PublishEffect{{store->first, artifacts::GamePackage{identity.role}, std::move(identity),
+                               producer.package.name,
+                               bind_archive_publication(step, &steps[package_step - 1], &store->second)},
+                              store->second.path.value,
+                              package_step};
+            if (store->second.credential)
+            {
+                resolved.publish->credential = bind_secret(file, *store->second.credential);
+            }
         }
 
         if (step.operation == Operation::ConsumeSecret)

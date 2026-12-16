@@ -4441,3 +4441,125 @@ def test_archive_selection_requires_format_two_and_strict_package(
     )
     assert result.returncode == 2
     assert diagnostic in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("package", "publication", "options", "diagnostic"),
+    [
+        ("archive = zip", "archive = zip", "transfer = move latest = true", ""),
+        ("archive = zip", "archive = zip", "transfer = copy latest = false", ""),
+        (
+            "",
+            "archive = zip",
+            "",
+            "requires archive = zip on the nearest preceding package",
+        ),
+        ("archive = zip", "", "transfer = move", "requires archive publication"),
+        ("archive = zip", "", "latest = true", "requires archive publication"),
+        (
+            "archive = zip",
+            "archive = zip",
+            "transfer = hardlink",
+            "unknown directory transfer",
+        ),
+        ("archive = zip", "archive = zip", 'latest = "true"', "boolean"),
+    ],
+)
+def test_directory_archive_publication_options(
+    tmp_path, run, monkeypatch, package, publication, options, diagnostic
+):
+    monkeypatch.delenv("DARKHEPHY_PROFILE", raising=False)
+    (tmp_path / "Build.dh").write_text(
+        'format 2\nengine unreal { project = "Harbor.uproject" '
+        'scenes = { quay = "/Game/Maps/Quay" } }\n'
+        f'store qa {{ provider = directory path = "drops" {options} }}\n'
+        f"pipeline qa {{ package {{ scenes = [@quay] strict = true {package} }} "
+        f"publish {{ to = @qa {publication} }} }}\n",
+        encoding="utf-8",
+    )
+    if diagnostic:
+        binary = Path(os.environ["DARKHEPHY_BINARY"]).resolve(strict=True)
+        result = subprocess.run(
+            [binary, "check"], cwd=tmp_path, capture_output=True, text=True, timeout=15
+        )
+        assert result.returncode == 2
+        assert diagnostic in result.stderr
+    else:
+        assert run("check", stderr="") == "Definition valid\n"
+        profile = tmp_path / "profile.json"
+        profile.write_text(json.dumps({"schema": 1, "effects": ["read"], "stores": {}}))
+        monkeypatch.setenv("DARKHEPHY_PROFILE", str(profile))
+        run(
+            "check", code=2, stderr="Operator profile denies publication to store: qa\n"
+        )
+
+    assert not (tmp_path / "drops").exists()
+
+
+def test_smb_credential_binding_requires_an_exact_operator_grant(
+    tmp_path, monkeypatch, run
+):
+    if sys.platform != "win32":
+        pytest.skip("Explicit SMB credentials require Windows")
+
+    definition = tmp_path / "Build.dh"
+    source = (
+        'format 2\nengine unreal { project = "Harbor.uproject" '
+        'scenes = { quay = "/Game/Maps/Quay" } }\n'
+        "secret_store release { provider = azure_key_vault }\n"
+        "secret smb_login { store = @release }\n"
+        'store qa { provider = directory path = "//invalid.example/qa/drops" '
+        "credential = @smb_login }\n"
+        "pipeline qa { package { scenes = [@quay] strict = true archive = zip } "
+        "publish { to = @qa archive = zip } }\n"
+    )
+    definition.write_text(source, encoding="utf-8")
+    monkeypatch.delenv("DARKHEPHY_PROFILE", raising=False)
+    run("check", code=2)
+    profile = tmp_path / "operator.json"
+    monkeypatch.setenv("DARKHEPHY_PROFILE", str(profile))
+    settings = {
+        "schema": 1,
+        "effects": ["publish", "read_secret"],
+        "stores": {
+            "qa": {"allowedRoot": "//invalid.example/qa", "credential": "smb_login"}
+        },
+        "secretAccess": {
+            "python": "C:/nonexistent/python.exe",
+            "worker": "C:/nonexistent/secret_worker.py",
+            "stores": {
+                "release": {
+                    "provider": "azure_key_vault",
+                    "grants": {
+                        "smb_login": {
+                            "definition": definition.as_posix(),
+                            "workflow": "qa",
+                            "step": "2",
+                            "scope": "fixture",
+                            "identifier": "unused",
+                            "version": "0123456789abcdef0123456789abcdef",
+                            "consumer": "smb",
+                        }
+                    },
+                }
+            },
+        },
+    }
+    profile.write_text(json.dumps(settings), encoding="utf-8")
+    # Checking validates configuration without fetching a credential or contacting SMB.
+    assert run("check", stderr="") == "Definition valid\n"
+    definition.write_text(
+        source.replace("//invalid.example/qa/drops", "X:/drops"), encoding="utf-8"
+    )
+    run("check", code=2)
+    definition.write_text(source.replace("@smb_login", "@missing"), encoding="utf-8")
+    run("check", code=2)
+    definition.write_text(
+        source.replace("/qa/drops", "/another/drops"), encoding="utf-8"
+    )
+    run("check", code=2)
+    definition.write_text(
+        source.replace("publish { to = @qa archive = zip }", "publish { to = @qa }"),
+        encoding="utf-8",
+    )
+    run("check", code=2)

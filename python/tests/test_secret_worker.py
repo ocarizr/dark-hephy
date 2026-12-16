@@ -147,3 +147,35 @@ def test_consumer_failure_is_a_fixed_status(tmp_path, monkeypatch, capfd):
         == 3
     )
     assert capfd.readouterr() == ("", "")
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (
+            '{"username":"HOST\\\\publisher","password":"fixture-é"}',
+            "publisher\0HOST\0fixture-é\0",
+        ),
+        (
+            '{"username":"publisher@example.test","password":"fixture"}',
+            "publisher@example.test\0\0fixture\0",
+        ),
+    ],
+)
+def test_smb_secret_response_has_only_the_three_null_terminated_fields(value, expected):
+    assert secret_worker.smb_credential_response(value) == expected.encode("utf-16-le")
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        '{"username":"first","password":"x","extra":0}',
+        '{"username":"first","password":null}',
+        '{"username":"","password":"x"}',
+        '{"username":"first","password":"before\\u0000after"}',
+        '{"username":"first","password":' + '"' + ("x" * 1024) + '"}',
+    ],
+)
+def test_smb_secret_response_rejects_unusable_or_oversize_values(value):
+    with pytest.raises(ValueError):
+        secret_worker.smb_credential_response(value)

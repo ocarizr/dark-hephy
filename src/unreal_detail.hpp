@@ -2,6 +2,7 @@
 
 #include "unreal.hpp"
 #include <functional>
+#include <span>
 
 namespace dh::unreal_detail
 {
@@ -28,7 +29,8 @@ enum class ProcessOutput
 int launch(const std::filesystem::path &exe, const std::vector<std::string> &args,
            const UnrealProcessContext &context, const std::filesystem::path &log = {},
            unsigned timeout_ms = 0, const std::filesystem::path &working_directory = {},
-           std::string_view windows_command_tail = {}, ProcessOutput output = ProcessOutput::Inherit);
+           std::string_view windows_command_tail = {}, ProcessOutput output = ProcessOutput::Inherit,
+           std::span<std::byte> private_response = {});
 std::vector<std::string> package_variant_arguments(const ResolvedBuild &build, HostTarget host,
                                                    const std::filesystem::path &project,
                                                    const std::filesystem::path &stage,

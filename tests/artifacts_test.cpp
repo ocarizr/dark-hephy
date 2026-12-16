@@ -1,5 +1,6 @@
 #include "../src/artifacts.hpp"
 #include "../src/cli_publication.hpp"
+#include "../src/cli_secret.hpp"
 #include "../src/paths.hpp"
 #include <CppUnitTest.h>
 #include <Windows.h>
@@ -217,6 +218,252 @@ pipeline both {
         Assert::ExpectException<std::invalid_argument>([&] { resolve(&both); });
         Assert::ExpectException<std::invalid_argument>([&] { resolve(nullptr); });
         Assert::IsFalse(fs::exists(fixture.root / "drops"));
+    }
+
+    TEST_METHOD(PlansExplicitArchivePublication)
+    {
+        const auto file = dh::parse(R"(format 2
+engine studio { project = "Game" scenes = { harbor = "/Game/Maps/Harbor" } }
+store qa { provider = directory path = "drops" transfer = copy latest = true }
+pipeline drop {
+    package { scenes = [@harbor] strict = true archive = zip }
+    publish { to = @qa archive = zip }
+}
+)");
+        constexpr dh::Capability capabilities[]{
+            dh::Capability::Packaging, dh::Capability::PackageSceneSelection, dh::Capability::StrictPackage};
+        const dh::EngineAdapter adapters[]{{"studio", capabilities}};
+        const auto selected = dh::plan(file, "drop", adapters, dh::HostTarget::Windows);
+        Assert::AreEqual(size_t{1}, selected.steps().back().publish->package_step);
+    }
+
+    TEST_METHOD(PublishesArchiveToDirectory)
+    {
+        Fixture fixture;
+        const auto shared = environment_path(L"DARKHEPHY_QA_TEST_SHARE");
+        const auto alias = environment_path(L"DARKHEPHY_TEST_ARCHIVE_SHARE_ALIAS");
+        const auto parent = shared.empty() ? fixture.root : shared;
+        const auto path = environment_path(L"DARKHEPHY_TEST_ARCHIVE_STORE");
+        const auto root = path.empty() ? parent / "archive-store" : path;
+        const auto spelling = root.generic_u8string();
+        const auto store =
+            artifact::resolve_destination(fixture.root, path.empty() ? parent : root.parent_path(),
+                                          std::string(spelling.begin(), spelling.end()));
+        Assert::IsFalse(fs::exists(store));
+        const auto manifest = fixture.product.manifest;
+        const auto product = artifact::testing::ProductFixture::verified(manifest, fixture.stage);
+        const auto archive = artifact::export_zip(product, fixture.root / "exports");
+        const auto publish = [&](const auto &source, const auto &zip, const fs::path &destination,
+                                 artifact::ArchivePublication options,
+                                 const std::function<void()> &checkpoint = {}) {
+            artifact::DirectoryProvider provider(destination, &zip);
+            const artifact::PublicationRequest request{"qa", source.manifest().product,
+                                                       *source.manifest().origin.build,
+                                                       source.manifest().logical_name, options};
+            return artifact::publish_verified(provider, request, source, checkpoint);
+        };
+        using artifact::DirectoryTransfer;
+        const artifact::ArchivePublication copy{DirectoryTransfer::Copy, true};
+        const artifact::ArchivePublication move{DirectoryTransfer::Move, true};
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { publish(product, archive, fixture.stage / "bad", copy); });
+        Assert::IsFalse(fs::exists(fixture.stage / "bad"));
+
+        const auto first = publish(product, archive, store, copy);
+        const auto drop = drop_directory(first);
+        const auto latest = store / "latest.json";
+        const auto initial_latest = artifact::measure(latest);
+        const auto expected = "{\"schema\":1,\"key\":\"" + first.location.key + "\",\"receipt\":\"builds/" +
+                              first.location.key + "/receipt.json\"}\n";
+        Assert::IsTrue(drop.parent_path().filename() == "builds" && drop.filename() == first.location.key);
+        Assert::IsTrue(initial_latest.sha256 == artifact::sha256(expected));
+        Assert::IsTrue(artifact::measure(drop / archive.path.filename()) == archive.archive);
+        Assert::IsTrue(fs::is_regular_file(drop / "manifest.json") && fs::is_regular_file(archive.path));
+        const auto alternate = alias.empty() ? store : alias / "archive-store";
+        if (!alias.empty())
+        {
+            const auto unc = alternate.generic_u8string();
+            const auto allowed =
+                artifact::resolve_destination(fixture.root, alias, std::string(unc.begin(), unc.end()));
+            Assert::IsTrue(fs::equivalent(allowed, store));
+            Assert::IsTrue(artifact::contains_physical_path(alternate, store / "builds"));
+        }
+
+        Assert::IsTrue(publish(product, archive, alternate, copy).location.key == first.location.key);
+        if (!path.empty())
+        {
+            // Retain only the verified fixture for the independent Python reader.
+            return;
+        }
+
+        auto renamed = manifest;
+        renamed.logical_name = "Harbor-release";
+        const auto renamed_product = artifact::testing::ProductFixture::verified(renamed, fixture.stage);
+        const auto renamed_archive = artifact::export_zip(renamed_product, fixture.root / "renamed");
+        Assert::IsTrue(archive.content == renamed_archive.content);
+        Assert::ExpectException<std::runtime_error>(
+            [&] { publish(renamed_product, renamed_archive, store, move); });
+        Assert::IsTrue(fs::exists(renamed_archive.path));
+        Assert::IsTrue(artifact::measure(latest) == initial_latest);
+
+        write(fixture.stage / "game/artifact.pak", "next build");
+        auto changed = manifest;
+        changed.files.begin()->second = artifact::measure(fixture.stage / "game/artifact.pak");
+        const auto next_product = artifact::testing::ProductFixture::verified(changed, fixture.stage);
+        const auto next_archive = artifact::export_zip(next_product, fixture.root / "next");
+        Assert::ExpectException<std::runtime_error>([&] {
+            publish(next_product, next_archive, store, move, [&] {
+                if (std::distance(fs::directory_iterator(store / "builds"), fs::directory_iterator{}) == 2)
+                {
+                    throw std::runtime_error("Test interruption after immutable commit and before latest");
+                }
+            });
+        });
+        Assert::IsTrue(fs::exists(next_archive.path));
+        Assert::IsTrue(artifact::measure(latest) == initial_latest);
+        const auto orphan = store / ".darkhephy-staging-v1" / std::string(64, 'f');
+        fs::create_directory(orphan);
+        write(orphan / "partial.zip", "incomplete");
+        const auto next = publish(next_product, next_archive, alternate, move);
+        Assert::IsFalse(next.location.export_cleanup_pending);
+        Assert::IsFalse(fs::exists(next_archive.path));
+        Assert::IsFalse(fs::exists(orphan));
+        Assert::IsTrue(artifact::measure(fixture.stage / "game/artifact.pak") ==
+                       changed.files.begin()->second);
+        Assert::IsTrue(publish(next_product, next_archive, store, move).location.key == next.location.key);
+        const auto advanced = artifact::measure(latest);
+        Assert::IsTrue(initial_latest != advanced);
+        Assert::IsTrue(publish(product, archive, store, copy).location.key == first.location.key);
+        Assert::IsTrue(artifact::measure(latest) == advanced);
+
+        // Corruption is detected on replay and cannot promote a drop or delete the export.
+        write(drop / archive.path.filename(), "tampered");
+        Assert::ExpectException<std::runtime_error>([&] { publish(product, archive, store, move); });
+        Assert::IsTrue(fs::exists(archive.path));
+        Assert::IsTrue(artifact::measure(latest) == advanced);
+
+        write(renamed_archive.path, "tampered");
+        Assert::ExpectException<std::runtime_error>(
+            [&] { publish(renamed_product, renamed_archive, parent / "tamper-store", copy); });
+        Assert::IsFalse(fs::exists(parent / "tamper-store" / "latest.json"));
+        Assert::IsTrue(fs::is_empty(parent / "tamper-store" / "builds"));
+
+        const auto no_latest = parent / "no-latest";
+        const auto independent = artifact::export_zip(next_product, fixture.root / "independent");
+        std::promise<void> committing;
+        std::promise<void> resume;
+        auto proceed = resume.get_future();
+        auto publisher = std::async(std::launch::async, [&] {
+            bool paused = false;
+            return publish(next_product, independent, no_latest, {}, [&] {
+                if (!paused)
+                {
+                    paused = true;
+                    committing.set_value();
+                    proceed.wait();
+                }
+            });
+        });
+        if (committing.get_future().wait_for(std::chrono::seconds(10)) != std::future_status::ready)
+        {
+            resume.set_value();
+            publisher.get();
+            Assert::Fail(L"Archive publisher did not reach the transfer checkpoint");
+        }
+
+        const auto alternate_no_latest = alias.empty() ? no_latest : alias / "no-latest";
+        auto contender = std::async(
+            std::launch::async, [&] { return publish(next_product, independent, alternate_no_latest, {}); });
+        const auto contention = contender.wait_for(std::chrono::milliseconds(200));
+        resume.set_value();
+        Assert::IsTrue(contention == std::future_status::timeout);
+        Assert::IsTrue(publisher.get().location.key == contender.get().location.key);
+        Assert::IsFalse(fs::exists(no_latest / "latest.json"));
+    }
+
+    TEST_METHOD(QualifiesExplicitSmbCredential)
+    {
+        const auto definition = environment_path(L"DARKHEPHY_TEST_SMB_DEFINITION");
+        if (definition.empty())
+        {
+            return;
+        }
+
+        std::ifstream definition_file(definition, std::ios::binary);
+        const std::string source{std::istreambuf_iterator<char>(definition_file), {}};
+        const auto file = dh::parse(source);
+        constexpr dh::Capability capabilities[]{
+            dh::Capability::Packaging, dh::Capability::PackageSceneSelection, dh::Capability::StrictPackage};
+        const dh::EngineAdapter adapters[]{{"unreal", capabilities}};
+        const auto plan = dh::plan(file, "drop", adapters, dh::HostTarget::Windows);
+        const auto &effect = *plan.steps().back().publish;
+        const auto &request = effect.request;
+        dh::cli::OperatorProfile profile(std::getenv(dh::cli::profile_environment));
+        const auto authorized = dh::cli::publication_destinations(definition, file, profile, &plan, true);
+        const auto root = dh::from_utf8(profile.get()->allowed_roots.at(request.store));
+        Fixture fixture;
+        auto manifest = fixture.product.manifest;
+        manifest.logical_name = request.logical_name;
+        const auto product = artifact::testing::ProductFixture::verified(manifest, fixture.stage);
+        const auto exported = artifact::export_zip(product, fixture.root / "exports");
+        const auto network_logon = dh::cli::logon_smb(profile, definition, "drop", 2, *effect.credential, {});
+        HANDLE thread_token = nullptr;
+        Assert::IsTrue(OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &thread_token));
+        TOKEN_STATISTICS thread_stats{};
+        DWORD size = 0;
+        const auto queried =
+            GetTokenInformation(thread_token, TokenStatistics, &thread_stats, sizeof(thread_stats), &size);
+        CloseHandle(thread_token);
+        Assert::IsTrue(queried);
+        HANDLE process_token = nullptr;
+        Assert::IsTrue(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &process_token));
+        TOKEN_STATISTICS process_stats{};
+        const auto process_queried =
+            GetTokenInformation(process_token, TokenStatistics, &process_stats, sizeof(process_stats), &size);
+        CloseHandle(process_token);
+        Assert::IsTrue(process_queried);
+        Assert::IsTrue(thread_stats.AuthenticationId.LowPart != process_stats.AuthenticationId.LowPart ||
+                       thread_stats.AuthenticationId.HighPart != process_stats.AuthenticationId.HighPart);
+        const auto destination = artifact::resolve_destination(definition.parent_path(), root,
+                                                               file.stores.at(request.store).path.value);
+        Assert::IsTrue(artifact::contains_path(authorized.at(request.store), destination));
+        artifact::DirectoryProvider provider(destination, &exported);
+        const auto receipt = artifact::publish_verified(provider, request, product);
+        const auto archive_path = drop_directory(receipt) / exported.path.filename();
+        Assert::IsTrue(artifact::measure(archive_path) == exported.archive);
+        Assert::IsTrue(fs::exists(destination / "latest.json"));
+        Assert::IsTrue(artifact::publish_verified(provider, request, product).location.key ==
+                       receipt.location.key);
+    }
+
+    TEST_METHOD(ArchiveInterruptionWorker)
+    {
+        const auto work = environment_path(L"DARKHEPHY_TEST_ARCHIVE_INTERRUPTION");
+        if (work.empty())
+        {
+            return;
+        }
+
+        const auto stage = work / "stage";
+        const auto file = stage / "artifact.pak";
+        const auto manifest = test_manifest({{"artifact.pak", artifact::measure(file)}});
+        const auto product = artifact::testing::ProductFixture::verified(manifest, stage);
+        const auto archive = artifact::export_zip(product, work / "exports");
+        const artifact::PublicationRequest request{
+            "qa",
+            manifest.product,
+            *manifest.origin.build,
+            {},
+            artifact::ArchivePublication{artifact::DirectoryTransfer::Copy, true}};
+        artifact::DirectoryProvider provider(work / "store", &archive);
+        const bool interrupt = !fs::exists(work / "retry");
+        unsigned checkpoints = 0;
+        artifact::publish_verified(provider, request, product, [&] {
+            if (interrupt && ++checkpoints == 2)
+            {
+                std::_Exit(82);
+            }
+        });
     }
 
     TEST_METHOD(ExportsStoredZipWithExactInventoryAndStableIdentity)

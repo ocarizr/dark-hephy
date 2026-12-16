@@ -807,6 +807,13 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
                 const auto &effect = *step.publish;
                 std::cout << " package step " << effect.package_step << " -> " << effect.request.store << " ("
                           << path_utf8(destinations.at(effect.request.store)) << ')';
+                if (const auto &archive = effect.request.archive)
+                {
+                    std::cout << " ZIP ("
+                              << (archive->transfer == artifacts::DirectoryTransfer::Move ? "move" : "copy")
+                              << (archive->latest ? ", latest)" : ")");
+                }
+
                 print_build(*plan.steps()[effect.package_step - 1].build, false);
                 std::cout << " (" << effect.request.planned_build.engine << ' '
                           << build::architecture_name(effect.request.planned_build.architecture) << ')';
@@ -868,6 +875,19 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
                 destination != destinations.end())
             {
                 std::cout << ",\"path\":" << dh::artifacts::json_string(path_utf8(destination->second));
+            }
+
+            if (const auto &archive = effect.request.archive)
+            {
+                std::cout << ",\"archive\":\"zip\",\"transfer\":"
+                          << artifacts::json_string(
+                                 archive->transfer == artifacts::DirectoryTransfer::Move ? "move" : "copy")
+                          << ",\"latest\":" << (archive->latest ? "true" : "false");
+            }
+
+            if (effect.credential)
+            {
+                std::cout << ",\"credential\":" << artifacts::json_string(effect.credential->name);
             }
 
             std::cout << ",\"package_step\":" << effect.package_step
@@ -1912,8 +1932,8 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
     const auto dependency_root = worker_dependency_root();
     const auto overlaps_worker_files = [&](const fs::path &path) {
         const auto overlaps = [&](const fs::path &protected_path) {
-            return artifacts::contains_path(path, protected_path) ||
-                   artifacts::contains_path(protected_path, path);
+            return artifacts::contains_physical_path(path, protected_path) ||
+                   artifacts::contains_physical_path(protected_path, path);
         };
         return (std::ranges::any_of(environment.requirements,
                                     [](const auto &row) { return !row.dependency.from_engine; }) &&
@@ -1927,6 +1947,7 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
     }
 
     std::map<size_t, std::optional<dh::artifacts::VerifiedProduct>> publication_products;
+    std::map<size_t, artifacts::ZipExport> publication_exports;
     for (const auto &step : plan.steps())
     {
         if (step.publish)
@@ -1938,15 +1959,37 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
 
             const auto &store = destinations.at(step.publish->request.store);
             const auto &project = installed->project;
-            if (dh::artifacts::contains_path(store, resolved_out) ||
-                dh::artifacts::contains_path(resolved_out, store) ||
-                dh::artifacts::contains_path(store, fs::canonical(project)) || overlaps_worker_files(store))
+            if (step.publish->credential)
             {
-                throw std::invalid_argument(
-                    "Artifact store overlaps the run output, Unreal project or operator dependency files");
+#ifdef _WIN32
+                if (!fixed_local_path(resolved_out) || !fixed_local_path(fs::canonical(project)) ||
+                    !fixed_local_path(fs::canonical(o.file)))
+                {
+                    throw std::invalid_argument(
+                        "Explicit SMB publication requires local project and scratch paths");
+                }
+
+                const auto ordinal = static_cast<size_t>(&step - plan.steps().data()) + 1;
+                secret_invocation(operator_profile, o.file, plan.workflow(), ordinal,
+                                  *step.publish->credential);
+#else
+                throw std::invalid_argument("Explicit SMB credentials require Windows");
+#endif
+            }
+            else
+            {
+                if (dh::artifacts::contains_physical_path(store, resolved_out) ||
+                    dh::artifacts::contains_physical_path(resolved_out, store) ||
+                    dh::artifacts::contains_physical_path(store, fs::canonical(project)) ||
+                    overlaps_worker_files(store))
+                {
+                    throw std::invalid_argument("Artifact store overlaps the run output, Unreal project or "
+                                                "operator dependency files");
+                }
+
+                dh::validate_unreal_package_output(project, store);
             }
 
-            dh::validate_unreal_package_output(project, store);
             publication_products.try_emplace(step.publish->package_step);
         }
     }
@@ -2009,9 +2052,72 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
                 throw std::logic_error("Publish did not receive a verified package product");
             }
 
-            artifacts::DirectoryProvider provider(destinations.at(effect.request.store));
-            const auto receipt =
-                artifacts::publish_verified(provider, effect.request, *verified, stop_if_cancelled);
+            const artifacts::ZipExport *archive = nullptr;
+            if (effect.request.archive)
+            {
+                auto found = publication_exports.find(effect.package_step);
+                if (found == publication_exports.end())
+                {
+                    const auto exports = out / (step_directory_prefix + std::to_string(effect.package_step)) /
+                                         artifacts::zip_export_directory;
+                    found = publication_exports
+                                .emplace(effect.package_step,
+                                         artifacts::export_zip(*verified, exports, stop_if_cancelled))
+                                .first;
+                }
+
+                archive = &found->second;
+            }
+
+            const auto publish = [&](const fs::path &destination) {
+                artifacts::DirectoryProvider provider(destination, archive);
+                return artifacts::publish_verified(provider, effect.request, *verified, stop_if_cancelled);
+            };
+            const auto receipt = [&] {
+                if (!effect.credential)
+                {
+                    return publish(destinations.at(effect.request.store));
+                }
+
+#ifdef _WIN32
+                const auto root = from_utf8(current.get()->allowed_roots.at(effect.request.store));
+                const auto &store = file.stores.at(effect.request.store);
+                const auto project = fs::canonical(installed->project);
+                const auto checkout = fs::canonical(o.file).parent_path();
+                const auto git = fs::weakly_canonical(checkout / ".git");
+                const auto worker_state = fs::weakly_canonical(checkout / state_directory);
+                const auto logon =
+                    logon_smb(current, o.file, plan.workflow(), index, *effect.credential, process);
+                const auto destination =
+                    artifacts::resolve_destination(o.file.parent_path(), root, store.path.value);
+                if (artifacts::contains_physical_path(destination, resolved_out) ||
+                    artifacts::contains_physical_path(resolved_out, destination) ||
+                    artifacts::contains_physical_path(destination, project) ||
+                    (fixed_local_path(git) && artifacts::contains_physical_path(git, destination)) ||
+                    (fixed_local_path(worker_state) &&
+                     artifacts::contains_physical_path(worker_state, destination)))
+                {
+                    throw std::invalid_argument(
+                        "SMB destination aliases the run output, project or reserved state");
+                }
+
+                dh::validate_unreal_package_output(project, destination);
+                return publish(destination);
+#else
+                throw std::invalid_argument("Explicit SMB credentials require Windows");
+#endif
+            }();
+            if (receipt.location.export_cleanup_pending)
+            {
+                std::cerr << "Archive committed; disposable ZIP cleanup is pending: " << archive->path
+                          << '\n';
+            }
+            else if (effect.request.archive &&
+                     effect.request.archive->transfer == artifacts::DirectoryTransfer::Move)
+            {
+                publication_exports.erase(effect.package_step);
+            }
+
             std::cout << name << " -> " << from_utf8(receipt.location.reference).make_preferred()
                       << std::endl;
             return 0;
@@ -2059,6 +2165,10 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
                       << ",\"bytes\":" << archive.archive.bytes
                       << ",\"sha256\":" << artifacts::json_string(archive.archive.sha256)
                       << ",\"content_sha256\":" << artifacts::json_string(archive.content.sha256) << "}\n";
+            if (requested != publication_products.end())
+            {
+                publication_exports.emplace(index, archive);
+            }
         }
 
         return 0;

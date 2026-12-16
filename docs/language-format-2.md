@@ -266,6 +266,9 @@ A valid entry file contains exactly one engine and may contain any number of sto
 | `engine.scenes` | Optional object. Each key declares a scene alias and each value is a quoted adapter asset ID. | Same spelling. Omitted or empty gives no aliases. |
 | `store <name>.provider` | Required bare registered store provider ID. The shipped CLI recognizes `directory`. | Quoted `"directory"`. |
 | `store <name>.path` | Required nonempty string for `directory`. Relative paths resolve from the definition directory. | Same spelling. Operator policy still governs allowed destinations. |
+| `store <name>.transfer` | Optional bare `copy` (default) or `move` for verified ZIP publication. | Unavailable. |
+| `store <name>.latest` | Optional boolean literal. `true` advances the shared folder's latest pointer for new verified ZIP drops. Defaults to `false`. | Unavailable. |
+| `store <name>.credential` | Optional `@secret_input` for an explicitly authenticated UNC archive store. Requires a matching operator store grant and version-pinned SMB secret grant. | Unavailable. |
 | `environment <name>.extends` | Optional environment reference, including `@engine.default`. | Quoted environment name or `"engine.default"`. Omitted means no parent. |
 | `environment <name>.tool <name>`, `environment <name>.sdk <name>` | Zero or more named requirements. Each block requires one quoted `version` with one to four dot-separated unsigned 32-bit decimal components. | Same spelling. Omitted trailing components are zero, so `"3.13"` and `"3.13.0"` pin the same version. |
 | `pipeline <name>.environment` | Optional environment reference, including `@engine.default`. May appear anywhere in the pipeline and applies to all steps. | Quoted environment name or `"engine.default"`. Omitted selects the engine default. |
@@ -287,6 +290,7 @@ The catalog below covers the shipped user-pipeline operations. The type column s
 | `package.strict` | Optional boolean. `true` requires explicit `scenes` and requests verification. | Same spelling. Omitted requests no strict verification. |
 | `package.archive` | Optional literal `zip` in format 2. Requires `strict = true` and the usual strict package eligibility. | Omitted by default. |
 | `publish.to` | Required store reference. Publish consumes the nearest preceding package in the same pipeline, which must have `strict = true`. | Quoted store name. No default. |
+| `publish.archive` | Optional bare `zip`. The nearest preceding strict package must also declare `archive = zip`. Omitting this field selects directory-tree publication. | Unavailable. |
 
 Declaration and field order have no effect on binding. Pipeline step order and scene array order are preserved. Built-in workflow lookup is unchanged. `preflight`, `validate`, `test` and `package` are built-in workflow names, and `lightbake` is reserved. A declared pipeline named `build` overrides the built-in one-step Game Development build. Built-in `preflight` runs the internal Editor build, then validation and the adapter smoke test. Built-in `validate`, `test` and `package` each run their corresponding step. There is no implicit `default` workflow.
 

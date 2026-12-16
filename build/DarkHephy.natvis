@@ -98,6 +98,14 @@
     <DisplayString>{operation}</DisplayString>
     <Expand><Item Name="Operation">operation</Item><Item Name="Required Capabilities">required_capabilities</Item><Item Name="Build">build</Item><Item Name="Package">package</Item><Item Name="Publication">publish</Item><Item Name="Secret Binding">secret</Item></Expand>
   </Type>
+  <Type Name="dh::artifacts::ZipExport">
+    <DisplayString>{path}</DisplayString>
+    <Expand><Item Name="Path">path</Item><Item Name="Archive Evidence">archive</Item><Item Name="Content Identity">content</Item><Item Name="File Identity">file_identity</Item></Expand>
+  </Type>
+  <Type Name="dh::artifacts::PublicationRequest">
+    <DisplayString>{store}</DisplayString>
+    <Expand><Item Name="Store">store</Item><Item Name="Product">product</Item><Item Name="Build">planned_build</Item><Item Name="Logical Name">logical_name</Item><Item Name="Archive Publication">archive</Item></Expand>
+  </Type>
   <Type Name="dh::ResolvedBuild">
     <DisplayString>{specification}</DisplayString>
     <Expand><Item Name="Specification">specification</Item><Item Name="Discovered Target">target</Item></Expand>

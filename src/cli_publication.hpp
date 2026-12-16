@@ -18,6 +18,7 @@ inline constexpr auto state_directory = ".darkhephy";
 using Destinations = std::map<std::string, fs::path, std::less<>>;
 
 inline constexpr auto profile_environment = "DARKHEPHY_PROFILE";
+inline constexpr std::string_view smb_secret_consumer = "smb";
 
 class OperatorProfile
 {
@@ -140,9 +141,73 @@ inline Destinations publication_destinations(const fs::path &definition, const D
 
         try
         {
-            auto path = artifacts::resolve_destination(base, root, store.path.value);
-            if (artifacts::contains_path(path, base) || artifacts::contains_path(base / ".git", path) ||
-                artifacts::contains_path(base / state_directory, path))
+            const auto granted = profile && profile->smb_credentials.contains(name);
+            if (store.credential)
+            {
+#ifndef _WIN32
+                throw std::invalid_argument("Explicit SMB credentials require Windows");
+#endif
+                if (!granted || profile->smb_credentials.at(name) != store.credential->value ||
+                    !profile->effects.contains("read_secret") || !profile->secrets)
+                {
+                    throw std::invalid_argument("Operator profile denies SMB authentication to store: " +
+                                                name);
+                }
+
+                const auto secret = file.secret_inputs.find(store.credential->value);
+                const auto &stores = profile->secrets->stores;
+                if (secret == file.secret_inputs.end() || !stores.contains(secret->second.value))
+                {
+                    throw std::invalid_argument("Operator profile denies the selected SMB secret consumer");
+                }
+
+                const auto &secret_store = stores.at(secret->second.value);
+                const auto grant = secret_store.grants.find(secret->first);
+                if (secret_store.provider != file.secret_stores.at(secret->second.value).value ||
+                    grant == secret_store.grants.end() || grant->second.consumer != smb_secret_consumer ||
+                    !artifacts::contains_path(from_utf8(grant->second.definition).make_preferred(),
+                                              definition) ||
+                    !artifacts::contains_path(definition,
+                                              from_utf8(grant->second.definition).make_preferred()))
+                {
+                    throw std::invalid_argument("Operator profile denies the selected SMB secret consumer");
+                }
+
+                if (plan)
+                {
+                    const auto &steps = plan->steps();
+                    for (size_t index = 0; index < steps.size(); ++index)
+                    {
+                        if (steps[index].publish && steps[index].publish->request.store == name &&
+                            (grant->second.workflow != plan->workflow() ||
+                             grant->second.step != std::to_string(index + 1)))
+                        {
+                            throw std::invalid_argument(
+                                "Operator profile denies SMB authentication at the selected step");
+                        }
+                    }
+                }
+
+                if (!store.path.value.starts_with("//") ||
+                    !profile->allowed_roots.at(name).starts_with("//") || root.relative_path().empty())
+                {
+                    throw std::invalid_argument(
+                        "Explicit SMB credentials require a UNC share and allowedRoot");
+                }
+            }
+            else if (granted)
+            {
+                throw std::invalid_argument("Operator profile requires SMB authentication for store: " +
+                                            name);
+            }
+
+            // Contact an explicitly authenticated share only under its isolated network logon.
+            auto path = store.credential ? artifacts::authorize_destination(base, root, store.path.value)
+                                         : artifacts::resolve_destination(base, root, store.path.value);
+            const auto contains =
+                store.credential ? artifacts::contains_path : artifacts::contains_physical_path;
+            if (contains(path, base) || contains(base / ".git", path) ||
+                contains(base / state_directory, path))
             {
                 throw std::invalid_argument("Artifact store overlaps the definition or reserved state: " +
                                             name);
@@ -150,8 +215,10 @@ inline Destinations publication_destinations(const fs::path &definition, const D
 
             for (const auto &[other, destination] : result)
             {
-                if (artifacts::contains_path(destination, path) ||
-                    artifacts::contains_path(path, destination))
+                const auto overlap = store.credential || file.stores.at(other).credential
+                                         ? artifacts::contains_path
+                                         : artifacts::contains_physical_path;
+                if (overlap(destination, path) || overlap(path, destination))
                 {
                     throw std::invalid_argument("Overlapping artifact stores: " + other + " and " + name);
                 }

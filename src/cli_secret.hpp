@@ -2,7 +2,16 @@
 
 #include "cli_publication.hpp"
 #include "unreal_detail.hpp"
+#include <algorithm>
+#include <array>
 #include <cstdlib>
+#include <exception>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace dh::cli
 {
@@ -16,7 +25,8 @@ inline std::optional<fs::path> operator_file(std::string_view name, const fs::pa
     }
 
     const auto resolved = fs::canonical(requested, error);
-    if (error || !fs::is_regular_file(resolved, error) || artifacts::contains_path(checkout, resolved))
+    if (error || !fs::is_regular_file(resolved, error) ||
+        artifacts::contains_physical_path(checkout, resolved))
     {
         return {};
     }
@@ -24,12 +34,21 @@ inline std::optional<fs::path> operator_file(std::string_view name, const fs::pa
     return resolved;
 }
 
-inline int consume_secret(const OperatorProfile &profile, const fs::path &definition,
-                          std::string_view workflow, size_t index, const SecretBinding &binding,
-                          const UnrealProcessContext &context)
+inline constexpr auto secret_denied = "Operator profile denies the selected secret consumer";
+inline constexpr auto secret_unavailable = "Secret retrieval failed or the secret provider is unavailable";
+
+struct SecretInvocation
 {
-    constexpr auto denied = "Operator profile denies the selected secret consumer";
-    constexpr auto unavailable = "Secret retrieval failed or the secret provider is unavailable";
+    fs::path python;
+    fs::path worker;
+    SecretGrant grant;
+};
+
+inline SecretInvocation secret_invocation(const OperatorProfile &profile, const fs::path &definition,
+                                          std::string_view workflow, size_t index,
+                                          const SecretBinding &binding)
+{
+    constexpr auto denied = secret_denied;
     const auto actual = fs::canonical(definition);
     const auto checkout = actual.parent_path();
     const auto *profile_path = std::getenv(profile_environment);
@@ -68,16 +87,37 @@ inline int consume_secret(const OperatorProfile &profile, const fs::path &defini
 
     const auto python = operator_file(access.python, checkout);
     const auto worker = operator_file(access.worker, checkout);
-    const auto consumer = operator_file(grant.consumer, checkout);
-    if (!python || !worker || !consumer)
+    if (!python || !worker)
     {
         throw std::invalid_argument(denied);
     }
 
 #ifdef _WIN32
-    if (python->extension() != L".exe" || consumer->extension() != L".exe")
+    if (python->extension() != L".exe")
     {
         throw std::invalid_argument(denied);
+    }
+#endif
+
+    return {*python, *worker, grant};
+}
+
+inline int consume_secret(const OperatorProfile &profile, const fs::path &definition,
+                          std::string_view workflow, size_t index, const SecretBinding &binding,
+                          const UnrealProcessContext &context)
+{
+    const auto invocation = secret_invocation(profile, definition, workflow, index, binding);
+    const auto &grant = invocation.grant;
+    const auto consumer = operator_file(grant.consumer, fs::canonical(definition).parent_path());
+    if (!consumer)
+    {
+        throw std::invalid_argument(secret_denied);
+    }
+
+#ifdef _WIN32
+    if (consumer->extension() != L".exe")
+    {
+        throw std::invalid_argument(secret_denied);
     }
 #endif
 
@@ -87,17 +127,17 @@ inline int consume_secret(const OperatorProfile &profile, const fs::path &defini
     {
         fs::path working_directory;
 #ifdef _WIN32
-        working_directory = worker->parent_path();
+        working_directory = invocation.worker.parent_path();
 #endif
         status = unreal_detail::launch(
-            *python,
-            {"-I", "-B", path_utf8(*worker), std::string(secret_provider_name(binding.provider)), grant.scope,
-             grant.identifier, grant.version, grant.identity, path_utf8(*consumer)},
+            invocation.python,
+            {"-I", "-B", path_utf8(invocation.worker), std::string(secret_provider_name(binding.provider)),
+             grant.scope, grant.identifier, grant.version, grant.identity, path_utf8(*consumer)},
             {{}, context.cancelled}, {}, 0, working_directory, {}, unreal_detail::ProcessOutput::Discard);
     }
     catch (const std::exception &)
     {
-        throw std::runtime_error(unavailable);
+        throw std::runtime_error(secret_unavailable);
     }
 
     if (status == worker_consumer_failure)
@@ -107,9 +147,123 @@ inline int consume_secret(const OperatorProfile &profile, const fs::path &defini
 
     if (status != 0)
     {
-        throw std::runtime_error(unavailable);
+        throw std::runtime_error(secret_unavailable);
     }
 
     return status;
 }
+
+#ifdef _WIN32
+class SmbCredentialResponse
+{
+  public:
+    SmbCredentialResponse() = default;
+
+    ~SmbCredentialResponse()
+    {
+        SecureZeroMemory(value.data(), sizeof(value));
+    }
+
+    SmbCredentialResponse(const SmbCredentialResponse &) = delete;
+    SmbCredentialResponse &operator=(const SmbCredentialResponse &) = delete;
+
+    std::array<wchar_t, 1024> value{};
+};
+
+class SmbLogon
+{
+  public:
+    explicit SmbLogon(std::span<const wchar_t> credential)
+    {
+        const auto field = [&] {
+            const auto end = std::ranges::find(credential, L'\0');
+            if (end == credential.end())
+            {
+                throw std::runtime_error("Invalid SMB credential response");
+            }
+
+            const auto *text = credential.data();
+            credential = credential.subspan(static_cast<size_t>(end - credential.begin()) + 1);
+            return text;
+        };
+
+        const auto *username = field();
+        const auto *domain = field();
+        const auto *password = field();
+        if (!*username || !*password ||
+            !LogonUserW(username, *domain ? domain : nullptr, password, LOGON32_LOGON_NEW_CREDENTIALS,
+                        LOGON32_PROVIDER_WINNT50, &token))
+        {
+            throw std::runtime_error("Could not establish the isolated SMB network logon");
+        }
+
+        if (!ImpersonateLoggedOnUser(token))
+        {
+            CloseHandle(token);
+            throw std::runtime_error("Could not activate the isolated SMB network logon");
+        }
+    }
+
+    ~SmbLogon()
+    {
+        if (!RevertToSelf())
+        {
+            std::terminate();
+        }
+
+        CloseHandle(token);
+    }
+
+    SmbLogon(const SmbLogon &) = delete;
+    SmbLogon &operator=(const SmbLogon &) = delete;
+
+  private:
+    HANDLE token = nullptr;
+};
+
+inline SmbLogon logon_smb(const OperatorProfile &profile, const fs::path &definition,
+                          std::string_view workflow, size_t index, const SecretBinding &binding,
+                          const UnrealProcessContext &context)
+{
+    const auto invocation = secret_invocation(profile, definition, workflow, index, binding);
+    const auto &grant = invocation.grant;
+    if (grant.consumer != smb_secret_consumer)
+    {
+        throw std::invalid_argument(secret_denied);
+    }
+
+    SmbCredentialResponse response;
+    try
+    {
+        constexpr unsigned secret_timeout_ms = 60000;
+        const int status = unreal_detail::launch(
+            invocation.python,
+            {"-I", "-B", path_utf8(invocation.worker), "--smb",
+             std::string(secret_provider_name(binding.provider)), grant.scope, grant.identifier,
+             grant.version, grant.identity},
+            {{}, context.cancelled}, {}, secret_timeout_ms, invocation.worker.parent_path(), {},
+            unreal_detail::ProcessOutput::Discard, std::as_writable_bytes(std::span(response.value)));
+        if (status != 0)
+        {
+            throw std::runtime_error(secret_unavailable);
+        }
+    }
+    catch (const std::exception &)
+    {
+        throw std::runtime_error(secret_unavailable);
+    }
+
+    if (context.cancelled && context.cancelled())
+    {
+        throw std::runtime_error("Run cancelled");
+    }
+
+    return SmbLogon(response.value);
+}
+
+inline bool fixed_local_path(const fs::path &path)
+{
+    return GetDriveTypeW(path.root_path().c_str()) == DRIVE_FIXED;
+}
+#endif
 } // namespace dh::cli

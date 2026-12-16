@@ -680,7 +680,10 @@ def test_win64_scene_inventory_through_cli(build: LauncherBuild, destination: st
             {
                 "schema": 1,
                 "effects": ["read", "write_scratch", "publish"],
-                "stores": {"qa": {"allowedRoot": allowed.as_posix()}},
+                "stores": {
+                    name: {"allowedRoot": allowed.as_posix()}
+                    for name in ("qa", "archive")
+                },
             },
         )
         profile_env["DARKHEPHY_PROFILE"] = str(profile)
@@ -689,16 +692,21 @@ def test_win64_scene_inventory_through_cli(build: LauncherBuild, destination: st
         drop = work / "qa"
 
     definition = work / "Build.dh"
+    archive_store = drop.with_name("qa-archives")
     store_path = drop.as_posix() if destination == "mounted" else "qa"
+    archive_path = (
+        archive_store.as_posix() if destination == "mounted" else "qa-archives"
+    )
     definition.write_text(
         'format 2\nengine unreal { project = "fixture/Shore.uproject" '
         f'scenes = {{ quay = "{REQUESTED}" farther = "{SECOND}" }} }}\n'
         "pipeline exact { package { scenes = [@quay] boot = @quay strict = true archive = zip } "
-        "publish { to = @qa } publish { to = @qa } }\n"
+        "publish { to = @qa } publish { to = @qa } publish { to = @archive archive = zip } }\n"
         'pipeline verify { package { name = "Shore QA" scenes = [@quay] boot = @quay strict = true archive = zip } }\n'
         "pipeline selected { package { scenes = [@quay, @farther] boot = @quay strict = false } }\n"
         "pipeline edges { package package { scenes = [@quay] strict = true } validate publish { to = @qa } }\n"
-        f'store qa {{ provider = directory path = "{store_path}" }}\n',
+        f'store qa {{ provider = directory path = "{store_path}" }}\n'
+        f'store archive {{ provider = directory path = "{archive_path}" latest = true }}\n',
         encoding="utf-8",
     )
 
@@ -746,8 +754,15 @@ def test_win64_scene_inventory_through_cli(build: LauncherBuild, destination: st
     }
 
     publish_steps = json.loads(plan.stdout)["steps"][1:]
-    assert len(publish_steps) == 2
-    for step in publish_steps:
+    assert len(publish_steps) == 3
+    archive_plan = publish_steps[-1]["publish"]
+    assert Path(archive_plan["path"]).resolve() == archive_store.resolve()
+    assert [archive_plan[name] for name in ("archive", "transfer", "latest")] == [
+        "zip",
+        "copy",
+        True,
+    ]
+    for step in publish_steps[:2]:
         planned_path = Path(step["publish"].pop("path"))
         assert planned_path.resolve() == drop.resolve()
         assert step == {
@@ -925,10 +940,32 @@ def test_win64_scene_inventory_through_cli(build: LauncherBuild, destination: st
     )
     log = (work / "positive.cli.log").read_text(encoding="utf-8")
     receipts = [line for line in log.splitlines() if line.startswith("publish -> ")]
-    assert len(receipts) == 2 and receipts[0] == receipts[1]
-    assert not (work / "positive/step-2").exists()
-    assert not (work / "positive/step-3").exists()
+    assert len(receipts) == 3 and receipts[0] == receipts[1]
+    for step in (2, 3, 4):
+        assert not (work / f"positive/step-{step}").exists()
+
+    pointer = read_json(archive_store / "latest.json")
+    archive_receipt_path = archive_store / pointer["receipt"]
+    archive_receipt = read_json(archive_receipt_path)
+    printed_receipt = Path(json.loads(receipts[2].removeprefix("publish -> ")))
+    assert printed_receipt.resolve() == archive_receipt_path.resolve()
+    assert archive_receipt_path.parent.name == pointer["key"] == archive_receipt["key"]
+    expected_archive = (
+        work / "positive/step-1/exports" / archive_receipt["archive"]["path"]
+    )
+    published_archive = archive_receipt_path.with_name(expected_archive.name)
+    assert (
+        sha256(published_archive)
+        == sha256(expected_archive)
+        == archive_receipt["archive"]["sha256"]
+    )
+    assert published_archive.stat().st_size == archive_receipt["archive"]["bytes"]
+    archive_manifest = read_json(archive_receipt_path.with_name("manifest.json"))
+    assert {
+        item["path"]: item["sha256"] for item in archive_manifest["files"]
+    } == staged_digests
     before_failure = source_digests(drop)
+    archives_before_failure = source_digests(archive_store)
     if destination == "local":
         repeat = package_case("repeat", "verify", 0, "verified")
         assert repeat["observed"].keys() == positive["observed"].keys()
@@ -959,6 +996,7 @@ def test_win64_scene_inventory_through_cli(build: LauncherBuild, destination: st
     )
 
     assert source_digests(drop) == before_failure
+    assert source_digests(archive_store) == archives_before_failure
     assert "publish ->" not in (work / "contaminated.cli.log").read_text(
         encoding="utf-8"
     )
