@@ -26,6 +26,8 @@ When both Git and Perforce are detectable, require an explicit host source bindi
 
 ### Artifact stores
 
+The [ART-06 Harbor qualification](artifact-publication-acceptance.md) exercises the directory and HTTP paths together with a strict Unreal package and independent destination readback.
+
 The artifact contract describes game packages with Game, Client or Server roles, Editor bundles and tool bundles. Each manifest records relative file paths, byte counts and SHA-256 digests. The origin carries the project, resolved build identity, engine revision and project source provider or revision when the producer has that evidence. The current producer supplies the project descriptor name and qualified Unreal build and changelist. Its project source provider and revision are unavailable.
 
 The content identity hashes the compact UTF-8 content manifest with SHA-256. The manifest includes a format version, product descriptor, game role where applicable and file evidence ordered by relative path. Identical content keeps the same identity across destinations, logical names and changes to origin metadata. A provider receipt carries this content identity and the location assigned by the provider. The Windows directory provider accepts publication with or without a logical name. Tree publications retain their original receipt bytes, keys and replay paths. Archive publications have their own receipts and use the resolved build and verified files to identify a drop within a store.

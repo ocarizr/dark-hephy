@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.5.8
+
+### Added
+
+- Add a reproducible Harbor qualification for verified ZIP publication to SMB shares and private studio HTTPS endpoints, including independent archive readback and a test receiver. [Artifact publication qualification](docs/artifact-publication-acceptance.md)
+
 ## 0.5.7
 
 ### Added
