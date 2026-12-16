@@ -96,6 +96,16 @@ The companion probe copies the required fingerprints and read-only platform meta
 
 Keep `engine.json`, `ue01-result.json`, the CLI and tool invocation and exit receipts, the inventories, the target and QA receipts, and the relevant boot and tool log lines before removing generated projects, stages and catalog payloads. [UE-01 results](unreal-package-qualification.md#ue-01-launcher-590-final)
 
+## Selected-scene container inventory on UE 5.9.0
+
+Run the existing Harbor fixture with the Launcher CL 61469031 installation and the prepared source checkout at `3eff67728f3af055923319b71972e86b39cc77bd`, CL 0. Set `DARKHEPHY_QUALIFY_UE59_LAUNCHER_CONTAINERS` and `DARKHEPHY_QUALIFY_UE59_SOURCE_CONTAINERS` to those roots. Set `DARKHEPHY_BINARY` to the Release CLI and `DARKHEPHY_QUALIFICATION_OUT` to an existing disposable scratch directory. The source run requires the engine build intermediates that UBT needs to compile HarborGame and its editor.
+
+```powershell
+python -m pytest python/tests/test_unreal_native_qualification.py -k selected_container_inventory
+```
+
+Each engine runs an explicit Pak override and a project-default IoStore package. The test inspects the verified ZIP and local directory receipt, then injects an unrelated map and checks that strict verification stops export and publication.
+
 ## BLD-03D source compilation
 
 Use a provisioned UE 5.9.0 source checkout at official release revision `3eff67728f3af055923319b71972e86b39cc77bd`, CL 0. Run Epic's `Setup.bat` and `GenerateProjectFiles.bat` for that checkout before enabling the probes. Check for its bundled .NET, Win64 registration and built UBT, a supported MSVC x64 toolchain, Windows SDK 10.0.26100.0 and sufficient memory and scratch space. Use the CLI from the [native build](native-development.md). An editor executable and AutomationTool are optional for this compilation exercise. The engine supplies their independent lifecycle observations.

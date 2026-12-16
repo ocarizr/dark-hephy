@@ -5,6 +5,7 @@
 #ifdef _WIN32
 #include "paths.hpp"
 #include <algorithm>
+#include <array>
 #include <cwctype>
 #include <fstream>
 #include <iomanip>
@@ -213,11 +214,30 @@ constexpr SelectedPackageBuild qualified_builds[] = {
      cascade_startup_project},
 };
 
+constexpr SelectedPackageBuild source_package_build{
+    dh::QualifiedUnrealBuild::ue59_source,
+    "Epic source Unreal 5.9.0 CL 0 / Git 3eff67728f3af055923319b71972e86b39cc77bd",
+    {},
+    cascade_startup_project};
+
+bool supports_io_store(const SelectedPackageBuild &build)
+{
+    return build.build == dh::QualifiedUnrealBuild::ue59 ||
+           build.build == dh::QualifiedUnrealBuild::ue59_source;
+}
+
 const SelectedPackageBuild *selected_package_build(const fs::path &root, dh::HostTarget target)
 {
 #if defined(_M_X64)
     if (!root.empty() && target == dh::HostTarget::Windows)
     {
+        if (!fs::exists(root / "Engine/Build/InstalledBuild.txt"))
+        {
+            return dh::matches_unreal_source_recipe(dh::inspect_unreal_engine(root, target))
+                       ? &source_package_build
+                       : nullptr;
+        }
+
         for (const auto &build : qualified_builds)
         {
             try
@@ -471,14 +491,62 @@ struct StageInventory
 {
     std::map<std::string, ObservedPackage> packages;
     dh::artifacts::FileInventory files;
+    std::optional<dh::PackageContainer> mode;
 };
 
+struct IoStoreToc
+{
+    std::uint32_t chunks, partitions;
+};
+
+IoStoreToc read_io_store_toc(const fs::path &path, std::uint64_t bytes)
+{
+    // UE 5.9 FIoStoreTocHeader, version ReplaceIoChunkHashWithIoHash.
+    constexpr unsigned version = 8, header_size = 144;
+    constexpr unsigned compressed = 1, indexed = 8;
+    constexpr unsigned header_size_offset = 20, entry_count_offset = 24;
+    constexpr unsigned partition_count_offset = 52, flags_offset = 80;
+    const std::string_view magic = "-==--==--==--==-";
+    std::array<unsigned char, header_size> header{};
+    std::ifstream stream(path, std::ios::binary);
+    stream.read(reinterpret_cast<char *>(header.data()), header.size());
+    const auto u32 = [&](size_t offset) {
+        return std::uint32_t(header[offset]) | (std::uint32_t(header[offset + 1]) << 8) |
+               (std::uint32_t(header[offset + 2]) << 16) | (std::uint32_t(header[offset + 3]) << 24);
+    };
+    const auto chunks = u32(entry_count_offset);
+    const auto partitions = u32(partition_count_offset);
+    constexpr unsigned chunk_id_bytes = 12;
+    if (!stream || !std::equal(magic.begin(), magic.end(), header.begin()) ||
+        header[magic.size()] != version || u32(header_size_offset) != header_size ||
+        (header[flags_offset] & ~(compressed | indexed)) != 0 || chunks == 0 ||
+        (bytes - header_size) / chunk_id_bytes < chunks || partitions == 0)
+    {
+        throw std::runtime_error("Invalid or unsupported IoStore TOC: " + utf8(path.filename()));
+    }
+
+    return {chunks, partitions};
+}
+
+void require_container_probe(std::string_view evidence, std::string_view completion)
+{
+    if (evidence.find(completion) == evidence.npos || evidence.find("Error:") != evidence.npos ||
+        evidence.find("LogIoStore: Warning:") != evidence.npos ||
+        evidence.find("LogPakFile: Warning:") != evidence.npos)
+    {
+        throw std::runtime_error("UnrealPak did not verify the staged container");
+    }
+}
+
 void inspect_stage(const dh::UnrealTools &tools, const fs::path &output, const fs::path &stage,
-                   std::string_view project, dh::PakListingFormat format, StageInventory &inventory,
+                   std::string_view project, const SelectedPackageBuild &build,
+                   dh::PackageContainer requested, StageInventory &inventory,
                    const dh::UnrealProcessContext &process)
 {
+    using dh::PackageContainer;
     const auto pak_tool = tools.root / "Engine/Binaries/Win64/UnrealPak.exe";
-    std::set<fs::path> paks;
+    std::set<fs::path> paks, tocs;
+    std::map<fs::path, std::uint64_t> payloads;
     for (const auto &item : fs::recursive_directory_iterator(stage))
     {
         const auto &path = item.path();
@@ -491,16 +559,29 @@ void inspect_stage(const dh::UnrealTools &tools, const fs::path &output, const f
         auto ext = path.extension().wstring();
         std::transform(ext.begin(), ext.end(), ext.begin(),
                        [](wchar_t c) { return static_cast<wchar_t>(towlower(c)); });
-        if (ext == L".utoc" || ext == L".ucas" || ext == L".umap" || ext == L".uasset" || ext == L".uexp" ||
-            ext == L".ubulk" || ext == L".uptnl")
+        if (ext == L".umap" || ext == L".uasset" || ext == L".uexp" || ext == L".ubulk" || ext == L".uptnl")
         {
-            throw std::runtime_error("Unsupported loose package or IoStore evidence: " + path.string());
+            throw std::runtime_error("Unsupported loose package evidence: " + path.string());
         }
 
-        inventory.files.emplace(stage_path(path.lexically_relative(stage)), dh::artifacts::measure(path));
+        const auto digest = dh::artifacts::measure(path);
+        inventory.files.emplace(stage_path(path.lexically_relative(stage)), digest);
         if (ext == L".pak")
         {
             paks.insert(path);
+        }
+        else if (ext == L".utoc")
+        {
+            tocs.insert(path);
+        }
+        else if (ext == L".ucas")
+        {
+            auto base = path;
+            base.replace_extension();
+            if (!payloads.emplace(base, digest.bytes).second || digest.bytes == 0)
+            {
+                throw std::runtime_error("Invalid IoStore payload: " + utf8(path.filename()));
+            }
         }
     }
 
@@ -509,20 +590,15 @@ void inspect_stage(const dh::UnrealTools &tools, const fs::path &output, const f
         throw std::runtime_error("No staged Pak archive");
     }
 
-    size_t index = 0;
-    for (const auto &path : paks)
+    const auto actual = tocs.empty() ? PackageContainer::Pak : PackageContainer::IoStore;
+    inventory.mode = actual;
+    if ((requested != PackageContainer::ProjectDefault && actual != requested) ||
+        (actual == PackageContainer::IoStore && !supports_io_store(build)))
     {
-        const auto name = "pak-" + std::to_string(index++);
-        const auto listing = name + ".stdout.log";
-        std::vector<std::string> args{utf8(path), "-List"};
-        if (format == dh::PakListingFormat::LegacyMount)
-        {
-            args.insert(args.end(), {"-stdout", "-FullStdOutLogOutput", "-NoLogTimes",
-                                     "-abslog=" + utf8(output / (name + ".log"))});
-        }
+        throw std::runtime_error("Staged container mode differs from the qualified package request");
+    }
 
-        invoke(output, name, pak_tool, args, process, 120000);
-        const auto entries = dh::parse_pak_listing(read_evidence(output / listing), project, format);
+    const auto add = [&](const auto &entries, const fs::path &path, const std::string &listing) {
         for (const auto &[id, package] : entries)
         {
             if (!inventory.packages
@@ -532,6 +608,110 @@ void inspect_stage(const dh::UnrealTools &tools, const fs::path &output, const f
                 throw std::runtime_error("Duplicate staged package: " + id);
             }
         }
+    };
+
+    const auto run_probe = [&](const std::string &name, std::vector<std::string> args) {
+        args.insert(args.end(), {"-unattended", "-abslog=" + utf8(output / (name + ".log"))});
+        if (&build == &source_package_build)
+        {
+            // The unencrypted inventory tools need no optional PlatformCrypto program module.
+            args.emplace_back("-DisablePlugins=PlatformCrypto");
+        }
+
+        invoke(output, name, pak_tool, args, process, 120000);
+    };
+
+    size_t index = 0;
+    for (const auto &path : paks)
+    {
+        const auto name = "pak-" + std::to_string(index++);
+        const auto listing = name + ".stdout.log";
+        std::vector<std::string> args{utf8(path), "-List"};
+        if (build.pak_listing == dh::PakListingFormat::LegacyMount)
+        {
+            args.insert(args.end(), {"-stdout", "-FullStdOutLogOutput", "-NoLogTimes"});
+        }
+
+        if (supports_io_store(build))
+        {
+            args.emplace_back("-ExcludeDeleted");
+        }
+
+        run_probe(name, std::move(args));
+        const auto log = read_evidence(output / listing);
+        if (supports_io_store(build))
+        {
+            require_container_probe(log, "UnrealPak executed in ");
+        }
+
+        add(dh::parse_pak_listing(log, project, build.pak_listing), path, listing);
+        if (supports_io_store(build))
+        {
+            const auto test = name + "-verify";
+            run_probe(test, {utf8(path), "-Verify"});
+            require_container_probe(read_evidence(output / (test + ".stdout.log")), " healthy, ");
+        }
+    }
+
+    const auto global = stage / windows_game_stage / dh::from_utf8(project) / "Content/Paks/global.utoc";
+    if (actual == PackageContainer::IoStore && (!tocs.contains(global) || tocs.size() < 2))
+    {
+        throw std::runtime_error("IoStore stage requires global metadata and game containers");
+    }
+
+    index = 0;
+    size_t io_packages = 0;
+    for (const auto &path : tocs)
+    {
+        if (path.stem() == "global" && path != global)
+        {
+            throw std::runtime_error("Multiple staged IoStore global TOCs");
+        }
+
+        const auto toc =
+            read_io_store_toc(path, inventory.files.at(stage_path(path.lexically_relative(stage))).bytes);
+        if (toc.partitions > payloads.size())
+        {
+            throw std::runtime_error("Missing staged IoStore partitions");
+        }
+
+        std::vector<std::uint64_t> sizes;
+        for (std::uint32_t part = 0; part < toc.partitions; ++part)
+        {
+            auto base = path;
+            base.replace_extension();
+            if (part != 0)
+            {
+                base += "_s" + std::to_string(part);
+            }
+
+            const auto node = payloads.extract(base);
+            if (node.empty())
+            {
+                throw std::runtime_error("Missing or shared IoStore payload: " + utf8(base.filename()));
+            }
+
+            sizes.push_back(node.mapped());
+        }
+
+        const auto name = "iostore-" + std::to_string(index++);
+        const auto listing = name + ".csv";
+        run_probe(name, {"-ListContainer=" + utf8(path), "-Csv=" + utf8(output / listing)});
+        require_container_probe(read_evidence(output / (name + ".stdout.log")), "Listing container '");
+        const auto entries = dh::parse_io_store_listing(read_evidence(output / listing), project,
+                                                        utf8(path.stem()), toc.chunks, sizes);
+        const auto test = name + "-verify";
+        run_probe(test, {"IoStore", "-ProfileReadSpeed", "-Container=" + utf8(path), "-Validate",
+                         "-MaxJobCount=32"});
+        require_container_probe(read_evidence(output / (test + ".stdout.log")), "Jobs Remaining: 0");
+        io_packages += entries.size();
+        add(entries, path, listing);
+    }
+
+    if (!payloads.empty() || (actual == PackageContainer::IoStore && io_packages == 0) ||
+        inventory.packages.empty())
+    {
+        throw std::runtime_error("Orphan IoStore payload or empty staged package inventory");
     }
 }
 
@@ -577,7 +757,7 @@ StagedGame staged_game(const fs::path &stage, const fs::path &project, const dh:
 // recorded in the strict stage inventory, ignoring receipts for unstaged binaries.
 std::optional<std::string> staged_target(const fs::path &engine, const fs::path &project,
                                          const dh::build::Identity &identity, const StageInventory &inventory,
-                                         bool named)
+                                         bool named, const SelectedPackageBuild &build)
 {
     namespace metadata = dh::unreal_target_metadata;
     const auto project_binaries = project.parent_path() / staged_binaries_directory;
@@ -632,7 +812,7 @@ std::optional<std::string> staged_target(const fs::path &engine, const fs::path 
             return metadata::json_string(fields, key).value_or("");
         };
         const auto architecture = field("Architecture");
-        if (named)
+        if (named || supports_io_store(build))
         {
             const bool engine_launch = parent == engine_stage;
             const auto launch_marker = engine_launch ? "$(EngineDir)/" : "$(ProjectDir)/";
@@ -642,6 +822,40 @@ std::optional<std::string> staged_target(const fs::path &engine, const fs::path 
                 (receipt_project.empty()
                      ? !engine_launch
                      : !fs::equivalent(receipt.parent_path() / dh::from_utf8(receipt_project), project)))
+            {
+                continue;
+            }
+        }
+
+        if (supports_io_store(build))
+        {
+            const auto engine_identity = dh::qualified_unreal_identity(build.build);
+            const auto version = fields.find("Version");
+            if (version == fields.end())
+            {
+                continue;
+            }
+
+            const auto observed = metadata::json_fields(version->second);
+            const auto equals = [&](std::string_view key, unsigned number) {
+                const auto found = observed.find(key);
+                return found != observed.end() && found->second == std::to_string(number);
+            };
+            const auto build_id = metadata::json_string(observed, "BuildId");
+            const auto binary = receipt.parent_path() / executable.filename();
+            if (architecture != dh::build::architecture_name(identity.architecture) ||
+                !equals("MajorVersion", engine_identity.version.major) ||
+                !equals("MinorVersion", engine_identity.version.minor) ||
+                !equals("PatchVersion", engine_identity.version.patch) ||
+                !equals("Changelist", engine_identity.changelist) ||
+                (!engine_identity.build_id.empty() && build_id != engine_identity.build_id) ||
+                !fs::is_regular_file(binary))
+            {
+                continue;
+            }
+
+            require_plain_path(binary);
+            if (dh::artifacts::measure(binary) != evidence)
             {
                 continue;
             }
@@ -664,13 +878,33 @@ void write_inventory(const fs::path &output, const SelectedPackageBuild &build,
                      const dh::ExpectedPackages &expected, const StageInventory &inventory,
                      const dh::PackageComparison &comparison, std::string_view status,
                      std::optional<bool> booted, const std::vector<std::string> &errors,
-                     const std::optional<std::string> &name)
+                     const std::optional<std::string> &name, dh::PackageContainer requested)
 {
+    using dh::PackageContainer;
+    const auto mode = [](PackageContainer container) -> std::string_view {
+        switch (container)
+        {
+        case PackageContainer::Pak:
+            return "pak";
+        case PackageContainer::IoStore:
+            return "iostore";
+        case PackageContainer::ProjectDefault:
+            return "project_default";
+        }
+
+        throw std::logic_error("Unknown package container");
+    };
+    const auto format = inventory.mode.value_or(requested);
     const auto config = dh::build::configuration_label(identity.configuration);
     std::ostringstream report;
     report << "{\n\"schema\":1,\n\"status\":" << json_string(status)
-           << ",\n\"engine\":" << json_string(build.label)
-           << ",\n\"mode\":" << json_string("Windows x64 / Win64 " + std::string(config) + " legacy Pak")
+           << ",\n\"engine\":" << json_string(build.label) << ",\n\"mode\":"
+           << json_string("Windows x64 / Win64 " + std::string(config) +
+                          (format == PackageContainer::Pak       ? " legacy Pak"
+                           : format == PackageContainer::IoStore ? " IoStore"
+                                                                 : " project default"))
+           << ",\n\"requested_container\":" << json_string(mode(requested))
+           << ",\n\"container\":" << (inventory.mode ? json_string(mode(*inventory.mode)) : "null")
            << ",\n\"role\":" << json_string(dh::build::role_name(identity.role))
            << ",\n\"configuration\":" << json_string(dh::build::configuration_name(identity.configuration))
            << ",\n\"platform\":" << json_string(dh::build::platform_name(identity.platform))
@@ -789,16 +1023,22 @@ UnrealBuildIdentity identify_unreal_environment(const fs::path &root)
 
 EngineAdapter unreal_package_adapter(const fs::path &root, HostTarget target)
 {
-    if (selected_package_build(root, target))
+    if (const auto *build = selected_package_build(root, target))
     {
         try
         {
-            locate(root, target);
+            if (build != &source_package_build)
+            {
+                locate(root, target);
+            }
+
             static constexpr Capability capabilities[]{
                 Capability::EditorBuild,      Capability::AssetValidation, Capability::AutomationTests,
                 Capability::Compilation,      Capability::Packaging,       Capability::PackageSceneSelection,
-                Capability::PackageBootScene, Capability::StrictPackage};
-            return {unreal_provider, capabilities};
+                Capability::PackageBootScene, Capability::StrictPackage,   Capability::PackageIoStore};
+            const std::span<const Capability> supported = capabilities;
+            return {unreal_provider,
+                    supports_io_store(*build) ? supported : supported.first(supported.size() - 1)};
         }
         catch (const std::runtime_error &)
         {
@@ -841,9 +1081,11 @@ class StrictPackageVerification
     static artifacts::VerifiedProduct product(const fs::path &source, const fs::path &stage,
                                               build::Identity identity, artifacts::FileInventory files,
                                               const ResolvedPackageOptions &options,
-                                              std::string engine_revision, bool legacy_schema1)
+                                              std::string engine_revision, PackageContainer container,
+                                              bool legacy_schema1)
     {
         artifacts::StrictGameQualification qualification;
+        qualification.container = container;
         for (const auto &scene : options.scenes)
         {
             if (std::ranges::find(qualification.scenes, scene.asset_id) == qualification.scenes.end())
@@ -878,9 +1120,11 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
                      const UnrealProcessContext &process)
 {
     const auto *build = selected_package_build(engine_root, target);
-    if (!build)
+    const auto requested = options.container.value_or(PackageContainer::Pak);
+    if (!build || (requested != PackageContainer::Pak && !supports_io_store(*build)))
     {
-        throw std::invalid_argument("Unreal selected packaging requires a qualified installation and mode");
+        throw std::invalid_argument(
+            "Unreal selected packaging requires a qualified engine and container mode");
     }
 
     const auto tools = locate(engine_root, target);
@@ -949,22 +1193,27 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
         }
 
         auto args = package_variant_arguments(variant, target, project, stage);
-        args.insert(args.end(), {"-unrealexe=" + utf8(tools.editor), "-map=" + maps, "-skipiostore",
-                                 "-SkipCookingEditorContent"});
+        args.insert(args.end(),
+                    {"-unrealexe=" + utf8(tools.editor), "-map=" + maps, "-SkipCookingEditorContent"});
+        if (requested != PackageContainer::ProjectDefault)
+        {
+            args.emplace_back(requested == PackageContainer::IoStore ? "-iostore" : "-skipiostore");
+        }
+
         invoke_uat(tools, output, "uat", std::move(args), process);
     }
     catch (const std::exception &e)
     {
         errors.emplace_back(e.what());
         write_inventory(output, *build, identity, boot_executable, expected, inventory, comparison, "failed",
-                        booted, errors, options.name);
+                        booted, errors, options.name, requested);
         return 1;
     }
 
     const auto project_name = utf8(source.stem());
     try
     {
-        inspect_stage(tools, output, stage, project_name, build->pak_listing, inventory, process);
+        inspect_stage(tools, output, stage, project_name, *build, requested, inventory, process);
         std::set<std::string> ids;
         for (const auto &[id, evidence] : inventory.packages)
         {
@@ -989,13 +1238,13 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
 
     if (errors.empty())
     {
-        const bool require_target_evidence =
-            variant.specification.target || (strict && verified && identity.target);
+        const bool require_target_evidence = supports_io_store(*build) || variant.specification.target ||
+                                             (strict && verified && identity.target);
         try
         {
             const auto observed = staged_target(engine_root, project, identity, inventory,
-                                                variant.specification.target.has_value());
-            if (require_target_evidence && observed != identity.target)
+                                                variant.specification.target.has_value(), *build);
+            if (require_target_evidence && (!observed || (identity.target && observed != identity.target)))
             {
                 errors.emplace_back(
                     "Staged executable and target receipt do not match the qualified package identity");
@@ -1064,18 +1313,19 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
 
     const bool ok = errors.empty() && comparison.missing.empty() && (!strict || comparison.verified());
     write_inventory(output, *build, identity, boot_executable, expected, inventory, comparison,
-                    ok ? (strict ? "verified" : "selection-checked") : "failed", booted, errors,
-                    options.name);
+                    ok ? (strict ? "verified" : "selection-checked") : "failed", booted, errors, options.name,
+                    requested);
     if (ok && strict && verified)
     {
-        const bool legacy_schema1 =
-            !variant.specification.target && identity.configuration == build::BuildConfiguration::Development;
+        const bool legacy_schema1 = *inventory.mode == PackageContainer::Pak &&
+                                    build != &source_package_build && !variant.specification.target &&
+                                    identity.configuration == build::BuildConfiguration::Development;
         const auto qualified_engine = qualified_unreal_identity(build->build);
         verified->emplace(StrictPackageVerification::product(
             source, stage, std::move(identity), std::move(inventory.files), options,
             qualified_engine.source_revision.empty() ? std::to_string(qualified_engine.changelist)
                                                      : std::string(qualified_engine.source_revision),
-            legacy_schema1));
+            *inventory.mode, legacy_schema1));
     }
 
     return ok ? 0 : 1;

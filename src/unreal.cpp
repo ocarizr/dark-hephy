@@ -477,6 +477,11 @@ void validate_package_variant(const build::BuildSpecification &spec, const Resol
             "Unreal selected-scene, boot and strict packaging require the Game role on Win64");
     }
 
+    if (options.container && options.scenes.empty())
+    {
+        throw std::invalid_argument("Unreal package container selection requires explicit scenes");
+    }
+
     if (options.boot && spec.configuration == BuildConfiguration::Shipping)
     {
         throw std::invalid_argument(

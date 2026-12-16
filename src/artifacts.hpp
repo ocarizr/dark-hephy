@@ -80,6 +80,7 @@ struct StrictGameQualification
 {
     std::vector<std::string> scenes;
     std::optional<std::string> boot_scene;
+    PackageContainer container = PackageContainer::Pak;
 };
 
 struct Manifest

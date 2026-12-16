@@ -153,6 +153,7 @@ ToolScope tool_scope(std::span<const Capability> capabilities)
         case Capability::PackageSceneSelection:
         case Capability::PackageBootScene:
         case Capability::StrictPackage:
+        case Capability::PackageIoStore:
             return ToolScope::Package;
         }
     }
@@ -261,6 +262,11 @@ std::string source_recipe_guidance()
 
 UnrealBuildIdentity qualified_unreal_identity(QualifiedUnrealBuild build)
 {
+    if (build == QualifiedUnrealBuild::ue59_source)
+    {
+        return ue590_source;
+    }
+
     const auto found = std::ranges::find(qualified_builds, build, &QualifiedBuild::build);
     if (found == std::end(qualified_builds))
     {

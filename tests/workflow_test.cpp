@@ -26,6 +26,39 @@ dh::Definition qa_definition()
 TEST_CLASS(WorkflowTests)
 {
   public:
+    TEST_METHOD(ContainerModesBindIndependentlyOfArchiveAndRequireQualifiedIoStore)
+    {
+        const auto definition = dh::parse(R"(format 2
+engine studio { project = "Harbor.uproject" scenes = { harbor = "/Game/Maps/Harbor" } }
+pipeline legacy { package { scenes = [@harbor] strict = true } }
+pipeline pak { package { scenes = [@harbor] container = pak } }
+pipeline io { package { scenes = [@harbor] strict = true container = iostore archive = zip } }
+pipeline inherited { package { scenes = [@harbor] container = project_default } }
+)");
+        const dh::PlanningOptions options{
+            .qualify_build = [](const auto &, const auto &) { return "Harbor"; }};
+        const auto legacy = dh::plan(definition, "legacy", adapters, dh::HostTarget::Windows, options);
+        const auto pak = dh::plan(definition, "pak", adapters, dh::HostTarget::Windows, options);
+        Assert::IsFalse(legacy.steps()[0].package.container.has_value());
+        Assert::IsTrue(pak.steps()[0].package.container == dh::PackageContainer::Pak);
+        for (const auto *name : {"io", "inherited"})
+        {
+            Assert::ExpectException<std::invalid_argument>(
+                [&] { dh::plan(definition, name, adapters, dh::HostTarget::Windows, options); });
+        }
+
+        constexpr dh::Capability capabilities[]{
+            dh::Capability::Packaging, dh::Capability::PackageSceneSelection, dh::Capability::StrictPackage,
+            dh::Capability::PackageIoStore};
+        const dh::EngineAdapter upgraded{"studio", capabilities};
+        const auto io = dh::plan(definition, "io", std::span(&upgraded, 1), dh::HostTarget::Windows, options);
+        Assert::IsTrue(io.steps()[0].package.container == dh::PackageContainer::IoStore);
+        Assert::IsTrue(io.steps()[0].package.archive == dh::PackageArchive::Zip);
+        const auto inherited =
+            dh::plan(definition, "inherited", std::span(&upgraded, 1), dh::HostTarget::Windows, options);
+        Assert::IsTrue(inherited.steps()[0].package.container == dh::PackageContainer::ProjectDefault);
+    }
+
     TEST_METHOD(ContentPoliciesBindPerPackageAndGuardAllEffects)
     {
         const auto definition = dh::parse(R"(format 2

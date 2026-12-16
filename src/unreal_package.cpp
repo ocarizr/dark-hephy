@@ -1,5 +1,6 @@
 #include "unreal_package.hpp"
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <sstream>
 #include <stdexcept>
@@ -42,6 +43,86 @@ std::string normalize_path(std::string_view text)
     std::string path(text);
     std::replace(path.begin(), path.end(), '\\', '/');
     return path;
+}
+
+constexpr std::string_view staged_mount = "../../../";
+
+bool safe_relative_entry(std::string_view path)
+{
+    if (path.empty() || path.ends_with('/') || path.find_first_of(":*?\"<>|") != path.npos ||
+        std::ranges::any_of(path, [](unsigned char c) { return c < 32; }))
+    {
+        return false;
+    }
+
+    while (true)
+    {
+        const auto split = path.find('/');
+        const auto part = path.substr(0, split);
+        if (part.empty() || part.ends_with('.') || part.ends_with(' '))
+        {
+            return false;
+        }
+
+        if (split == path.npos)
+        {
+            return true;
+        }
+
+        path.remove_prefix(split + 1);
+    }
+}
+
+std::string staged_package_id(std::string_view path, std::string_view project)
+{
+    constexpr std::string_view content = "/content/";
+    const auto folder = path.find('/');
+    const auto owner = path.substr(0, folder);
+    if (folder != path.npos && (owner == "engine" || owner == project))
+    {
+        if (path.substr(folder).starts_with(content))
+        {
+            return dh::package_id(std::string(owner == "engine" ? "/engine/" : "/game/") +
+                                  std::string(path.substr(folder + content.size())));
+        }
+
+        constexpr std::string_view plugins = "/plugins/";
+        if (path.substr(folder).starts_with(plugins))
+        {
+            const auto start = folder + plugins.size();
+            const auto index = path.find(content, start);
+            if (index != path.npos)
+            {
+                const auto dirs = path.substr(start, index - start);
+                const auto root = dirs.substr(dirs.rfind('/') + 1);
+                if (!root.empty() && root != "game" && root != "engine" && root != "script")
+                {
+                    return dh::package_id("/" + std::string(root) + "/" +
+                                          std::string(path.substr(index + content.size())));
+                }
+            }
+        }
+    }
+
+    throw std::runtime_error("Unrecognized staged Unreal package mount: " + std::string(path));
+}
+
+std::uint64_t listing_number(std::string_view text)
+{
+    std::uint64_t value{};
+    const auto end = text.data() + text.size();
+    const auto result = std::from_chars(text.data(), end, value);
+    if (result.ec != std::errc{} || result.ptr != end)
+    {
+        throw std::runtime_error("Invalid IoStore listing number");
+    }
+
+    return value;
+}
+
+bool listing_hex(std::string_view text, size_t size)
+{
+    return text.size() == size && text.find_first_not_of("0123456789ABCDEFabcdef") == text.npos;
 }
 } // namespace
 
@@ -320,7 +401,7 @@ PackageComparison compare_packages(const ExpectedPackages &expected, const std::
 std::map<std::string, PakPackage> parse_pak_listing(std::string_view log, std::string_view project,
                                                     PakListingFormat format)
 {
-    constexpr std::string_view path_base = "../../../";
+    constexpr auto path_base = staged_mount;
     const auto project_name = lowercase(project);
     std::map<std::string, PakPackage> packages;
     std::set<std::string> sidecars;
@@ -392,10 +473,20 @@ std::map<std::string, PakPackage> parse_pak_listing(std::string_view log, std::s
             continue;
         }
 
-        const auto end = message.find("\" offset:", 1);
+        constexpr std::string_view offset_marker = "\" offset: ";
+        const auto end = message.find(offset_marker, 1);
         if (end == message.npos || mount.empty() || count)
         {
             throw std::runtime_error("Unrecognized UnrealPak entry");
+        }
+
+        const auto offset = message.substr(end + offset_marker.size());
+        std::uint64_t position{};
+        const auto parsed_offset = std::from_chars(offset.data(), offset.data() + offset.size(), position);
+        if (parsed_offset.ec != std::errc{} ||
+            (parsed_offset.ptr != offset.data() + offset.size() && *parsed_offset.ptr != ','))
+        {
+            throw std::runtime_error("Unrecognized UnrealPak entry offset");
         }
 
         ++entries;
@@ -412,6 +503,11 @@ std::map<std::string, PakPackage> parse_pak_listing(std::string_view log, std::s
         }
 
         path = lowercase(std::string_view(path).substr(path_base.size()));
+        if (!safe_relative_entry(path))
+        {
+            throw std::runtime_error("Unsafe UnrealPak entry: " + std::string(entry));
+        }
+
         const auto dot = path.rfind('.');
         const auto extension = std::string_view(path).substr(dot == path.npos ? path.size() : dot);
         const bool header = extension == ".uasset" || extension == ".umap";
@@ -421,21 +517,7 @@ std::map<std::string, PakPackage> parse_pak_listing(std::string_view log, std::s
             continue;
         }
 
-        constexpr std::string_view engine_content = "engine/content/";
-        const auto game_content = project_name + "/content/";
-        std::string id;
-        if (path.starts_with(engine_content))
-        {
-            id = package_id("/engine/" + path.substr(engine_content.size(), dot - engine_content.size()));
-        }
-        else if (path.starts_with(game_content))
-        {
-            id = package_id("/game/" + path.substr(game_content.size(), dot - game_content.size()));
-        }
-        else
-        {
-            throw std::runtime_error("Unrecognized UnrealPak package mount: " + std::string(entry));
-        }
+        const auto id = staged_package_id(std::string_view(path).substr(0, dot), project_name);
 
         if (sidecar)
         {
@@ -458,6 +540,140 @@ std::map<std::string, PakPackage> parse_pak_listing(std::string_view log, std::s
         {
             throw std::runtime_error("UnrealPak package sidecar has no header: " + id);
         }
+    }
+
+    return packages;
+}
+
+std::map<std::string, PakPackage> parse_io_store_listing(std::string_view csv, std::string_view project,
+                                                         std::string_view container,
+                                                         std::uint32_t chunk_count,
+                                                         std::span<const std::uint64_t> partitions)
+{
+    auto line = [](std::string_view &input) {
+        const auto end = input.find('\n');
+        auto row = input.substr(0, end);
+        input.remove_prefix(end == input.npos ? input.size() : end + 1);
+        if (row.ends_with('\r'))
+        {
+            row.remove_suffix(1);
+        }
+
+        return row;
+    };
+    if (chunk_count == 0 || !csv.ends_with('\n') || line(csv) != io_store_listing_header)
+    {
+        throw std::runtime_error("Invalid IoStore listing header");
+    }
+
+    constexpr std::array chunk_types{"Invalid",           "ExportBundleData",     "BulkData",
+                                     "OptionalBulkData",  "MemoryMappedBulkData", "ScriptObjects",
+                                     "ContainerHeader",   "ExternalFile",         "ShaderCodeLibrary",
+                                     "ShaderCode",        "PackageStoreEntry",    "DerivedData",
+                                     "EditorDerivedData", "PackageResource"};
+    constexpr std::string_view hex = "0123456789abcdef";
+    std::set<std::string> chunks;
+    std::map<std::string, PakPackage> packages;
+    const auto project_name = lowercase(project);
+    const bool global = lowercase(container) == "global";
+    bool has_metadata = false;
+    while (!csv.empty())
+    {
+        auto row = line(csv);
+        std::array<std::string_view, 19> fields;
+        // UnrealPak writes unescaped fields with this exact delimiter.
+        for (size_t i = 0; i < fields.size(); ++i)
+        {
+            const auto next = row.find(", ");
+            if ((next == row.npos) != (i + 1 == fields.size()))
+            {
+                throw std::runtime_error("Malformed IoStore listing row");
+            }
+
+            fields[i] = row.substr(0, next);
+            row.remove_prefix(next == row.npos ? row.size() : next + 2);
+        }
+
+        const auto &[order, chunk, package_hash, package_name, filename, name, offset, disk_offset, size,
+                     compressed, hash, type, class_name, pak_chunk, platform, install, delivery, partition,
+                     partition_offset] = fields;
+        const auto n = listing_number(partition);
+        const auto start = listing_number(partition_offset);
+        const auto length = listing_number(compressed);
+        const auto type_id = std::ranges::find(chunk_types, type) - chunk_types.begin();
+        if (name != container || listing_number(order) != chunks.size() || !listing_hex(chunk, 24) ||
+            !package_hash.starts_with("0x") || package_hash.size() < 3 || package_hash.size() > 18 ||
+            !listing_hex(package_hash.substr(2), package_hash.size() - 2) || !hash.starts_with("0x") ||
+            !listing_hex(hash.substr(2), 40) || type_id <= 0 ||
+            static_cast<size_t>(type_id) >= chunk_types.size() ||
+            chunk.substr(22) != std::string{"0"} + hex[static_cast<size_t>(type_id)] ||
+            delivery != "Installed" || n >= partitions.size() || start > partitions[n] ||
+            length > partitions[n] - start || listing_number(disk_offset) < start ||
+            !chunks.emplace(chunk).second)
+        {
+            throw std::runtime_error("Conflicting or unsupported IoStore listing row");
+        }
+
+        listing_number(offset);
+        const auto data_size = listing_number(size);
+        const auto path = lowercase(normalize_path(filename));
+        const bool unnamed = filename.size() == type.size() + 2 && filename.starts_with('<') &&
+                             filename.ends_with('>') && filename.substr(1, type.size()) == type;
+        if (!unnamed && (!path.starts_with(staged_mount) ||
+                         !safe_relative_entry(std::string_view(path).substr(staged_mount.size()))))
+        {
+            throw std::runtime_error("Unsafe IoStore entry: " + std::string(filename));
+        }
+
+        if (type == "ScriptObjects" || type == "ContainerHeader")
+        {
+            if (has_metadata || (type == "ScriptObjects") != global || !unnamed)
+            {
+                throw std::runtime_error("Conflicting IoStore metadata chunk");
+            }
+
+            has_metadata = true;
+        }
+
+        const auto dot = path.rfind('.');
+        const auto extension = std::string_view(path).substr(dot == path.npos ? path.size() : dot);
+        const bool map = extension == ".umap";
+        if (type != "ExportBundleData")
+        {
+            if (map || extension == ".uasset")
+            {
+                throw std::runtime_error("IoStore package filename has an incompatible chunk type");
+            }
+
+            continue;
+        }
+
+        if (global || data_size == 0 || length == 0 || (!map && extension != ".uasset"))
+        {
+            throw std::runtime_error("Missing or unsupported IoStore package filename");
+        }
+
+        const auto id = staged_package_id(
+            std::string_view(path).substr(staged_mount.size(), dot - staged_mount.size()), project_name);
+        std::string raw_package_id;
+        for (size_t end = 16; end > 0; end -= 2)
+        {
+            raw_package_id += chunk.substr(end - 2, 2);
+        }
+
+        const auto significant = raw_package_id.find_first_not_of('0');
+        if (significant == raw_package_id.npos ||
+            lowercase(package_hash.substr(2)) != lowercase(raw_package_id.substr(significant)) ||
+            (!package_name.empty() && package_id(package_name) != id) ||
+            !packages.emplace(id, PakPackage{std::string(filename), map}).second)
+        {
+            throw std::runtime_error("Conflicting IoStore package: " + id);
+        }
+    }
+
+    if (chunks.size() != chunk_count || !has_metadata)
+    {
+        throw std::runtime_error("Incomplete IoStore listing");
     }
 
     return packages;

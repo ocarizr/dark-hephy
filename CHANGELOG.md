@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.5.10
+
+### Added
+
+- Verify selected-scene Win64 Game inventory in legacy Pak and IoStore on UE 5.9.0 Launcher and the pinned 5.9.0 source checkout. Format 2 can select a container or keep the project's setting, including when exporting a verified ZIP. [Package container selection](docs/workflows.md#package-an-unreal-target)
+
 ## 0.5.9
 
 ### Added

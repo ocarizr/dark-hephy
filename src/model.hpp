@@ -253,6 +253,7 @@ struct PackageOptions
     std::optional<Located<PackageArchive>> archive{};
     std::optional<Located<PackageName>> name{};
     std::optional<ContentPolicyReference> content_policy{};
+    std::optional<Located<PackageContainer>> container{};
     bool operator==(const PackageOptions &) const = default;
 };
 

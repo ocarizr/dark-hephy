@@ -5,6 +5,16 @@
 #include <string>
 #include <string_view>
 
+namespace dh
+{
+enum class PackageContainer
+{
+    Pak,
+    IoStore,
+    ProjectDefault,
+};
+} // namespace dh
+
 namespace dh::artifacts
 {
 inline constexpr std::string_view http_provider = "http";

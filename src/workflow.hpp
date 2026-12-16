@@ -18,6 +18,7 @@ enum class Capability
     PackageSceneSelection,
     PackageBootScene,
     StrictPackage,
+    PackageIoStore,
 };
 
 std::string_view operation_name(Operation operation);
@@ -66,6 +67,7 @@ struct ResolvedPackageOptions
     std::optional<std::string> source_revision{};
     std::optional<PackageArchive> archive{};
     std::optional<ResolvedContentPolicy> content_policy{};
+    std::optional<PackageContainer> container{};
     bool operator==(const ResolvedPackageOptions &) const = default;
 };
 

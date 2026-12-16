@@ -256,6 +256,11 @@ std::vector<CapabilityRequirement> step_capabilities(const Step &step)
         result.push_back({Capability::StrictPackage, step.package.strict->source});
     }
 
+    if (step.package.container && step.package.container->value != PackageContainer::Pak)
+    {
+        result.push_back({Capability::PackageIoStore, step.package.container->source});
+    }
+
     return result;
 }
 
@@ -402,6 +407,17 @@ ResolvedPackageOptions bind_package(const Definition &file, const PackageOptions
 {
     ResolvedPackageOptions result;
     result.content_policy = resolve_content_policy(file, options.content_policy);
+    if (options.container)
+    {
+        if (!options.scenes)
+        {
+            throw std::invalid_argument(
+                at_source(options.container->source, "container requires explicit scenes"));
+        }
+
+        result.container = options.container->value;
+    }
+
     if (options.name)
     {
         const auto &name = *options.name;
@@ -625,6 +641,8 @@ std::string_view capability_name(Capability capability)
         return "package_boot_scene";
     case Capability::StrictPackage:
         return "strict_package";
+    case Capability::PackageIoStore:
+        return "package_iostore";
     }
 
     throw std::logic_error("Unknown capability");
