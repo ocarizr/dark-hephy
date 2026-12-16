@@ -320,4 +320,14 @@
       <Item Name="Content identity">content</Item>
     </Expand>
   </Type>
+  <Type Name="dh::artifacts::HttpPublication">
+    <DisplayString>{options.method}, idempotency={idempotency}</DisplayString>
+    <Expand>
+      <Item Name="Method">options.method</Item>
+      <Item Name="File field">options.file_field</Item>
+      <Item Name="Digest response header">options.digest_header</Item>
+      <Item Name="Size response header">options.size_header</Item>
+      <Item Name="Receipt directory">receipt_root</Item>
+    </Expand>
+  </Type>
 </AutoVisualizer>

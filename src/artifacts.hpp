@@ -204,6 +204,36 @@ class DirectoryProvider final : public PublicationProvider
     const ZipExport *archive;
 };
 
+struct HttpPublication
+{
+    HttpOptions options;
+    std::filesystem::path receipt_root;
+    std::string metadata;
+    bool idempotency = false;
+};
+
+class HttpProvider final : public PublicationProvider
+{
+  public:
+    using Bearer = std::function<void(const std::function<void(std::wstring_view)> &)>;
+
+    HttpProvider(HttpPublication settings, const ZipExport &archive, Bearer bearer = {},
+                 bool allow_loopback_fixture = false)
+        : settings(std::move(settings)), archive(archive), bearer(std::move(bearer)),
+          allow_loopback_fixture(allow_loopback_fixture)
+    {
+    }
+
+  private:
+    PublicationLocation commit(const PublicationRequest &request, const VerifiedProduct &product,
+                               const std::function<void()> &checkpoint) override;
+
+    HttpPublication settings;
+    const ZipExport &archive;
+    Bearer bearer;
+    bool allow_loopback_fixture;
+};
+
 Receipt publish_verified(PublicationProvider &provider, const PublicationRequest &request,
                          const VerifiedProduct &product, const std::function<void()> &checkpoint = {});
 

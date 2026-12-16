@@ -41,6 +41,16 @@ enum class StoreField
     Transfer,
     Latest,
     Credential,
+    Endpoint,
+    Method,
+    Authorization,
+    Body,
+    FileField,
+    MetadataField,
+    Headers,
+    DigestHeader,
+    SizeHeader,
+    Encoding,
 };
 
 enum class PublishField
@@ -91,7 +101,17 @@ constexpr FieldSpec<StoreField> store_fields[]{{StoreField::Provider, "provider"
                                                {StoreField::Path, "path"},
                                                {StoreField::Transfer, "transfer"},
                                                {StoreField::Latest, "latest"},
-                                               {StoreField::Credential, "credential"}};
+                                               {StoreField::Credential, "credential"},
+                                               {StoreField::Endpoint, "endpoint"},
+                                               {StoreField::Method, "method"},
+                                               {StoreField::Authorization, "authorization"},
+                                               {StoreField::Body, "body"},
+                                               {StoreField::FileField, "file_field"},
+                                               {StoreField::MetadataField, "metadata_field"},
+                                               {StoreField::Headers, "headers"},
+                                               {StoreField::DigestHeader, "digest_header"},
+                                               {StoreField::SizeHeader, "size_header"},
+                                               {StoreField::Encoding, "encoding"}};
 constexpr FieldSpec<PublishField> publish_fields[]{{PublishField::To, "to"},
                                                    {PublishField::Archive, "archive"}};
 
@@ -502,6 +522,8 @@ class Reader
             {
                 json_object([&](const std::string &name) {
                     std::string root;
+                    HttpGrant http;
+                    bool http_fields = false;
                     json_object([&](const std::string &field) {
                         if (field == "allowedRoot")
                         {
@@ -519,9 +541,59 @@ class Reader
                         }
                         else
                         {
-                            fail("unknown profile store field: " + field);
+                            http_fields = true;
+                            if (field == "endpoint")
+                            {
+                                http.endpoint = quoted();
+                            }
+                            else if (field == "method")
+                            {
+                                http.method = quoted();
+                            }
+                            else if (field == "authorization")
+                            {
+                                http.authorization = quoted();
+                            }
+                            else if (field == "receiptRoot")
+                            {
+                                http.receipt_root = quoted();
+                            }
+                            else if (field == "idempotency")
+                            {
+                                http.idempotency = boolean_value().value;
+                            }
+                            else if (field == "headers")
+                            {
+                                json_object([&](const std::string &header) {
+                                    auto value = quoted();
+                                    if (!artifacts::valid_custom_header(header, value))
+                                    {
+                                        fail("Invalid HTTP header grant");
+                                    }
+
+                                    http.headers.emplace(header, std::move(value));
+                                });
+                            }
+                            else
+                            {
+                                fail("unknown profile store field: " + field);
+                            }
                         }
                     });
+                    if (http_fields)
+                    {
+                        if (!root.empty() || result.smb_credentials.contains(name) ||
+                            !artifacts::valid_http_endpoint(http.endpoint) ||
+                            (http.method != "post" && http.method != "put") ||
+                            (!http.authorization.empty() && !valid_identifier(http.authorization)))
+                        {
+                            fail("Invalid HTTP publication grant");
+                        }
+
+                        result.http_stores.emplace(name, std::move(http));
+                        return;
+                    }
+
                     if (root.empty())
                     {
                         fail("profile store requires an allowedRoot");
@@ -1268,6 +1340,99 @@ class Reader
         return result;
     }
 
+    void read_http_field(HttpStore &store, StoreField field)
+    {
+        auto &options = store.options;
+        switch (field)
+        {
+        case StoreField::Endpoint:
+            options.endpoint = string_value().value;
+            break;
+        case StoreField::Method: {
+            const auto value = identifier_value("post or put");
+            if (value.value != "post" && value.value != "put")
+            {
+                fail("HTTP method must be post or put", value.source);
+            }
+
+            options.method = value.value == "post" ? artifacts::HttpMethod::Post : artifacts::HttpMethod::Put;
+            break;
+        }
+        case StoreField::Authorization:
+            store.authorization = reference_value("a secret input reference");
+            break;
+        case StoreField::FileField:
+            options.file_field = string_value().value;
+            break;
+        case StoreField::MetadataField:
+            options.metadata_field = string_value().value;
+            break;
+        case StoreField::DigestHeader:
+            options.digest_header = string_value().value;
+            break;
+        case StoreField::SizeHeader:
+            options.size_header = string_value().value;
+            break;
+        case StoreField::Encoding:
+            if (identifier_value("json").value != "json")
+            {
+                fail("HTTP encoding must be json when specified");
+            }
+
+            options.json = true;
+            break;
+        case StoreField::Body:
+        case StoreField::Headers:
+            expect("{");
+            while (!remaining().starts_with("}"))
+            {
+                if (field == StoreField::Headers)
+                {
+                    auto name = string_value().value;
+                    expect("=");
+                    auto value = string_value().value;
+                    if (!artifacts::valid_custom_header(name, value) ||
+                        !options.headers.emplace(std::move(name), std::move(value)).second)
+                    {
+                        fail("Invalid or duplicate HTTP request header");
+                    }
+
+                    continue;
+                }
+
+                auto name = identifier_value("an HTTP body property").value;
+                expect("=");
+                Located<std::variant<VariableValue, BuildContextVariable>> property;
+                if (const auto source = field_read())
+                {
+                    property.source = *source;
+                }
+                else
+                {
+                    auto value = read_initializer();
+                    if (auto *scalar = std::get_if<VariableValue>(&value.value))
+                    {
+                        property = {std::move(*scalar), value.source};
+                    }
+                    else
+                    {
+                        fail("Expected a public scalar or variable in HTTP body", value.source);
+                    }
+                }
+
+                if (!store.body.emplace(std::move(name), std::move(property)).second)
+                {
+                    fail("Duplicate HTTP body property");
+                }
+            }
+
+            expect("}");
+            break;
+        default:
+            throw std::logic_error("Expected an HTTP store field");
+        }
+    }
+
     StoreResource store()
     {
         StoreResource result{};
@@ -1279,6 +1444,22 @@ class Reader
             if (!explicit_values() && (field == StoreField::Transfer || field == StoreField::Latest))
             {
                 fail(field == StoreField::Transfer ? "unknown field: transfer" : "unknown field: latest");
+            }
+
+            if (field >= StoreField::Endpoint)
+            {
+                if (!explicit_values())
+                {
+                    fail("HTTP publication requires format 2");
+                }
+
+                if (!result.http)
+                {
+                    result.http.emplace();
+                }
+
+                read_http_field(*result.http, field);
+                continue;
             }
 
             if (field == StoreField::Credential)
@@ -1330,7 +1511,35 @@ class Reader
             }
         }
 
-        if (!seen.contains(StoreField::Provider) || !seen.contains(StoreField::Path))
+        if (result.provider.value == artifacts::http_provider && explicit_values())
+        {
+            if (!result.http || !seen.contains(StoreField::Method) ||
+                !artifacts::valid_http_endpoint(result.http->options.endpoint) ||
+                seen.contains(StoreField::Path) || seen.contains(StoreField::Transfer) ||
+                seen.contains(StoreField::Latest) || seen.contains(StoreField::Credential))
+            {
+                fail("HTTP store requires a literal HTTPS endpoint and method");
+            }
+
+            const auto &http = *result.http;
+            const auto &options = http.options;
+            if ((seen.contains(StoreField::Body) && options.file_field.empty()) ||
+                (seen.contains(StoreField::FileField) && !artifacts::valid_http_field(options.file_field)) ||
+                (options.json && (options.file_field.empty() || http.body.contains(options.file_field))) ||
+                (seen.contains(StoreField::MetadataField) && (options.json || options.file_field.empty())) ||
+                !artifacts::valid_http_field(options.metadata_field) ||
+                (!options.json && options.metadata_field == options.file_field) ||
+                !artifacts::valid_http_field(options.digest_header) ||
+                !artifacts::valid_http_field(options.size_header))
+            {
+                fail("Invalid HTTP body fields or response header contract");
+            }
+        }
+        else if (result.http)
+        {
+            fail("HTTP fields require provider = http");
+        }
+        else if (!seen.contains(StoreField::Provider) || !seen.contains(StoreField::Path))
         {
             if (explicit_values())
             {
@@ -2736,6 +2945,44 @@ void bind_definition_fields(Definition &file, const std::string &source_file, co
 
     for (auto &[name, store] : file.stores)
     {
+        if (store.http)
+        {
+            for (auto &[key, property] : store.http->body)
+            {
+                if (property.source.token != SourceToken::VariableReference)
+                {
+                    continue;
+                }
+
+                const auto &reference = std::get<VariableReference>(reads.at(property.source.byte));
+                const auto context =
+                    std::ranges::find(build_context_bindings, reference.name, &BuildContextBinding::name);
+                if (reference.alias.empty() && file.secret_inputs.contains(reference.name))
+                {
+                    binding_error(reference.source, "Secret inputs are forbidden in HTTP bodies");
+                }
+
+                if (reference.alias.empty() && context != std::end(build_context_bindings))
+                {
+                    if (file.globals.contains(reference.name) ||
+                        context->key == BuildContextVariable::Revision ||
+                        context->key == BuildContextVariable::Changelist)
+                    {
+                        binding_error(reference.source, "Unavailable or ambiguous HTTP build context");
+                    }
+
+                    property.value = context->key;
+                    continue;
+                }
+
+                const auto &value = lookup_value(file, file.globals, imports, nullptr, reference);
+                require_public_scalar(value, reference);
+                property.value = value;
+            }
+
+            continue;
+        }
+
         entry.bind(store.path, ValueType::String);
         entry.require(store.path.source, !store.path.value.empty(), "expected a nonempty store field");
     }

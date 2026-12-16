@@ -314,14 +314,16 @@ template <typename Resolve> std::string render_package_name(const PackageName &n
     return result;
 }
 
-std::optional<std::string> package_context_value(BuildContextVariable key, const EngineResource &engine,
-                                                 const build::Identity &identity,
-                                                 const PackageNamingEvidence &evidence)
+} // namespace
+
+std::optional<std::string> build_context_value(BuildContextVariable key, std::string_view project,
+                                               const build::Identity &identity,
+                                               const PackageNamingEvidence &evidence)
 {
     switch (key)
     {
     case BuildContextVariable::Project:
-        return path_utf8(from_utf8(engine.project).stem());
+        return path_utf8(from_utf8(project).stem());
     case BuildContextVariable::Engine:
         return identity.engine == "unreal" ? "Unreal" : identity.engine;
     case BuildContextVariable::EngineVersion:
@@ -344,6 +346,8 @@ std::optional<std::string> package_context_value(BuildContextVariable key, const
     throw std::logic_error("Unknown build-context variable");
 }
 
+namespace
+{
 void resolve_package_name(const Step &step, const EngineResource &engine, const ResolvedBuild &build,
                           const InspectPackageNaming &inspect, ResolvedPackageOptions &package)
 {
@@ -373,7 +377,7 @@ void resolve_package_name(const Step &step, const EngineResource &engine, const 
     const auto &parts = field.value.interpolations;
     const auto evidence = inspect && !parts.empty() ? inspect(build, parts) : PackageNamingEvidence{};
     auto name = render_package_name(field.value, [&](const ContextInterpolation &part) {
-        if (auto value = package_context_value(part.key, engine, identity, evidence);
+        if (auto value = build_context_value(part.key, engine.project, identity, evidence);
             value && !value->empty())
         {
             return std::move(*value);
@@ -528,6 +532,12 @@ std::optional<artifacts::ArchivePublication> bind_archive_publication(const Step
         }
 
         return store ? store->archive : artifacts::ArchivePublication{};
+    }
+
+    if (store && store->http)
+    {
+        throw std::invalid_argument(
+            at_source(step.publish_to->source, "HTTP publication requires archive = zip"));
     }
 
     if (store && (store->archive != artifacts::ArchivePublication{} || store->credential))
@@ -787,7 +797,7 @@ void validate_bindings(const Definition &file, HostTarget host)
 {
     for (const auto &[name, store] : file.stores)
     {
-        if (store.provider.value != directory_provider)
+        if (store.provider.value != directory_provider && !store.http)
         {
             throw std::invalid_argument(
                 at_source(store.provider.source,
@@ -797,6 +807,11 @@ void validate_bindings(const Definition &file, HostTarget host)
         if (store.credential)
         {
             bind_secret(file, *store.credential);
+        }
+
+        if (store.http && store.http->authorization)
+        {
+            bind_secret(file, *store.http->authorization);
         }
     }
 
@@ -1103,6 +1118,15 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
                                bind_archive_publication(step, &steps[package_step - 1], &store->second)},
                               store->second.path.value,
                               package_step};
+            if (store->second.http)
+            {
+                resolved.publish->http = true;
+                if (store->second.http->authorization)
+                {
+                    resolved.publish->credential = bind_secret(file, *store->second.http->authorization);
+                }
+            }
+
             if (store->second.credential)
             {
                 resolved.publish->credential = bind_secret(file, *store->second.credential);

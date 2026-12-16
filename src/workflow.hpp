@@ -78,6 +78,7 @@ struct PublishEffect
     std::string path;
     size_t package_step; // One-based, as in the run evidence.
     std::optional<SecretBinding> credential{};
+    bool http = false;
     bool operator==(const PublishEffect &) const = default;
 };
 
@@ -167,6 +168,10 @@ struct PackageNamingEvidence
     std::optional<std::string> source_revision{};
     std::optional<std::int64_t> source_changelist{};
 };
+
+std::optional<std::string> build_context_value(BuildContextVariable key, std::string_view project,
+                                               const build::Identity &identity,
+                                               const PackageNamingEvidence &evidence);
 
 using InspectPackageNaming =
     std::function<PackageNamingEvidence(const ResolvedBuild &, std::span<const ContextInterpolation>)>;

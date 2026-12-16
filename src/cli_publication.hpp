@@ -15,10 +15,16 @@ namespace fs = std::filesystem;
 
 inline constexpr auto state_directory = ".darkhephy";
 
-using Destinations = std::map<std::string, fs::path, std::less<>>;
+struct Destinations
+{
+    std::map<std::string, fs::path, std::less<>> directories;
+    std::map<std::string, HttpGrant, std::less<>> http;
+    bool operator==(const Destinations &) const = default;
+};
 
 inline constexpr auto profile_environment = "DARKHEPHY_PROFILE";
 inline constexpr std::string_view smb_secret_consumer = "smb";
+inline constexpr std::string_view http_secret_consumer = "http";
 
 class OperatorProfile
 {
@@ -35,6 +41,12 @@ class OperatorProfile
         }
 
         return profile ? &*profile : nullptr;
+    }
+
+    bool outside(const fs::path &checkout) const
+    {
+        return profile_path &&
+               !artifacts::contains_physical_path(checkout, fs::canonical(from_utf8(profile_path)));
     }
 
     std::optional<HostProfile> current() const
@@ -75,6 +87,70 @@ class OperatorProfile
     const char *profile_path;
     std::optional<HostProfile> profile;
 };
+
+inline std::string http_metadata(const HttpBody &body, const artifacts::Manifest &manifest)
+{
+    const auto &identity = manifest.origin.build.value();
+    const PackageNamingEvidence context{.engine_version = identity.engine_build};
+
+    std::string result = "{";
+    for (const auto &[key, property] : body)
+    {
+        if (result.size() > 1)
+        {
+            result += ',';
+        }
+
+        result += artifacts::json_string(key) + ':';
+        if (const auto *variable = std::get_if<BuildContextVariable>(&property.value))
+        {
+            const auto value =
+                build_context_value(*variable, manifest.origin.project.value(), identity, context);
+            if (!value || value->empty())
+            {
+                throw std::runtime_error("Verified package is missing HTTP build context");
+            }
+
+            result += artifacts::json_string(*value);
+            continue;
+        }
+
+        result += std::visit(
+            []<typename T>(const T &value) -> std::string {
+                if constexpr (std::is_same_v<T, std::string>)
+                {
+                    return artifacts::json_string(value);
+                }
+                else if constexpr (std::is_same_v<T, bool>)
+                {
+                    return value ? "true" : "false";
+                }
+                else if constexpr (std::is_same_v<T, std::int64_t>)
+                {
+                    return std::to_string(value);
+                }
+                else if constexpr (std::is_same_v<T, build::BuildRole>)
+                {
+                    return artifacts::json_string(build::role_name(value));
+                }
+                else if constexpr (std::is_same_v<T, build::BuildConfiguration>)
+                {
+                    return artifacts::json_string(build::configuration_name(value));
+                }
+                else if constexpr (std::is_same_v<T, build::TargetPlatform>)
+                {
+                    return artifacts::json_string(build::platform_name(value));
+                }
+                else
+                {
+                    throw std::logic_error("HTTP body contains an unresolved public value");
+                }
+            },
+            std::get<VariableValue>(property.value));
+    }
+
+    return result + '}';
+}
 
 inline Destinations publication_destinations(const fs::path &definition, const Definition &file,
                                              OperatorProfile &operator_profile,
@@ -118,6 +194,77 @@ inline Destinations publication_destinations(const fs::path &definition, const D
     for (const auto &name : names)
     {
         const auto &store = file.stores.at(name);
+        if (store.http)
+        {
+            const auto &http = *store.http;
+            const auto denied = "Operator profile denies HTTP publication to store: " + name;
+            if (!profile || !profile->effects.contains("publish") || !profile->http_stores.contains(name) ||
+                !operator_profile.outside(base))
+            {
+                throw std::invalid_argument(denied);
+            }
+
+            const auto &grant = profile->http_stores.at(name);
+            const auto method = http.options.method == artifacts::HttpMethod::Post ? "post" : "put";
+            if (grant.endpoint != http.options.endpoint || grant.method != method ||
+                grant.headers != http.options.headers ||
+                grant.authorization != (http.authorization ? http.authorization->value : ""))
+            {
+                throw std::invalid_argument(denied);
+            }
+
+            if (http.authorization)
+            {
+                const auto &secret = file.secret_inputs.at(http.authorization->value);
+                if (!profile->effects.contains("read_secret") || !profile->secrets ||
+                    !profile->secrets->stores.contains(secret.value))
+                {
+                    throw std::invalid_argument(denied);
+                }
+
+                const auto &approved = profile->secrets->stores.at(secret.value);
+                const auto entry = approved.grants.find(http.authorization->value);
+                if (approved.provider != file.secret_stores.at(secret.value).value ||
+                    entry == approved.grants.end() || entry->second.consumer != http_secret_consumer ||
+                    !artifacts::contains_path(from_utf8(entry->second.definition), definition) ||
+                    !artifacts::contains_path(definition, from_utf8(entry->second.definition)))
+                {
+                    throw std::invalid_argument(denied);
+                }
+
+                if (plan)
+                {
+                    const auto &steps = plan->steps();
+                    for (size_t index = 0; index < steps.size(); ++index)
+                    {
+                        if (steps[index].publish && steps[index].publish->request.store == name &&
+                            (entry->second.workflow != plan->workflow() ||
+                             entry->second.step != std::to_string(index + 1)))
+                        {
+                            throw std::invalid_argument(denied);
+                        }
+                    }
+                }
+            }
+
+            if (running)
+            {
+#ifndef _WIN32
+                throw std::invalid_argument("HTTP artifact publication requires Windows");
+#endif
+                const auto root = from_utf8(grant.receipt_root);
+                if (!root.is_absolute() || !fs::is_directory(root) ||
+                    artifacts::contains_physical_path(base, root) ||
+                    artifacts::contains_physical_path(root, base))
+                {
+                    throw std::invalid_argument("HTTP publication requires an existing operator receiptRoot");
+                }
+            }
+
+            result.http.emplace(name, grant);
+            continue;
+        }
+
         if (unbound(store.path.source))
         {
             continue;
@@ -213,7 +360,7 @@ inline Destinations publication_destinations(const fs::path &definition, const D
                                             name);
             }
 
-            for (const auto &[other, destination] : result)
+            for (const auto &[other, destination] : result.directories)
             {
                 const auto overlap = store.credential || file.stores.at(other).credential
                                          ? artifacts::contains_path
@@ -224,7 +371,7 @@ inline Destinations publication_destinations(const fs::path &definition, const D
                 }
             }
 
-            result.emplace(name, std::move(path));
+            result.directories.emplace(name, std::move(path));
         }
         catch (const std::invalid_argument &error)
         {

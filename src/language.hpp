@@ -35,11 +35,23 @@ struct SecretAccess
     std::map<std::string, ApprovedSecretStore, std::less<>> stores;
 };
 
+struct HttpGrant
+{
+    std::string endpoint;
+    std::string method;
+    std::string authorization;
+    std::string receipt_root;
+    artifacts::HttpHeaders headers;
+    bool idempotency = false;
+    bool operator==(const HttpGrant &) const = default;
+};
+
 struct HostProfile
 {
     std::set<std::string, std::less<>> effects;
     std::map<std::string, std::string, std::less<>> allowed_roots;
     std::map<std::string, std::string, std::less<>> smb_credentials{};
+    std::map<std::string, HttpGrant, std::less<>> http_stores{};
     provisioning::Grants preparation;
     std::optional<SecretAccess> secrets;
     provisioning::MachineInstallPolicy machine_install;

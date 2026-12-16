@@ -46,6 +46,32 @@ pipeline drops {
         Assert::IsTrue(plan.steps()[2].package.name == "MarinaServer-Win64-Development");
     }
 
+    TEST_METHOD(HttpPublicationBindsEachArchiveProducer)
+    {
+        const auto definition = dh::parse(R"(format 2
+engine studio { project = "Harbor.uproject" scenes = { harbor = "/Game/Maps/Harbor" } }
+store studio_api { provider = http endpoint = "https://studio.example/upload" method = put }
+pipeline drops {
+    package { name = "first" scenes = [@harbor] strict = true archive = zip }
+    publish { to = @studio_api archive = zip }
+    package { scenes = [@harbor] strict = true configuration = shipping archive = zip }
+    publish { to = @studio_api archive = zip }
+}
+)");
+        const dh::PlanningOptions options{
+            .qualify_build = [](const auto &, const auto &) { return "Harbor"; }};
+        const auto plan = dh::plan(definition, "drops", adapters, dh::HostTarget::Windows, options);
+        const auto &first = *plan.steps()[1].publish;
+        const auto &second = *plan.steps()[3].publish;
+        Assert::IsTrue(first.http && second.http);
+        Assert::IsTrue(first.package_step == 1 && second.package_step == 3);
+        Assert::IsTrue(first.request.logical_name == "first");
+        Assert::IsTrue(first.request.planned_build.configuration ==
+                       dh::build::BuildConfiguration::Development);
+        Assert::IsTrue(second.request.planned_build.configuration == dh::build::BuildConfiguration::Shipping);
+        Assert::IsTrue(first.request.archive && second.request.archive);
+    }
+
     TEST_METHOD(PublicationInheritsTheNameOfItsNearestStrictPackage)
     {
         const auto definition = dh::parse(R"(format 2

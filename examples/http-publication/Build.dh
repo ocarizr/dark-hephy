@@ -1,0 +1,31 @@
+format 2
+engine unreal {
+    project = "Harbor/Harbor.uproject"
+    scenes = { quay = "/Game/Maps/Harbor" }
+}
+
+parameter build_number { type = integer default = 42 }
+secret_store studio_secrets { provider = azure_key_vault }
+secret upload_token { store = @studio_secrets }
+
+store studio_api {
+    provider = http
+    endpoint = "https://builds.studio.example/api/artifacts"
+    method = post
+    authorization = @upload_token
+    body = {
+        project = $project
+        platform = $platform
+        configuration = $configuration
+        build = $build_number
+        candidate = true
+    }
+    metadata_field = "build"
+    file_field = "artifact"
+    headers = { "x-artifact-channel" = "qa" }
+}
+
+pipeline qa {
+    package { scenes = [@quay] strict = true archive = zip }
+    publish { to = @studio_api archive = zip }
+}

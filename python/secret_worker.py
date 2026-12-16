@@ -171,7 +171,15 @@ def smb_credential_response(value):
     return response
 
 
-def respond_smb(provider, scope, identifier, version, identity):
+def bearer_response(value):
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~+/="
+    if not 0 < len(value) < 1023 or any(char not in alphabet for char in value):
+        raise ValueError("Invalid HTTP bearer token")
+
+    return (value + "\0").encode("utf-16-le")
+
+
+def respond_private(encode, provider, scope, identifier, version, identity):
     if os.name != "nt":
         return READ_FAILURE
 
@@ -186,9 +194,7 @@ def respond_smb(provider, scope, identifier, version, identity):
         return READ_FAILURE
 
     try:
-        response = smb_credential_response(
-            read_secret(provider, scope, identifier, version, identity)
-        )
+        response = encode(read_secret(provider, scope, identifier, version, identity))
         sys.stdout.buffer.write(response)
         sys.stdout.buffer.flush()
         return 0
@@ -209,8 +215,9 @@ def main(args):
         print("Secret read probe passed")
         return 0
 
-    if len(args) == 6 and args[0] == "--smb":
-        return respond_smb(*args[1:])
+    private_modes = {"--smb": smb_credential_response, "--http": bearer_response}
+    if len(args) == 6 and args[0] in private_modes:
+        return respond_private(private_modes[args[0]], *args[1:])
 
     if len(args) != 6:
         return READ_FAILURE

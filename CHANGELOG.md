@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.5.7
+
+### Added
+
+- Publish verified ZIP and ZIP64 packages to operator-approved HTTPS APIs using POST or PUT. Configure raw, multipart, or JSON bodies and optional version-pinned bearer authentication. Successful uploads require remote digest and byte-count confirmation. [HTTP artifact publication](docs/providers.md#http-artifact-publication)
+
 ## 0.5.6
 
 ### Added
