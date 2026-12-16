@@ -442,6 +442,22 @@ void print_package_options(const dh::ResolvedPackageOptions &options)
         separator = ",";
     }
 
+    if (options.container)
+    {
+        std::string_view mode = "project_default";
+        if (*options.container == dh::PackageContainer::Pak)
+        {
+            mode = "pak";
+        }
+        else if (*options.container == dh::PackageContainer::IoStore)
+        {
+            mode = "iostore";
+        }
+
+        std::cout << separator << "\"container\":" << artifacts::json_string(mode);
+        separator = ",";
+    }
+
     if (options.archive)
     {
         const auto path = std::string(artifacts::zip_export_directory) + "/" +

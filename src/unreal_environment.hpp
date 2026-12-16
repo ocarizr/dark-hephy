@@ -60,7 +60,8 @@ enum class QualifiedUnrealBuild
     ue56,
     ue57,
     ue58,
-    ue59
+    ue59,
+    ue59_source,
 };
 
 UnrealBuildIdentity qualified_unreal_identity(QualifiedUnrealBuild build);

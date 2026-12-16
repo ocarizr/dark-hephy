@@ -33,6 +33,7 @@ enum class BuildStepField
     Name,
     Archive,
     ContentPolicy,
+    Container,
 };
 
 enum class StoreField
@@ -83,11 +84,12 @@ template <typename Field> struct FieldSpec
 constexpr FieldSpec<EngineField> engine_fields[]{{EngineField::Project, "project"},
                                                  {EngineField::Scenes, "scenes"}};
 constexpr FieldSpec<BuildStepField> build_fields[]{
-    {BuildStepField::Role, "role"},         {BuildStepField::Configuration, "configuration"},
-    {BuildStepField::Platform, "platform"}, {BuildStepField::Target, "target"},
-    {BuildStepField::Scenes, "scenes"},     {BuildStepField::Boot, "boot"},
-    {BuildStepField::Strict, "strict"},     {BuildStepField::Name, "name"},
-    {BuildStepField::Archive, "archive"},   {BuildStepField::ContentPolicy, content::policy_keyword}};
+    {BuildStepField::Role, "role"},          {BuildStepField::Configuration, "configuration"},
+    {BuildStepField::Platform, "platform"},  {BuildStepField::Target, "target"},
+    {BuildStepField::Scenes, "scenes"},      {BuildStepField::Boot, "boot"},
+    {BuildStepField::Strict, "strict"},      {BuildStepField::Name, "name"},
+    {BuildStepField::Archive, "archive"},    {BuildStepField::ContentPolicy, content::policy_keyword},
+    {BuildStepField::Container, "container"}};
 constexpr FieldSpec<content::PolicyField> content_policy_fields[]{
     {content::PolicyField::EditorContent, content::editor_content_field},
     {content::PolicyField::RestrictedContent, content::restricted_content_field},
@@ -1758,7 +1760,7 @@ class Reader
             const auto field_start = location();
             const auto field = read_field(build_fields, seen, !explicit_values());
             if (((field == BuildStepField::Name || field == BuildStepField::Archive ||
-                  field == BuildStepField::ContentPolicy) &&
+                  field == BuildStepField::ContentPolicy || field == BuildStepField::Container) &&
                  (!explicit_values() || step.operation != Operation::Package)) ||
                 (step.operation == Operation::Build &&
                  (field == BuildStepField::Scenes || field == BuildStepField::Boot ||
@@ -1825,6 +1827,22 @@ class Reader
             case BuildStepField::Name: {
                 auto name = string_field();
                 step.package.name = Located<PackageName>{{std::move(name.value)}, name.source};
+                break;
+            }
+            case BuildStepField::Container: {
+                const auto literal = identifier_value("a bare container mode");
+                static constexpr std::pair<std::string_view, PackageContainer> modes[]{
+                    {"pak", PackageContainer::Pak},
+                    {"iostore", PackageContainer::IoStore},
+                    {"project_default", PackageContainer::ProjectDefault}};
+                const auto mode =
+                    std::ranges::find(modes, literal.value, [](const auto &entry) { return entry.first; });
+                if (mode == std::end(modes))
+                {
+                    fail("unknown package container: " + literal.value, literal.source);
+                }
+
+                step.package.container = Located<PackageContainer>{mode->second, literal.source};
                 break;
             }
             case BuildStepField::ContentPolicy: {

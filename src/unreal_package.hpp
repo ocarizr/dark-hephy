@@ -3,6 +3,7 @@
 #include "workflow.hpp"
 #include <istream>
 #include <set>
+#include <span>
 
 namespace dh
 {
@@ -45,5 +46,13 @@ enum class PakListingFormat
 
 std::map<std::string, PakPackage> parse_pak_listing(std::string_view log, std::string_view project,
                                                     PakListingFormat format = PakListingFormat::QuotedMount);
+inline constexpr std::string_view io_store_listing_header =
+    "OrderInContainer, ChunkId, PackageId, PackageName, Filename, ContainerName, Offset, OffsetOnDisk, "
+    "Size, CompressedSize, Hash, ChunkType, ClassType, PakChunk, Platform, InstallType, DeliveryType, "
+    "PartitionIndex, OffsetInPartition";
+std::map<std::string, PakPackage> parse_io_store_listing(std::string_view csv, std::string_view project,
+                                                         std::string_view container,
+                                                         std::uint32_t chunk_count,
+                                                         std::span<const std::uint64_t> partitions);
 bool package_booted(std::string_view log, std::string_view package);
 } // namespace dh

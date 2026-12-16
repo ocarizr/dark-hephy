@@ -1089,7 +1089,9 @@ enum class DirectorySchema
 
 std::string directory_manifest(std::string_view store, const Manifest &manifest, DirectorySchema schema)
 {
-    constexpr std::string_view strict_game_type = "unreal-selected-scene-pak";
+    const auto strict_game_type = manifest.strict_game->container == PackageContainer::IoStore
+                                      ? "unreal-selected-scene-iostore"
+                                      : "unreal-selected-scene-pak";
     constexpr std::string_view legacy_game_type = "unreal-win64-development-legacy-pak";
     auto result =
         "{\"schema\":" + std::to_string(static_cast<unsigned>(schema)) + ",\"store\":" + json_string(store) +
@@ -1798,8 +1800,9 @@ void validate_manifest(const Manifest &manifest)
         const auto &qualification = *manifest.strict_game;
         const std::set<std::string_view, std::less<>> scenes(qualification.scenes.begin(),
                                                              qualification.scenes.end());
-        if (!std::holds_alternative<GamePackage>(manifest.product) || scenes.empty() || scenes.contains("") ||
-            scenes.size() != qualification.scenes.size() ||
+        if (!std::holds_alternative<GamePackage>(manifest.product) ||
+            qualification.container == PackageContainer::ProjectDefault || scenes.empty() ||
+            scenes.contains("") || scenes.size() != qualification.scenes.size() ||
             (qualification.boot_scene && !scenes.contains(*qualification.boot_scene)))
         {
             throw std::invalid_argument("Invalid strict game package qualification");

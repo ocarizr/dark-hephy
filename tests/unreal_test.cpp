@@ -11,6 +11,64 @@ namespace tests
 TEST_CLASS(UnrealTests)
 {
   public:
+    TEST_METHOD(IoStoreAndPakAgreeOnPluginMountAndMapIdentity)
+    {
+        const std::string entry = "Engine/Plugins/Runtime/Waves/Content/Maps/Quay.umap";
+        const auto pak =
+            dh::parse_pak_listing("LogPakFile: Display: Listing x.pak with mount point \"../../../\"\n"
+                                  "LogPakFile: Display: \"" +
+                                      entry +
+                                      "\" offset: 0\n"
+                                      "LogPakFile: Display: 1 files (9 bytes)\n",
+                                  "Harbor");
+        const auto io =
+            std::string(dh::io_store_listing_header) +
+            "\n"
+            "0, 010203040506070800000006, 0x807060504030201, , <ContainerHeader>, Harbor-Windows, "
+            "0, 0, 1, 1, 0x1111111111111111111111111111111111111111, ContainerHeader, , Harbor, "
+            "Windows, Base, Installed, 0, 0\n"
+            "1, 010203040506070800000001, 0x807060504030201, /Waves/Maps/Quay, ../../../" +
+            entry +
+            ", Harbor-Windows, 9, 512, 9, 9, 0x1111111111111111111111111111111111111111, "
+            "ExportBundleData, , Harbor, Windows, Base, Installed, 1, 0\n";
+        const std::array<std::uint64_t, 2> partitions{1, 9};
+        const auto packages = dh::parse_io_store_listing(io, "Harbor", "Harbor-Windows", 2, partitions);
+        Assert::IsTrue(pak.at("/waves/maps/quay").map && packages.at("/waves/maps/quay").map);
+        auto unsafe = io;
+        unsafe.replace(unsafe.find(entry), entry.size(), "Engine/Plugins/../Waves/Content/Maps/Quay.umap");
+        Assert::ExpectException<std::runtime_error>(
+            [&] { dh::parse_io_store_listing(unsafe, "Harbor", "Harbor-Windows", 2, partitions); });
+        Assert::ExpectException<std::runtime_error>([&] {
+            dh::parse_io_store_listing(io, "Harbor", "Harbor-Windows", 2, std::span(partitions).first(1));
+        });
+    }
+
+    TEST_METHOD(IoStoreInventoryRequiresActualPackageChunksAndCompleteEvidence)
+    {
+        const std::string header(dh::io_store_listing_header);
+        const std::string row =
+            "0, 010203040506070800000001, 0x807060504030201, , ../../../Harbor/Content/Maps/Quay.umap, "
+            "pakchunk0-Windows, 0, 0, 9, 9, 0x1111111111111111111111111111111111111111, "
+            "ExportBundleData, , pakchunk0, Windows, Base, Installed, 0, 0\n";
+        const auto listing =
+            header + "\n" + row +
+            "1, 010203040506070800000006, 0x807060504030201, , <ContainerHeader>, pakchunk0-Windows, "
+            "9, 9, 1, 1, 0x1111111111111111111111111111111111111111, ContainerHeader, , pakchunk0, "
+            "Windows, Base, Installed, 0, 9\n";
+        const std::vector<std::uint64_t> partitions{10};
+        const auto entries =
+            dh::parse_io_store_listing(listing, "Harbor", "pakchunk0-Windows", 2, partitions);
+        Assert::IsTrue(entries.at("/game/maps/quay").map);
+        Assert::ExpectException<std::runtime_error>(
+            [&] { dh::parse_io_store_listing(listing, "Harbor", "pakchunk0-Windows", 3, partitions); });
+        Assert::ExpectException<std::runtime_error>([&] {
+            dh::parse_io_store_listing(listing, "Harbor", "pakchunk0-Windows", 2,
+                                       std::array<std::uint64_t, 1>{8});
+        });
+        Assert::ExpectException<std::runtime_error>(
+            [&] { dh::parse_io_store_listing(listing, "Harbor", "pakchunk1-Windows", 2, partitions); });
+    }
+
     TEST_METHOD(ProjectAndArchivePathsAreSingleArguments)
     {
         auto args = dh::package_arguments("My Game/Game.uproject", "My Products", dh::HostTarget::Windows);
