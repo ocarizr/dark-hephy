@@ -94,9 +94,60 @@ def test_ipv4_scope_and_firewall_port_matching():
 
 
 @pytest.mark.parametrize(
-    "remote, expected", [("192.168.1.20", "preflight-pass"), ("Any", "scope-blocked")]
+    "remote, category, enabled, inbound, inbound_rules, local_rules, expected",
+    [
+        ("192.168.1.20", "Private", "True", "Block", "True", "True", "preflight-pass"),
+        (
+            "Any",
+            "Private",
+            "True",
+            "Block",
+            "True",
+            "True",
+            "can exceed the requested scope",
+        ),
+        (
+            "Any",
+            "Public",
+            "True",
+            "Block",
+            "True",
+            "True",
+            "interface index 1 with network category 'Public'",
+        ),
+        (
+            "Any",
+            "Private",
+            "False",
+            "Block",
+            "True",
+            "True",
+            "Private (Enabled=False, DefaultInboundAction=Block)",
+        ),
+        (
+            "Any",
+            "Private",
+            "True",
+            "Allow",
+            "True",
+            "True",
+            "Private (Enabled=True, DefaultInboundAction=Allow)",
+        ),
+        (
+            "Any",
+            "Private",
+            "True",
+            "Block",
+            "True",
+            "False",
+            "AllowLocalFirewallRules=False",
+        ),
+        ("Any", "Private", "True", "Block", "False", "True", "AllowInboundRules=False"),
+    ],
 )
-def test_host_preflight_with_mocked_network(remote, expected):
+def test_host_preflight_with_mocked_network(
+    remote, category, enabled, inbound, inbound_rules, local_rules, expected
+):
     script = ps_literal(KIT / "Set-QualificationShare.ps1")
     module = ps_literal(KIT / "QualificationShare.psm1")
     result = run_powershell(
@@ -113,16 +164,16 @@ def test_host_preflight_with_mocked_network(remote, expected):
         "function Get-NetFirewallServiceFilter { @{ Service='LanmanServer' } }; "
         f"function Get-NetFirewallAddressFilter {{ @{{ RemoteAddress='{remote}' }} }}; "
         "function Get-NetIPAddress { @{ AddressState='Preferred'; PrefixLength=24; InterfaceIndex=1 } }; "
-        "function Get-NetConnectionProfile { @{ NetworkCategory='Private' } }; "
-        "function Get-NetFirewallProfile { [pscustomobject]@{ Name='Private'; Enabled='True'; "
-        "DefaultInboundAction='Block'; AllowLocalFirewallRules='True' } }; "
+        f"function Get-NetConnectionProfile {{ @{{ NetworkCategory='{category}' }} }}; "
+        "function Get-NetFirewallProfile { [pscustomobject]@{ Name='Private'; "
+        f"Enabled='{enabled}'; DefaultInboundAction='{inbound}'; "
+        f"AllowInboundRules='{inbound_rules}'; AllowLocalFirewallRules='{local_rules}' }} }}; "
         "function Get-Service { @{ Status='Running' } }; "
         "function Get-SmbServerConfiguration { @{ EnableSMB1Protocol=$false; EnableSMB2Protocol=$true } }; "
         f"Import-Module {module}; "
         f"$source = [IO.File]::ReadAllText({script}) -replace '(?m)^(#Requires |Import-Module ).*$', ''; "
         "try { & ([scriptblock]::Create($source)) -Mode Preflight -HostAddress 192.168.1.50 "
         "-BuildAddress 192.168.1.20 } catch { "
-        "if ($_.Exception.Message -notmatch 'can exceed the requested scope') { throw }; "
-        "Write-Output 'scope-blocked' }; exit 0"
+        "Write-Output $_.Exception.Message }; exit 0"
     )
     assert expected in result

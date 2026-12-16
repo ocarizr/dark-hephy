@@ -35,6 +35,13 @@ After `preflight-pass`, run:
 
 Enter a new publisher password at the secure local prompt. Save it in your password manager if needed. Setup prints the exact `unc` and `publisherAccount` for the build PC. The read-only preflight checks edition/build, LAN and SMB policy, storage, identities and conflicts.
 
+If preflight reports a Public profile, verify that the host IP belongs to your trusted LAN. On a personal host you administer, change only that connection to Private in Windows Settings under **Network & internet**, then rerun preflight. Leave guest, shared and managed networks under their existing policy. For a firewall settings error, inspect the named profiles with the read-only command below. Review managed policy with its owner.
+
+~~~powershell
+Get-NetFirewallProfile -PolicyStore ActiveStore |
+    Format-Table Name, Enabled, DefaultInboundAction, AllowInboundRules, AllowLocalFirewallRules
+~~~
+
 An existing TCP 445 allow rule that may exceed the scope blocks setup. Review the named rule with its owner or choose a host with compatible firewall policy. The kit leaves unrelated rules and services alone. Existing block rules or managed policy can still prevent connectivity. The kit checks again after creating a share and withdraws its share if that check fails. [Windows Firewall rule scope](https://learn.microsoft.com/powershell/module/netsecurity/new-netfirewallrule)
 
 Repeat setup with the same settings to reuse verified kit objects without resetting the password. After a normal interruption, rerun with the same settings. If state is missing or unreadable, inspect the reported directory locally before choosing a new unused share and publisher name. To change IPs, first roll back using the original arguments, then use a new share name. Consider DHCP reservations on the trusted LAN if addresses often change.

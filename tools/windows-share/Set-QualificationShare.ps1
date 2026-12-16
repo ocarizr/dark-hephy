@@ -187,11 +187,22 @@ if ($Mode -ne 'Rollback') {
     }
 
     $profile = Get-NetConnectionProfile -InterfaceIndex $hostIp.InterfaceIndex
+    if ($profile.NetworkCategory -ne 'Private') {
+        throw "Host address $HostAddress uses interface index $($hostIp.InterfaceIndex) with network category '$($profile.NetworkCategory)'. Use a trusted Private LAN."
+    }
+
     $firewall = Get-NetFirewallProfile -PolicyStore ActiveStore
-    if ($profile.NetworkCategory -ne 'Private' -or @($firewall | Where-Object {
-            $_.Enabled -ne 'True' -or $_.DefaultInboundAction -eq 'Allow'
-        }).Count -or ($firewall | Where-Object Name -eq 'Private').AllowLocalFirewallRules -eq 'False') {
-        throw 'Use a trusted Private LAN with Windows Firewall enabled, inbound blocking and local rules permitted.'
+    $unsafe = @($firewall | Where-Object { $_.Enabled -ne 'True' -or $_.DefaultInboundAction -eq 'Allow' })
+    if ($unsafe.Count) {
+        $details = ($unsafe | ForEach-Object {
+            "$($_.Name) (Enabled=$($_.Enabled), DefaultInboundAction=$($_.DefaultInboundAction))"
+        }) -join ', '
+        throw "Windows Firewall profile settings are incompatible: $details. Keep Windows Firewall enabled and the inbound default blocking on every profile."
+    }
+
+    $privateFirewall = $firewall | Where-Object Name -eq 'Private'
+    if ($privateFirewall.AllowInboundRules -eq 'False' -or $privateFirewall.AllowLocalFirewallRules -eq 'False') {
+        throw "Private firewall policy blocks the kit rule (AllowInboundRules=$($privateFirewall.AllowInboundRules), AllowLocalFirewallRules=$($privateFirewall.AllowLocalFirewallRules)). Use a compatible host or review the effective policy with its owner."
     }
 
     if ((Get-Service -Name LanmanServer).Status -ne 'Running') { throw 'The Windows Server service must already be running.' }
