@@ -58,6 +58,8 @@ Use Python 3.12 with the project's latest stable pytest dependency and build the
 
 On December 9, 2026, the 0.1.13 local controls passed on Windows 11 build 26300 with NTFS, Python 3.12.14, pytest 9.2.0 and VSTest 18.11. The UE 5.8.4 Launcher CLI (CL 58902052, BuildId 55116800) published 41 verified files, returned the same receipt on replay, and rejected the injected map with the drop unchanged. The separate provider control observed a 1 MiB orphan after the test host exited, reclaimed it, and verified one completed drop with matching receipt and payload digests. Three distinct publisher processes ran on that Windows client.
 
+For a dedicated Windows 11 SMB destination, use the [Windows share qualification kit](../tools/windows-share/README.md) to prepare the host and check file operations from the build PC.
+
 For mounted qualification, set the following variables in the worker's Windows session.
 
 - Set `DARKHEPHY_QA_TEST_SHARE` to an existing mapped drive or UNC test directory explicitly authorized for writes by the share owner. Each mounted case gets its own fresh `darkhephy-qa-*` child and retains it for review.
