@@ -74,6 +74,8 @@ darkhephy run validate_signing_access --out reports/aws-access
 
 For an approved `consume_secret` step, only execution fetches the value. Check, plan, doctor and unselected workflows do zero reads. Secret references cannot be overridden through public parameters or `--input`, read in ordinary fields, used as artifact identities, or interpolated into paths. The provider value stays out of native CLI memory, arguments, plan output, reports and log files. The worker discards the provider process streams, discards the consumer's standard output and error, and reports fixed failure diagnostics. Provider and consumer errors exit the run. Use operator-controlled service telemetry for infrastructure availability without recording secret payloads.
 
+An HTTP archive store can select `authorization = @secret_input` with a store-specific authorization grant and a version-pinned secret grant whose `consumer` is `"http"`. Supply the bearer token as the secret's complete text value. The private worker pipe delivers it for the selected HTTPS request. The CLI accepts bearer token characters and rejects whitespace, control characters and empty values. [HTTP operator grant](providers.md#http-operator-grant-and-receipts)
+
 A UNC archive store can select the built-in SMB consumer through `credential = @secret_input`. This requires a store-specific credential grant plus a version-pinned secret grant whose `consumer` is `"smb"`. Only the authorized publish step can retrieve that credential. The worker sends it to the publishing process over a private pipe for the isolated Windows logon. [Explicit UNC authentication](providers.md#explicit-unc-authentication)
 
 ## Opt-in read-only probes

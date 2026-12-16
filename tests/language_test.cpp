@@ -38,6 +38,25 @@ struct ModuleFixture
 TEST_CLASS(LanguageTests)
 {
   public:
+    TEST_METHOD(ParsesTypedHttpMetadataAndRejectsSecretInterpolation)
+    {
+        constexpr std::string_view declaration = R"(format 2
+engine unreal { project = "Harbor.uproject" }
+parameter build_number { type = integer default = 42 }
+secret_store vault { provider = azure_key_vault }
+secret upload_token { store = @vault }
+store studio { provider = http endpoint = "https://studio.example/drops" method = post
+               authorization = @upload_token file_field = "asset"
+               body = { project = $project build = $build_number release = true } }
+pipeline build_only { build }
+)";
+        const auto file = dh::parse(declaration);
+        Assert::IsTrue(file.stores.contains("studio"));
+        auto unsafe = std::string(declaration);
+        unsafe.replace(unsafe.find("$build_number"), 13, "$upload_token");
+        Assert::ExpectException<std::invalid_argument>([&] { dh::parse(unsafe); });
+    }
+
     TEST_METHOD(PackageNameBindsPublicInputsAndBuildContext)
     {
         const auto file = dh::parse(R"(format 2

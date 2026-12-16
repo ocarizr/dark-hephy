@@ -268,6 +268,10 @@ A valid entry file contains exactly one engine and may contain any number of sto
 | `store <name>.path` | Required nonempty string for `directory`. Relative paths resolve from the definition directory. | Same spelling. Operator policy still governs allowed destinations. |
 | `store <name>.transfer` | Optional bare `copy` (default) or `move` for verified ZIP publication. | Unavailable. |
 | `store <name>.latest` | Optional boolean literal. `true` advances the shared folder's latest pointer for new verified ZIP drops. Defaults to `false`. | Unavailable. |
+| `store <name>.endpoint`, `method` | Required for `provider = http`. Use a literal HTTPS URL and bare `post` or `put`. | Unavailable. |
+| `store <name>.authorization` | Optional `@secret_input` for a pinned HTTP bearer credential. | Unavailable. |
+| `store <name>.body`, `file_field`, `metadata_field`, `encoding` | Configure scalar JSON properties and a streamed multipart file or JSON base64 property. Omit these fields for raw ZIP. [HTTP wire shapes](providers.md#http-artifact-publication) | Unavailable. |
+| `store <name>.headers`, `digest_header`, `size_header` | Optional public request headers and names for the remote digest and size confirmation headers. | Unavailable. |
 | `store <name>.credential` | Optional `@secret_input` for an explicitly authenticated UNC archive store. Requires a matching operator store grant and version-pinned SMB secret grant. | Unavailable. |
 | `environment <name>.extends` | Optional environment reference, including `@engine.default`. | Quoted environment name or `"engine.default"`. Omitted means no parent. |
 | `environment <name>.tool <name>`, `environment <name>.sdk <name>` | Zero or more named requirements. Each block requires one quoted `version` with one to four dot-separated unsigned 32-bit decimal components. | Same spelling. Omitted trailing components are zero, so `"3.13"` and `"3.13.0"` pin the same version. |

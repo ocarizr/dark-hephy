@@ -806,7 +806,9 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
             {
                 const auto &effect = *step.publish;
                 std::cout << " package step " << effect.package_step << " -> " << effect.request.store << " ("
-                          << path_utf8(destinations.at(effect.request.store)) << ')';
+                          << (effect.http ? "http"
+                                          : path_utf8(destinations.directories.at(effect.request.store)))
+                          << ')';
                 if (const auto &archive = effect.request.archive)
                 {
                     std::cout << " ZIP ("
@@ -869,10 +871,11 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
         if (step.publish)
         {
             const auto &effect = *step.publish;
-            std::cout << ",\"publish\":{\"effect\":\"write\",\"provider\":\"directory\",\"to\":"
-                      << dh::artifacts::json_string(effect.request.store);
-            if (const auto destination = destinations.find(effect.request.store);
-                destination != destinations.end())
+            std::cout << ",\"publish\":{\"effect\":\"write\",\"provider\":"
+                      << (effect.http ? "\"http\"" : "\"directory\"")
+                      << ",\"to\":" << dh::artifacts::json_string(effect.request.store);
+            if (const auto destination = destinations.directories.find(effect.request.store);
+                destination != destinations.directories.end())
             {
                 std::cout << ",\"path\":" << dh::artifacts::json_string(path_utf8(destination->second));
             }
@@ -1957,7 +1960,24 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
                 throw std::logic_error("Publication requires an installed engine");
             }
 
-            const auto &store = destinations.at(step.publish->request.store);
+            if (step.publish->http)
+            {
+                if (step.publish->credential)
+                {
+                    const auto ordinal = static_cast<size_t>(&step - plan.steps().data()) + 1;
+                    const auto invocation = secret_invocation(operator_profile, o.file, plan.workflow(),
+                                                              ordinal, *step.publish->credential);
+                    if (invocation.grant.consumer != http_secret_consumer)
+                    {
+                        throw std::invalid_argument(secret_denied);
+                    }
+                }
+
+                publication_products.try_emplace(step.publish->package_step);
+                continue;
+            }
+
+            const auto &store = destinations.directories.at(step.publish->request.store);
             const auto &project = installed->project;
             if (step.publish->credential)
             {
@@ -2069,6 +2089,40 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
                 archive = &found->second;
             }
 
+            if (effect.http)
+            {
+                const auto &http = file.stores.at(effect.request.store).http.value();
+                const auto &grant = destinations.http.at(effect.request.store);
+                artifacts::HttpProvider::Bearer bearer;
+#ifdef _WIN32
+                if (effect.credential)
+                {
+                    bearer = [&](const auto &use) {
+                        const auto invocation =
+                            secret_invocation(current, o.file, plan.workflow(), index, *effect.credential);
+                        if (invocation.grant.consumer != http_secret_consumer)
+                        {
+                            throw std::invalid_argument(secret_denied);
+                        }
+
+                        PrivateCredentialResponse response;
+                        private_credential(invocation, effect.credential->provider, "--http", response,
+                                           process);
+                        use(std::wstring_view(response.value.data()));
+                    };
+                }
+#endif
+                artifacts::HttpProvider provider({http.options, from_utf8(grant.receipt_root),
+                                                  http_metadata(http.body, verified->manifest()),
+                                                  grant.idempotency},
+                                                 *archive, std::move(bearer));
+                const auto receipt =
+                    artifacts::publish_verified(provider, effect.request, *verified, stop_if_cancelled);
+                std::cout << name << " -> " << from_utf8(receipt.location.reference).make_preferred()
+                          << std::endl;
+                return 0;
+            }
+
             const auto publish = [&](const fs::path &destination) {
                 artifacts::DirectoryProvider provider(destination, archive);
                 return artifacts::publish_verified(provider, effect.request, *verified, stop_if_cancelled);
@@ -2076,7 +2130,7 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
             const auto receipt = [&] {
                 if (!effect.credential)
                 {
-                    return publish(destinations.at(effect.request.store));
+                    return publish(destinations.directories.at(effect.request.store));
                 }
 
 #ifdef _WIN32

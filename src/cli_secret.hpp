@@ -154,18 +154,18 @@ inline int consume_secret(const OperatorProfile &profile, const fs::path &defini
 }
 
 #ifdef _WIN32
-class SmbCredentialResponse
+class PrivateCredentialResponse
 {
   public:
-    SmbCredentialResponse() = default;
+    PrivateCredentialResponse() = default;
 
-    ~SmbCredentialResponse()
+    ~PrivateCredentialResponse()
     {
         SecureZeroMemory(value.data(), sizeof(value));
     }
 
-    SmbCredentialResponse(const SmbCredentialResponse &) = delete;
-    SmbCredentialResponse &operator=(const SmbCredentialResponse &) = delete;
+    PrivateCredentialResponse(const PrivateCredentialResponse &) = delete;
+    PrivateCredentialResponse &operator=(const PrivateCredentialResponse &) = delete;
 
     std::array<wchar_t, 1024> value{};
 };
@@ -221,26 +221,19 @@ class SmbLogon
     HANDLE token = nullptr;
 };
 
-inline SmbLogon logon_smb(const OperatorProfile &profile, const fs::path &definition,
-                          std::string_view workflow, size_t index, const SecretBinding &binding,
-                          const UnrealProcessContext &context)
+inline void private_credential(const SecretInvocation &invocation, SecretProvider provider,
+                               std::string_view mode, PrivateCredentialResponse &response,
+                               const UnrealProcessContext &context)
 {
-    const auto invocation = secret_invocation(profile, definition, workflow, index, binding);
     const auto &grant = invocation.grant;
-    if (grant.consumer != smb_secret_consumer)
-    {
-        throw std::invalid_argument(secret_denied);
-    }
-
-    SmbCredentialResponse response;
     try
     {
         constexpr unsigned secret_timeout_ms = 60000;
         const int status = unreal_detail::launch(
             invocation.python,
-            {"-I", "-B", path_utf8(invocation.worker), "--smb",
-             std::string(secret_provider_name(binding.provider)), grant.scope, grant.identifier,
-             grant.version, grant.identity},
+            {"-I", "-B", path_utf8(invocation.worker), std::string(mode),
+             std::string(secret_provider_name(provider)), grant.scope, grant.identifier, grant.version,
+             grant.identity},
             {{}, context.cancelled}, {}, secret_timeout_ms, invocation.worker.parent_path(), {},
             unreal_detail::ProcessOutput::Discard, std::as_writable_bytes(std::span(response.value)));
         if (status != 0)
@@ -257,6 +250,21 @@ inline SmbLogon logon_smb(const OperatorProfile &profile, const fs::path &defini
     {
         throw std::runtime_error("Run cancelled");
     }
+}
+
+inline SmbLogon logon_smb(const OperatorProfile &profile, const fs::path &definition,
+                          std::string_view workflow, size_t index, const SecretBinding &binding,
+                          const UnrealProcessContext &context)
+{
+    const auto invocation = secret_invocation(profile, definition, workflow, index, binding);
+    const auto &grant = invocation.grant;
+    if (grant.consumer != smb_secret_consumer)
+    {
+        throw std::invalid_argument(secret_denied);
+    }
+
+    PrivateCredentialResponse response;
+    private_credential(invocation, binding.provider, "--smb", response, context);
 
     return SmbLogon(response.value);
 }

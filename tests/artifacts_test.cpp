@@ -203,9 +203,9 @@ pipeline both {
 
         set_profile(R"("read","write_scratch","publish")", false);
         const auto destinations = resolve(&selected);
-        Assert::AreEqual(size_t{1}, destinations.size());
+        Assert::AreEqual(size_t{1}, destinations.directories.size());
         const auto expected = fs::canonical(fixture.root) / "drops" / "qa";
-        Assert::AreEqual(expected.c_str(), destinations.at("qa").c_str());
+        Assert::AreEqual(expected.c_str(), destinations.directories.at("qa").c_str());
         Assert::IsTrue(resolve(&selected, true) == destinations);
         Assert::ExpectException<std::invalid_argument>([&] { resolve(&both, true); });
 
@@ -235,6 +235,85 @@ pipeline drop {
         const dh::EngineAdapter adapters[]{{"studio", capabilities}};
         const auto selected = dh::plan(file, "drop", adapters, dh::HostTarget::Windows);
         Assert::AreEqual(size_t{1}, selected.steps().back().publish->package_step);
+    }
+
+    TEST_METHOD(HttpMetadataKeepsPublicTypesAndUsesTheVerifiedBuild)
+    {
+        const auto file = dh::parse(R"(format 2
+engine unreal { project = "Harbor.uproject" }
+parameter build_number { type = integer default = 42 }
+store studio { provider = http endpoint = "https://studio.example/drops" method = post file_field = "asset"
+               body = { name = "Harbor \"夜\"" build = $build_number ready = true
+                        project = $project platform = $platform configuration = $configuration } }
+pipeline build_only { build }
+)");
+        const auto &body = file.stores.at("studio").http->body;
+        auto manifest = test_manifest({});
+        const auto development = dh::cli::http_metadata(body, manifest);
+        Assert::IsTrue(development == R"({"build":42,"configuration":"Development","name":"Harbor \"夜\"",)"
+                                      R"("platform":"Win64","project":"Harbor","ready":true})");
+        manifest.origin.build->configuration = dh::build::BuildConfiguration::Shipping;
+        Assert::IsTrue(dh::cli::http_metadata(body, manifest).find("\"configuration\":\"Shipping\"") !=
+                       std::string::npos);
+    }
+
+    TEST_METHOD(HttpPublicationFixture)
+    {
+        const auto endpoint = dh::path_utf8(environment_path(L"DARKHEPHY_TEST_HTTP_ENDPOINT"));
+        if (endpoint.empty())
+        {
+            return;
+        }
+
+        const auto root = environment_path(L"DARKHEPHY_TEST_HTTP_RECEIPTS");
+        const auto scenario = dh::path_utf8(environment_path(L"DARKHEPHY_TEST_HTTP_SCENARIO"));
+        Fixture fixture;
+        write(fixture.stage / "game/large.pak", std::string(3 * 1024 * 1024 + 2, '\x9a'));
+        auto manifest = fixture.product.manifest;
+        manifest.files.emplace("game/large.pak", artifact::measure(fixture.stage / "game/large.pak"));
+        if (scenario != "raw")
+        {
+            manifest.logical_name = "Harbor-Custom";
+        }
+
+        const auto product = artifact::testing::ProductFixture::verified(manifest, fixture.stage);
+        const auto exported = artifact::export_zip(product, fixture.root / "exports");
+        artifact::HttpOptions options;
+        options.endpoint = endpoint;
+        options.method = scenario == "raw" ? artifact::HttpMethod::Put : artifact::HttpMethod::Post;
+        options.headers.emplace("x-studio-test", "fixture");
+        options.digest_header = "X-Verified-Sha";
+        options.size_header = "X-Verified-Size";
+        if (scenario != "raw")
+        {
+            options.file_field = "asset";
+            options.metadata_field = "build_data";
+        }
+
+        options.json = scenario == "json";
+        const bool idempotency = scenario == "retry" || scenario == "interrupt-retry";
+        const artifact::PublicationRequest request{"studio", manifest.product, *manifest.origin.build,
+                                                   manifest.logical_name, artifact::ArchivePublication{}};
+        artifact::HttpProvider provider(
+            {options, root, R"({"project":"Harbor \"夜\"","build":42,"release":true})", idempotency},
+            exported, [](const auto &use) { use(L"fake-test-secret"); }, true);
+        if (scenario == "tamper")
+        {
+            write(exported.path, "changed");
+        }
+
+        const auto publish = [&] { return artifact::publish_verified(provider, request, product); };
+        if (scenario == "raw" || scenario == "multipart" || scenario == "json" || idempotency)
+        {
+            const auto first = publish();
+            Assert::IsTrue(first.location.key == publish().location.key);
+            Assert::IsTrue(fs::is_regular_file(dh::from_utf8(first.location.reference)));
+        }
+        else
+        {
+            Assert::ExpectException<std::runtime_error>(publish);
+            Assert::ExpectException<std::runtime_error>(publish);
+        }
     }
 
     TEST_METHOD(PublishesArchiveToDirectory)
@@ -426,7 +505,7 @@ pipeline drop {
                        thread_stats.AuthenticationId.HighPart != process_stats.AuthenticationId.HighPart);
         const auto destination = artifact::resolve_destination(definition.parent_path(), root,
                                                                file.stores.at(request.store).path.value);
-        Assert::IsTrue(artifact::contains_path(authorized.at(request.store), destination));
+        Assert::IsTrue(artifact::contains_path(authorized.directories.at(request.store), destination));
         artifact::DirectoryProvider provider(destination, &exported);
         const auto receipt = artifact::publish_verified(provider, request, product);
         const auto archive_path = drop_directory(receipt) / exported.path.filename();
@@ -669,7 +748,7 @@ pipeline drop { package { scenes = [@harbor] strict = $verify } publish { to = @
 
         dh::cli::OperatorProfile profile(nullptr);
         const auto destinations = dh::cli::publication_destinations(definition, file, profile, &plan, true);
-        const auto &path = destinations.at(publication.request.store);
+        const auto &path = destinations.directories.at(publication.request.store);
         Assert::IsTrue(path == fs::canonical(fixture.root) / "artifacts" / "preview" / "42");
         Assert::IsFalse(fs::exists(path));
         fixture.product.manifest.origin.build = publication.request.planned_build;

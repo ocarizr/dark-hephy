@@ -10,6 +10,20 @@ import pytest
 import secret_worker
 
 
+@pytest.mark.parametrize(
+    "token", ["", "bad\r\nHeader: value", "bad token", "x" * 1023, "夜"]
+)
+def test_http_worker_rejects_invalid_bearer_token(token):
+    with pytest.raises(ValueError, match="Invalid HTTP bearer token"):
+        secret_worker.bearer_response(token)
+
+
+def test_http_worker_encodes_token_for_private_pipe():
+    assert secret_worker.bearer_response("test.token-42+/=") == (
+        "test.token-42+/=\0".encode("utf-16-le")
+    )
+
+
 @pytest.mark.parametrize("provider", ["azure_key_vault", "aws_secrets_manager"])
 def test_passes_text_to_one_silent_consumer(provider, tmp_path, monkeypatch, capfd):
     canary = str(uuid4())

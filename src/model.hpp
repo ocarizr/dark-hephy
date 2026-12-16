@@ -302,11 +302,22 @@ struct EngineResource
     SourceLocation project_source{};
 };
 
+using HttpBody =
+    std::map<std::string, Located<std::variant<VariableValue, BuildContextVariable>>, std::less<>>;
+
+struct HttpStore
+{
+    artifacts::HttpOptions options;
+    HttpBody body;
+    std::optional<Located<std::string>> authorization;
+};
+
 struct StoreResource
 {
     Located<std::string> provider;
     Located<std::string> path;
     artifacts::ArchivePublication archive{};
+    std::optional<HttpStore> http{};
     std::optional<Located<std::string>> credential{};
 };
 

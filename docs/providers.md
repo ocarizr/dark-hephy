@@ -1,6 +1,6 @@
 # Infrastructure providers and extension SDK
 
-Providers translate typed operations into the systems a studio already runs. [Directory QA drops](#directory-qa-drops) describes the current CLI. The other sections describe the v1 provider design. v1 ships a usable local path for every common workflow. A project needs only an engine declaration for local validation, testing and packaging. Providers are resolved from the pinned installation or agent profile when an operation actually needs them.
+Providers translate typed operations into the systems a studio already runs. [Artifact stores](#artifact-stores) describes the directory and HTTP providers available in the CLI. The remaining sections describe the v1 provider design. v1 ships a usable local path for every common workflow. A project needs only an engine declaration for local validation, testing and packaging. Providers are resolved from the pinned installation or agent profile when an operation actually needs them.
 
 The CLI also supports [named secret stores and selected consumers](secret-stores.md) backed by Azure Key Vault and AWS Secrets Manager.
 
@@ -18,7 +18,7 @@ When both Git and Perforce are detectable, require an explicit host source bindi
 
 | Family | v1 contract and reference implementation | Subsequent integrations |
 | --- | --- | --- |
-| Artifact store | [Typed verified publication](#artifact-stores). The directory provider supports local disks and mounted shares that pass the commit and locking probes. | S3, Azure Blob, GitLab Packages, GitHub Releases, studio deploy/release services |
+| Artifact store | [Typed verified publication](#artifact-stores). The directory provider supports local disks and mounted shares that pass the commit and locking probes. The [HTTP provider](#http-artifact-publication) sends verified ZIPs to approved studio APIs. | S3, Azure Blob, GitLab Packages, GitHub Releases |
 | Symbols | Enumerate symbols from build receipts and verify build IDs against the binary. v1 inventories and retains local symbol bundles separately from player packages. | SymStore/studio servers, verified upload, retention and authorized cleanup |
 | Engine cache | Adapter can bind an existing UE DDC/Zen configuration and report cache identity and availability. Cache contents remain disposable. v1 uses the provisioned engine defaults. | Explicit generate, verify, upload and download for Zen, Unreal Cloud DDC or studio providers |
 | Distributed builder | Local execution is the v1 default. Record compiler, acceleration provider identity and target limits. The builder receives a bounded build request. | FASTBuild, SN-DBS and Incredibuild after independent compatibility tests |
@@ -37,6 +37,43 @@ A format 2 strict package can request a local `archive = zip` export on Windows.
 The exporter checks the staged inventory while streaming each file. It then reopens the private ZIP and checks its records, entry set, CRC-32, sizes and SHA-256 digests against the verified inventory. A rename commits the completed file without replacing an existing ZIP. The result records the archive's bytes and digest separately from the package content identity. A cancelled or failed export removes its temporary file. Force-terminating the process can leave a dot-prefixed `.tmp` beside that run's export directory. It has no final ZIP name and later exports use a fresh temporary file. A publish step that omits `archive = zip` consumes the verified file tree and uses the existing replay contract, even when the package also exports a ZIP.
 
 Set `DARKHEPHY_QUALIFY_VSTEST` and `DARKHEPHY_BINARY`, then run `python -m pytest python/tests/test_verified_zip.py` to check interoperability with Python's standard ZIP reader. Also set `DARKHEPHY_QUALIFY_ZIP64=1` to check a real 4,294,967,295-byte member, a subsequent offset past the ZIP32 limit and a ZIP with 65,535 entries. The size case needs about 8 GiB of free scratch space while running and retains its generated ZIP in the pytest scratch directory.
+
+### HTTP artifact publication
+
+Format 2 pipelines on Windows can publish a verified ZIP or ZIP64 export to a studio HTTPS API. The nearest preceding package must be strict and both steps must select `archive = zip`. The [studio API example](../examples/http-publication/Build.dh) sends typed build metadata and the archive together. Adapt it to a qualified project and an approved endpoint.
+
+The store requires `provider = http`, a literal `endpoint` and a bare `method = post` or `method = put`. The endpoint uses an exact lowercase HTTPS authority, optional numeric port and literal path. User information, query strings, fragments, percent encoding and interpolated URLs are excluded. The Windows client verifies certificates using the worker's existing trust configuration and connects directly. Redirects, automatic authentication and cookies are disabled.
+
+| Store fields | HTTP request body |
+| --- | --- |
+| Omit `file_field` and `body` | `application/zip` with the archive bytes. The `Content-Disposition` header carries the resolved ZIP filename. |
+| Set `file_field`, optionally set `body` and `metadata_field` | `multipart/form-data` with an `application/json` part and an `application/zip` part. The metadata part defaults to `metadata` and the file part carries the resolved ZIP filename. |
+| Set `encoding = json` and `file_field`, optionally set `body` | `application/json`. The named file property carries the streamed standard padded base64 ZIP. Other top-level properties come from `body`. The `Content-Disposition` header carries the resolved ZIP filename. |
+
+A body is an object of scalar properties with identifier keys. Values can be string, boolean and integer literals, or direct references to typed public parameters, constants and imports. Public enum values are JSON strings. Use `$project`, `$engine`, `$engine_version`, `$target`, `$role`, `$platform` and `$configuration` to read the bound package's verified origin. Project, role, platform and configuration use the same labels as package naming. Engine version in the HTTP body carries the qualified engine build label. A global declaration with the same name as a build-context variable is a binding error. JSON quoting preserves UTF-8 strings and escapes JSON syntax. File and metadata field names accept ASCII letters, digits, underscore and hyphen. The HTTP client streams every wire shape with Content-Length. It checks cancellation between I/O calls, uses 15-second I/O timeouts and caps an upload attempt at 30 minutes with at most one outstanding I/O call.
+
+Configure the expected response headers with `digest_header` and `size_header`. The defaults are `X-Artifact-Sha256` and `X-Artifact-Size`. After storing the ZIP, the API must return a successful 2xx completion status with exactly one value for each header. Send the lowercase SHA-256 and decimal ZIP byte count calculated from the stored bytes after multipart parsing or base64 decoding. A 202 or 206 response is incomplete. A conflict, redirect or invalid confirmation fails publication and requires operator reconciliation. The client discards the response body. The ZIP is checked locally before upload and hashed while streaming.
+
+#### HTTP operator grant and receipts
+
+Use a profile outside the checkout. For example, a grant matching the studio definition uses the following store entry.
+
+```json
+{
+  "endpoint": "https://builds.studio.example/api/artifacts",
+  "method": "post",
+  "authorization": "upload_token",
+  "headers": {"x-artifact-channel": "qa"},
+  "receiptRoot": "D:/Worker/Receipts/Harbor",
+  "idempotency": true
+}
+```
+
+Put the grant in `stores.studio_api` and grant `read`, `write_scratch` and `publish` for a run. The grant and the definition must agree on the exact endpoint, method, authorization alias and custom headers including their values. Custom request headers use lowercase `x-` names and public ASCII values. The client owns authorization and framing headers. For version-pinned bearer authentication, add `read_secret` and an exact workflow and step grant with `consumer = "http"`. Omit both authorization fields for anonymous uploads. Check and plan validate grants without contacting the service or reading a token. [Secret store and profile details](secret-stores.md)
+
+Create `receiptRoot` on a fixed local volume outside the checkout and restrict it to the operator and worker. Share the same ledger across invocations that can send the same request. The receipt filename is the stable request key. The JSON evidence records the endpoint hash, method, content identity, archive name, byte count and SHA-256. The receipt excludes request headers, metadata values, credentials, URLs and server-authored text. A matching completed receipt returns the original result without another upload. The receipt represents the confirmed upload at the time of publication.
+
+Set `idempotency` only when the endpoint atomically deduplicates the `Idempotency-Key` and returns confirmation for the original successful request on replay. The key binds the destination, method, verified build and archive, filename, body shape and public request values. With a grant, the client retries transient transport failures and HTTP 408, 429, 500, 502, 503 and 504 up to three attempts per run. Keep the endpoint's deduplication record for the full period in which requests may be replayed. A request without that grant is sent once. An interrupted run leaves a durable pending marker before the first possible send. If there is no receipt and replay is unavailable, reconcile with the API and retain the marker until an operator confirms whether the service stored the ZIP. Keep the same request settings and ledger while reconciling.
 
 ### Shared-folder archive publication
 
