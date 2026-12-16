@@ -375,7 +375,8 @@ ExpectedPackages cook_list_packages(std::string_view log, const PackageReasons &
     for (const auto &[id, alias] : selected)
     {
         const auto it = reasons.find(id);
-        if (it == reasons.end() || it->second != "CommandLinePackage")
+        // The cooker can record AlwaysCookMap first, even for a map passed with -Map.
+        if (it == reasons.end() || (it->second != "CommandLinePackage" && it->second != "AlwaysCookMap"))
         {
             throw std::runtime_error("CookList did not recognize " + alias + " as an explicit map: " + id);
         }

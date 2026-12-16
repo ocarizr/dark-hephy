@@ -193,18 +193,26 @@ TEST_CLASS(UnrealTests)
 
     TEST_METHOD(OnlyAdmitsDocumentedCookListRootsAndDependencyChains)
     {
-        const auto expected = dh::cook_list_packages(
+        constexpr std::string_view log =
             "LogCookList: Display: /Engine/Startup, Instigator: StartupPackage\n"
             "LogCookList: Display: /Engine/Tex, Instigator: /Engine/Startup -> HardDependency\n"
             "LogCookList: Display: /Game/Coast, Instigator: CommandLinePackage\n"
             "LogCookList: Display: /Game/Injected, Instigator: AlwaysCookMap\n"
             "LogCookList: Display: /Game/Extra, Instigator: /Game/Injected -> HardDependency\n"
             "LogCookList: Display: /Engine/Injected, Instigator: AlwaysCookMap\n"
-            "LogInit: Display: Success - 0 error(s), 0 warning(s)\n",
-            {{"/game/coast", "selected"}});
+            "LogInit: Display: Success - 0 error(s), 0 warning(s)\n";
+        const auto expected = dh::cook_list_packages(log, {{"/game/coast", "selected"}});
         Assert::AreEqual(size_t{3}, expected.size());
         Assert::IsTrue(expected.at("/game/coast").required);
         Assert::IsFalse(expected.at("/engine/tex").required);
+
+        const auto with_injected =
+            dh::cook_list_packages(log, {{"/game/coast", "selected"}, {"/game/injected", "selected"}});
+        Assert::IsTrue(with_injected.at("/game/injected").required);
+        Assert::IsTrue(with_injected.at("/game/extra").required);
+        Assert::IsFalse(with_injected.contains("/engine/injected"));
+        Assert::ExpectException<std::runtime_error>(
+            [&] { dh::cook_list_packages(log, {{"/game/extra", "not a map root"}}); });
     }
 
     TEST_METHOD(ReadsLegacyCookListDependencyInstigators)
