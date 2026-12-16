@@ -1,0 +1,92 @@
+format 2
+engine unreal {
+    project = "p/HarborGame.uproject"
+    scenes = { quay = "/Game/Maps/Requested" }
+}
+
+parameter build_number { type = integer default = 1 }
+parameter candidate { type = boolean default = false }
+
+secret_store fixture { provider = azure_key_vault }
+secret multipart_token { store = @fixture }
+secret json_token { store = @fixture }
+secret retry_token { store = @fixture }
+secret raw_token { store = @fixture }
+secret bad_token { store = @fixture }
+
+store mapped { provider = directory path = "X:/qualification/copy" latest = true }
+store unc { provider = directory path = "//server/qa/qualification/move" transfer = move }
+store studio_multipart {
+    provider = http
+    endpoint = "https://localhost:18443/multipart"
+    method = post
+    authorization = @multipart_token
+    file_field = "package_file"
+    metadata_field = "build_data"
+    headers = { "x-artifact-channel" = "harbor-qa" }
+    digest_header = "X-Verified-Sha256"
+    size_header = "X-Verified-Size"
+    body = {
+        project = $project
+        platform = $platform
+        configuration = $configuration
+        build = $build_number
+        candidate = $candidate
+    }
+}
+store studio_json {
+    provider = http
+    endpoint = "https://localhost:18443/json"
+    method = put
+    authorization = @json_token
+    headers = { "x-artifact-channel" = "harbor-qa" }
+    encoding = json
+    file_field = "package_file"
+    body = { target = $target build = $build_number candidate = $candidate }
+}
+store studio_retry {
+    provider = http
+    endpoint = "https://localhost:18443/retry"
+    method = put
+    authorization = @retry_token
+    headers = { "x-artifact-channel" = "harbor-qa" }
+}
+store studio_raw {
+    provider = http
+    endpoint = "https://localhost:18443/raw"
+    method = put
+    authorization = @raw_token
+    headers = { "x-artifact-channel" = "harbor-qa" }
+}
+store studio_bad {
+    provider = http
+    endpoint = "https://localhost:18443/bad-confirmation"
+    method = put
+    authorization = @bad_token
+    headers = { "x-artifact-channel" = "harbor-qa" }
+}
+
+pipeline qualified {
+    package {
+        target = "HarborGame"
+        configuration = shipping
+        scenes = [@quay]
+        strict = true
+        archive = zip
+        name = "${project}-${platform}-${configuration}-${build_number}"
+    }
+    publish { to = @mapped archive = zip }
+    publish { to = @mapped archive = zip }
+    publish { to = @studio_multipart archive = zip }
+    publish { to = @studio_json archive = zip }
+    publish { to = @studio_retry archive = zip }
+    publish { to = @unc archive = zip }
+}
+pipeline default_name {
+    package { configuration = shipping scenes = [@quay] strict = true archive = zip }
+    publish { to = @studio_raw archive = zip }
+}
+pipeline bad_confirmation {
+    package { configuration = shipping scenes = [@quay] strict = true archive = zip }
+    publish { to = @studio_bad archive = zip }
+}
