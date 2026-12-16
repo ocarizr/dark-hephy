@@ -309,6 +309,47 @@ Offline binding checks types, references and build option combinations. Engine t
 3. `@engine.default` is a built-in environment reference. It is valid only in environment reference positions and cannot be declared or shadowed. Offline checking treats it as symbolic. The adapter supplies its recipe during planning or execution. Custom environments can extend an environment declared later, but inheritance must be acyclic. A local requirement that repeats an inherited kind and name must pin the same normalized version.
 4. Reject a second engine, duplicate names in the same namespace, duplicate object fields, duplicate scene aliases, duplicate tool or SDK names of the same kind in one environment, and duplicate bound scenes in a selection. A scene and store both named `qa` are legal. Every element of a scene array must individually bind to a scene. An array cannot mix strings with references or silently discard duplicates.
 
+## Content policies
+
+Declare a named `content_policy` at the top level and select it with `content_policy = @name` on a package step. Policy names are scoped to the definition. Forward references work, and the same policy can be used by several pipelines or several steps. The field resolves policy names contextually, so a scene or store may share the name. A package may also read a visible policy-valued binding, including a `parameter` of type `content_policy`.
+
+```text
+format 2
+engine unreal {
+    project = "HarborGame/HarborGame.uproject"
+    scenes = { harbor = "/Game/Maps/Harbor" }
+}
+
+content_policy prototype {
+    editor_content = report
+    restricted_content = report
+    restricted_paths = ["/Game/Prototypes/", "/Game/Temporary/", "/Game/Developers/"]
+    allowed_paths = ["/Game/Prototypes/Shared/"]
+}
+
+content_policy production {
+    editor_content = block
+    restricted_content = block
+    restricted_paths = ["/Game/Prototypes/", "/Game/Temporary/", "/Game/Developers/"]
+}
+
+pipeline qa {
+    package { configuration = development scenes = [@harbor] strict = true content_policy = @prototype }
+}
+pipeline release_game {
+    package { configuration = shipping scenes = [@harbor] strict = true content_policy = @production }
+}
+```
+
+- `editor_content` and `restricted_content` accept the bare severities `ignore`, `report` and `block`. Each defaults to `ignore`. A declaration needs at least one `report` or `block` rule.
+- `restricted_content` at `report` or `block` requires nonempty `restricted_paths`. Omit `restricted_paths` when `restricted_content` is `ignore`. Each written path list must be nonempty.
+- A path is a quoted absolute Unreal virtual path under a mount such as `/Game/` or `/PluginName/`. Segments use ASCII letters, digits and underscores, with single forward slashes as separators. A trailing slash selects a directory and its descendants. Without a trailing slash, the rule selects one exact long package name such as `/Game/Maps/Harbor`. Object names, file extensions, traversal, filesystem paths and wildcards are invalid. Comparisons use ASCII case folding, and plans display paths in lowercase.
+- `allowed_paths` defaults to an empty list. Each exception must lie strictly inside a restricted directory. Exceptions apply only to `restricted_content`. Duplicate and overlapping rules within either list are rejected, including case-only duplicates. A directory rule matches at a slash boundary, so `/Game/Temp/` does not include `/Game/Tempest/`.
+
+Package configuration and strict packaging are independent of the policy. Packages without a policy keep their existing behavior. Format 1 has no content-policy declarations or package field.
+
+`check` validates the declaration and reports each package selection. If a policy parameter requires runtime input, `check` reports that requirement. `plan` resolves the selection using the supplied inputs and shows the policy and its enforcement status. Inventory, detection and enforcement are pending. Running any workflow with a policy-bearing package fails before setup, build or publication. A successful check or plan establishes DSL validity only.
+
 ## Diagnostics
 
 A format 2 diagnostic must identify a one-based UTF-8 byte offset in the original file, counting a BOM when present. Point at the first byte of the offending value or reference, at the second declaration name, key or array entry for a duplicate, and at the closing delimiter for a missing required field. For a second engine, point at the second `engine` keyword. For an unknown field, point at its key. Point at the token where invalid syntax becomes detectable, or one byte past the input when the token is missing at EOF. An inheritance-cycle diagnostic points at a parent reference closing the reported cycle and includes the cycle path. Variable and module diagnostics identify the source file when a path is available. A variable cycle points to the reference that closes the cycle. An import cycle or missing file points to the import path in the importing file. Additional line and column information or a span is allowed.

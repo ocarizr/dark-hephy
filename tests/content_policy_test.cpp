@@ -1,0 +1,58 @@
+#include "../src/content_policy.hpp"
+#include <CppUnitTest.h>
+
+using namespace Microsoft::VisualStudio::CppUnitTestFramework;
+
+namespace tests
+{
+using namespace dh::content;
+
+TEST_CLASS(ContentPolicyTests)
+{
+  public:
+    TEST_METHOD(CanonicalPathsPreserveExactAndDirectoryRules)
+    {
+        const auto result =
+            normalize_policy({.restricted_content = Severity::Report,
+                              .restricted_paths = {"/GAME/Prototype/", "/Plugin/Private"},
+                              .allowed_paths = {"/Game/Prototype/Keep/", "/Game/Prototype/Shared"}});
+        const auto &policy = std::get<Policy>(result);
+        Assert::IsTrue(policy.editor_content == Severity::Ignore);
+        Assert::IsTrue(policy.restricted_paths ==
+                       std::vector<std::string>{"/game/prototype/", "/plugin/private"});
+        Assert::IsTrue(policy.allowed_paths ==
+                       std::vector<std::string>{"/game/prototype/keep/", "/game/prototype/shared"});
+    }
+
+    TEST_METHOD(ExceptionsCannotEscapeOrCancelRestrictions)
+    {
+        for (const auto *path : {"/Game/Prototype2/Shared", "/Game/Prototype/", "/Game/", "/Game/Prototype"})
+        {
+            const auto result = normalize_policy({.restricted_content = Severity::Block,
+                                                  .restricted_paths = {"/Game/Prototype/"},
+                                                  .allowed_paths = {path}});
+            const auto &issue = std::get<Issue>(result);
+            Assert::IsTrue(issue.field == PolicyField::AllowedPaths && issue.path_index == 0);
+        }
+    }
+
+    TEST_METHOD(UnsafeOrAmbiguousRulesAreRejected)
+    {
+        for (const auto *path :
+             {"Game/Asset", "/Game", "/Game/../Asset", "/Game//Asset", "/Game/Asset.Asset", "/Game/Asset*",
+              "/Game/Asset With Space", "/Game/Asset:Subobject", "D:/Game/Asset", "/Game\\Asset"})
+        {
+            const auto result =
+                normalize_policy({.restricted_content = Severity::Block, .restricted_paths = {path}});
+            Assert::IsTrue(std::holds_alternative<Issue>(result));
+        }
+
+        for (const auto *path : {"/GAME/Prototype/", "/Game/Prototype/Asset"})
+        {
+            const auto result = normalize_policy(
+                {.restricted_content = Severity::Report, .restricted_paths = {"/Game/Prototype/", path}});
+            Assert::IsTrue(std::get<Issue>(result).path_index == 1);
+        }
+    }
+};
+} // namespace tests

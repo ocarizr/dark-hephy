@@ -11,7 +11,7 @@
     <Options>-std=c++20 -Wall -Wextra -Werror $(Flags)</Options>
   </PropertyGroup>
   <ItemGroup>
-    <Domain Include="language;workflow;unreal;unreal_environment;unreal_package;provisioning;artifacts;dependency_inspection;environment;build" />
+    <Domain Include="language;workflow;unreal;unreal_environment;unreal_package;provisioning;artifacts;dependency_inspection;environment;build;content_policy" />
     <!-- Target discovery calls back into the adapter for tool paths. Archive them together. -->
     <UnrealSource Include="unreal_build;unreal_targets;unreal_target_metadata;unreal_source_setup" />
     <Source Include="@(Domain);@(UnrealSource)" />

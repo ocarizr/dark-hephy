@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.5.9
+
+### Added
+
+- Declare reusable format 2 content policies and inspect each package's policy with `check` or `plan`. Execution stops before setup when a package selects a policy because enforcement is unavailable. [Content policies](docs/language-format-2.md#content-policies)
+
 ## 0.5.8
 
 ### Added

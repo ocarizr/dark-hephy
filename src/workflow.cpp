@@ -48,6 +48,8 @@ struct SymbolKind
 constexpr SymbolKind scene_kind{"scene", "scenes", "a scene reference"};
 constexpr SymbolKind store_kind{"store", "stores", "a store reference"};
 constexpr SymbolKind environment_kind{"environment", "environments", "an environment reference"};
+constexpr SymbolKind content_policy_kind{content::policy_keyword, "content policies",
+                                         content::policy_reference_type};
 constexpr std::string_view pipeline_kind = "pipeline";
 
 [[noreturn]] void fail_reference(const Definition &file, const SymbolKind &expected, std::string_view name,
@@ -59,6 +61,7 @@ constexpr std::string_view pipeline_kind = "pipeline";
         {store_kind.name, file.stores.contains(name)},
         {environment_kind.name, engine_default || file.environments.contains(name)},
         {pipeline_kind, file.pipelines.contains(name)},
+        {content_policy_kind.name, file.content_policies.contains(name)},
     };
     std::string kinds;
     for (const auto &[kind, found] : matches)
@@ -398,6 +401,7 @@ void resolve_package_name(const Step &step, const EngineResource &engine, const 
 ResolvedPackageOptions bind_package(const Definition &file, const PackageOptions &options)
 {
     ResolvedPackageOptions result;
+    result.content_policy = resolve_content_policy(file, options.content_policy);
     if (options.name)
     {
         const auto &name = *options.name;
@@ -792,6 +796,47 @@ void validate_workflow_steps(const Definition &file, const std::vector<Step> &st
     }
 }
 } // namespace
+
+std::optional<ResolvedContentPolicy> resolve_content_policy(
+    const Definition &file, const std::optional<ContentPolicyReference> &reference)
+{
+    if (!bound(reference))
+    {
+        return {};
+    }
+
+    const auto &name = reference->value.name;
+    const auto policy = file.content_policies.find(name);
+    if (policy == file.content_policies.end())
+    {
+        fail_reference(file, content_policy_kind, name, reference->source, file.content_policies);
+    }
+
+    return ResolvedContentPolicy{name, policy->second.value, reference->source};
+}
+
+[[noreturn]] static void fail_content_policy_execution(const ResolvedContentPolicy &policy)
+{
+    throw std::invalid_argument(at_source(policy.source, "package uses content_policy @" + policy.name +
+                                                             "; content policy enforcement is unavailable"));
+}
+
+void require_content_policy_execution_supported(const Definition &file, std::string_view workflow)
+{
+    const auto pipeline = file.pipelines.find(workflow);
+    if (pipeline == file.pipelines.end())
+    {
+        return;
+    }
+
+    for (const auto &step : pipeline->second.steps)
+    {
+        if (const auto policy = resolve_content_policy(file, step.package.content_policy))
+        {
+            fail_content_policy_execution(*policy);
+        }
+    }
+}
 
 void validate_bindings(const Definition &file, HostTarget host)
 {
@@ -1208,6 +1253,14 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
 int execute_plan(const ResolvedPlan &plan, const std::function<int(const ResolvedStep &, size_t)> &perform,
                  const VerifyEnvironment &verify)
 {
+    for (const auto &step : plan.steps())
+    {
+        if (step.package.content_policy)
+        {
+            fail_content_policy_execution(*step.package.content_policy);
+        }
+    }
+
     const bool qualified =
         std::ranges::any_of(plan.steps(), [](const auto &step) { return step.build && step.build->target; });
     const auto &environment = plan.environment();

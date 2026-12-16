@@ -356,6 +356,49 @@ void print_scene(const dh::ResolvedScene &scene)
               << '}';
 }
 
+void print_content_policy(const ResolvedContentPolicy &selection, bool json)
+{
+    const auto &policy = selection.policy;
+    const auto editor = content::severity_name(policy.editor_content);
+    const auto restricted = content::severity_name(policy.restricted_content);
+    if (json)
+    {
+        std::cout << "{\"name\":" << artifacts::json_string(selection.name)
+                  << ",\"editor_content\":" << std::quoted(editor)
+                  << ",\"restricted_content\":" << std::quoted(restricted)
+                  << ",\"enforcement\":\"unavailable\"";
+    }
+    else
+    {
+        std::cout << "content_policy @" << selection.name << " (editor_content = " << editor
+                  << ", restricted_content = " << restricted;
+    }
+
+    const auto print_paths = [&](std::string_view field, const std::vector<std::string> &paths) {
+        if (json)
+        {
+            std::cout << ',' << std::quoted(field) << ':';
+        }
+        else
+        {
+            std::cout << ", " << field << " = ";
+        }
+
+        std::cout << '[';
+        std::string_view separator;
+        for (const auto &path : paths)
+        {
+            std::cout << separator << artifacts::json_string(path);
+            separator = ",";
+        }
+
+        std::cout << ']';
+    };
+    print_paths(content::restricted_paths_field, policy.restricted_paths);
+    print_paths(content::allowed_paths_field, policy.allowed_paths);
+    std::cout << (json ? "}" : "; enforcement unavailable)");
+}
+
 void print_package_options(const dh::ResolvedPackageOptions &options)
 {
     std::string_view separator;
@@ -389,6 +432,13 @@ void print_package_options(const dh::ResolvedPackageOptions &options)
     if (options.name)
     {
         std::cout << separator << "\"name\":" << artifacts::json_string(*options.name);
+        separator = ",";
+    }
+
+    if (options.content_policy)
+    {
+        std::cout << separator << "\"content_policy\":";
+        print_content_policy(*options.content_policy, true);
         separator = ",";
     }
 
@@ -796,6 +846,12 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
                 print_build(*step.build, false);
             }
 
+            if (step.package.content_policy)
+            {
+                std::cout << ' ';
+                print_content_policy(*step.package.content_policy, false);
+            }
+
             if (step.package.archive)
             {
                 std::cout << " -> " << artifacts::zip_export_directory << '/'
@@ -863,7 +919,8 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
             print_build(*step.build, true);
         }
 
-        if (!step.package.scenes.empty() || step.package.boot || step.package.strict || step.package.name)
+        if (!step.package.scenes.empty() || step.package.boot || step.package.strict || step.package.name ||
+            step.package.content_policy)
         {
             print_package_options(step.package);
         }
@@ -2428,6 +2485,31 @@ int dispatch(const Options &o)
         if (o.command == Command::Check)
         {
             std::cout << "Definition valid\n";
+            for (const auto &[name, pipeline] : file.pipelines)
+            {
+                size_t index = 0;
+                for (const auto &step : pipeline.steps)
+                {
+                    ++index;
+                    const auto &reference = step.package.content_policy;
+                    if (!reference)
+                    {
+                        continue;
+                    }
+
+                    std::cout << name << " package step " << index << ": ";
+                    if (const auto policy = dh::resolve_content_policy(file, reference))
+                    {
+                        print_content_policy(*policy, false);
+                    }
+                    else
+                    {
+                        std::cout << "content_policy requires a runtime input; enforcement unavailable";
+                    }
+
+                    std::cout << '\n';
+                }
+            }
         }
         else
         {
@@ -2446,6 +2528,11 @@ int dispatch(const Options &o)
         }
 
         return 0;
+    }
+
+    if (o.command == Command::Run)
+    {
+        dh::require_content_policy_execution_supported(file, o.name);
     }
 
     const auto adapter = workflow_adapter(o, file, host);

@@ -32,6 +32,7 @@ enum class BuildStepField
     Strict,
     Name,
     Archive,
+    ContentPolicy,
 };
 
 enum class StoreField
@@ -86,7 +87,12 @@ constexpr FieldSpec<BuildStepField> build_fields[]{
     {BuildStepField::Platform, "platform"}, {BuildStepField::Target, "target"},
     {BuildStepField::Scenes, "scenes"},     {BuildStepField::Boot, "boot"},
     {BuildStepField::Strict, "strict"},     {BuildStepField::Name, "name"},
-    {BuildStepField::Archive, "archive"}};
+    {BuildStepField::Archive, "archive"},   {BuildStepField::ContentPolicy, content::policy_keyword}};
+constexpr FieldSpec<content::PolicyField> content_policy_fields[]{
+    {content::PolicyField::EditorContent, content::editor_content_field},
+    {content::PolicyField::RestrictedContent, content::restricted_content_field},
+    {content::PolicyField::RestrictedPaths, content::restricted_paths_field},
+    {content::PolicyField::AllowedPaths, content::allowed_paths_field}};
 constexpr build::BuildRole build_roles[]{build::BuildRole::Game, build::BuildRole::Editor,
                                          build::BuildRole::Client, build::BuildRole::Server,
                                          build::BuildRole::Program};
@@ -138,7 +144,8 @@ constexpr FieldSpec<ValueType> value_types[]{{ValueType::String, "string"},
                                              {ValueType::Platform, "platform"},
                                              {ValueType::Store, "store"},
                                              {ValueType::Environment, "environment"},
-                                             {ValueType::Scene, "scene"}};
+                                             {ValueType::Scene, "scene"},
+                                             {ValueType::ContentPolicy, content::policy_keyword}};
 
 constexpr std::string_view secret_store_keyword = "secret_store";
 constexpr std::string_view secret_input_keyword = "secret";
@@ -374,6 +381,17 @@ class Reader
                 }
 
                 result.stores.emplace(std::move(name), store());
+            }
+            else if (explicit_values() && declaration == content::policy_keyword)
+            {
+                auto name = identifier_value("a content_policy name");
+                if (result.content_policies.contains(name.value))
+                {
+                    fail("duplicate content_policy '" + name.value + "'", name.source);
+                }
+
+                result.content_policies.emplace(std::move(name.value),
+                                                Located<content::Policy>{content_policy(), name.source});
             }
             else if (explicit_values() && declaration == secret_store_keyword)
             {
@@ -1638,6 +1656,99 @@ class Reader
         return {*match, literal.source};
     }
 
+    content::Severity policy_severity()
+    {
+        constexpr std::string_view expected = "a bare severity member (ignore, report or block)";
+        if (value_kind() != SourceToken::Identifier)
+        {
+            wrong_type(expected);
+        }
+
+        const auto literal = identifier_value(expected);
+        const auto severity = content::parse_severity(literal.value);
+        if (!severity)
+        {
+            fail("unknown content policy severity '" + literal.value + "'; expected ignore, report or block",
+                 literal.source);
+        }
+
+        return *severity;
+    }
+
+    void policy_paths(std::vector<std::string> &paths, std::vector<SourceLocation> &locations)
+    {
+        const auto start = location();
+        expect_value_delimiter("[", "an array of virtual path strings");
+        if (remaining().starts_with("]"))
+        {
+            fail("content policy path list must be nonempty", start);
+        }
+
+        do
+        {
+            auto path = string_value();
+            locations.push_back(path.source);
+            paths.push_back(std::move(path.value));
+            if (!remaining().starts_with(","))
+            {
+                break;
+            }
+
+            expect(",");
+        } while (true);
+
+        expect("]");
+    }
+
+    content::Policy content_policy()
+    {
+        using content::PolicyField;
+        expect("{");
+        content::Policy policy;
+        std::set<PolicyField> seen;
+        std::map<PolicyField, SourceLocation> fields;
+        std::map<PolicyField, std::vector<SourceLocation>> paths;
+        while (!remaining().starts_with("}"))
+        {
+            const auto field = read_field(content_policy_fields, seen);
+            fields.emplace(field, location());
+            switch (field)
+            {
+            case PolicyField::EditorContent:
+                policy.editor_content = policy_severity();
+                break;
+            case PolicyField::RestrictedContent:
+                policy.restricted_content = policy_severity();
+                break;
+            case PolicyField::RestrictedPaths:
+                policy_paths(policy.restricted_paths, paths[field]);
+                break;
+            case PolicyField::AllowedPaths:
+                policy_paths(policy.allowed_paths, paths[field]);
+                break;
+            }
+        }
+
+        auto normalized = content::normalize_policy(std::move(policy));
+        if (const auto *issue = std::get_if<content::Issue>(&normalized))
+        {
+            auto source = location();
+            if (issue->path_index)
+            {
+                source = paths.at(*issue->field).at(*issue->path_index);
+            }
+            else if (issue->field && fields.contains(*issue->field))
+            {
+                source = fields.at(*issue->field);
+            }
+
+            fail(std::string(issue->message), source);
+        }
+
+        expect("}");
+        return std::get<content::Policy>(std::move(normalized));
+    }
+
     void build_step_options(Step &step)
     {
         expect("{");
@@ -1646,7 +1757,8 @@ class Reader
         {
             const auto field_start = location();
             const auto field = read_field(build_fields, seen, !explicit_values());
-            if (((field == BuildStepField::Name || field == BuildStepField::Archive) &&
+            if (((field == BuildStepField::Name || field == BuildStepField::Archive ||
+                  field == BuildStepField::ContentPolicy) &&
                  (!explicit_values() || step.operation != Operation::Package)) ||
                 (step.operation == Operation::Build &&
                  (field == BuildStepField::Scenes || field == BuildStepField::Boot ||
@@ -1713,6 +1825,12 @@ class Reader
             case BuildStepField::Name: {
                 auto name = string_field();
                 step.package.name = Located<PackageName>{{std::move(name.value)}, name.source};
+                break;
+            }
+            case BuildStepField::ContentPolicy: {
+                auto reference = reference_field(content::policy_reference_type);
+                step.package.content_policy =
+                    ContentPolicyReference{{std::move(reference.value)}, reference.source};
                 break;
             }
             case BuildStepField::Strict: {
@@ -2402,7 +2520,8 @@ void require_type(const VariableValue &value, ValueType expected, const Variable
     }
 }
 
-constexpr ValueType resource_kinds[]{ValueType::Scene, ValueType::Store, ValueType::Environment};
+constexpr ValueType resource_kinds[]{ValueType::Scene, ValueType::Store, ValueType::Environment,
+                                     ValueType::ContentPolicy};
 
 bool names_resource(const Definition &file, ValueType kind, std::string_view name)
 {
@@ -2410,6 +2529,8 @@ bool names_resource(const Definition &file, ValueType kind, std::string_view nam
     {
     case ValueType::Scene:
         return file.engine.scenes.contains(name);
+    case ValueType::ContentPolicy:
+        return file.content_policies.contains(name);
     case ValueType::Store:
         return file.stores.contains(name);
     case ValueType::Environment:
@@ -2497,6 +2618,7 @@ std::optional<VariableValue> external_input(const Definition &file, ValueType ty
     case ValueType::Store:
     case ValueType::Environment:
     case ValueType::Scene:
+    case ValueType::ContentPolicy:
         if (text.starts_with('@') && names_resource(file, type, text.substr(1)))
         {
             return ResourceValue{type, std::string(text.substr(1))};
@@ -2805,7 +2927,7 @@ class FieldBinder
             return;
         }
 
-        if constexpr (std::is_same_v<T, environment::RecipeId>)
+        if constexpr (std::is_same_v<T, environment::RecipeId> || std::is_same_v<T, ContentPolicyId>)
         {
             field.value = {std::get<ResourceValue>(value).name};
         }
@@ -3013,6 +3135,7 @@ void bind_definition_fields(Definition &file, const std::string &source_file, co
             }
 
             fields.bind(step.package.boot, ValueType::Scene);
+            fields.bind(step.package.content_policy, ValueType::ContentPolicy);
             fields.bind(step.package.strict, ValueType::Boolean);
             fields.bind_package_name(step.package.name);
             fields.bind(step.publish_to, ValueType::Store);

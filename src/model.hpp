@@ -1,6 +1,7 @@
 #pragma once
 #include "artifact_options.hpp"
 #include "build.hpp"
+#include "content_policy.hpp"
 #include "environment.hpp"
 #include <cstddef>
 #include <cstdint>
@@ -150,6 +151,7 @@ enum class ValueType
     Store,
     Environment,
     Scene,
+    ContentPolicy,
 };
 
 struct ResourceValue
@@ -235,6 +237,14 @@ enum class PackageArchive
     Zip,
 };
 
+struct ContentPolicyId
+{
+    std::string name;
+    bool operator==(const ContentPolicyId &) const = default;
+};
+
+using ContentPolicyReference = Located<ContentPolicyId>;
+
 struct PackageOptions
 {
     std::optional<Located<std::vector<SceneReference>>> scenes;
@@ -242,6 +252,7 @@ struct PackageOptions
     std::optional<Located<bool>> strict;
     std::optional<Located<PackageArchive>> archive{};
     std::optional<Located<PackageName>> name{};
+    std::optional<ContentPolicyReference> content_policy{};
     bool operator==(const PackageOptions &) const = default;
 };
 
@@ -348,5 +359,6 @@ struct Definition
     std::map<std::string, Located<SecretProvider>, std::less<>> secret_stores{};
     std::map<std::string, Located<std::string>, std::less<>> secret_inputs{};
     bool has_unbound_inputs = false;
+    std::map<std::string, Located<content::Policy>, std::less<>> content_policies{};
 };
 } // namespace dh
