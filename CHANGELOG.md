@@ -6,7 +6,7 @@ These sections track versions in source. Published builds appear in [GitHub Rele
 
 ### Added
 
-- Detect Unreal editor, graybox and project-restricted assets in shipped Win64 Game packages on qualified UE 5.9.0 installations. Standalone selected-scene runs write a diagnostic content report for Pak and IoStore. [Review packaged content](docs/workflows.md#review-packaged-content)
+- Detect Unreal editor, graybox and project-restricted assets in shipped Win64 Game packages on qualified UE 5.9.0 installations. Standalone selected-scene runs write a content report for Pak and IoStore and can report or block shipped maps outside the selected scene list. [Review packaged content](docs/workflows.md#review-packaged-content)
 
 ## 0.5.10
 

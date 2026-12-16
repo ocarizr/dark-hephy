@@ -129,7 +129,15 @@ std::string package_id(std::string_view name)
     return fold_ascii_case(name);
 }
 
-std::vector<content::Finding> unreal_content_findings(const content::Policy &policy, std::string_view id)
+bool is_unlisted_map(std::string_view id, const PakPackage &package, const PackageReasons &selected)
+{
+    // Unreal includes this startup package independently of project scene selection.
+    constexpr std::string_view engine_startup_map = "/engine/maps/entry";
+    return package.map && id != engine_startup_map && !selected.contains(id);
+}
+
+std::vector<content::Finding> unreal_content_findings(const content::Policy &policy, std::string_view id,
+                                                      bool unlisted_map)
 {
     // Reviewed against the Engine/Content directories in both UE 5.9.0 distributions.
     static constexpr content::EditorRule catalog[]{
@@ -145,7 +153,14 @@ std::vector<content::Finding> unreal_content_findings(const content::Policy &pol
         {"/engine/editorshellmaterials/", "Engine editor shell materials"},
         {"/engine/editorsounds/", "Engine editor sounds"},
     };
-    return content::detect(policy, id, catalog);
+    auto findings = content::detect(policy, id, catalog);
+    if (unlisted_map && policy.unlisted_maps != content::Severity::Ignore)
+    {
+        findings.push_back({content::FindingKind::UnlistedMaps, policy.unlisted_maps, id,
+                            "Shipped map is outside the package scene selection"});
+    }
+
+    return findings;
 }
 
 void require_unreal_game_map(std::string_view asset_id)

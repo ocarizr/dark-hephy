@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <ranges>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -495,6 +496,12 @@ struct StageInventory
     std::optional<dh::PackageContainer> mode;
 };
 
+struct SceneInventory
+{
+    dh::PackageReasons selected;
+    std::set<std::string_view> unlisted;
+};
+
 struct IoStoreToc
 {
     std::uint32_t chunks, partitions;
@@ -912,14 +919,17 @@ void write_sequence(std::ostream &report, std::string_view field, const auto &va
 
 void write_content_report(const fs::path &output, const dh::ResolvedContentPolicy &selection,
                           const dh::build::Identity &identity, const dh::ExpectedPackages &expected,
-                          const StageInventory &inventory, bool complete)
+                          const StageInventory &inventory, const SceneInventory &scenes, bool complete)
 {
     namespace content = dh::content;
     constexpr auto report_file = "content-report.json";
     const auto status = complete ? "complete" : "incomplete";
     const auto &policy = selection.policy;
+    const bool map_check = policy.unlisted_maps != content::Severity::Ignore;
+    const bool block_maps = policy.unlisted_maps == content::Severity::Block;
+    const auto mode = block_maps ? "standalone_map_check" : "detection_only";
     std::ostringstream report;
-    report << "{\n\"schema\":1,\n\"mode\":\"detection_only\",\n\"status\":" << json_string(status)
+    report << "{\n\"schema\":1,\n\"mode\":" << json_string(mode) << ",\n\"status\":" << json_string(status)
            << ",\n\"identity\":" << dh::artifacts::identity_json(identity)
            << ",\n\"inventory\":\"inventory.json\",\n\"container\":"
            << (inventory.mode ? json_string(container_name(*inventory.mode)) : "null")
@@ -928,15 +938,27 @@ void write_content_report(const fs::path &output, const dh::ResolvedContentPolic
            << json_string(content::severity_name(policy.editor_content)) << ','
            << json_string(content::restricted_content_field) << ':'
            << json_string(content::severity_name(policy.restricted_content));
+    if (map_check)
+    {
+        report << ',' << json_string(content::unlisted_maps_field) << ':'
+               << json_string(content::severity_name(policy.unlisted_maps));
+    }
+
     write_sequence(report, content::restricted_paths_field, policy.restricted_paths);
     write_sequence(report, content::allowed_paths_field, policy.allowed_paths);
-    report << "},\n\"findings\":[";
+    report << '}';
+    if (map_check)
+    {
+        write_sequence(report, "selected_scenes", std::views::keys(scenes.selected));
+    }
+
+    report << ",\n\"findings\":[";
 
     size_t count = 0;
     size_t editor = 0;
     for (const auto &[id, evidence] : inventory.packages)
     {
-        for (const auto &finding : dh::unreal_content_findings(policy, id))
+        for (const auto &finding : dh::unreal_content_findings(policy, id, scenes.unlisted.contains(id)))
         {
             report << (count == 0 ? "" : ",") << "\n{\"package_id\":" << json_string(id)
                    << ",\"kind\":" << json_string(content::finding_kind_name(finding.kind))
@@ -952,10 +974,17 @@ void write_content_report(const fs::path &output, const dh::ResolvedContentPolic
     }
 
     report << "],\n\"counts\":{\"packages_scanned\":" << inventory.packages.size()
-           << ",\"editor_content\":" << editor << ",\"restricted_content\":" << count - editor
-           << ",\"findings\":" << count << "}\n}\n";
+           << ",\"editor_content\":" << editor
+           << ",\"restricted_content\":" << count - editor - scenes.unlisted.size();
+    if (map_check)
+    {
+        report << ',' << json_string(content::unlisted_maps_field) << ':' << scenes.unlisted.size();
+    }
+
+    report << ",\"findings\":" << count << "}\n}\n";
     write_evidence(output / report_file, report.str());
-    std::cout << "Content detection @" << selection.name << " (" << status << ", diagnostic only): " << count
+    std::cout << "Content detection @" << selection.name << " (" << status
+              << (block_maps ? ", unlisted maps block" : ", diagnostic only") << "): " << count
               << " finding(s) across " << inventory.packages.size() << " observed package(s). See "
               << report_file << ".\n";
 }
@@ -1205,6 +1234,7 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
     create_fresh_directory(output);
     dh::ExpectedPackages expected;
     StageInventory inventory;
+    SceneInventory scenes;
     dh::PackageComparison comparison;
     const bool strict = options.strict.value_or(false);
     std::optional<bool> booted = options.boot ? std::optional(false) : std::nullopt;
@@ -1219,7 +1249,7 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
                         booted, errors, options.name, requested);
         if (options.content_policy)
         {
-            write_content_report(output, *options.content_policy, identity, expected, inventory,
+            write_content_report(output, *options.content_policy, identity, expected, inventory, scenes,
                                  inventory_complete);
         }
     };
@@ -1244,6 +1274,7 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
             maps += scene.asset_id;
         }
 
+        scenes.selected = dh::selected_package_roots(options);
         prepare_package_project(source, project, options);
         if (fs::is_directory(project.parent_path() / "Source"))
         {
@@ -1255,10 +1286,9 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
 
         const auto project_list = list_cook(tools, project, output, "source-cook-list", maps, true,
                                             build->cook_instigators, process);
-        const auto roots = dh::selected_package_roots(options);
-        dh::cook_list_packages(project_list, roots);
+        dh::cook_list_packages(project_list, scenes.selected);
         const auto source_graph = read_source_graph(project);
-        expected = dh::expected_packages(source_graph, roots, {});
+        expected = dh::expected_packages(source_graph, scenes.selected, {});
         require_supported_dependencies(source_graph, expected);
         const auto baseline = output / "engine-startup/EngineStartup.uproject";
         create_fresh_directory(baseline.parent_path());
@@ -1392,6 +1422,24 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
         catch (const std::exception &e)
         {
             errors.emplace_back(e.what());
+        }
+    }
+
+    if (options.content_policy && options.content_policy->policy.unlisted_maps != content::Severity::Ignore)
+    {
+        for (const auto &[id, evidence] : inventory.packages)
+        {
+            if (dh::is_unlisted_map(id, evidence.package, scenes.selected))
+            {
+                scenes.unlisted.emplace(id);
+            }
+        }
+
+        if (!scenes.unlisted.empty() &&
+            options.content_policy->policy.unlisted_maps == content::Severity::Block)
+        {
+            errors.emplace_back("Content policy @" + options.content_policy->name + " blocked " +
+                                std::to_string(scenes.unlisted.size()) + " unlisted map(s)");
         }
     }
 

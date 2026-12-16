@@ -44,6 +44,13 @@ TEST_CLASS(ContentPolicyTests)
         Assert::IsTrue(detect(Policy{}, "/Engine/BasicShapes/Cube", rules).empty());
     }
 
+    TEST_METHOD(UnlistedMapsCanBeTheOnlyActiveRule)
+    {
+        auto result = normalize_policy({.unlisted_maps = Severity::Block});
+        Assert::IsTrue(std::get<Policy>(result).unlisted_maps == Severity::Block);
+        Assert::IsTrue(std::holds_alternative<Issue>(normalize_policy({.unlisted_maps = Severity::Ignore})));
+    }
+
     TEST_METHOD(ExceptionsCannotEscapeOrCancelRestrictions)
     {
         for (const auto *path : {"/Game/Prototype2/Shared", "/Game/Prototype/", "/Game/", "/Game/Prototype"})

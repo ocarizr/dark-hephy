@@ -498,11 +498,16 @@ def test_ue59_packaged_content_detection(mode):
         f'format 2\nengine unreal {{ project = "p/{descriptor.name}" '
         f'scenes = {{ quay = "{REQUESTED}" missing = "/Game/Maps/Missing" }} }}\n'
         "content_policy review {\n"
-        "  editor_content = report restricted_content = report\n"
+        "  editor_content = report restricted_content = report unlisted_maps = report\n"
         '  restricted_paths = ["/Engine/BasicShapes/", "/Game/Maps/", "/GAME/Materials/Shared"]\n'
         '  allowed_paths = ["/Engine/BasicShapes/CUBE", "/Game/Maps/Requested"]\n'
         "}\n"
+        "content_policy maps_only { unlisted_maps = block }\n"
         "pipeline editor { build { role = editor } }\n"
+        "pipeline guard {\n"
+        f'  package {{ target = "HarborGame" scenes = [@quay] container = {mode} '
+        "content_policy = @maps_only }\n"
+        "}\n"
         "pipeline inspect {\n"
         f'  package {{ target = "HarborGame" scenes = [@quay] container = {mode} '
         "content_policy = @review }\n"
@@ -528,11 +533,13 @@ def test_ue59_packaged_content_detection(mode):
     assert report["mode"] == "detection_only" and report["status"] == "complete"
     assert report["container"] == inventory["container"] == mode
     assert report["inventory"] == "inventory.json"
+    assert report["selected_scenes"] == [REQUESTED.lower()]
     assert report["identity"] == inventory["identity"]
     assert report["policy"] == {
         "name": "review",
         "editor_content": "report",
         "restricted_content": "report",
+        "unlisted_maps": "report",
         "restricted_paths": [
             "/engine/basicshapes/",
             "/game/maps/",
@@ -549,6 +556,9 @@ def test_ue59_packaged_content_detection(mode):
     assert findings[cube, "editor_content"]["expected"] is True
     assert findings[SHARED.lower(), "restricted_content"]["expected"] is True
     assert findings[UNRELATED.lower(), "restricted_content"]["expected"] is False
+    assert findings[UNRELATED.lower(), "unlisted_maps"]["expected"] is False
+    assert (REQUESTED.lower(), "unlisted_maps") not in findings
+    assert ("/engine/maps/entry", "unlisted_maps") not in findings
     for (package, _), row in findings.items():
         assert row["reason"] and row["severity"] == "report"
         assert row["evidence"] == inventory["observed"][package]
@@ -559,6 +569,7 @@ def test_ue59_packaged_content_detection(mode):
         "packages_scanned": len(inventory["observed"]),
         "editor_content": sum(kind == "editor_content" for _, kind in findings),
         "restricted_content": sum(kind == "restricted_content" for _, kind in findings),
+        "unlisted_maps": 1,
         "findings": len(report["findings"]),
     }
     assert report["counts"]["findings"] == len(findings)
@@ -574,6 +585,17 @@ def test_ue59_packaged_content_detection(mode):
     incomplete = read_json(work / "missing/step-1/content-report.json")
     assert incomplete["status"] == "incomplete"
     assert read_json(work / "missing/step-1/inventory.json")["status"] == "failed"
+
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        run_cli(engine, work, "guard", "run", "guard", "--out", "blocked")
+
+    assert error.value.returncode == 1
+    blocked = work / "blocked/step-1"
+    guarded = read_json(blocked / "content-report.json")
+    assert (guarded["mode"], guarded["status"]) == ("standalone_map_check", "complete")
+    assert [row["package_id"] for row in guarded["findings"]] == [UNRELATED.lower()]
+    assert guarded["findings"][0]["severity"] == "block"
+    assert read_json(blocked / "inventory.json")["status"] == "failed"
 
 
 def test_harbor_strict_ue59_final():

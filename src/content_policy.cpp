@@ -79,6 +79,8 @@ std::string_view finding_kind_name(FindingKind kind)
         return editor_content_field;
     case FindingKind::RestrictedContent:
         return restricted_content_field;
+    case FindingKind::UnlistedMaps:
+        return unlisted_maps_field;
     }
 
     throw std::logic_error("Unknown content finding kind");
@@ -164,7 +166,8 @@ std::variant<Policy, Issue> normalize_policy(Policy policy)
         }
     }
 
-    if (policy.editor_content == Severity::Ignore && policy.restricted_content == Severity::Ignore)
+    if (policy.editor_content == Severity::Ignore && policy.restricted_content == Severity::Ignore &&
+        policy.unlisted_maps == Severity::Ignore)
     {
         return Issue{"content_policy requires at least one report or block rule"};
     }

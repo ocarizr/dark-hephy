@@ -361,17 +361,28 @@ void print_content_policy(const ResolvedContentPolicy &selection, bool json)
     const auto &policy = selection.policy;
     const auto editor = content::severity_name(policy.editor_content);
     const auto restricted = content::severity_name(policy.restricted_content);
+    const auto enforcement = content_policy_enforcement(policy);
     if (json)
     {
         std::cout << "{\"name\":" << artifacts::json_string(selection.name)
                   << ",\"editor_content\":" << std::quoted(editor)
                   << ",\"restricted_content\":" << std::quoted(restricted)
-                  << ",\"enforcement\":\"unavailable\"";
+                  << ",\"enforcement\":" << std::quoted(enforcement);
+        if (policy.unlisted_maps != content::Severity::Ignore)
+        {
+            std::cout << ',' << std::quoted(content::unlisted_maps_field) << ':'
+                      << std::quoted(content::severity_name(policy.unlisted_maps));
+        }
     }
     else
     {
         std::cout << "content_policy @" << selection.name << " (editor_content = " << editor
                   << ", restricted_content = " << restricted;
+        if (policy.unlisted_maps != content::Severity::Ignore)
+        {
+            std::cout << ", " << content::unlisted_maps_field << " = "
+                      << content::severity_name(policy.unlisted_maps);
+        }
     }
 
     const auto print_paths = [&](std::string_view field, const std::vector<std::string> &paths) {
@@ -396,7 +407,14 @@ void print_content_policy(const ResolvedContentPolicy &selection, bool json)
     };
     print_paths(content::restricted_paths_field, policy.restricted_paths);
     print_paths(content::allowed_paths_field, policy.allowed_paths);
-    std::cout << (json ? "}" : "; enforcement unavailable)");
+    if (json)
+    {
+        std::cout << '}';
+    }
+    else
+    {
+        std::cout << "; enforcement " << enforcement << ')';
+    }
 }
 
 void print_package_options(const dh::ResolvedPackageOptions &options)

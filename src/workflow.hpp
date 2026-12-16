@@ -57,7 +57,8 @@ struct ResolvedContentPolicy
 
 std::optional<ResolvedContentPolicy> resolve_content_policy(
     const Definition &file, const std::optional<ContentPolicyReference> &reference);
-void require_content_policy_diagnostic(const ResolvedContentPolicy &selection, bool has_scenes,
+std::string_view content_policy_enforcement(const content::Policy &policy);
+void require_standalone_content_policy(const ResolvedContentPolicy &selection, bool has_scenes,
                                        bool artifact_effects);
 void require_content_policy_execution_supported(const Definition &file, std::string_view workflow);
 

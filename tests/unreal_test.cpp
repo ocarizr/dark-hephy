@@ -27,6 +27,24 @@ TEST_CLASS(UnrealTests)
         }
     }
 
+    TEST_METHOD(UnlistedMapsAreDetectedEvenWhenExpectedAsDependencies)
+    {
+        const dh::PackageReasons scenes{{"/game/maps/menu", "Selected menu"},
+                                        {"/game/maps/level1", "Selected level"}};
+        const dh::ExpectedPackages expected{{"/game/maps/test", {"Source package dependency", true}}};
+        const dh::PakPackage map{"Project/Content/Maps/Test.umap", true};
+        const dh::PakPackage asset{"Project/Content/Test.uasset", false};
+        Assert::IsTrue(dh::compare_packages(expected, {"/game/maps/test"}).verified());
+        Assert::IsTrue(dh::is_unlisted_map("/game/maps/test", map, scenes));
+        Assert::IsTrue(dh::is_unlisted_map("/game/maps/level10", map, scenes));
+        Assert::IsTrue(dh::is_unlisted_map("/plugin/maps/tutorial", map, scenes));
+        Assert::IsTrue(dh::is_unlisted_map("/engine/maps/template", map, scenes));
+        Assert::IsFalse(dh::is_unlisted_map("/engine/maps/entry", map, scenes));
+        Assert::IsFalse(dh::is_unlisted_map("/game/maps/menu", map, scenes));
+        Assert::IsFalse(dh::is_unlisted_map("/game/maps/level1", map, scenes));
+        Assert::IsFalse(dh::is_unlisted_map("/game/test", asset, scenes));
+    }
+
     TEST_METHOD(IoStoreAndPakAgreeOnPluginMountAndMapIdentity)
     {
         const std::string entry = "Engine/Plugins/Runtime/Waves/Content/Maps/Quay.umap";

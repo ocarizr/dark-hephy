@@ -835,17 +835,24 @@ std::optional<ResolvedContentPolicy> resolve_content_policy(
     return ResolvedContentPolicy{name, policy->second.value, reference->source};
 }
 
-static bool has_block_rules(const content::Policy &policy)
+static bool has_deferred_block_rules(const content::Policy &policy)
 {
     return policy.editor_content == content::Severity::Block ||
            policy.restricted_content == content::Severity::Block;
 }
 
-void require_content_policy_diagnostic(const ResolvedContentPolicy &selection, bool has_scenes,
+std::string_view content_policy_enforcement(const content::Policy &policy)
+{
+    return policy.unlisted_maps == content::Severity::Block && !has_deferred_block_rules(policy)
+               ? "standalone_map_check"
+               : "unavailable";
+}
+
+void require_standalone_content_policy(const ResolvedContentPolicy &selection, bool has_scenes,
                                        bool artifact_effects)
 {
     std::string_view reason;
-    if (has_block_rules(selection.policy))
+    if (has_deferred_block_rules(selection.policy))
     {
         reason = "content policy enforcement is unavailable for block rules";
     }
@@ -881,7 +888,7 @@ void require_content_policy_execution_supported(const Definition &file, std::str
     {
         if (const auto policy = resolve_content_policy(file, step.package.content_policy))
         {
-            require_content_policy_diagnostic(*policy, step.package.scenes.has_value(), artifacts);
+            require_standalone_content_policy(*policy, step.package.scenes.has_value(), artifacts);
         }
     }
 }
@@ -1241,7 +1248,7 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
             package_step = result.resolved_steps.size() + 1;
             resolved.package = bind_package(file, step.package);
             const auto &policy = resolved.package.content_policy;
-            if (policy && !resolved.package.scenes.empty() && !has_block_rules(policy->policy))
+            if (policy && !resolved.package.scenes.empty() && !has_deferred_block_rules(policy->policy))
             {
                 require(Capability::PackageContentDetection, policy->source);
             }
@@ -1313,7 +1320,7 @@ int execute_plan(const ResolvedPlan &plan, const std::function<int(const Resolve
     {
         if (step.package.content_policy)
         {
-            require_content_policy_diagnostic(*step.package.content_policy, !step.package.scenes.empty(),
+            require_standalone_content_policy(*step.package.content_policy, !step.package.scenes.empty(),
                                               artifacts);
         }
     }

@@ -120,12 +120,14 @@ content_policy production { editor_content = block }
         const auto definition = dh::parse(R"(format 2
 engine studio { project = "Harbor.uproject" scenes = { harbor = "/Game/Maps/Harbor" } }
 content_policy review { editor_content = report }
+content_policy maps { unlisted_maps = block }
 store qa { provider = directory path = "qa" }
 pipeline inspect { package { scenes = [@harbor] content_policy = @review } }
+pipeline guarded { package { scenes = [@harbor] content_policy = @maps } }
 pipeline ordinary { package { content_policy = @review } }
 pipeline export_zip { package { scenes = [@harbor] strict = true archive = zip content_policy = @review } }
 pipeline deliver {
-    package { scenes = [@harbor] strict = true content_policy = @review }
+    package { scenes = [@harbor] strict = true content_policy = @maps }
     publish { to = @qa }
 }
 )");
@@ -137,6 +139,14 @@ pipeline deliver {
                              return 0;
                          }));
         Assert::IsTrue(executed == 1);
+        dh::require_content_policy_execution_supported(definition, "guarded");
+        const auto guarded_plan = dh::plan(definition, "guarded", adapters, dh::HostTarget::Windows);
+        Assert::IsTrue(guarded_plan.steps().front().package.content_policy->policy.unlisted_maps ==
+                       dh::content::Severity::Block);
+        Assert::AreEqual(0, dh::execute_plan(guarded_plan, [&](const auto &, size_t) {
+                             ++executed;
+                             return 0;
+                         }));
         for (const auto *name : {"ordinary", "export_zip", "deliver"})
         {
             Assert::ExpectException<std::invalid_argument>(
@@ -150,7 +160,7 @@ pipeline deliver {
             });
         }
 
-        Assert::IsTrue(executed == 1);
+        Assert::IsTrue(executed == 2);
     }
 
     TEST_METHOD(PackageNamesUseEachProductAndPublicParameter)
