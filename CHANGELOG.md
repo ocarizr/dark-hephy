@@ -2,12 +2,6 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
-## 0.5.6
-
-### Added
-
-- Prepare a dedicated Windows 11 SMB qualification store and validate it from a build PC with the portable PowerShell kit. [Windows share qualification kit](tools/windows-share/README.md)
-
 ## 0.5.5
 
 ### Added
