@@ -58,6 +58,7 @@ def test_probe_local_semantics_and_preserves_unrelated_data(tmp_path):
         "cleanup",
     ):
         assert f'"{outcome}"' in result
+
     assert list(tmp_path.iterdir()) == [existing]
     assert existing.read_text(encoding="utf-8") == "existing data"
 
