@@ -61,6 +61,9 @@ struct Finding
     std::string_view path, reason;
 };
 
+// Ignore indicates that no active rule contributed a finding.
+Severity decision(std::span<const Finding> findings);
+
 // The policy and editor catalog supply the storage for the returned rule evidence.
 std::vector<Finding> detect(const Policy &policy, std::string_view package,
                             std::span<const EditorRule> editor_rules);

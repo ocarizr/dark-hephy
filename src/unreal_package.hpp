@@ -21,7 +21,7 @@ using ExpectedPackages = std::map<std::string, ExpectedPackage, std::less<>>;
 struct PackageComparison
 {
     std::set<std::string> missing, unexpected;
-    bool verified() const;
+    bool verified(const std::set<std::string> &explained_unexpected = {}) const;
 };
 
 struct PakPackage

@@ -44,6 +44,17 @@ TEST_CLASS(ContentPolicyTests)
         Assert::IsTrue(detect(Policy{}, "/Engine/BasicShapes/Cube", rules).empty());
     }
 
+    TEST_METHOD(BlockingWinsOverReportAndIgnoreExplainsNothing)
+    {
+        const Finding warning{FindingKind::EditorContent, Severity::Report, {}, {}};
+        const Finding block{FindingKind::RestrictedContent, Severity::Block, {}, {}};
+        Assert::IsTrue(decision({}) == Severity::Ignore);
+        const Finding reports[]{warning, warning};
+        Assert::IsTrue(decision(reports) == Severity::Report);
+        const Finding mixed[]{warning, block, warning};
+        Assert::IsTrue(decision(mixed) == Severity::Block);
+    }
+
     TEST_METHOD(UnlistedMapsCanBeTheOnlyActiveRule)
     {
         auto result = normalize_policy({.unlisted_maps = Severity::Block});

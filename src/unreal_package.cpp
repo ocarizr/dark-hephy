@@ -394,9 +394,9 @@ ExpectedPackages cook_list_packages(std::string_view log, const PackageReasons &
     return expected;
 }
 
-bool PackageComparison::verified() const
+bool PackageComparison::verified(const std::set<std::string> &explained_unexpected) const
 {
-    return missing.empty() && unexpected.empty();
+    return missing.empty() && unexpected == explained_unexpected;
 }
 
 PackageComparison compare_packages(const ExpectedPackages &expected, const std::set<std::string> &observed)

@@ -154,7 +154,7 @@ ToolScope tool_scope(std::span<const Capability> capabilities)
         case Capability::PackageBootScene:
         case Capability::StrictPackage:
         case Capability::PackageIoStore:
-        case Capability::PackageContentDetection:
+        case Capability::PackageContentPolicy:
             return ToolScope::Package;
         }
     }

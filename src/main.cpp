@@ -356,12 +356,12 @@ void print_scene(const dh::ResolvedScene &scene)
               << '}';
 }
 
-void print_content_policy(const ResolvedContentPolicy &selection, bool json)
+void print_content_policy(const ResolvedContentPolicy &selection, bool has_scenes, bool json)
 {
     const auto &policy = selection.policy;
     const auto editor = content::severity_name(policy.editor_content);
     const auto restricted = content::severity_name(policy.restricted_content);
-    const auto enforcement = content_policy_enforcement(policy);
+    const std::string_view enforcement = has_scenes ? "qualified_package" : "requires_explicit_scenes";
     if (json)
     {
         std::cout << "{\"name\":" << artifacts::json_string(selection.name)
@@ -456,7 +456,7 @@ void print_package_options(const dh::ResolvedPackageOptions &options)
     if (options.content_policy)
     {
         std::cout << separator << "\"content_policy\":";
-        print_content_policy(*options.content_policy, true);
+        print_content_policy(*options.content_policy, !options.scenes.empty(), true);
         separator = ",";
     }
 
@@ -883,7 +883,7 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
             if (step.package.content_policy)
             {
                 std::cout << ' ';
-                print_content_policy(*step.package.content_policy, false);
+                print_content_policy(*step.package.content_policy, !step.package.scenes.empty(), false);
             }
 
             if (step.package.archive)
@@ -2040,6 +2040,19 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
         throw std::invalid_argument("Run output overlaps operator dependency files");
     }
 
+    const auto validate_directory_store = [&](const fs::path &store, const fs::path &project) {
+        if (artifacts::contains_physical_path(store, resolved_out) ||
+            artifacts::contains_physical_path(resolved_out, store) ||
+            artifacts::contains_physical_path(store, fs::canonical(project)) || overlaps_worker_files(store))
+        {
+            throw std::invalid_argument("Artifact store overlaps the run output, Unreal project or "
+                                        "operator dependency files");
+        }
+
+        dh::validate_unreal_package_output(project, store);
+    };
+
+    std::map<std::string, fs::path, std::less<>> resolved_publication_paths;
     std::map<size_t, std::optional<dh::artifacts::VerifiedProduct>> publication_products;
     std::map<size_t, artifacts::ZipExport> publication_exports;
     for (const auto &step : plan.steps())
@@ -2053,7 +2066,7 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
 
             if (step.publish->http)
             {
-                if (step.publish->credential)
+                if (step.publish->credential && !destinations.defer_destination_access)
                 {
                     const auto ordinal = static_cast<size_t>(&step - plan.steps().data()) + 1;
                     const auto invocation = secret_invocation(operator_profile, o.file, plan.workflow(),
@@ -2080,25 +2093,19 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
                         "Explicit SMB publication requires local project and scratch paths");
                 }
 
-                const auto ordinal = static_cast<size_t>(&step - plan.steps().data()) + 1;
-                secret_invocation(operator_profile, o.file, plan.workflow(), ordinal,
-                                  *step.publish->credential);
+                if (!destinations.defer_destination_access)
+                {
+                    const auto ordinal = static_cast<size_t>(&step - plan.steps().data()) + 1;
+                    secret_invocation(operator_profile, o.file, plan.workflow(), ordinal,
+                                      *step.publish->credential);
+                }
 #else
                 throw std::invalid_argument("Explicit SMB credentials require Windows");
 #endif
             }
-            else
+            else if (!destinations.deferred_directory_roots.contains(step.publish->request.store))
             {
-                if (dh::artifacts::contains_physical_path(store, resolved_out) ||
-                    dh::artifacts::contains_physical_path(resolved_out, store) ||
-                    dh::artifacts::contains_physical_path(store, fs::canonical(project)) ||
-                    overlaps_worker_files(store))
-                {
-                    throw std::invalid_argument("Artifact store overlaps the run output, Unreal project or "
-                                                "operator dependency files");
-                }
-
-                dh::validate_unreal_package_output(project, store);
+                validate_directory_store(store, project);
             }
 
             publication_products.try_emplace(step.publish->package_step);
@@ -2163,6 +2170,7 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
                 throw std::logic_error("Publish did not receive a verified package product");
             }
 
+            verified->verify_content_report(stop_if_cancelled);
             const artifacts::ZipExport *archive = nullptr;
             if (effect.request.archive)
             {
@@ -2184,6 +2192,20 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
             {
                 const auto &http = file.stores.at(effect.request.store).http.value();
                 const auto &grant = destinations.http.at(effect.request.store);
+#ifdef _WIN32
+                if (destinations.defer_destination_access)
+                {
+                    const auto root = from_utf8(grant.receipt_root);
+                    const auto base = o.file.parent_path();
+                    if (!fixed_local_path(root) || !fs::is_directory(root) ||
+                        artifacts::contains_physical_path(base, root) ||
+                        artifacts::contains_physical_path(root, base))
+                    {
+                        throw std::invalid_argument(
+                            "HTTP publication requires an existing operator receiptRoot");
+                    }
+                }
+#endif
                 artifacts::HttpProvider::Bearer bearer;
 #ifdef _WIN32
                 if (effect.credential)
@@ -2221,7 +2243,43 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
             const auto receipt = [&] {
                 if (!effect.credential)
                 {
-                    return publish(destinations.directories.at(effect.request.store));
+                    const auto &store = effect.request.store;
+                    const auto deferred = destinations.deferred_directory_roots.find(store);
+                    if (deferred == destinations.deferred_directory_roots.end())
+                    {
+                        return publish(destinations.directories.at(store));
+                    }
+
+                    const auto base = o.file.parent_path();
+                    const auto destination = artifacts::resolve_destination(base, deferred->second,
+                                                                            file.stores.at(store).path.value);
+                    if (artifacts::contains_physical_path(destination, base) ||
+                        artifacts::contains_physical_path(base / ".git", destination) ||
+                        artifacts::contains_physical_path(base / state_directory, destination))
+                    {
+                        throw std::invalid_argument(
+                            "Artifact store overlaps the definition or reserved state: " + store);
+                    }
+
+                    for (const auto &[other, path] : resolved_publication_paths)
+                    {
+                        if (other != store && (artifacts::contains_physical_path(destination, path) ||
+                                               artifacts::contains_physical_path(path, destination)))
+                        {
+                            throw std::invalid_argument("Overlapping artifact stores: " + other + " and " +
+                                                        store);
+                        }
+                    }
+
+                    validate_directory_store(destination, installed->project);
+                    const auto [known, inserted] = resolved_publication_paths.emplace(store, destination);
+                    if (!inserted && known->second != destination)
+                    {
+                        throw std::runtime_error("The resolved artifact store changed during the run: " +
+                                                 store);
+                    }
+
+                    return publish(destination);
                 }
 
 #ifdef _WIN32
@@ -2309,7 +2367,14 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
                       << ",\"path\":" << artifacts::json_string(path_utf8(archive.path))
                       << ",\"bytes\":" << archive.archive.bytes
                       << ",\"sha256\":" << artifacts::json_string(archive.archive.sha256)
-                      << ",\"content_sha256\":" << artifacts::json_string(archive.content.sha256) << "}\n";
+                      << ",\"content_sha256\":" << artifacts::json_string(archive.content.sha256);
+            if (archive.content_policy)
+            {
+                std::cout << ",\"content_policy\":"
+                          << artifacts::content_qualification_json(*archive.content_policy);
+            }
+
+            std::cout << "}\n";
             if (requested != publication_products.end())
             {
                 publication_exports.emplace(index, archive);
@@ -2534,11 +2599,11 @@ int dispatch(const Options &o)
                     std::cout << name << " package step " << index << ": ";
                     if (const auto policy = dh::resolve_content_policy(file, reference))
                     {
-                        print_content_policy(*policy, false);
+                        print_content_policy(*policy, step.package.scenes.has_value(), false);
                     }
                     else
                     {
-                        std::cout << "content_policy requires a runtime input; enforcement unavailable";
+                        std::cout << "content_policy requires a runtime input";
                     }
 
                     std::cout << '\n';

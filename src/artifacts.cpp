@@ -27,6 +27,13 @@ namespace fs = std::filesystem;
 
 namespace dh::artifacts
 {
+std::string content_qualification_json(const ContentQualification &qualification)
+{
+    return "{\"report_sha256\":" + json_string(qualification.report_sha256) +
+           ",\"warnings\":" + std::to_string(qualification.warnings) +
+           ",\"explained_unexpected\":" + std::to_string(qualification.explained_unexpected) + '}';
+}
+
 std::string identity_json(const build::Identity &identity)
 {
     auto result = "{\"engine\":" + json_string(identity.engine) +
@@ -51,6 +58,11 @@ namespace
 {
 constexpr std::string_view lower_hex = "0123456789abcdef";
 constexpr size_t sha256_bytes = 32;
+
+bool is_digest(std::string_view text)
+{
+    return text.size() == sha256_bytes * 2 && text.find_first_not_of(lower_hex) == std::string_view::npos;
+}
 
 std::string utf8(const fs::path &path)
 {
@@ -1101,6 +1113,11 @@ std::string directory_manifest(std::string_view store, const Manifest &manifest,
         result += ",\"identity\":" + identity_json(manifest.origin.build.value());
     }
 
+    if (const auto &policy = manifest.strict_game->content_policy)
+    {
+        result += ",\"content_policy\":" + content_qualification_json(*policy);
+    }
+
     return result + ",\"files\":" + files_json(manifest.files) + '}';
 }
 
@@ -1309,11 +1326,6 @@ constexpr std::string_view archive_manifest_filename = "manifest.json";
 constexpr std::string_view latest_filename = "latest.json";
 constexpr size_t latest_digest_length = sha256_bytes * 2;
 constexpr size_t latest_record_limit = 256;
-
-bool is_digest(std::string_view text)
-{
-    return text.size() == latest_digest_length && text.find_first_not_of(lower_hex) == std::string_view::npos;
-}
 
 void write_document(const fs::path &path, std::string_view text)
 {
@@ -1803,7 +1815,10 @@ void validate_manifest(const Manifest &manifest)
         if (!std::holds_alternative<GamePackage>(manifest.product) ||
             qualification.container == PackageContainer::ProjectDefault || scenes.empty() ||
             scenes.contains("") || scenes.size() != qualification.scenes.size() ||
-            (qualification.boot_scene && !scenes.contains(*qualification.boot_scene)))
+            (qualification.boot_scene && !scenes.contains(*qualification.boot_scene)) ||
+            (qualification.content_policy &&
+             (!is_digest(qualification.content_policy->report_sha256) ||
+              qualification.content_policy->explained_unexpected > qualification.content_policy->warnings)))
         {
             throw std::invalid_argument("Invalid strict game package qualification");
         }
@@ -1837,8 +1852,10 @@ ContentIdentity content_identity(const Manifest &manifest)
     return identify_content(manifest);
 }
 
-VerifiedProduct::VerifiedProduct(Manifest manifest, fs::path stage, bool legacy_schema1)
-    : evidence(std::move(manifest)), stage_path(std::move(stage)), legacy_schema1(legacy_schema1)
+VerifiedProduct::VerifiedProduct(Manifest manifest, fs::path stage, bool legacy_schema1,
+                                 fs::path content_report)
+    : evidence(std::move(manifest)), stage_path(std::move(stage)), content_report(std::move(content_report)),
+      legacy_schema1(legacy_schema1)
 {
 }
 
@@ -1850,6 +1867,16 @@ const Manifest &VerifiedProduct::manifest() const
 const fs::path &VerifiedProduct::stage() const
 {
     return stage_path;
+}
+
+void VerifiedProduct::verify_content_report(const std::function<void()> &checkpoint) const
+{
+    if (evidence.strict_game && evidence.strict_game->content_policy &&
+        (content_report.empty() ||
+         measure(content_report, checkpoint).sha256 != evidence.strict_game->content_policy->report_sha256))
+    {
+        throw std::runtime_error("Content report does not match the verified package evidence");
+    }
 }
 
 std::string zip_filename(std::string_view stem)
@@ -1883,6 +1910,7 @@ ZipExport export_zip(const VerifiedProduct &product, const fs::path &directory,
 #ifdef _WIN32
     const auto &manifest = product.manifest();
     validate_manifest(manifest);
+    product.verify_content_report(checkpoint);
     const auto &inventory = manifest.files;
     check_zip_name_lengths(inventory);
     const auto name =
@@ -1926,7 +1954,9 @@ ZipExport export_zip(const VerifiedProduct &product, const fs::path &directory,
         checkpoint();
     }
 
-    ZipExport result{destination, evidence, content, file_identity(archive.file, archive.path)};
+    ZipExport result{destination, evidence, content,
+                     manifest.strict_game ? manifest.strict_game->content_policy : std::nullopt,
+                     file_identity(archive.file, archive.path)};
     archive.commit(destination);
     return result;
 #else
@@ -1982,6 +2012,13 @@ Receipt publish_verified(PublicationProvider &provider, const PublicationRequest
                                     std::string(product_name(manifest.product)));
     }
 
+    product.verify_content_report(checkpoint);
+#ifdef _WIN32
+    if (request.archive && manifest.strict_game->content_policy)
+    {
+        verify_tree(fs::absolute(product.stage()), {}, manifest.files, checkpoint);
+    }
+#endif
     auto content = identify_content(manifest);
     return {std::move(content), provider.commit(request, product, checkpoint)};
 }
@@ -2048,7 +2085,7 @@ PublicationLocation DirectoryProvider::commit(const PublicationRequest &request,
         return std::move(*committed);
     }
 
-    if (product.legacy_schema1)
+    if (product.legacy_schema1 && !manifest.strict_game->content_policy)
     {
         const auto old_manifest = directory_manifest(request.store, manifest, DirectorySchema::Legacy);
         const auto old_key = sha256(old_manifest);
@@ -2130,7 +2167,8 @@ PublicationLocation DirectoryProvider::commit_archive(const PublicationRequest &
     const auto &options = request.archive.value();
     const bool moving = options.transfer == DirectoryTransfer::Move;
     const auto content = identify_content(manifest);
-    if (!archive || archive->content != content)
+    if (!archive || archive->content != content ||
+        archive->content_policy != manifest.strict_game->content_policy)
     {
         throw std::invalid_argument("Archive publication requires the verified ZIP for the package");
     }
@@ -2178,7 +2216,11 @@ PublicationLocation DirectoryProvider::commit_archive(const PublicationRequest &
         ",\"manifest_sha256\":" + json_string(sha256(manifest_text)) +
         ",\"archive\":{\"path\":" + json_string(name) +
         ",\"bytes\":" + std::to_string(archive->archive.bytes) +
-        ",\"sha256\":" + json_string(archive->archive.sha256) + "},\"previous_latest_sha256\":";
+        ",\"sha256\":" + json_string(archive->archive.sha256) + '}' +
+        (archive->content_policy
+             ? ",\"content_policy\":" + content_qualification_json(*archive->content_policy)
+             : "") +
+        ",\"previous_latest_sha256\":";
     if (manifest_text.size() >= std::numeric_limits<DWORD>::max() ||
         receipt_prefix.size() > latest_record_limit * 4)
     {
@@ -2463,8 +2505,11 @@ std::string base64_chunk(std::span<const unsigned char> bytes)
     return result;
 }
 
+constexpr std::string_view report_digest_header = "x-darkhephy-content-report-sha256";
+
 HttpOutcome send_http(const HttpPublication &settings, const File &source, const FileEvidence &evidence,
-                      const HttpWireBody &body, const std::string &key, std::wstring_view token,
+                      const std::optional<ContentQualification> &content_policy, const HttpWireBody &body,
+                      const std::string &key, std::wstring_view token,
                       const std::function<void()> &checkpoint, const std::function<void()> &mark_pending)
 {
     const auto &options = settings.options;
@@ -2512,6 +2557,12 @@ HttpOutcome send_http(const HttpPublication &settings, const File &source, const
     for (const auto &[name, value] : options.headers)
     {
         add_header(request, ascii_wide(name + ": " + value));
+    }
+
+    if (content_policy)
+    {
+        add_header(request,
+                   ascii_wide(std::string(report_digest_header) + ": " + content_policy->report_sha256));
     }
 
     if (settings.idempotency)
@@ -2670,7 +2721,7 @@ PublicationLocation HttpProvider::commit(const PublicationRequest &request, cons
 
     for (const auto &[name, value] : options.headers)
     {
-        if (!valid_custom_header(name, value))
+        if (!valid_custom_header(name, value) || (archive.content_policy && name == report_digest_header))
         {
             throw std::invalid_argument("Invalid HTTP publication header");
         }
@@ -2678,6 +2729,13 @@ PublicationLocation HttpProvider::commit(const PublicationRequest &request, cons
 
     const auto &manifest = product.manifest();
     const auto content = content_identity(manifest);
+    if (archive.content != content || archive.content_policy != manifest.strict_game->content_policy)
+    {
+        throw std::invalid_argument("HTTP publication requires the verified ZIP for the package");
+    }
+
+    const auto policy_evidence =
+        archive.content_policy ? content_qualification_json(*archive.content_policy) : std::string{};
     const auto filename =
         zip_filename(request.logical_name.value_or(default_logical_name(manifest.product, manifest.origin)));
     const auto &evidence = archive.archive;
@@ -2689,11 +2747,11 @@ PublicationLocation HttpProvider::commit(const PublicationRequest &request, cons
         header_identity += json_string(name) + ':' + json_string(value) + '\n';
     }
 
-    const auto key =
-        sha256("darkhephy-http-v1\n" + destination + '\n' + method + '\n' +
-               identity_json(*manifest.origin.build) + '\n' + content.sha256 + '\n' + evidence.sha256 + '\n' +
-               filename + '\n' + options.file_field + '\n' + options.metadata_field + '\n' +
-               (options.json ? "json\n" : "binary\n") + header_identity + settings.metadata);
+    const auto key = sha256(
+        "darkhephy-http-v1\n" + destination + '\n' + method + '\n' + identity_json(*manifest.origin.build) +
+        '\n' + content.sha256 + '\n' + evidence.sha256 + '\n' + filename + '\n' + options.file_field + '\n' +
+        options.metadata_field + '\n' + (options.json ? "json\n" : "binary\n") + header_identity +
+        settings.metadata + (policy_evidence.empty() ? "" : "\n" + policy_evidence));
     const auto root = fs::absolute(settings.receipt_root).lexically_normal();
     if (GetDriveTypeW(root.root_path().c_str()) != DRIVE_FIXED)
     {
@@ -2711,7 +2769,14 @@ PublicationLocation HttpProvider::commit(const PublicationRequest &request, cons
         ",\"destination_sha256\":" + json_string(destination) + ",\"method\":" + json_string(method) +
         ",\"content_sha256\":" + json_string(content.sha256) +
         ",\"archive\":{\"name\":" + json_string(filename) + ",\"bytes\":" + std::to_string(evidence.bytes) +
-        ",\"sha256\":" + json_string(evidence.sha256) + "}}\n";
+        ",\"sha256\":" + json_string(evidence.sha256) + '}' +
+        (policy_evidence.empty() ? "" : ",\"content_policy\":" + policy_evidence) + "}\n";
+    const auto verify_replay_source = [&] {
+        if (archive.content_policy && measure(archive.path, checkpoint) != evidence)
+        {
+            throw std::runtime_error("HTTP publication source does not match the verified ZIP");
+        }
+    };
     const PublicationLocation location{key, path_utf8(receipt)};
     if (inspect_path(receipt) != PathKind::Missing)
     {
@@ -2720,6 +2785,7 @@ PublicationLocation HttpProvider::commit(const PublicationRequest &request, cons
             throw std::runtime_error("HTTP publication receipt conflicts with verified evidence");
         }
 
+        verify_replay_source();
         return location;
     }
 
@@ -2730,6 +2796,7 @@ PublicationLocation HttpProvider::commit(const PublicationRequest &request, cons
             throw std::runtime_error("Incomplete HTTP receipt requires operator reconciliation");
         }
 
+        verify_replay_source();
         rename_exclusive(confirming, receipt);
         return location;
     }
@@ -2748,7 +2815,7 @@ PublicationLocation HttpProvider::commit(const PublicationRequest &request, cons
 
     const DirectoryPins source_pins(archive.path.parent_path(), false);
     const File file(archive.path, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING);
-    if (archive.content != content || stream_open_file(file, archive.path, {}, checkpoint) != evidence)
+    if (stream_open_file(file, archive.path, {}, checkpoint) != evidence)
     {
         throw std::runtime_error("HTTP publication source does not match the verified ZIP");
     }
@@ -2765,7 +2832,8 @@ PublicationLocation HttpProvider::commit(const PublicationRequest &request, cons
     const auto transfer = [&](std::wstring_view token) {
         for (int attempt = 0; attempt < (settings.idempotency ? http_retry_limit : 1); ++attempt)
         {
-            switch (send_http(settings, file, evidence, body, key, token, checkpoint, mark_pending))
+            switch (send_http(settings, file, evidence, archive.content_policy, body, key, token, checkpoint,
+                              mark_pending))
             {
             case HttpOutcome::Confirmed:
                 write_document(confirming, summary);

@@ -828,8 +828,7 @@ int execute(const UnrealTools &tools, const ResolvedStep &step, HostTarget targe
 
         if (step.package.content_policy)
         {
-            require_standalone_content_policy(*step.package.content_policy, !step.package.scenes.empty(),
-                                              verified || step.package.archive.has_value());
+            require_content_policy_scenes(*step.package.content_policy, !step.package.scenes.empty());
         }
 
         validate_package_variant(variant.specification, step.package);

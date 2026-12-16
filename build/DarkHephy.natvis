@@ -113,7 +113,11 @@
   </Type>
   <Type Name="dh::artifacts::ZipExport">
     <DisplayString>{path}</DisplayString>
-    <Expand><Item Name="Path">path</Item><Item Name="Archive Evidence">archive</Item><Item Name="Content Identity">content</Item><Item Name="File Identity">file_identity</Item></Expand>
+    <Expand><Item Name="Path">path</Item><Item Name="Archive Evidence">archive</Item><Item Name="Content Identity">content</Item><Item Name="Content Policy">content_policy</Item><Item Name="File Identity">file_identity</Item></Expand>
+  </Type>
+  <Type Name="dh::artifacts::ContentQualification">
+    <DisplayString>{warnings} warning(s), {explained_unexpected} explained extra package(s)</DisplayString>
+    <Expand><Item Name="Report SHA-256">report_sha256</Item></Expand>
   </Type>
   <Type Name="dh::artifacts::PublicationRequest">
     <DisplayString>{store}</DisplayString>
@@ -181,6 +185,10 @@
     <Expand><Item Name="Request">request</Item><Item Name="Configured Path">path</Item><Item Name="Package Step">package_step</Item></Expand>
   </Type>
   <Type Name="dh::artifacts::ContentIdentity"><DisplayString>{sha256}</DisplayString></Type>
+  <Type Name="dh::artifacts::ContentQualification">
+    <DisplayString>{warnings} warning(s), {explained_unexpected} explained extra package(s)</DisplayString>
+    <Expand><Item Name="Report SHA-256">report_sha256</Item></Expand>
+  </Type>
   <Type Name="dh::artifacts::PublicationRequest">
     <DisplayString>{product} to {store}</DisplayString>
     <Expand>
@@ -331,6 +339,7 @@
       <Item Name="Path">path</Item>
       <Item Name="Archive evidence">archive</Item>
       <Item Name="Content identity">content</Item>
+      <Item Name="Content policy">content_policy</Item>
     </Expand>
   </Type>
   <Type Name="dh::artifacts::HttpPublication">

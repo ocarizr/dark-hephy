@@ -27,6 +27,23 @@ TEST_CLASS(UnrealTests)
         }
     }
 
+    TEST_METHOD(StrictComparisonRequiresEveryUnexpectedIdToBeExplainedAndEveryRequiredIdPresent)
+    {
+        const dh::ExpectedPackages expected{{"/game/map", {"Selected scene", true}},
+                                            {"/game/dependency", {"Required dependency", true}}};
+        const std::set<std::string> explained{"/engine/basicshapes/cube"};
+        const auto reported =
+            dh::compare_packages(expected, {"/game/map", "/game/dependency", "/engine/basicshapes/cube"});
+        Assert::IsFalse(reported.verified());
+        Assert::IsTrue(reported.verified(explained));
+        Assert::IsTrue(reported.unexpected == explained);
+        Assert::IsFalse(
+            dh::compare_packages(expected, {"/game/map", "/engine/basicshapes/cube"}).verified(explained));
+        Assert::IsFalse(dh::compare_packages(expected, {"/game/map", "/game/dependency",
+                                                        "/engine/basicshapes/cube", "/game/unrelated"})
+                            .verified(explained));
+    }
+
     TEST_METHOD(UnlistedMapsAreDetectedEvenWhenExpectedAsDependencies)
     {
         const dh::PackageReasons scenes{{"/game/maps/menu", "Selected menu"},
