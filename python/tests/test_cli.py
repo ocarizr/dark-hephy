@@ -4614,7 +4614,50 @@ pipeline with_setup {
             *flags,
             code=2,
             stderr=f"byte {byte}: package uses content_policy @prototype; "
-            "content policy enforcement is unavailable\n",
+            "content policy enforcement is unavailable for block rules\n",
+        )
+
+    assert set(tmp_path.iterdir()) == {definition}
+
+
+def test_content_detection_preflight_guards_before_any_package_effect(tmp_path, run):
+    definition = tmp_path / "Build.dh"
+    definition.write_text(
+        """format 2
+engine unreal { project = "Missing.uproject" scenes = { harbor = "/Game/Maps/Harbor" } }
+content_policy review { editor_content = report }
+store qa { provider = directory path = "qa" }
+pipeline ordinary { setup package { content_policy = @review } }
+pipeline inspect { package { scenes = [@harbor] content_policy = @review } }
+pipeline export_zip {
+    setup
+    package { scenes = [@harbor] strict = true content_policy = @review archive = zip }
+}
+pipeline publish_game {
+    setup
+    package { scenes = [@harbor] strict = true content_policy = @review }
+    publish { to = @qa }
+}
+""",
+        encoding="utf-8",
+    )
+    run("check")
+    exports = "content policy detection requires a pipeline without publication or archive export"
+    for workflow, message in (
+        ("ordinary", "content policy detection requires explicit scenes"),
+        ("export_zip", exports),
+        ("publish_game", exports),
+    ):
+        source = definition.read_bytes()
+        step = source.index(workflow.encode() + b" {")
+        byte = source.index(b"@review", step) + 1
+        run(
+            "run",
+            workflow,
+            "--out",
+            "results",
+            code=2,
+            stderr=f"byte {byte}: package uses content_policy @review; {message}\n",
         )
 
     assert set(tmp_path.iterdir()) == {definition}

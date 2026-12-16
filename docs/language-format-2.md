@@ -323,6 +323,7 @@ engine unreal {
 content_policy prototype {
     editor_content = report
     restricted_content = report
+    unlisted_maps = report
     restricted_paths = ["/Game/Prototypes/", "/Game/Temporary/", "/Game/Developers/"]
     allowed_paths = ["/Game/Prototypes/Shared/"]
 }
@@ -341,14 +342,15 @@ pipeline release_game {
 }
 ```
 
-- `editor_content` and `restricted_content` accept the bare severities `ignore`, `report` and `block`. Each defaults to `ignore`. A declaration needs at least one `report` or `block` rule.
+- `editor_content`, `restricted_content` and `unlisted_maps` accept the bare severities `ignore`, `report` and `block`. Each defaults to `ignore`. A declaration needs at least one `report` or `block` rule.
+- `unlisted_maps` compares staged maps with the package step's explicit `scenes`. It includes maps brought in by dependencies or project cook settings. Unreal's built-in `/Engine/Maps/Entry` startup map is exempt. `block` is available for standalone reviews on qualified UE 5.9.0 packages.
 - `restricted_content` at `report` or `block` requires nonempty `restricted_paths`. Omit `restricted_paths` when `restricted_content` is `ignore`. Each written path list must be nonempty.
 - A path is a quoted absolute Unreal virtual path under a mount such as `/Game/` or `/PluginName/`. Segments use ASCII letters, digits and underscores, with single forward slashes as separators. A trailing slash selects a directory and its descendants. Without a trailing slash, the rule selects one exact long package name such as `/Game/Maps/Harbor`. Object names, file extensions, traversal, filesystem paths and wildcards are invalid. Comparisons use ASCII case folding, and plans display paths in lowercase.
 - `allowed_paths` defaults to an empty list. Each exception must lie strictly inside a restricted directory. Exceptions apply only to `restricted_content`. Duplicate and overlapping rules within either list are rejected, including case-only duplicates. A directory rule matches at a slash boundary, so `/Game/Temp/` does not include `/Game/Tempest/`.
 
 Package configuration and strict packaging are independent of the policy. Packages without a policy keep their existing behavior. Format 1 has no content-policy declarations or package field.
 
-`check` validates the declaration and reports each package selection. If a policy parameter requires runtime input, `check` reports that requirement. `plan` resolves the selection using the supplied inputs and shows the policy and its enforcement status. Inventory, detection and enforcement are pending. Running any workflow with a policy-bearing package fails before setup, build or publication. A successful check or plan establishes DSL validity only.
+`check` validates the declaration and reports each package selection. If a policy parameter requires runtime input, `check` reports that requirement. `plan` resolves the selection using the supplied inputs and shows the policy and its enforcement status. A policy such as `@prototype` can run with explicit scenes in a qualified [packaged content review](workflows.md#review-packaged-content). Runs that select `block` for `editor_content` or `restricted_content`, such as `@production`, stop before setup or build while those rules' enforcement is unavailable.
 
 ## Diagnostics
 

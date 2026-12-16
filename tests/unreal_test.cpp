@@ -11,6 +11,40 @@ namespace tests
 TEST_CLASS(UnrealTests)
 {
   public:
+    TEST_METHOD(ReviewedEditorAndPrototypeRulesKeepRuntimeAssetsOutOfFindings)
+    {
+        const dh::content::Policy policy{.editor_content = dh::content::Severity::Report};
+        for (const auto *package : {"/Engine/BasicShapes/Cube", "/Engine/BasicShapes/Sphere",
+                                    "/Engine/EditorMeshes/EditorSphere", "/Engine/EditorResources/Icon"})
+        {
+            Assert::IsTrue(dh::unreal_content_findings(policy, package).size() == 1);
+        }
+
+        for (const auto *package : {"/Engine/EngineMaterials/DefaultMaterial", "/Engine/EngineMeshes/Sphere",
+                                    "/Engine/BasicShapesExtra/Cube", "/Game/BasicShapes/Cube"})
+        {
+            Assert::IsTrue(dh::unreal_content_findings(policy, package).empty());
+        }
+    }
+
+    TEST_METHOD(UnlistedMapsAreDetectedEvenWhenExpectedAsDependencies)
+    {
+        const dh::PackageReasons scenes{{"/game/maps/menu", "Selected menu"},
+                                        {"/game/maps/level1", "Selected level"}};
+        const dh::ExpectedPackages expected{{"/game/maps/test", {"Source package dependency", true}}};
+        const dh::PakPackage map{"Project/Content/Maps/Test.umap", true};
+        const dh::PakPackage asset{"Project/Content/Test.uasset", false};
+        Assert::IsTrue(dh::compare_packages(expected, {"/game/maps/test"}).verified());
+        Assert::IsTrue(dh::is_unlisted_map("/game/maps/test", map, scenes));
+        Assert::IsTrue(dh::is_unlisted_map("/game/maps/level10", map, scenes));
+        Assert::IsTrue(dh::is_unlisted_map("/plugin/maps/tutorial", map, scenes));
+        Assert::IsTrue(dh::is_unlisted_map("/engine/maps/template", map, scenes));
+        Assert::IsFalse(dh::is_unlisted_map("/engine/maps/entry", map, scenes));
+        Assert::IsFalse(dh::is_unlisted_map("/game/maps/menu", map, scenes));
+        Assert::IsFalse(dh::is_unlisted_map("/game/maps/level1", map, scenes));
+        Assert::IsFalse(dh::is_unlisted_map("/game/test", asset, scenes));
+    }
+
     TEST_METHOD(IoStoreAndPakAgreeOnPluginMountAndMapIdentity)
     {
         const std::string entry = "Engine/Plugins/Runtime/Waves/Content/Maps/Quay.umap";
@@ -34,6 +68,14 @@ TEST_CLASS(UnrealTests)
         const std::array<std::uint64_t, 2> partitions{1, 9};
         const auto packages = dh::parse_io_store_listing(io, "Harbor", "Harbor-Windows", 2, partitions);
         Assert::IsTrue(pak.at("/waves/maps/quay").map && packages.at("/waves/maps/quay").map);
+        const auto policy = std::get<dh::content::Policy>(dh::content::normalize_policy(
+            {.restricted_content = dh::content::Severity::Report, .restricted_paths = {"/Waves/Maps/"}}));
+        for (const auto *inventory : {&pak, &packages})
+        {
+            const auto findings = dh::unreal_content_findings(policy, inventory->begin()->first);
+            Assert::IsTrue(findings.size() == 1 && findings.front().path == "/waves/maps/");
+        }
+
         auto unsafe = io;
         unsafe.replace(unsafe.find(entry), entry.size(), "Engine/Plugins/../Waves/Content/Maps/Quay.umap");
         Assert::ExpectException<std::runtime_error>(
@@ -151,18 +193,26 @@ TEST_CLASS(UnrealTests)
 
     TEST_METHOD(OnlyAdmitsDocumentedCookListRootsAndDependencyChains)
     {
-        const auto expected = dh::cook_list_packages(
+        constexpr std::string_view log =
             "LogCookList: Display: /Engine/Startup, Instigator: StartupPackage\n"
             "LogCookList: Display: /Engine/Tex, Instigator: /Engine/Startup -> HardDependency\n"
             "LogCookList: Display: /Game/Coast, Instigator: CommandLinePackage\n"
             "LogCookList: Display: /Game/Injected, Instigator: AlwaysCookMap\n"
             "LogCookList: Display: /Game/Extra, Instigator: /Game/Injected -> HardDependency\n"
             "LogCookList: Display: /Engine/Injected, Instigator: AlwaysCookMap\n"
-            "LogInit: Display: Success - 0 error(s), 0 warning(s)\n",
-            {{"/game/coast", "selected"}});
+            "LogInit: Display: Success - 0 error(s), 0 warning(s)\n";
+        const auto expected = dh::cook_list_packages(log, {{"/game/coast", "selected"}});
         Assert::AreEqual(size_t{3}, expected.size());
         Assert::IsTrue(expected.at("/game/coast").required);
         Assert::IsFalse(expected.at("/engine/tex").required);
+
+        const auto with_injected =
+            dh::cook_list_packages(log, {{"/game/coast", "selected"}, {"/game/injected", "selected"}});
+        Assert::IsTrue(with_injected.at("/game/injected").required);
+        Assert::IsTrue(with_injected.at("/game/extra").required);
+        Assert::IsFalse(with_injected.contains("/engine/injected"));
+        Assert::ExpectException<std::runtime_error>(
+            [&] { dh::cook_list_packages(log, {{"/game/extra", "not a map root"}}); });
     }
 
     TEST_METHOD(ReadsLegacyCookListDependencyInstigators)

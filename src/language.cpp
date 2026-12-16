@@ -93,6 +93,7 @@ constexpr FieldSpec<BuildStepField> build_fields[]{
 constexpr FieldSpec<content::PolicyField> content_policy_fields[]{
     {content::PolicyField::EditorContent, content::editor_content_field},
     {content::PolicyField::RestrictedContent, content::restricted_content_field},
+    {content::PolicyField::UnlistedMaps, content::unlisted_maps_field},
     {content::PolicyField::RestrictedPaths, content::restricted_paths_field},
     {content::PolicyField::AllowedPaths, content::allowed_paths_field}};
 constexpr build::BuildRole build_roles[]{build::BuildRole::Game, build::BuildRole::Editor,
@@ -1721,6 +1722,9 @@ class Reader
                 break;
             case PolicyField::RestrictedContent:
                 policy.restricted_content = policy_severity();
+                break;
+            case PolicyField::UnlistedMaps:
+                policy.unlisted_maps = policy_severity();
                 break;
             case PolicyField::RestrictedPaths:
                 policy_paths(policy.restricted_paths, paths[field]);

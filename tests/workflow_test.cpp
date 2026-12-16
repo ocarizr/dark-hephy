@@ -11,8 +11,8 @@ namespace tests
 namespace
 {
 constexpr dh::Capability studio_capabilities[]{
-    dh::Capability::AssetValidation, dh::Capability::Packaging, dh::Capability::PackageSceneSelection,
-    dh::Capability::PackageBootScene, dh::Capability::StrictPackage};
+    dh::Capability::AssetValidation,  dh::Capability::Packaging,     dh::Capability::PackageSceneSelection,
+    dh::Capability::PackageBootScene, dh::Capability::StrictPackage, dh::Capability::PackageContentDetection};
 constexpr dh::EngineAdapter studio_adapter{"studio", studio_capabilities};
 constexpr dh::EngineAdapter adapters[]{dh::unreal_adapter, studio_adapter};
 
@@ -59,7 +59,7 @@ pipeline inherited { package { scenes = [@harbor] container = project_default } 
         Assert::IsTrue(inherited.steps()[0].package.container == dh::PackageContainer::ProjectDefault);
     }
 
-    TEST_METHOD(ContentPoliciesBindPerPackageAndGuardAllEffects)
+    TEST_METHOD(ContentPoliciesBindPerPackageAndGuardBlockPolicies)
     {
         const auto definition = dh::parse(R"(format 2
 engine studio { project = "Harbor.uproject" scenes = { harbor = "/Game/Maps/Harbor" } }
@@ -98,7 +98,7 @@ content_policy production { editor_content = block }
         try
         {
             dh::execute_plan(
-                qa,
+                production,
                 [&](const auto &, size_t) {
                     effect = true;
                     return 0;
@@ -113,6 +113,54 @@ content_policy production { editor_content = block }
         }
 
         Assert::IsFalse(effect);
+    }
+
+    TEST_METHOD(ContentDetectionRequiresInventoryAndRejectsArtifactEffects)
+    {
+        const auto definition = dh::parse(R"(format 2
+engine studio { project = "Harbor.uproject" scenes = { harbor = "/Game/Maps/Harbor" } }
+content_policy review { editor_content = report }
+content_policy maps { unlisted_maps = block }
+store qa { provider = directory path = "qa" }
+pipeline inspect { package { scenes = [@harbor] content_policy = @review } }
+pipeline guarded { package { scenes = [@harbor] content_policy = @maps } }
+pipeline ordinary { package { content_policy = @review } }
+pipeline export_zip { package { scenes = [@harbor] strict = true archive = zip content_policy = @review } }
+pipeline deliver {
+    package { scenes = [@harbor] strict = true content_policy = @maps }
+    publish { to = @qa }
+}
+)");
+        dh::require_content_policy_execution_supported(definition, "inspect");
+        const auto plan = dh::plan(definition, "inspect", adapters, dh::HostTarget::Windows);
+        size_t executed = 0;
+        Assert::AreEqual(0, dh::execute_plan(plan, [&](const auto &, size_t) {
+                             ++executed;
+                             return 0;
+                         }));
+        Assert::IsTrue(executed == 1);
+        dh::require_content_policy_execution_supported(definition, "guarded");
+        const auto guarded_plan = dh::plan(definition, "guarded", adapters, dh::HostTarget::Windows);
+        Assert::IsTrue(guarded_plan.steps().front().package.content_policy->policy.unlisted_maps ==
+                       dh::content::Severity::Block);
+        Assert::AreEqual(0, dh::execute_plan(guarded_plan, [&](const auto &, size_t) {
+                             ++executed;
+                             return 0;
+                         }));
+        for (const auto *name : {"ordinary", "export_zip", "deliver"})
+        {
+            Assert::ExpectException<std::invalid_argument>(
+                [&] { dh::require_content_policy_execution_supported(definition, name); });
+            const auto guarded = dh::plan(definition, name, adapters, dh::HostTarget::Windows);
+            Assert::ExpectException<std::invalid_argument>([&] {
+                dh::execute_plan(guarded, [&](const auto &, size_t) {
+                    ++executed;
+                    return 0;
+                });
+            });
+        }
+
+        Assert::IsTrue(executed == 2);
     }
 
     TEST_METHOD(PackageNamesUseEachProductAndPublicParameter)
@@ -257,8 +305,9 @@ engine unreal { project = "Game.uproject" }
     {
         using namespace dh::build;
         constexpr dh::Capability capabilities[]{
-            dh::Capability::Compilation, dh::Capability::Packaging, dh::Capability::PackageSceneSelection,
-            dh::Capability::PackageBootScene, dh::Capability::StrictPackage};
+            dh::Capability::Compilation,           dh::Capability::Packaging,
+            dh::Capability::PackageSceneSelection, dh::Capability::PackageBootScene,
+            dh::Capability::StrictPackage,         dh::Capability::PackageContentDetection};
         const dh::EngineAdapter harbor_adapter{dh::unreal_provider, capabilities};
         constexpr std::string_view resources = R"(
 engine unreal {

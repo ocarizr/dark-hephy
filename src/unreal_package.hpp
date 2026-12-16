@@ -31,6 +31,9 @@ struct PakPackage
 };
 
 std::string package_id(std::string_view name);
+bool is_unlisted_map(std::string_view id, const PakPackage &package, const PackageReasons &selected);
+std::vector<content::Finding> unreal_content_findings(const content::Policy &policy, std::string_view id,
+                                                      bool unlisted_map = false);
 void require_unreal_game_map(std::string_view asset_id);
 ExpectedPackages expected_packages(const PackageGraph &graph, const PackageReasons &selected,
                                    const PackageReasons &startup);

@@ -18,20 +18,10 @@ bool normalize_path(std::string &path)
         return false;
     }
 
-    for (auto &c : path)
-    {
-        if (c >= 'A' && c <= 'Z')
-        {
-            c = static_cast<char>(c - 'A' + 'a');
-        }
-
-        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '/'))
-        {
-            return false;
-        }
-    }
-
-    return true;
+    path = fold_ascii_case(path);
+    return std::ranges::all_of(path, [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '/';
+    });
 }
 
 bool covers(std::string_view rule, std::string_view candidate)
@@ -66,6 +56,63 @@ std::optional<Issue> normalize_paths(std::vector<std::string> &paths, PolicyFiel
     return {};
 }
 } // namespace
+
+std::string fold_ascii_case(std::string_view path)
+{
+    std::string canonical(path);
+    for (auto &c : canonical)
+    {
+        if (c >= 'A' && c <= 'Z')
+        {
+            c = static_cast<char>(c - 'A' + 'a');
+        }
+    }
+
+    return canonical;
+}
+
+std::string_view finding_kind_name(FindingKind kind)
+{
+    switch (kind)
+    {
+    case FindingKind::EditorContent:
+        return editor_content_field;
+    case FindingKind::RestrictedContent:
+        return restricted_content_field;
+    case FindingKind::UnlistedMaps:
+        return unlisted_maps_field;
+    }
+
+    throw std::logic_error("Unknown content finding kind");
+}
+
+std::vector<Finding> detect(const Policy &policy, std::string_view package,
+                            std::span<const EditorRule> editor_rules)
+{
+    const auto id = fold_ascii_case(package);
+    const auto matches = [&](std::string_view path) { return covers(path, id); };
+    std::vector<Finding> findings;
+    if (policy.editor_content != Severity::Ignore)
+    {
+        const auto rule = std::ranges::find_if(editor_rules, matches, &EditorRule::path);
+        if (rule != editor_rules.end())
+        {
+            findings.push_back({FindingKind::EditorContent, policy.editor_content, rule->path, rule->reason});
+        }
+    }
+
+    if (policy.restricted_content != Severity::Ignore && !std::ranges::any_of(policy.allowed_paths, matches))
+    {
+        const auto rule = std::ranges::find_if(policy.restricted_paths, matches);
+        if (rule != policy.restricted_paths.end())
+        {
+            findings.push_back({FindingKind::RestrictedContent, policy.restricted_content, *rule,
+                                "Matches a project restricted path"});
+        }
+    }
+
+    return findings;
+}
 
 std::optional<Severity> parse_severity(std::string_view spelling)
 {
@@ -119,7 +166,8 @@ std::variant<Policy, Issue> normalize_policy(Policy policy)
         }
     }
 
-    if (policy.editor_content == Severity::Ignore && policy.restricted_content == Severity::Ignore)
+    if (policy.editor_content == Severity::Ignore && policy.restricted_content == Severity::Ignore &&
+        policy.unlisted_maps == Severity::Ignore)
     {
         return Issue{"content_policy requires at least one report or block rule"};
     }
