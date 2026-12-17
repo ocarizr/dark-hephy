@@ -32,6 +32,8 @@ The artifact contract describes game packages with Game, Client or Server roles,
 
 The content identity hashes the compact UTF-8 content manifest with SHA-256. The manifest includes a format version, product descriptor, game role where applicable and file evidence ordered by relative path. Identical content keeps the same identity across destinations, logical names and changes to origin metadata. A provider receipt carries this content identity and the location assigned by the provider. The Windows directory provider accepts publication with or without a logical name. Tree publications retain their original receipt bytes, keys and replay paths. Archive publications have their own receipts and use the resolved build and verified files to identify a drop within a store.
 
+[UGS editor bundles](ugs-editor-bundles.md) use the same verified ZIP64 exporter with a stream-root layout, an independent editor code changelist and a stable archive filename.
+
 ### Verified ZIP exports
 
 A format 2 strict package can request a local `archive = zip` export on Windows. The exporter reads the qualified staged files and preserves their exact relative paths with forward slashes and UTF-8 names. Entries use ZIP's stored method with fixed metadata and stable path order. ZIP64 records are used when a size, offset or count reaches its ZIP32 sentinel. The resulting `exports/<stem>.zip` sits beside the step's Unreal output directories.

@@ -17,7 +17,8 @@
 namespace dh::unreal_detail
 {
 class StrictPackageVerification;
-}
+class EditorBundleVerification;
+} // namespace dh::unreal_detail
 
 namespace dh::artifacts
 {
@@ -68,6 +69,10 @@ struct Origin
     std::optional<std::int64_t> engine_import_changelist{};
     std::optional<std::string> engine_import_sha256{};
     std::optional<std::int64_t> engine_build_changelist{};
+    std::optional<std::int64_t> stream_changelist{};
+    std::optional<std::int64_t> editor_code_changelist{};
+    std::optional<std::string> editor_stream_sha256{};
+    std::optional<std::string> editor_inputs_sha256{};
 };
 
 std::string default_logical_name(const ProductDescriptor &product, const Origin &origin);
@@ -128,6 +133,7 @@ class VerifiedProduct
 
   private:
     friend class dh::unreal_detail::StrictPackageVerification;
+    friend class dh::unreal_detail::EditorBundleVerification;
     friend class DirectoryProvider;
     friend struct testing::ProductFixture;
 
@@ -171,6 +177,22 @@ FileEvidence verify_zip(const std::filesystem::path &path, const FileInventory &
                         const std::function<void()> &checkpoint = {});
 ZipExport export_zip(const VerifiedProduct &product, const std::filesystem::path &directory,
                      const std::function<void()> &checkpoint = {});
+
+struct VerifiedEditorArchive
+{
+    const VerifiedProduct &product;
+    const ZipExport &archive;
+};
+
+enum class EditorArchiveDecision
+{
+    Publish,
+    Reuse,
+};
+
+EditorArchiveDecision editor_archive_update(const VerifiedEditorArchive &candidate,
+                                            const std::optional<VerifiedEditorArchive> &previous,
+                                            const std::function<void()> &checkpoint = {});
 
 struct PublicationRequest
 {
@@ -261,6 +283,7 @@ Receipt publish_verified(PublicationProvider &provider, const PublicationRequest
 
 std::string json_string(std::string_view value);
 std::string identity_json(const build::Identity &identity);
+std::string editor_bundle_receipt(const VerifiedProduct &product, const ZipExport &archive);
 std::filesystem::path authorize_destination(const std::filesystem::path &base,
                                             const std::filesystem::path &root, std::string_view configured);
 std::filesystem::path resolve_destination(const std::filesystem::path &base,

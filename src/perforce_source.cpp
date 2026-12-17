@@ -573,6 +573,55 @@ bool ugs_configuration(const Revisions &have)
     });
 }
 
+// UE 5.9 classifies changes before the consumer applies its local version-file mode.
+bool has_unsupported_ugs_settings(const fs::path &path)
+{
+    const auto text = unreal_target_metadata::read(path);
+    if (text.size() > small_output_limit || invalid_utf8(text) || text.find('\0') != text.npos)
+    {
+        fail("Cannot verify UnrealGameSync configuration");
+    }
+
+    std::istringstream file(text);
+    std::string line;
+    while (std::getline(file, line))
+    {
+        const auto begin = line.find_first_not_of(" \t\r");
+        const auto equals = line.find('=');
+        if (begin == line.npos || line[begin] == ';' || equals == line.npos)
+        {
+            continue;
+        }
+
+        auto key = line.substr(begin, equals - begin);
+        std::erase_if(
+            key, [](char character) { return character == '+' || character == ' ' || character == '\t'; });
+        if (_stricmp(key.c_str(), "CodeFilter") == 0 || _stricmp(key.c_str(), "UEFNFilter") == 0)
+        {
+            return true;
+        }
+
+        if (_stricmp(key.c_str(), "VersionToLastCodeChange") == 0)
+        {
+            auto value = line.substr(equals + 1);
+            std::erase_if(value, [](char character) {
+                return character == ' ' || character == '\t' || character == '\r';
+            });
+            if (value != "1" && _stricmp(value.c_str(), "true") != 0)
+            {
+                return true;
+            }
+        }
+    }
+
+    if (!file.eof())
+    {
+        fail("Cannot read UnrealGameSync configuration");
+    }
+
+    return false;
+}
+
 bool digest(std::string_view text)
 {
     return text.size() == 64 && text.find_first_not_of(lower_hex) == text.npos;
@@ -790,6 +839,109 @@ std::optional<EngineImport> inspect_perforce_engine(const fs::path &root)
 #else
     static_cast<void>(root);
     throw std::runtime_error("Perforce engine source inspection requires a Windows worker");
+#endif
+}
+
+EditorSource inspect_ugs_source(const fs::path &project, const fs::path &root)
+{
+#ifdef _WIN32
+    try
+    {
+        const Client client;
+        if (!fs::equivalent(client.root, root) || !in_workspace(project))
+        {
+            fail("UGS requires the engine and project in one verified Perforce stream root");
+        }
+
+        const auto stream = scope(client, root);
+        require_read_scope(client, stream);
+        const auto have = synced(client, stream);
+        if (have.empty())
+        {
+            fail("UGS requires a complete synced stream");
+        }
+
+        const auto project_evidence = inspect_perforce_project(project);
+        if (project_evidence.state != State::Verified)
+        {
+            fail("UGS requires a verified synced project");
+        }
+
+        const auto bound = setting("DARKHEPHY_P4_UGS_CHANGE");
+        const auto change = bound.empty() ? latest_have(have) : number(bound);
+        const auto latest = client.one(
+            {"changes", "-s", "submitted", "-m", "1", stream.depot + "...@1," + std::to_string(change)},
+            {"change", "status"});
+        if (field(latest, "status") != "submitted" || number(field(latest, "change")) != change ||
+            (project_evidence.change && *project_evidence.change > change) ||
+            have != submitted(client, stream, change) || dirty(client, stream))
+        {
+            fail("UGS requires a complete, clean submitted stream snapshot");
+        }
+
+        for (const auto &[path, revision] : have)
+        {
+            static_cast<void>(revision);
+            const auto relative = from_utf8(std::string_view(path).substr(stream.depot.size()));
+            if (_wcsicmp(relative.filename().c_str(), L"UnrealGameSync.ini") == 0 &&
+                has_unsupported_ugs_settings(root / relative))
+            {
+                fail("UGS editor bundles require default code classification and code-based versioning");
+            }
+        }
+
+        const auto engine_scope = scope(client, root / "Engine");
+        client.check_mapping(root / "Engine/Build/Build.version");
+        Revisions engine_have;
+        for (auto entry = have.lower_bound(engine_scope.depot);
+             entry != have.end() && entry->first.starts_with(engine_scope.depot); ++entry)
+        {
+            engine_have.insert(*entry);
+        }
+
+        if (engine_have.empty())
+        {
+            fail("UGS requires the complete pinned Engine import");
+        }
+
+        const auto engine_change = latest_have(engine_have);
+        const auto manifest = load_import(client);
+        check_import(manifest, client, root, engine_scope, engine_have, engine_change);
+        const EngineImport engine{engine_commit, engine_change, manifest.sha256};
+        const auto code = code_change(client, stream, change);
+        if (!code || *code > change || *code <= 0 || synced(client, stream) != have || dirty(client, stream))
+        {
+            fail("UGS stream or engine identity is incomplete or changed during inspection");
+        }
+
+        std::string inputs;
+        for (const auto &[path, revision] : have)
+        {
+            const auto local = from_utf8(path);
+            const auto extension = local.extension().wstring();
+            const bool asset =
+                _wcsicmp(extension.c_str(), L".uasset") == 0 || _wcsicmp(extension.c_str(), L".umap") == 0;
+            const bool config = _wcsicmp(local.filename().c_str(), L"UnrealGameSync.ini") == 0;
+            if (!asset && !config)
+            {
+                inputs += path + '\t' + std::to_string(revision.number) + '\n';
+            }
+        }
+
+        return {change, *code, client.stream, project_evidence, engine, artifacts::sha256(inputs)};
+    }
+    catch (const EvidenceError &)
+    {
+        throw;
+    }
+    catch (const std::exception &)
+    {
+        fail("Cannot verify the Perforce stream for a UGS editor bundle");
+    }
+#else
+    static_cast<void>(project);
+    static_cast<void>(root);
+    throw std::runtime_error("UGS editor bundles require a Windows Perforce worker");
 #endif
 }
 } // namespace dh::source_control

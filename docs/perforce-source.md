@@ -19,6 +19,8 @@ The project code changelist uses UE 5.9's default UnrealGameSync code extensions
 
 `package.name = "Harbor-${changelist}"` reads the integer project changelist. `$revision` supplies the same value as a decimal string for Perforce. Strict packages require a verified snapshot under a Perforce binding. Perforce package outputs default to worker temporary storage. Select an external path when overriding the output. Publication receipts can carry the project revision, project changelists and engine import provenance.
 
+Editor bundles use a separate stream snapshot and code changelist. A verified game project changelist still supplies `$changelist` for game package naming. [UGS editor bundles](ugs-editor-bundles.md)
+
 ## Engine import attestation
 
 The recipe recognizes Epic commit `3eff67728f3af055923319b71972e86b39cc77bd` with source version 5.9.0 and `Build.version` changelist 0. Use an operator-owned import manifest outside the client. Give the worker its absolute path through `DARKHEPHY_P4_IMPORT` and its independently pinned lowercase SHA-256 through `DARKHEPHY_P4_IMPORT_SHA256`. Protect both independently of the checkout. Dark Hephy checks the endpoint and depot scope, the submitted import change, the complete synced Engine file set, first revisions, binary types and executable flags, local modifications and local SHA-256 values. A valid import provides the Epic revision and the separate Perforce import changelist.

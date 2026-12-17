@@ -1188,6 +1188,15 @@ class Reader
             {
                 build_step_options(step);
             }
+            else if (step.operation == Operation::EditorBundle)
+            {
+                if (!explicit_values())
+                {
+                    fail("editor_bundle requires format 2", start);
+                }
+
+                step.editor_bundle = editor_bundle_options();
+            }
             else if (step.operation == Operation::Publish)
             {
                 publish(step);
@@ -1753,6 +1762,50 @@ class Reader
 
         expect("}");
         return std::get<content::Policy>(std::move(normalized));
+    }
+
+    EditorBundleOptions editor_bundle_options()
+    {
+        enum class Field
+        {
+            Format,
+            Name,
+        };
+
+        constexpr FieldSpec<Field> fields[]{{Field::Format, "format"}, {Field::Name, "name"}};
+        expect("{");
+        std::set<Field> seen;
+        EditorBundleOptions result{EditorBundleFormat::Ugs};
+        while (!remaining().starts_with("}"))
+        {
+            const auto key = read_field(fields, seen);
+            if (key == Field::Format)
+            {
+                const auto source = location();
+                if (word() != "ugs")
+                {
+                    fail("editor_bundle format must be ugs", source);
+                }
+            }
+            else
+            {
+                auto name = string_field();
+                if (deferred_string(name.source) || name.value.find('$') != std::string::npos)
+                {
+                    fail("editor_bundle name must be a stable literal", name.source);
+                }
+
+                result.name = std::move(name);
+            }
+        }
+
+        expect("}");
+        if (!seen.contains(Field::Format))
+        {
+            fail("editor_bundle requires format = ugs");
+        }
+
+        return result;
     }
 
     void build_step_options(Step &step)

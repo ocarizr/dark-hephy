@@ -1,0 +1,580 @@
+#include "paths.hpp"
+#include "unreal_detail.hpp"
+#include "unreal_target_metadata.hpp"
+#include <algorithm>
+#include <array>
+#include <fstream>
+#include <set>
+#include <stdexcept>
+
+namespace dh::unreal_detail
+{
+namespace
+{
+namespace fs = std::filesystem;
+namespace metadata = unreal_target_metadata;
+
+constexpr std::string_view artist_tools[]{
+    "ShaderCompileWorker", "UnrealLightmass",   "InterchangeWorker",      "UnrealPak",
+    "UnrealInsights",      "CrashReportClient", "CrashReportClientEditor"};
+constexpr auto marker_path = "Engine/Build/PrecompiledBinaries.txt";
+
+std::string path_key(const fs::path &path)
+{
+    const auto value = path.generic_u8string();
+    return {value.begin(), value.end()};
+}
+
+std::string lower(std::string value)
+{
+    for (auto &letter : value)
+    {
+        if (letter >= 'A' && letter <= 'Z')
+        {
+            letter += 'a' - 'A';
+        }
+    }
+
+    return value;
+}
+
+void check_path(const fs::path &root, const fs::path &path)
+{
+    if (fs::canonical(path) != path || !artifacts::contains_path(root, path))
+    {
+        throw std::runtime_error("UGS input escapes its root or crosses a linked directory");
+    }
+
+    for (const auto &component : path.lexically_relative(root))
+    {
+        artifacts::validate_path_component(utf8(component));
+    }
+}
+
+void write_text(const fs::path &path, std::string_view data)
+{
+    std::ofstream file(path, std::ios::binary);
+    file.exceptions(std::ios::badbit | std::ios::failbit);
+    file << data;
+    file.close();
+}
+
+std::string xml(std::string_view value)
+{
+    std::string result;
+    for (const char letter : value)
+    {
+        switch (letter)
+        {
+        case '&':
+            result += "&amp;";
+            break;
+        case '<':
+            result += "&lt;";
+            break;
+        case '"':
+            result += "&quot;";
+            break;
+        default:
+            if (letter == '$' || letter == ';' || static_cast<unsigned char>(letter) < 32)
+            {
+                throw std::invalid_argument("Path or branch cannot be represented in the UGS build graph");
+            }
+
+            result += letter;
+        }
+    }
+
+    return result;
+}
+
+std::string graph(const ResolvedBuild &editor, const ResolvedEditorBundle &bundle, const fs::path &relative,
+                  const fs::path &stage)
+{
+    auto branch = bundle.source->branch;
+    std::ranges::replace(branch, '/', '+');
+    const auto change = std::to_string(bundle.source->code_change);
+    const auto project = xml(path_key(relative));
+    std::string result = "<BuildGraph xmlns=\"http://www.epicgames.com/BuildGraph\">"
+                         "<Agent Name=\"Windows producer\" Type=\"Win64\"><Node Name=\"Build UGS payload\">"
+                         "<SetVersion Change=\"" +
+                         change + "\" CompatibleChange=\"" + change + "\" Branch=\"" + xml(branch) +
+                         "\" Licensee=\"true\" Promoted=\"false\"/>";
+    const auto compile = [&](std::string_view target, bool project_target) {
+        result += "<Compile Target=\"" + xml(target) +
+                  "\" Platform=\"Win64\" Configuration=\"Development\""
+                  " Tag=\"#Products\" AllowXGE=\"false\" Arguments=\"-NoUBTMakefiles -SetResourceVersions\"";
+        if (project_target)
+        {
+            result += " Project=\"" + project + "\"";
+        }
+
+        result += "/>";
+    };
+
+    compile(*editor.target, true);
+    compile(*bundle.game_target, true);
+    for (const auto tool : artist_tools)
+    {
+        compile(tool, false);
+    }
+
+    result += "<QueryTargets ProjectFile=\"" + project +
+              "\" Tag=\"#Targets\"/>"
+              "<Tag "
+              "Files=\"Engine/Build/Build.version;Engine/Binaries/Win64/XGEControlWorker.exe;Engine/Binaries/"
+              "Win64/UnrealTraceServer.exe;"
+              "Engine/Binaries/Win64/zen.exe;Engine/Binaries/DotNET/Swarm*.dll;"
+              "Engine/Binaries/DotNET/Swarm*.exe;Engine/Binaries/DotNET/Swarm*.config;"
+              "Engine/Binaries/DotNET/AgentInterface.dll;Engine/Binaries/DotNET/AutomationTool/...\" "
+              "With=\"#Support\"/>"
+              "<Tag Files=\"#Products;#Support\" Except=\".../Intermediate/...;.../*.pdb;.../*.ipdb;"
+              ".../*.iobj;.../*.map;.../*.lib;.../*.exp;.../*.obj;.../*.ilk;.../*.dbg;.../*.dSYM/...\""
+              " With=\"#Payload\"/>"
+              "<Copy Files=\"#Payload;#Targets\" From=\"$(RootDir)\" To=\"" +
+              xml(path_key(stage)) + "\"/></Node></Agent></BuildGraph>\n";
+    return result;
+}
+
+bool payload_path(const fs::path &path, const fs::path &project_dir)
+{
+    const auto relative = lower(path_key(path));
+    const auto extension = lower(utf8(path.extension()));
+    constexpr std::string_view allowed[]{".exe",      ".dll",     ".target",
+                                         ".modules",  ".version", ".uplugin",
+                                         ".json",     ".config",  ".manifest",
+                                         ".xml",      ".txt",     ".bin",
+                                         ".dat",      ".pak",     ".utoc",
+                                         ".ucas",     ".sig",     ".locres",
+                                         ".locmeta",  ".png",     ".ico",
+                                         ".ttf",      ".otf",     ".icudt",
+                                         ".metallib", ".spv",     ".ushaderbytecode",
+                                         ".svg",      ".uasset",  ".umap",
+                                         ".res",      ".tps",     ".cur",
+                                         ".icu",      ".nrm",     ".brk",
+                                         ".dict",     ".cfu",     ".cnv",
+                                         ".bmp",      ".tga",     ".uexp",
+                                         ".ubulk",    ".html",    ".css",
+                                         ".js",       ".ttc",     ".pem"};
+    if (std::ranges::find(allowed, extension) == std::end(allowed))
+    {
+        return false;
+    }
+
+    const auto components = "/" + relative + "/";
+    for (const auto segment :
+         {"/source/", "/saved/", "/deriveddatacache/", "/symbols/", "/.git/", "/private/"})
+    {
+        if (components.find(segment) != std::string::npos)
+        {
+            return false;
+        }
+    }
+
+    // The engine's public TLS trust bundle is an explicit dependency. Other PEM files may contain keys.
+    if (extension == ".pem" && relative != "engine/content/certificates/thirdparty/cacert.pem")
+    {
+        return false;
+    }
+
+    if (components.find("/intermediate/") != std::string::npos)
+    {
+        return path == project_dir / "Intermediate/TargetInfo.json";
+    }
+
+    const auto project = project_dir.empty() ? std::string{} : lower(path_key(project_dir)) + "/";
+    return relative == lower(marker_path) || relative == "engine/build/build.version" ||
+           relative.starts_with("engine/binaries/") || relative.starts_with("engine/plugins/") ||
+           relative.starts_with("engine/content/") || relative.starts_with("engine/extras/redist/") ||
+           relative.starts_with(project + "binaries/") || relative.starts_with(project + "plugins/") ||
+           relative.starts_with(project + "content/slate/");
+}
+
+std::string_view required_string(const metadata::Fields &fields, std::string_view key)
+{
+    const auto value = metadata::json_string(fields, key);
+    if (!value || value->empty())
+    {
+        throw std::runtime_error("Missing string in UGS target or module metadata: " + std::string(key));
+    }
+
+    return *value;
+}
+
+void check_version(const metadata::Fields &version, std::int64_t code)
+{
+    const auto change = std::to_string(code);
+    for (const auto field : {"Changelist", "CompatibleChangelist"})
+    {
+        const auto observed = version.find(field);
+        if (observed == version.end() || observed->second != change)
+        {
+            throw std::runtime_error("Unreal binary version differs from the verified UGS code changelist");
+        }
+    }
+}
+
+std::string editor_build_id(const fs::path &stage, const source_control::EditorSource &source)
+{
+    const auto text = metadata::read(stage / "Engine/Binaries/Win64/UnrealEditor.version");
+    const auto version = metadata::json_fields(text);
+    check_version(version, source.code_change);
+    return std::string(required_string(version, "BuildId"));
+}
+
+void inspect_modules(const fs::path &file, std::string_view build_id,
+                     std::set<std::string, std::less<>> &modules)
+{
+    const auto text = metadata::read(file);
+    const auto manifest = metadata::json_fields(text);
+    if (required_string(manifest, "BuildId") != build_id || !manifest.contains("Modules"))
+    {
+        throw std::runtime_error("Unreal Editor module manifest BuildId differs from the editor");
+    }
+
+    for (const auto &[module, value] : metadata::json_fields(manifest.at("Modules")))
+    {
+        const auto binary = required_string({{"path", value}}, "path");
+        artifacts::validate_path_component(binary);
+        const auto path = file.parent_path() / from_utf8(binary);
+        if (lower(utf8(path.extension())) != ".dll" || !fs::is_regular_file(path) || !fs::file_size(path))
+        {
+            throw std::runtime_error("A required Unreal Editor module is absent from the UGS payload");
+        }
+
+        modules.emplace(module);
+    }
+}
+
+void require_binary(const fs::path &stage, const fs::path &relative)
+{
+    const auto path = stage / relative;
+    check_path(stage, path);
+    if (!fs::is_regular_file(path) || !fs::file_size(path))
+    {
+        throw std::runtime_error("Missing required UGS build product: " + path_key(relative));
+    }
+}
+
+fs::path receipt_path(const fs::path &stage, const fs::path &project_dir, std::string_view target)
+{
+    const auto filename = from_utf8(std::string(target) + ".target");
+    const auto project = project_dir / "Binaries/Win64" / filename;
+    const auto engine = fs::path("Engine/Binaries/Win64") / filename;
+    if (fs::is_regular_file(stage / project))
+    {
+        require_binary(stage, project);
+        return stage / project;
+    }
+
+    require_binary(stage, engine);
+    return stage / engine;
+}
+
+fs::path receipt_relative(std::string_view path, const fs::path &project_dir)
+{
+    for (const auto &[prefix, directory] : {std::pair{std::string_view("$(EngineDir)/"), fs::path("Engine")},
+                                            std::pair{std::string_view("$(ProjectDir)/"), project_dir}})
+    {
+        if (path.starts_with(prefix))
+        {
+            const auto tail = from_utf8(path.substr(prefix.size()));
+            if (!tail.is_relative() || tail.has_root_path())
+            {
+                break;
+            }
+
+            for (const auto &part : tail)
+            {
+                artifacts::validate_path_component(utf8(part));
+            }
+
+            return directory / tail;
+        }
+    }
+
+    throw std::runtime_error("UGS receipt references a file outside the stream layout");
+}
+
+void copy_runtime_file(const fs::path &work, const fs::path &stage, const fs::path &relative,
+                       const std::function<void()> &checkpoint)
+{
+    check_path(work, work / relative);
+    const auto destination = stage / relative;
+    if (!fs::exists(destination))
+    {
+        fs::create_directories(destination.parent_path());
+        artifacts::copy_verified_file(work / relative, destination, checkpoint);
+    }
+}
+
+void collect_content(const fs::path &work, const fs::path &stage, const fs::path &directory,
+                     const fs::path &project_dir, const std::function<void()> &checkpoint)
+{
+    if (!fs::is_directory(work / directory))
+    {
+        return;
+    }
+
+    check_path(work, work / directory);
+    for (const auto &entry : fs::recursive_directory_iterator(work / directory))
+    {
+        checkpoint();
+        check_path(work, entry.path());
+        const auto relative = entry.path().lexically_relative(work);
+        if (entry.is_regular_file() && payload_path(relative, project_dir))
+        {
+            copy_runtime_file(work, stage, relative, checkpoint);
+        }
+    }
+}
+
+void collect_runtime(const fs::path &work, const fs::path &stage, const fs::path &project_dir,
+                     std::string_view target, std::int64_t code, const std::function<void()> &checkpoint)
+{
+    const auto text = metadata::read(receipt_path(stage, project_dir, target));
+    const auto receipt = metadata::json_fields(text);
+    if (required_string(receipt, "TargetName") != target || required_string(receipt, "Platform") != "Win64" ||
+        required_string(receipt, "Configuration") != "Development")
+    {
+        throw std::runtime_error("UGS build receipt does not match its requested target");
+    }
+
+    check_version(metadata::json_fields(receipt.at("Version")), code);
+    require_binary(stage, receipt_relative(required_string(receipt, "Launch"), project_dir));
+    for (const auto &product : metadata::json_objects(receipt.at("BuildProducts")))
+    {
+        const auto type = required_string(product, "Type");
+        if (type == "Executable" || type == "DynamicLibrary" || type == "RequiredResource")
+        {
+            require_binary(stage, receipt_relative(required_string(product, "Path"), project_dir));
+        }
+    }
+
+    for (const auto &dependency : metadata::json_objects(receipt.at("RuntimeDependencies")))
+    {
+        if (required_string(dependency, "Type") == "DebugNonUFS")
+        {
+            continue;
+        }
+
+        const auto relative = receipt_relative(required_string(dependency, "Path"), project_dir);
+        const auto extension = lower(utf8(relative.extension()));
+        if (extension == ".pdb" || extension == ".dbg" || extension == ".map")
+        {
+            continue;
+        }
+
+        // Project descriptors are delivered by the source sync.
+        if (relative.extension() == ".uproject")
+        {
+            continue;
+        }
+
+        if (!payload_path(relative, project_dir))
+        {
+            throw std::runtime_error("Unrecognized Unreal runtime dependency for the UGS payload");
+        }
+
+        copy_runtime_file(work, stage, relative, checkpoint);
+        if (relative.extension() == ".uplugin")
+        {
+            collect_content(work, stage, relative.parent_path() / "Content", project_dir, checkpoint);
+        }
+    }
+}
+
+void run_tool(const fs::path &exe, const std::vector<std::string> &args, const fs::path &work,
+              const fs::path &log, const UnrealProcessContext &process)
+{
+    if (!fs::is_regular_file(exe) || launch(exe, args, process, log, 0, work) != 0)
+    {
+        throw std::runtime_error("UGS producer command failed. See the private " + utf8(log.filename()));
+    }
+}
+} // namespace
+
+class EditorBundleVerification
+{
+  public:
+    static artifacts::VerifiedProduct verify(const fs::path &work, const fs::path &stage,
+                                             const fs::path &relative, const ResolvedBuild &editor,
+                                             const ResolvedEditorBundle &bundle,
+                                             const std::function<void()> &checkpoint)
+    {
+        const auto project_dir = relative.parent_path();
+        const auto &source = *bundle.source;
+        collect_runtime(work, stage, project_dir, *editor.target, source.code_change, checkpoint);
+        collect_runtime(work, stage, project_dir, *bundle.game_target, source.code_change, checkpoint);
+        for (const auto tool : artist_tools)
+        {
+            collect_runtime(work, stage, project_dir, tool, source.code_change, checkpoint);
+        }
+
+        // The source depot need not contain the non-code payload downloaded by GitDependencies.
+        collect_content(work, stage, "Engine/Content", project_dir, checkpoint);
+        require_binary(stage, "Engine/Binaries/Win64/UnrealEditor.exe");
+        require_binary(stage, "Engine/Binaries/DotNET/SwarmAgent.exe");
+        require_binary(stage, "Engine/Binaries/Win64/zen.exe");
+        require_binary(stage, "Engine/Binaries/Win64/XGEControlWorker.exe");
+        require_binary(stage, "Engine/Binaries/Win64/UnrealTraceServer.exe");
+        require_binary(stage, "Engine/Binaries/Win64/UnrealEditor.modules");
+        require_binary(stage, "Engine/Binaries/DotNET/AutomationTool/AutomationTool.dll");
+        require_binary(stage, project_dir / "Intermediate/TargetInfo.json");
+        const auto build_version = metadata::read(stage / "Engine/Build/Build.version");
+        check_version(metadata::json_fields(build_version), source.code_change);
+        const auto id = editor_build_id(stage, source);
+        const auto editor_receipt_text = metadata::read(receipt_path(stage, project_dir, *editor.target));
+        const auto version = metadata::json_fields(metadata::json_fields(editor_receipt_text).at("Version"));
+        if (required_string(version, "BuildId") != id)
+        {
+            throw std::runtime_error("Unreal Editor receipt BuildId differs from its binary version");
+        }
+
+        write_text(stage / marker_path, "\n");
+        artifacts::FileInventory files;
+        std::set<std::string, std::less<>> modules;
+        for (const auto &entry : fs::recursive_directory_iterator(stage))
+        {
+            checkpoint();
+            check_path(stage, entry.path());
+            if (entry.is_directory())
+            {
+                continue;
+            }
+
+            const auto path = entry.path().lexically_relative(stage);
+            if (!entry.is_regular_file() || !payload_path(path, project_dir))
+            {
+                throw std::runtime_error("UGS staging contains a private, symbolic or unsupported product");
+            }
+
+            if (lower(utf8(path.filename())) == "unrealeditor.modules")
+            {
+                inspect_modules(entry.path(), id, modules);
+            }
+
+            files.emplace(path_key(path), artifacts::measure(entry.path(), checkpoint));
+        }
+
+        const auto descriptor_text = metadata::read(work / relative);
+        const auto descriptor = metadata::json_fields(descriptor_text);
+        if (const auto declared = descriptor.find("Modules"); declared != descriptor.end())
+        {
+            for (const auto &module : metadata::json_objects(declared->second))
+            {
+                const auto type = required_string(module, "Type");
+                if ((type.starts_with("Runtime") || type.starts_with("Editor") || type == "DeveloperTool") &&
+                    !modules.contains(required_string(module, "Name")))
+                {
+                    throw std::runtime_error("The UGS editor is missing a declared project module");
+                }
+            }
+        }
+
+        auto identity = editor.identity(unreal_provider);
+        identity.engine_build = "5.9.0-" + std::to_string(source.code_change);
+        artifacts::Manifest manifest{artifacts::EditorBundle{},
+                                     {.project = utf8(relative.stem()),
+                                      .build = std::move(identity),
+                                      .engine_revision = source.engine.revision,
+                                      .source_provider = artifacts::SourceProvider::Perforce,
+                                      .source_revision = source.project.revision(),
+                                      .source_changelist = source.project.change,
+                                      .source_code_changelist = source.project.code_change,
+                                      .engine_import_changelist = source.engine.change,
+                                      .engine_import_sha256 = source.engine.attestation_sha256,
+                                      .engine_build_changelist = source.code_change,
+                                      .stream_changelist = source.stream_change,
+                                      .editor_code_changelist = source.code_change,
+                                      .editor_stream_sha256 = artifacts::sha256(source.branch),
+                                      .editor_inputs_sha256 = source.build_inputs_sha256},
+                                     std::move(files),
+                                     {},
+                                     bundle.name};
+        return artifacts::VerifiedProduct(std::move(manifest), stage, false, {});
+    }
+};
+
+artifacts::VerifiedProduct build_ugs_editor(const fs::path &source_root, const fs::path &project,
+                                            const ResolvedBuild &editor, const ResolvedEditorBundle &bundle,
+                                            const fs::path &output, const UnrealProcessContext &process,
+                                            const std::function<void()> &checkpoint)
+{
+    const auto root = fs::canonical(source_root);
+    if (!bundle.source || !editor.target || !bundle.game_target ||
+        source_control::inspect_ugs_source(project, root) != *bundle.source)
+    {
+        throw std::runtime_error("UGS build source changed after planning");
+    }
+
+    if (artifacts::contains_path(root, fs::weakly_canonical(output)) || !fs::create_directory(output))
+    {
+        throw std::runtime_error("UGS requires a fresh producer directory outside the Perforce client");
+    }
+
+    const auto work = output / "source";
+    const auto stage = output / "stage";
+    fs::create_directory(work);
+    for (const auto &entry : fs::recursive_directory_iterator(root))
+    {
+        checkpoint();
+        check_path(root, entry.path());
+        const auto destination = work / entry.path().lexically_relative(root);
+        if (entry.is_directory())
+        {
+            fs::create_directory(destination);
+        }
+        else if (entry.is_regular_file())
+        {
+            artifacts::copy_verified_file(entry.path(), destination, checkpoint);
+            fs::permissions(destination, fs::perms::owner_write, fs::perm_options::add);
+        }
+        else
+        {
+            throw std::runtime_error("UGS stream copy contains an unsupported filesystem entry");
+        }
+    }
+
+    if (source_control::inspect_ugs_source(project, root) != *bundle.source)
+    {
+        throw std::runtime_error("UGS source changed while materializing the build directory");
+    }
+
+    const auto relative = fs::canonical(project).lexically_relative(root);
+    const auto graph_path = output / "editor.xml";
+    write_text(graph_path, graph(editor, bundle, relative, stage));
+    run_tool(work / "Engine/Binaries/DotNET/GitDependencies/win-x64/GitDependencies.exe",
+             {"--root=" + utf8(work), "--no-cache"}, work, output / "gitdependencies.log", process);
+    const auto hosts = bundled_dotnet_hosts(work, HostTarget::Windows);
+    if (hosts.size() != 1)
+    {
+        throw std::runtime_error("UGS requires the pinned Unreal bundled .NET SDK");
+    }
+
+    auto scoped = process;
+    scoped.environment["DOTNET_ROOT"] = hosts.front().parent_path();
+    scoped.environment["DOTNET_ROLL_FORWARD"] = "LatestMajor";
+    for (const auto tool : {"UnrealBuildTool", "AutomationTool"})
+    {
+        const bool automation = std::string_view(tool) == "AutomationTool";
+        const auto directory = work / "Engine/Source/Programs" / tool;
+        const auto source = (automation ? directory / tool : directory) / (std::string(tool) + ".csproj");
+        std::vector<std::string> args{
+            "publish", utf8(source), "-c",       "Development",
+            "-v",      "quiet",      "--output", utf8(work / "Engine/Binaries/DotNET" / tool)};
+        if (automation)
+        {
+            args.emplace_back("-p:AutomationToolProjectOnly=true");
+        }
+
+        run_tool(hosts.front(), args, work, output / (std::string(tool) + ".log"), scoped);
+    }
+
+    run_tool(hosts.front(),
+             {utf8(automation_tool_path(work)), "BuildGraph", "-Script=" + utf8(graph_path),
+              "-Target=Build UGS payload", "-NoP4", "-Unattended"},
+             work, output / "buildgraph.log", scoped);
+    return EditorBundleVerification::verify(work, stage, relative, editor, bundle, checkpoint);
+}
+} // namespace dh::unreal_detail

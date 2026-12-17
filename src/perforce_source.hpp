@@ -51,6 +51,19 @@ Snapshot qualify_snapshot(const Revisions &have, const Revisions &expected, std:
 std::string_view state_name(State state);
 bool perforce_selected(const std::filesystem::path &path, bool git_detected,
                        bool permit_external_git = false);
+
+struct EditorSource
+{
+    std::int64_t stream_change;
+    std::int64_t code_change;
+    std::string branch;
+    Snapshot project;
+    EngineImport engine;
+    std::string build_inputs_sha256;
+    bool operator==(const EditorSource &) const = default;
+};
+
+EditorSource inspect_ugs_source(const std::filesystem::path &project, const std::filesystem::path &root);
 Snapshot inspect_perforce_project(const std::filesystem::path &project);
 std::optional<EngineImport> inspect_perforce_engine(const std::filesystem::path &root);
 } // namespace dh::source_control

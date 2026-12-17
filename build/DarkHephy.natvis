@@ -8,6 +8,21 @@
       <Item Name="Diagnostic">diagnostic</Item>
     </Expand>
   </Type>
+  <Type Name="dh::source_control::EditorSource">
+    <DisplayString>Code CL {code_change} at stream CL {stream_change}</DisplayString>
+    <Expand>
+      <Item Name="Project">project</Item>
+      <Item Name="Engine import">engine</Item>
+      <Item Name="Build inputs SHA-256">build_inputs_sha256</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::ResolvedEditorBundle">
+    <DisplayString>{name}.zip from build step {build_step}</DisplayString>
+    <Expand>
+      <Item Name="Game target">game_target</Item>
+      <Item Name="Source">source</Item>
+    </Expand>
+  </Type>
   <Type Name="dh::source_control::EngineImport">
     <DisplayString>Import CL {change}</DisplayString>
     <Expand>

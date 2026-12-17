@@ -27,6 +27,30 @@ dh::Definition qa_definition()
 TEST_CLASS(WorkflowTests)
 {
   public:
+    TEST_METHOD(UgsBundleBindsTheWindowsDevelopmentEditorBuild)
+    {
+        const auto file = dh::parse(R"(format 2
+engine unreal { project = "HarborGame/HarborGame.uproject" }
+pipeline artists { build { role = editor configuration = development } editor_bundle { format = ugs } }
+)");
+        const dh::PlanningOptions options{.qualify_build = [](const auto &spec, const auto &) {
+            return spec.role == dh::build::BuildRole::Editor ? "HarborEditor" : "HarborGame";
+        }};
+        const auto plan = dh::plan(file, "artists", adapters, dh::HostTarget::Windows, options);
+        const auto &bundle = plan.steps()[1].editor_bundle.value();
+        Assert::AreEqual(size_t{1}, bundle.build_step);
+        Assert::IsTrue(bundle.name == "HarborGame-Editor" && bundle.game_target == "HarborGame");
+        dh::validate_bindings(file, dh::HostTarget::Windows);
+
+        auto wrong = file;
+        wrong.pipelines.at("artists").steps.front().build.role->value = dh::build::BuildRole::Game;
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { dh::validate_bindings(wrong, dh::HostTarget::Windows); });
+        wrong.pipelines.at("artists").steps.erase(wrong.pipelines.at("artists").steps.begin());
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { dh::validate_bindings(wrong, dh::HostTarget::Windows); });
+    }
+
     TEST_METHOD(ContainerModesBindIndependentlyOfArchiveAndRequireQualifiedIoStore)
     {
         const auto definition = dh::parse(R"(format 2

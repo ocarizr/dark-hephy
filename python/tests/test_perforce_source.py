@@ -156,8 +156,20 @@ def test_perforce_plan_and_engine_attestation(server, tmp_path):
     game = workspace / "Game"
     game.mkdir()
     descriptor = game / "Game.uproject"
-    descriptor.write_bytes(b"{}\n")
-    p4("add", "-t", "binary", str(descriptor))
+    descriptor.write_bytes(b'{"FileVersion":3,"Description":"Initial revision"}\n')
+    source = game / "Source"
+    source.mkdir()
+    for name, role in (("Game", "Game"), ("GameEditor", "Editor")):
+        (source / f"{name}.Target.cs").write_text(
+            f"using UnrealBuildTool; public class {name}Target : TargetRules "
+            f"{{ public {name}Target(TargetInfo Target) : base(Target) "
+            f"{{ Type = TargetType.{role}; }} }}\n",
+            encoding="utf-8",
+        )
+
+    runtime = source / "Game.cpp"
+    runtime.write_text("// Initial runtime module\n", encoding="utf-8")
+    p4("add", "-t", "binary", "//fixture-work/Game/...")
     p4("submit", "-d", "Initial code")
 
     def latest(scope):
@@ -206,6 +218,8 @@ def test_perforce_plan_and_engine_attestation(server, tmp_path):
         'format 2\nengine unreal { project = "workspace/Game/Game.uproject" }\n'
         "environment inspection {}\n"
         "pipeline inspect { environment = @inspection validate }\n"
+        "pipeline artists { environment = @inspection build { role = editor configuration = development } "
+        'editor_bundle { format = ugs name = "Editor" } }\n'
         'pipeline named { environment = @inspection package { name = "test-${revision}-${changelist}" } }\n',
         encoding="utf-8",
     )
@@ -325,6 +339,57 @@ def test_perforce_plan_and_engine_attestation(server, tmp_path):
     assert report()["project_source"]["state"] == "inconsistent"
     env.pop("DARKHEPHY_P4_PROJECT_CHANGE")
     p4("sync", "//fixture-work/Game/...")
+
+    def editor_bundle():
+        return report(pipeline="artists")["steps"][-1]["editor_bundle"]
+
+    original = editor_bundle()
+    assert original["stream_changelist"] == newer_code
+    assert original["code_changelist"] == newer_code
+    assert original["filename"] == "Editor.zip"
+
+    texture = game / "Texture.uasset"
+    texture.write_bytes(b"Blueprint and texture update")
+    p4("add", "-t", "binary", str(texture))
+    p4("submit", "-d", "Content-only update")
+    assert editor_bundle()["code_changelist"] == newer_code
+
+    config = game / "Build" / "UnrealGameSync.ini"
+    config.parent.mkdir()
+    config.write_text(
+        "[Options]\nUseFastModularVersioningV2=1\n"
+        "[//Fixture/Main/Game/Game.uproject]\nZippedBinariesPath=//Fixture/Binaries/Editor.zip\n",
+        encoding="utf-8",
+    )
+    p4("add", "-t", "binary", str(config))
+    p4("submit", "-d", "Configure archive discovery")
+    assert editor_bundle()["code_changelist"] == newer_code
+
+    p4("edit", str(runtime))
+    runtime.write_text("// Changed runtime module\n", encoding="utf-8")
+    p4("submit", "-d", "Game runtime C++")
+    runtime_code = latest(project_scope)
+    assert editor_bundle()["code_changelist"] == runtime_code
+
+    tools = workspace / "Tools"
+    tools.mkdir()
+    helper = tools / "EditorTool.cs"
+    helper.write_text("// Build tool\n", encoding="utf-8")
+    p4("add", "-t", "binary", str(helper))
+    p4("submit", "-d", "Stream-wide editor tool")
+    assert editor_bundle()["code_changelist"] == latest("//Fixture/Main/...")
+    assert editor_bundle()["filename"] == original["filename"]
+
+    p4("sync", f"//fixture-work/...@{imported_change}")
+    older = editor_bundle()
+    assert older["stream_changelist"] == imported_change
+    assert older["code_changelist"] == imported_change
+    assert older["filename"] == original["filename"]
+    p4("sync", "//fixture-work/Tools/...")
+    mixed = invoke(pipeline="artists")
+    assert mixed.returncode == 3
+    assert "complete, clean submitted stream snapshot" in mixed.stderr
+    p4("sync", f"//fixture-work/...@{imported_change}")
 
     tampered = (
         workspace / "Engine/Source/Programs/UnrealBuildTool/UnrealBuildTool.csproj"

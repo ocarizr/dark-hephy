@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.5.14
+
+### Added
+
+- Produce a verified Win64 Development Editor ZIP for UnrealGameSync from an attested UE 5.9 Perforce stream. Record the stream-wide code changelist independently of the project changelist used for game packages. [UGS editor bundles](docs/ugs-editor-bundles.md)
+
 ## 0.5.13
 
 ### Added

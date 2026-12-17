@@ -179,3 +179,86 @@ def test_archive_publication_recovers_after_test_host_exit(tmp_path):
         assert published.read("artifact.pak") == (stage / "artifact.pak").read_bytes()
 
     assert (store / "latest.json").is_file()
+
+
+def test_ugs_editor_bundle_matches_its_receipt():
+    receipt_path = os.environ.get("DARKHEPHY_UGS_RECEIPT")
+    if not receipt_path:
+        pytest.skip("Set DARKHEPHY_UGS_RECEIPT to a production editor-bundle.json")
+
+    receipt_path = Path(receipt_path)
+    receipt = json.loads(receipt_path.read_bytes())
+    assert receipt["product"] == "editor_bundle" and receipt["format"] == "ugs"
+    archive_info = receipt["archive"]
+    archive_path = receipt_path.parent / "exports" / archive_info["name"]
+    assert archive_path.stat().st_size == archive_info["bytes"]
+    with archive_path.open("rb") as archive_file:
+        assert (
+            hashlib.file_digest(archive_file, "sha256").hexdigest()
+            == archive_info["sha256"]
+        )
+
+    with ZipFile(archive_path) as archive:
+        names = archive.namelist()
+        assert names == [item["path"] for item in receipt["files"]]
+        name_set = set(names)
+        assert len(names) == len({name.casefold() for name in names})
+        assert "Engine/Build/PrecompiledBinaries.txt" in names
+        assert "Engine/Binaries/DotNET/SwarmAgent.exe" in names
+        assert "Engine/Binaries/DotNET/AutomationTool/AutomationTool.dll" in names
+        for executable in (
+            "UnrealEditor",
+            "ShaderCompileWorker",
+            "XGEControlWorker",
+            "UnrealLightmass",
+            "InterchangeWorker",
+            "UnrealPak",
+            "UnrealInsights",
+            "UnrealTraceServer",
+            "CrashReportClient",
+            "CrashReportClientEditor",
+            "zen",
+        ):
+            assert f"Engine/Binaries/Win64/{executable}.exe" in names
+
+        editor = json.loads(archive.read("Engine/Binaries/Win64/UnrealEditor.version"))
+        code = receipt["editor_code_changelist"]
+        assert editor["Changelist"] == editor["CompatibleChangelist"] == code
+        engine = json.loads(archive.read("Engine/Build/Build.version"))
+        assert engine["Changelist"] == engine["CompatibleChangelist"] == code
+        modules = set()
+        for item in receipt["files"]:
+            name = item["path"]
+            path = Path(name)
+            assert (
+                not path.is_absolute() and ".." not in path.parts and "\\" not in name
+            )
+            assert path.suffix.lower() not in {
+                ".pdb",
+                ".ipdb",
+                ".iobj",
+                ".map",
+                ".dbg",
+                ".sym",
+                ".obj",
+                ".ilk",
+            }
+            assert {part.casefold() for part in path.parts}.isdisjoint(
+                {"source", "saved", "deriveddatacache", "symbols", ".git"}
+            )
+            info = archive.getinfo(name)
+            assert info.file_size == item["bytes"]
+            with archive.open(info) as entry:
+                assert (
+                    hashlib.file_digest(entry, "sha256").hexdigest() == item["sha256"]
+                )
+
+            if name.endswith("/UnrealEditor.modules"):
+                manifest = json.loads(archive.read(name))
+                assert manifest["BuildId"] == editor["BuildId"]
+                for module, binary in manifest["Modules"].items():
+                    modules.add(module)
+                    assert name.rpartition("/")[0] + "/" + binary in name_set
+
+        expected = os.environ.get("DARKHEPHY_UGS_MODULES", "").split()
+        assert modules and modules.issuperset(expected)
