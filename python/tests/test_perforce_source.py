@@ -3,15 +3,14 @@
 import hashlib
 import json
 import os
-from pathlib import Path
 import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
-
 from perforce_engine_import import REVISION, SCHEMA, inventory
 
 
@@ -25,10 +24,12 @@ def test_import_tree_has_a_stable_allowlist_and_reports_review_paths():
         + tree_row("Build/Script.sh", "100755")
         + tree_row("Source/Unsupported@Name.txt")
         + tree_row("DerivedDataCache/Artifact.txt")
+        + tree_row("Source/Developer/DerivedDataCache/DerivedDataCache.Build.cs")
     )
     assert [(blob.path, blob.mode) for blob in blobs] == [
         ("Build/Script.sh", "100755"),
         ("Source/B.cpp", "100644"),
+        ("Source/Developer/DerivedDataCache/DerivedDataCache.Build.cs", "100644"),
     ]
     assert set(exclusions) == {
         "Source/Unsupported@Name.txt",
@@ -78,6 +79,7 @@ def server(tmp_path):
             result = subprocess.run(
                 [p4, "-p", env["P4PORT"], *args],
                 input=form,
+                check=False,
                 capture_output=True,
                 text=True,
                 cwd=tmp_path,
@@ -236,6 +238,7 @@ def test_perforce_plan_and_engine_attestation(server, tmp_path):
                 workspace,
                 "--json",
             ],
+            check=False,
             capture_output=True,
             text=True,
             cwd=tmp_path,
@@ -334,7 +337,7 @@ def test_perforce_plan_and_engine_attestation(server, tmp_path):
     missing.chmod(0o600)
     missing.unlink()
     assert report()["project_source"]["state"] == "modified"
-    p4("sync", f"//fixture-work/Game/Map.umap#none")
+    p4("sync", "//fixture-work/Game/Map.umap#none")
     env["DARKHEPHY_P4_PROJECT_CHANGE"] = str(project_change)
     assert report()["project_source"]["state"] == "inconsistent"
     env.pop("DARKHEPHY_P4_PROJECT_CHANGE")
@@ -390,6 +393,40 @@ def test_perforce_plan_and_engine_attestation(server, tmp_path):
     assert mixed.returncode == 3
     assert "complete, clean submitted stream snapshot" in mixed.stderr
     p4("sync", f"//fixture-work/...@{imported_change}")
+
+    p4("sync", "//fixture-work/...")
+    supplement = "Source/Developer/DerivedDataCache/DerivedDataCache.Build.cs"
+    supplement_bytes = b"// Restored pinned code\n"
+    restored = workspace / "Engine" / supplement
+    restored.parent.mkdir(parents=True)
+    restored.write_bytes(supplement_bytes)
+    p4("add", "-t", "binary", str(restored))
+    p4("submit", "-d", "Additional pinned Engine source")
+    restored_change = latest("//Fixture/Main/Engine/...")
+    assert "source_revision" not in report()["engine_lifecycle"]
+
+    def bind_import(bytes_):
+        manifest.write_bytes(bytes_)
+        env["DARKHEPHY_P4_IMPORT_SHA256"] = hashlib.sha256(bytes_).hexdigest()
+
+    combined = (
+        f"darkhephy-engine-import-v2\n{REVISION}\n{env['P4PORT']}\n"
+        f"//Fixture/Main/Engine/\n{restored_change}\n"
+    )
+    for relative, payload in sorted(
+        (engine_paths | {supplement: supplement_bytes}).items()
+    ):
+        change = restored_change if relative == supplement else imported_change
+        combined += f"{hashlib.sha256(payload).hexdigest()}\t-\t{change}\t{relative}\n"
+
+    bind_import(combined.encode())
+    assert report()["engine_lifecycle"]["import_changelist"] == restored_change
+    assert editor_bundle()["code_changelist"] == restored_change
+    bind_import(
+        combined.replace(f"\t{imported_change}\t", f"\t{restored_change}\t").encode()
+    )
+    assert "source_revision" not in report()["engine_lifecycle"]
+    bind_import(combined.encode())
 
     tampered = (
         workspace / "Engine/Source/Programs/UnrealBuildTool/UnrealBuildTool.csproj"

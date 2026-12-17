@@ -206,6 +206,12 @@ def test_ugs_editor_bundle_matches_its_receipt():
         assert "Engine/Build/PrecompiledBinaries.txt" in names
         assert "Engine/Binaries/Win64/UnrealEditor.uclasses" in names
         assert "Engine/Binaries/DotNET/SwarmAgent.exe" in names
+        assert "Engine/Binaries/DotNET/Ionic.Zip.Reduced.dll" in names
+        assert any(
+            name.startswith("Engine/Binaries/ThirdParty/DotNet/")
+            and name.endswith("/win-x64/dotnet.exe")
+            for name in names
+        )
         assert "Engine/Binaries/DotNET/AutomationTool/AutomationTool.dll" in names
         for executable in (
             "UnrealEditor",
@@ -216,9 +222,10 @@ def test_ugs_editor_bundle_matches_its_receipt():
             "UnrealPak",
             "UnrealInsights",
             "UnrealTraceServer",
-            "CrashReportClient",
-            "CrashReportClientEditor",
+            "CrashReportClient-Win64-Development",
+            "CrashReportClientEditor-Win64-Development",
             "zen",
+            "zenserver",
         ):
             assert f"Engine/Binaries/Win64/{executable}.exe" in names
 

@@ -90,11 +90,12 @@ constexpr auto endpoint_characters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnop
 constexpr auto reserved_path_characters = "\\:*?\"<>|%@#";
 constexpr auto lower_hex = "0123456789abcdef";
 constexpr auto small_command_timeout_ms = 15000u;
-constexpr auto inventory_timeout_ms = 180000u;
+constexpr auto inventory_timeout_ms = 600000u;
 constexpr size_t small_output_limit = 1024 * 1024;
 constexpr size_t inventory_limit = 128 * small_output_limit;
 constexpr auto engine_commit = "3eff67728f3af055923319b71972e86b39cc77bd";
 constexpr auto import_schema = "darkhephy-engine-import-v1";
+constexpr auto multi_change_import_schema = "darkhephy-engine-import-v2";
 constexpr auto perforce_empty = "17";
 constexpr auto unused_config = ".darkhephy-unused-p4-config";
 constexpr std::string_view code_extensions[]{
@@ -407,7 +408,8 @@ class Client
                                         static_cast<size_t>(end - contents.begin()));
         if (exit_code != 0 || invalid_utf8(response))
         {
-            fail("Perforce read failed, timed out or exceeded its response limit");
+            throw EvidenceError("Perforce " + command.front() +
+                                " read failed, timed out or exceeded its response limit");
         }
 
         auto result = parse_response(response, keys, allow_empty);
@@ -665,7 +667,13 @@ void check_import(const ImportManifest &manifest, const Client &client, const fs
             fail("Perforce engine import manifest does not match the selected source");
         }
     };
-    require(import_schema);
+    std::getline(lines, line);
+    const bool multi_change = line == multi_change_import_schema;
+    if (!multi_change && line != import_schema)
+    {
+        fail("Unsupported Perforce engine import manifest");
+    }
+
     require(engine_commit);
     require(client.port);
     require(engine.depot);
@@ -682,11 +690,29 @@ void check_import(const ImportManifest &manifest, const Client &client, const fs
             fail("Invalid Perforce engine import manifest row");
         }
 
-        const auto relative = std::string_view(line).substr(tab + 3);
+        auto relative = std::string_view(line).substr(tab + 3);
+        auto submitted_at = change;
+        if (multi_change)
+        {
+            const auto separator = relative.find('\t');
+            if (separator == relative.npos)
+            {
+                fail("Missing Perforce engine import file changelist");
+            }
+
+            submitted_at = number(relative.substr(0, separator));
+            if (submitted_at <= 0 || submitted_at > change)
+            {
+                fail("Perforce engine import file changelist is outside the attested snapshot");
+            }
+
+            relative.remove_prefix(separator + 1);
+        }
+
         const auto entry = have.find(engine.depot + std::string(relative));
         const auto local = root / "Engine" / from_utf8(relative);
         if (relative.empty() || invalid_utf8(relative) || relative <= previous || entry == have.end() ||
-            entry->second.change != change || entry->second.number != 1 ||
+            entry->second.change != submitted_at || entry->second.number != 1 ||
             entry->second.type != (line[tab + 1] == 'x' ? "binary+x" : "binary") ||
             !artifacts::contains_physical_path(root / "Engine", fs::canonical(local)) ||
             artifacts::measure(local).sha256 != hash)

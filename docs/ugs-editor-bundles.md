@@ -18,12 +18,12 @@ The worker needs the UE source recipe's Windows build prerequisites, access to E
 | --- | --- |
 | Editor | UnrealEditor, target receipts, version, module and native class manifests, engine and project modules and enabled plugins |
 | Game | The project's Development Game target and receipt. Runtime project modules used by the Editor come from the Editor build. |
-| Tools | ShaderCompileWorker and XGEControlWorker, UnrealLightmass and Swarm, InterchangeWorker, UnrealPak, Unreal Insights and its Trace Server, CrashReportClient and CrashReportClientEditor, Zen, and AutomationTool |
-| Runtime | UBT receipt dependencies, engine runtime content and content for enabled plugins, project target information and the UGS precompiled marker |
+| Tools | ShaderCompileWorker and XGEControlWorker, UnrealLightmass and Swarm, InterchangeWorker, UnrealPak, Unreal Insights and its Trace Server, CrashReportClient and CrashReportClientEditor, Zen, and AutomationTool with its bundled .NET runtime |
+| Runtime | UBT receipt dependencies including standalone tool shaders, engine runtime content and content for enabled plugins, the bundled Python runtime for Editor scripting, project target information and the UGS precompiled marker |
 
 GitDependencies supplies Swarm, the Trace Server and Zen for the pinned engine. UBT compiles the remaining native tools with the editor's code CL.
 
-The archive excludes debugging symbols including stripped PDBs, symbol stores, caches and source. Windows runtime prerequisites such as the Visual C++ redistributable belong to the consumer workstation. The Perforce sync delivers the project descriptor, project content and the tracked engine configuration and shaders. Keep the archive and receipt within the entitled audience. [Epic's UGS precompiled binaries guide](https://dev.epicgames.com/community/learning/knowledge-base/dPXe/unreal-engine-ugs-precompiled-binaries-guide)
+The archive excludes debugging symbols including stripped PDBs, symbol stores, caches and source. Windows runtime prerequisites such as the Visual C++ redistributable belong to the consumer workstation. Perforce supplies project descriptors, assets, and tracked engine runtime files such as editor shaders and Python version helpers. The producer leaves identical synced runtime files to Perforce so UGS can extract into a read-only client. It verifies the pinned build copy before exporting the payload. UGS excludes the tracked `Build.version` during sync and uses the stamped version from the archive. Keep the archive and receipt within the entitled audience. [Epic's UGS precompiled binaries guide](https://dev.epicgames.com/community/learning/knowledge-base/dPXe/unreal-engine-ugs-precompiled-binaries-guide)
 
 The result is `exports/Editor.zip` in the bundle step directory with `editor-bundle.json` beside the export directory. The plan reports the code CL on the bound Editor build. The sidecar records SHA-256 and size for the archive and every member, the qualified Editor target, Epic import provenance, project CL, stream snapshot CL and editor code CL.
 

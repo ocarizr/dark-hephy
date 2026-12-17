@@ -102,9 +102,10 @@ std::string graph(const ResolvedBuild &editor, const ResolvedEditorBundle &bundl
                          change + "\" CompatibleChange=\"" + change + "\" Branch=\"" + xml(branch) +
                          "\" Licensee=\"true\" Promoted=\"false\"/>";
     const auto compile = [&](std::string_view target, bool project_target) {
-        result += "<Compile Target=\"" + xml(target) +
-                  "\" Platform=\"Win64\" Configuration=\"Development\""
-                  " Tag=\"#Products\" AllowXGE=\"false\" Arguments=\"-NoUBTMakefiles -SetResourceVersions\"";
+        result +=
+            "<Compile Target=\"" + xml(target) +
+            "\" Platform=\"Win64\" Configuration=\"Development\""
+            " Tag=\"#Products\" AllowXGE=\"false\" Arguments=\"-NoUBA -NoUBTMakefiles -SetResourceVersions\"";
         if (project_target)
         {
             result += " Project=\"" + project + "\"";
@@ -125,9 +126,11 @@ std::string graph(const ResolvedBuild &editor, const ResolvedEditorBundle &bundl
               "<Tag "
               "Files=\"Engine/Build/Build.version;Engine/Binaries/Win64/XGEControlWorker.exe;Engine/Binaries/"
               "Win64/UnrealTraceServer.exe;"
-              "Engine/Binaries/Win64/zen.exe;Engine/Binaries/DotNET/Swarm*.dll;"
+              "Engine/Binaries/Win64/zen.exe;Engine/Binaries/Win64/zenserver.exe;"
+              "Engine/Binaries/DotNET/Swarm*.dll;"
               "Engine/Binaries/DotNET/Swarm*.exe;Engine/Binaries/DotNET/Swarm*.config;"
-              "Engine/Binaries/DotNET/AgentInterface.dll;Engine/Binaries/DotNET/AutomationTool/...\" "
+              "Engine/Binaries/DotNET/AgentInterface.dll;Engine/Binaries/DotNET/Ionic.Zip.Reduced.dll;"
+              "Engine/Binaries/DotNET/UnrealControls.dll;Engine/Binaries/DotNET/UnrealWindowsForms.*\" "
               "With=\"#Support\"/>"
               "<Tag Files=\"#Products;#Support\" Except=\".../Intermediate/...;.../*.pdb;.../*.ipdb;"
               ".../*.iobj;.../*.map;.../*.objpaths;.../*.lib;.../*.exp;.../*.obj;.../*.ilk;.../*.dbg;.../"
@@ -192,7 +195,15 @@ bool payload_path(const fs::path &path, const fs::path &project_dir)
                                          ".js",
                                          ".ttc",
                                          ".pem"};
-    if (std::ranges::find(allowed, extension) == std::end(allowed))
+    constexpr std::string_view python_runtime_extensions[]{
+        "",    ".apache", ".bat", ".bsd", ".cat", ".csh", ".ctypes", ".fish", ".ini",
+        ".md", ".ps1",    ".py",  ".pyd", ".rst", ".sh",  ".typed",  ".whl"};
+    const bool python_runtime =
+        relative.starts_with("engine/binaries/thirdparty/python3/") &&
+        std::ranges::find(python_runtime_extensions, extension) != std::end(python_runtime_extensions);
+    const bool standalone_shader = relative.starts_with("engine/shaders/standalonerenderer/") &&
+                                   (extension == ".hlsl" || extension == ".glsl");
+    if (!python_runtime && !standalone_shader && std::ranges::find(allowed, extension) == std::end(allowed))
     {
         return false;
     }
@@ -219,7 +230,7 @@ bool payload_path(const fs::path &path, const fs::path &project_dir)
     }
 
     const auto project = project_dir.empty() ? std::string{} : lower(path_key(project_dir)) + "/";
-    return relative == lower(marker_path) || relative == "engine/build/build.version" ||
+    return relative == lower(marker_path) || relative == "engine/build/build.version" || standalone_shader ||
            relative.starts_with("engine/binaries/") || relative.starts_with("engine/plugins/") ||
            relative.starts_with("engine/content/") || relative.starts_with("engine/extras/redist/") ||
            relative.starts_with(project + "binaries/") || relative.starts_with(project + "plugins/") ||
@@ -344,10 +355,22 @@ fs::path receipt_relative(std::string_view path, const fs::path &project_dir)
     throw std::runtime_error("UGS receipt references a file outside the stream layout");
 }
 
-void copy_runtime_file(const fs::path &work, const fs::path &stage, const fs::path &relative,
-                       const std::function<void()> &checkpoint)
+void copy_runtime_file(const fs::path &root, const fs::path &work, const fs::path &stage,
+                       const fs::path &relative, const std::function<void()> &checkpoint)
 {
     check_path(work, work / relative);
+    const auto original = root / relative;
+    if (fs::exists(original))
+    {
+        check_path(root, original);
+        if (artifacts::measure(original, checkpoint) != artifacts::measure(work / relative, checkpoint))
+        {
+            throw std::runtime_error("UGS runtime output would replace a different synced file");
+        }
+
+        return;
+    }
+
     const auto destination = stage / relative;
     if (!fs::exists(destination))
     {
@@ -356,8 +379,9 @@ void copy_runtime_file(const fs::path &work, const fs::path &stage, const fs::pa
     }
 }
 
-void collect_content(const fs::path &work, const fs::path &stage, const fs::path &directory,
-                     const fs::path &project_dir, const std::function<void()> &checkpoint)
+void collect_content(const fs::path &root, const fs::path &work, const fs::path &stage,
+                     const fs::path &directory, const fs::path &project_dir,
+                     const std::function<void()> &checkpoint)
 {
     if (!fs::is_directory(work / directory))
     {
@@ -372,13 +396,14 @@ void collect_content(const fs::path &work, const fs::path &stage, const fs::path
         const auto relative = entry.path().lexically_relative(work);
         if (entry.is_regular_file() && payload_path(relative, project_dir))
         {
-            copy_runtime_file(work, stage, relative, checkpoint);
+            copy_runtime_file(root, work, stage, relative, checkpoint);
         }
     }
 }
 
-void collect_runtime(const fs::path &work, const fs::path &stage, const fs::path &project_dir,
-                     std::string_view target, std::int64_t code, const std::function<void()> &checkpoint)
+void collect_runtime(const fs::path &root, const fs::path &work, const fs::path &stage,
+                     const fs::path &project_dir, std::string_view target, std::int64_t code,
+                     const std::function<void()> &checkpoint)
 {
     const auto text = metadata::read(receipt_path(stage, project_dir, target));
     const auto receipt = metadata::json_fields(text);
@@ -413,9 +438,13 @@ void collect_runtime(const fs::path &work, const fs::path &stage, const fs::path
             continue;
         }
 
-        // Project descriptors are delivered by the source sync.
-        if (relative.extension() == ".uproject")
+        // Perforce delivers the project descriptor and the tracked Python version helpers.
+        const auto path = lower(path_key(relative));
+        if (extension == ".uproject" || path == "engine/source/thirdparty/python3/pythonversions.txt" ||
+            path == "engine/source/thirdparty/python3/pythonversions.bat" ||
+            path == "engine/source/thirdparty/python3/python_versions.sh")
         {
+            require_binary(work, relative);
             continue;
         }
 
@@ -424,10 +453,10 @@ void collect_runtime(const fs::path &work, const fs::path &stage, const fs::path
             throw std::runtime_error("Unrecognized Unreal runtime dependency for the UGS payload");
         }
 
-        copy_runtime_file(work, stage, relative, checkpoint);
+        copy_runtime_file(root, work, stage, relative, checkpoint);
         if (relative.extension() == ".uplugin")
         {
-            collect_content(work, stage, relative.parent_path() / "Content", project_dir, checkpoint);
+            collect_content(root, work, stage, relative.parent_path() / "Content", project_dir, checkpoint);
         }
     }
 }
@@ -445,25 +474,33 @@ void run_tool(const fs::path &exe, const std::vector<std::string> &args, const f
 class EditorBundleVerification
 {
   public:
-    static artifacts::VerifiedProduct verify(const fs::path &work, const fs::path &stage,
-                                             const fs::path &relative, const ResolvedBuild &editor,
-                                             const ResolvedEditorBundle &bundle,
-                                             const std::function<void()> &checkpoint)
+    static artifacts::VerifiedProduct verify(const fs::path &root, const fs::path &work,
+                                             const fs::path &stage, const fs::path &relative,
+                                             const ResolvedBuild &editor, const ResolvedEditorBundle &bundle,
+                                             const fs::path &dotnet, const std::function<void()> &checkpoint)
     {
         const auto project_dir = relative.parent_path();
         const auto &source = *bundle.source;
-        collect_runtime(work, stage, project_dir, *editor.target, source.code_change, checkpoint);
-        collect_runtime(work, stage, project_dir, *bundle.game_target, source.code_change, checkpoint);
+        collect_runtime(root, work, stage, project_dir, *editor.target, source.code_change, checkpoint);
+        collect_runtime(root, work, stage, project_dir, *bundle.game_target, source.code_change, checkpoint);
         for (const auto tool : artist_tools)
         {
-            collect_runtime(work, stage, project_dir, tool, source.code_change, checkpoint);
+            collect_runtime(root, work, stage, project_dir, tool, source.code_change, checkpoint);
         }
 
         // The source depot need not contain the non-code payload downloaded by GitDependencies.
-        collect_content(work, stage, "Engine/Content", project_dir, checkpoint);
+        collect_content(root, work, stage, "Engine/Content", project_dir, checkpoint);
+        collect_content(root, work, stage, "Engine/Binaries/DotNET/AutomationTool", project_dir, checkpoint);
+        const auto dotnet_runtime = dotnet.parent_path();
+        collect_content(root, work, stage, dotnet_runtime / "host", project_dir, checkpoint);
+        collect_content(root, work, stage, dotnet_runtime / "shared", project_dir, checkpoint);
+        copy_runtime_file(root, work, stage, dotnet, checkpoint);
         require_binary(stage, "Engine/Binaries/Win64/UnrealEditor.exe");
         require_binary(stage, "Engine/Binaries/DotNET/SwarmAgent.exe");
+        require_binary(stage, "Engine/Binaries/DotNET/Ionic.Zip.Reduced.dll");
+        require_binary(stage, "Engine/Binaries/DotNET/UnrealControls.dll");
         require_binary(stage, "Engine/Binaries/Win64/zen.exe");
+        require_binary(stage, "Engine/Binaries/Win64/zenserver.exe");
         require_binary(stage, "Engine/Binaries/Win64/XGEControlWorker.exe");
         require_binary(stage, "Engine/Binaries/Win64/UnrealTraceServer.exe");
         require_binary(stage, "Engine/Binaries/Win64/UnrealEditor.modules");
@@ -496,6 +533,11 @@ class EditorBundleVerification
             if (!entry.is_regular_file() || !payload_path(path, project_dir))
             {
                 throw std::runtime_error("UGS staging contains a private, symbolic or unsupported product");
+            }
+
+            if (lower(path_key(path)) != "engine/build/build.version" && fs::exists(root / path))
+            {
+                throw std::runtime_error("UGS archive would overwrite a synced workspace file");
             }
 
             if (lower(utf8(path.filename())) == "unrealeditor.modules")
@@ -653,6 +695,7 @@ artifacts::VerifiedProduct build_ugs_editor(const fs::path &source_root, const f
              {utf8(automation_tool_path(work)), "BuildGraph", "-Script=" + utf8(graph_path),
               "-Target=Build UGS payload", "-NoP4", "-Unattended"},
              work, output / "buildgraph.log", scoped);
-    return EditorBundleVerification::verify(work, stage, relative, editor, bundle, checkpoint);
+    return EditorBundleVerification::verify(root, work, stage, relative, editor, bundle,
+                                            hosts.front().lexically_relative(work), checkpoint);
 }
 } // namespace dh::unreal_detail
