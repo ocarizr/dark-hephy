@@ -877,7 +877,7 @@ std::pair<artifacts::ZipExport, artifacts::ArchiveVersion> build_ugs_application
 
     auto scoped = process;
     for (const auto *name : {"P4PASSWD", "P4TICKETS", "P4TRUST", "DARKHEPHY_P4_PUBLISH_TICKETS",
-                             "DARKHEPHY_P4_PUBLISH_MIGRATION", "DARKHEPHY_PROFILE", "MSBuildSDKsPath",
+                             "DARKHEPHY_P4_PUBLISH_MIGRATION", "DARKHEPHY_PROFILE",
                              "CustomBeforeMicrosoftCommonTargets", "CustomAfterMicrosoftCommonTargets"})
     {
         scoped.environment[name] = "";
@@ -890,7 +890,24 @@ std::pair<artifacts::ZipExport, artifacts::ArchiveVersion> build_ugs_application
         throw std::runtime_error("UGS application requires the pinned Unreal bundled .NET SDK");
     }
 
-    scoped.environment["DOTNET_ROOT"] = hosts.front().parent_path();
+    const auto dotnet_root = hosts.front().parent_path();
+    std::vector<fs::path> sdks;
+    for (const auto &entry : fs::directory_iterator(dotnet_root / "sdk"))
+    {
+        const auto candidates = entry.path() / "Sdks";
+        if (fs::is_regular_file(candidates / "Microsoft.NET.Sdk/Sdk/Sdk.props"))
+        {
+            sdks.push_back(candidates);
+        }
+    }
+
+    if (sdks.size() != 1)
+    {
+        throw std::runtime_error("UGS application requires exactly one SDK in the pinned Win64 dotnet host");
+    }
+
+    scoped.environment["DOTNET_ROOT"] = dotnet_root;
+    scoped.environment["MSBuildSDKsPath"] = sdks.front();
     const auto programs = work / from_utf8(app_programs);
     const auto published = output / "published";
     const auto stage = output / "payload";

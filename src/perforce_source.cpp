@@ -934,10 +934,10 @@ void check_import(const ImportManifest &manifest, const Client &client, const fs
         if (!work.empty())
         {
             fs::create_directories(target.parent_path());
+            fs::copy_file(local, target);
         }
 
-        const auto bytes = work.empty() ? artifacts::measure(local, checkpoint)
-                                        : artifacts::copy_verified_file(local, target, checkpoint);
+        const auto bytes = artifacts::measure(work.empty() ? local : target, checkpoint);
         if (bytes.sha256 != hash)
         {
             fail("Perforce engine import file inventory, revision or local content differs from attested "
@@ -1270,6 +1270,7 @@ UgsApplicationSource materialize_ugs_application(const fs::path &root, const fs:
                 fs::create_directories(target.parent_path());
                 if (fs::exists(target))
                 {
+                    fs::permissions(target, fs::perms::owner_write, fs::perm_options::add);
                     fs::remove(target);
                 }
 
