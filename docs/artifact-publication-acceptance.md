@@ -1,5 +1,7 @@
 # ART-06 publication qualification
 
+The [Milestone 6 Phase C qualification](content-qualification-acceptance.md) applies this provider setup to content policy reports and blocked publication.
+
 The live gate uses the Windows x64 Release CLI, an actual Epic Launcher UE 5.9.0 installation (CL 61469031), and the native HarborGame reproduction project with its generated `/Game/Maps/Requested` map. All three workflows package Win64 Shipping with strict selected-scene verification and a legacy Pak. Use independent inspection of the destination files alongside the producer's export evidence.
 
 ## Live run on December 16, 2026
