@@ -16,7 +16,7 @@ The worker needs the UE source recipe's Windows build prerequisites, access to E
 
 | Scope | Contents |
 | --- | --- |
-| Editor | UnrealEditor, target receipts, version and module manifests, engine and project modules and enabled plugins |
+| Editor | UnrealEditor, target receipts, version, module and native class manifests, engine and project modules and enabled plugins |
 | Game | The project's Development Game target and receipt. Runtime project modules used by the Editor come from the Editor build. |
 | Tools | ShaderCompileWorker and XGEControlWorker, UnrealLightmass and Swarm, InterchangeWorker, UnrealPak, Unreal Insights and its Trace Server, CrashReportClient and CrashReportClientEditor, Zen, and AutomationTool |
 | Runtime | UBT receipt dependencies, engine runtime content and content for enabled plugins, project target information and the UGS precompiled marker |

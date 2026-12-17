@@ -129,7 +129,8 @@ std::string graph(const ResolvedBuild &editor, const ResolvedEditorBundle &bundl
               "Engine/Binaries/DotNET/AgentInterface.dll;Engine/Binaries/DotNET/AutomationTool/...\" "
               "With=\"#Support\"/>"
               "<Tag Files=\"#Products;#Support\" Except=\".../Intermediate/...;.../*.pdb;.../*.ipdb;"
-              ".../*.iobj;.../*.map;.../*.lib;.../*.exp;.../*.obj;.../*.ilk;.../*.dbg;.../*.dSYM/...\""
+              ".../*.iobj;.../*.map;.../*.objpaths;.../*.lib;.../*.exp;.../*.obj;.../*.ilk;.../*.dbg;.../"
+              "*.dSYM/...\""
               " With=\"#Payload\"/>"
               "<Copy Files=\"#Payload;#Targets\" From=\"$(RootDir)\" To=\"" +
               xml(path_key(stage)) + "\"/></Node></Agent></BuildGraph>\n";
@@ -140,22 +141,56 @@ bool payload_path(const fs::path &path, const fs::path &project_dir)
 {
     const auto relative = lower(path_key(path));
     const auto extension = lower(utf8(path.extension()));
-    constexpr std::string_view allowed[]{".exe",      ".dll",     ".target",
-                                         ".modules",  ".version", ".uplugin",
-                                         ".json",     ".config",  ".manifest",
-                                         ".xml",      ".txt",     ".bin",
-                                         ".dat",      ".pak",     ".utoc",
-                                         ".ucas",     ".sig",     ".locres",
-                                         ".locmeta",  ".png",     ".ico",
-                                         ".ttf",      ".otf",     ".icudt",
-                                         ".metallib", ".spv",     ".ushaderbytecode",
-                                         ".svg",      ".uasset",  ".umap",
-                                         ".res",      ".tps",     ".cur",
-                                         ".icu",      ".nrm",     ".brk",
-                                         ".dict",     ".cfu",     ".cnv",
-                                         ".bmp",      ".tga",     ".uexp",
-                                         ".ubulk",    ".html",    ".css",
-                                         ".js",       ".ttc",     ".pem"};
+    constexpr std::string_view allowed[]{".exe",
+                                         ".dll",
+                                         ".target",
+                                         ".uclasses",
+                                         ".loadorder",
+                                         ".modules",
+                                         ".version",
+                                         ".uplugin",
+                                         ".json",
+                                         ".config",
+                                         ".manifest",
+                                         ".xml",
+                                         ".txt",
+                                         ".bin",
+                                         ".dat",
+                                         ".pak",
+                                         ".utoc",
+                                         ".ucas",
+                                         ".sig",
+                                         ".locres",
+                                         ".locmeta",
+                                         ".png",
+                                         ".ico",
+                                         ".ttf",
+                                         ".otf",
+                                         ".icudt",
+                                         ".metallib",
+                                         ".spv",
+                                         ".ushaderbytecode",
+                                         ".svg",
+                                         ".uasset",
+                                         ".umap",
+                                         ".res",
+                                         ".tps",
+                                         ".cur",
+                                         ".icu",
+                                         ".nrm",
+                                         ".brk",
+                                         ".dict",
+                                         ".cfu",
+                                         ".cnv",
+                                         ".bmp",
+                                         ".tga",
+                                         ".uexp",
+                                         ".ubulk",
+                                         ".html",
+                                         ".css",
+                                         ".js",
+                                         ".ttc",
+                                         ".pem"};
     if (std::ranges::find(allowed, extension) == std::end(allowed))
     {
         return false;
@@ -230,6 +265,18 @@ void inspect_modules(const fs::path &file, std::string_view build_id,
     if (required_string(manifest, "BuildId") != build_id || !manifest.contains("Modules"))
     {
         throw std::runtime_error("Unreal Editor module manifest BuildId differs from the editor");
+    }
+
+    auto classes_file = file;
+    classes_file.replace_extension(".uclasses");
+    if (fs::exists(classes_file))
+    {
+        const auto classes_text = metadata::read(classes_file);
+        const auto classes = metadata::json_fields(classes_text);
+        if (required_string(classes, "BuildId") != build_id || !classes.contains("Modules"))
+        {
+            throw std::runtime_error("Unreal Editor native class manifest differs from its module manifest");
+        }
     }
 
     for (const auto &[module, value] : metadata::json_fields(manifest.at("Modules")))
@@ -360,7 +407,7 @@ void collect_runtime(const fs::path &work, const fs::path &stage, const fs::path
 
         const auto relative = receipt_relative(required_string(dependency, "Path"), project_dir);
         const auto extension = lower(utf8(relative.extension()));
-        if (extension == ".pdb" || extension == ".dbg" || extension == ".map")
+        if (extension == ".pdb" || extension == ".dbg" || extension == ".map" || extension == ".objpaths")
         {
             continue;
         }
@@ -419,6 +466,7 @@ class EditorBundleVerification
         require_binary(stage, "Engine/Binaries/Win64/XGEControlWorker.exe");
         require_binary(stage, "Engine/Binaries/Win64/UnrealTraceServer.exe");
         require_binary(stage, "Engine/Binaries/Win64/UnrealEditor.modules");
+        require_binary(stage, "Engine/Binaries/Win64/UnrealEditor.uclasses");
         require_binary(stage, "Engine/Binaries/DotNET/AutomationTool/AutomationTool.dll");
         require_binary(stage, project_dir / "Intermediate/TargetInfo.json");
         const auto build_version = metadata::read(stage / "Engine/Build/Build.version");

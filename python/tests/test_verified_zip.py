@@ -204,6 +204,7 @@ def test_ugs_editor_bundle_matches_its_receipt():
         name_set = set(names)
         assert len(names) == len({name.casefold() for name in names})
         assert "Engine/Build/PrecompiledBinaries.txt" in names
+        assert "Engine/Binaries/Win64/UnrealEditor.uclasses" in names
         assert "Engine/Binaries/DotNET/SwarmAgent.exe" in names
         assert "Engine/Binaries/DotNET/AutomationTool/AutomationTool.dll" in names
         for executable in (
@@ -238,6 +239,7 @@ def test_ugs_editor_bundle_matches_its_receipt():
                 ".ipdb",
                 ".iobj",
                 ".map",
+                ".objpaths",
                 ".dbg",
                 ".sym",
                 ".obj",
@@ -259,6 +261,11 @@ def test_ugs_editor_bundle_matches_its_receipt():
                 for module, binary in manifest["Modules"].items():
                     modules.add(module)
                     assert name.rpartition("/")[0] + "/" + binary in name_set
+
+                classes_name = name.removesuffix(".modules") + ".uclasses"
+                if classes_name in name_set:
+                    classes = json.loads(archive.read(classes_name))
+                    assert classes["BuildId"] == manifest["BuildId"]
 
         expected = os.environ.get("DARKHEPHY_UGS_MODULES", "").split()
         assert modules and modules.issuperset(expected)

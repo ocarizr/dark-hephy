@@ -726,9 +726,10 @@ int package_variant(const UnrealTools &tools, const ResolvedBuild &variant,
 } // namespace
 
 QualifyBuildTarget unreal_build_target_resolver(fs::path root, fs::path project, HostTarget host,
-                                                bool source_setup)
+                                                bool source_setup,
+                                                std::optional<UnrealEngineLifecycle> *inspected_engine)
 {
-    return [root = std::move(root), project = std::move(project), host, source_setup,
+    return [root = std::move(root), project = std::move(project), host, source_setup, inspected_engine,
             discovery = std::optional<UnrealTargetDiscovery>{}](
                const build::BuildSpecification &spec, const ResolvedPackageOptions &package) mutable {
         if (spec.operation == build::BuildOperation::Package)
@@ -739,6 +740,10 @@ QualifyBuildTarget unreal_build_target_resolver(fs::path root, fs::path project,
         if (!discovery)
         {
             discovery = discover_unreal_targets(root, project, host, source_setup);
+            if (inspected_engine)
+            {
+                *inspected_engine = discovery->engine;
+            }
         }
 
         const auto decision = discovery->qualify(spec);

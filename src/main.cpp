@@ -2121,8 +2121,14 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
 #endif
 
     std::optional<InstalledUnreal> installed;
-    const bool has_engine_steps = std::ranges::any_of(
-        plan.steps(), [](const auto &step) { return !step.required_capabilities.empty(); });
+    const auto steps = plan.steps();
+    const bool has_engine_steps = std::ranges::any_of(steps, [&](const auto &step) {
+        return !step.required_capabilities.empty() && !step.editor_bundle &&
+               !ugs_build(steps, static_cast<size_t>(&step - steps.data()) + 1);
+    });
+    const bool isolated_ugs = !has_engine_steps && std::ranges::any_of(steps, [](const auto &step) {
+        return step.editor_bundle.has_value();
+    });
     if (has_engine_steps)
     {
         if (environment.engine_setup.empty())
@@ -2250,7 +2256,10 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
 
     const auto inspect_source = [&] {
         require_machine_recovery_clear();
-        return inspect_source_handoff(o, file, plan, reinspect_unreal_source(*source_engine, plan.host()));
+        // The isolated producer revalidates its source itself. This check refreshes the machine requirements.
+        return inspect_source_handoff(o, file, plan,
+                                      isolated_ugs ? *source_engine
+                                                   : reinspect_unreal_source(*source_engine, plan.host()));
     };
     stop_if_cancelled();
     if (source_engine && environment.recipe_version)
@@ -2855,7 +2864,8 @@ int dispatch(const Options &o)
             discovery = unreal_build_target_resolver(
                 require_engine_root(o), unreal_project(o, file.engine), host,
                 source_setup_requested || ugs_requested ||
-                    (o.command != Command::Run && source_recipe_engine() != nullptr));
+                    (o.command != Command::Run && source_recipe_engine() != nullptr),
+                ugs_requested ? &engine : nullptr);
         }
 
         return discovery(spec, package);
