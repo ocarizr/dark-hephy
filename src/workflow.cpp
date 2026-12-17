@@ -208,6 +208,7 @@ Capability operation_capability(Operation operation)
     switch (operation)
     {
     case Operation::BuildEditor:
+    case Operation::EditorBundle:
         return Capability::EditorBuild;
     case Operation::Validate:
         return Capability::AssetValidation;
@@ -771,6 +772,40 @@ SecretBinding bind_secret(const Definition &file, const Step &step)
     return bind_secret(file, *step.secret_input);
 }
 
+size_t editor_bundle_build(const Definition &file, const std::vector<Step> &steps, size_t index,
+                           HostTarget host)
+{
+    const auto &bundle = steps.at(index);
+    const auto prior = std::span(steps).first(index);
+    const auto producer = std::ranges::find_if(prior.rbegin(), prior.rend(), [](const auto &step) {
+        return step.operation == Operation::Build || step.operation == Operation::BuildEditor ||
+               step.operation == Operation::EditorBundle;
+    });
+    if (!bundle.editor_bundle || file.edition != DefinitionEdition::Format2 ||
+        file.engine.provider != "unreal" || host != HostTarget::Windows || producer == prior.rend() ||
+        producer->operation != Operation::Build || prior.front().operation == Operation::Setup)
+    {
+        throw std::invalid_argument(
+            at_source(bundle.source, "UGS bundles require a preceding Windows Development Unreal Editor "
+                                     "build without in-place setup"));
+    }
+
+    const auto variant = bind_build_request(*producer, host);
+    if (variant.role != build::BuildRole::Editor ||
+        variant.configuration != build::BuildConfiguration::Development)
+    {
+        throw std::invalid_argument(at_source(
+            bundle.source, "UGS bundles require a preceding Windows Development Unreal Editor build"));
+    }
+
+    if (bundle.editor_bundle->name)
+    {
+        artifacts::validate_logical_name(bundle.editor_bundle->name->value);
+    }
+
+    return static_cast<size_t>(std::distance(producer, prior.rend()));
+}
+
 void validate_workflow_steps(const Definition &file, const std::vector<Step> &steps, HostTarget host)
 {
     size_t package_step = 0;
@@ -795,6 +830,10 @@ void validate_workflow_steps(const Definition &file, const std::vector<Step> &st
             const auto *package = package_step ? &steps[package_step - 1] : nullptr;
             require_game_package_producer(step, package);
             bind_archive_publication(step, package, store == file.stores.end() ? nullptr : &store->second);
+        }
+        else if (step.operation == Operation::EditorBundle)
+        {
+            editor_bundle_build(file, steps, index, host);
         }
         else if (step.operation == Operation::ConsumeSecret)
         {
@@ -1268,6 +1307,36 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
         {
             resolve_package_name(step, file.engine, *resolved.build, options.inspect_package_naming,
                                  resolved.package);
+        }
+
+        if (step.operation == Operation::EditorBundle)
+        {
+            const auto ordinal = editor_bundle_build(file, steps, result.resolved_steps.size(), host);
+            if (!result.resolved_steps.at(ordinal - 1).build->target)
+            {
+                throw std::invalid_argument(
+                    at_source(step.source, "UGS editor target qualification is unavailable"));
+            }
+
+            const auto bundle_name = step.editor_bundle->name
+                                         ? step.editor_bundle->name->value
+                                         : path_utf8(from_utf8(file.engine.project).stem()) + "-Editor";
+            artifacts::validate_logical_name(bundle_name);
+            const auto game = build::resolve(build::BuildOperation::Build, {}, host);
+            resolved.editor_bundle =
+                ResolvedEditorBundle{bundle_name, ordinal, options.qualify_build(game, {})};
+            if (!build::valid_target_name(*resolved.editor_bundle->game_target))
+            {
+                throw std::invalid_argument(
+                    at_source(step.source, "UGS game target qualification is unavailable"));
+            }
+
+            if (options.inspect_editor_source)
+            {
+                resolved.editor_bundle->source = options.inspect_editor_source();
+                result.resolved_steps.at(ordinal - 1).build->editor_code_changelist =
+                    resolved.editor_bundle->source->code_change;
+            }
         }
 
         result.resolved_steps.push_back(std::move(resolved));

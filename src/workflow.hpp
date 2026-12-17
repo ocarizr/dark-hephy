@@ -79,6 +79,7 @@ struct ResolvedBuild
 {
     build::BuildSpecification specification;
     std::optional<std::string> target{};
+    std::optional<std::int64_t> editor_code_changelist{};
     build::Identity identity(std::string_view engine) const;
     bool operator==(const ResolvedBuild &) const = default;
 };
@@ -101,6 +102,15 @@ struct PublishEffect
     bool operator==(const PublishEffect &) const = default;
 };
 
+struct ResolvedEditorBundle
+{
+    std::string name;
+    size_t build_step;
+    std::optional<std::string> game_target{};
+    std::optional<source_control::EditorSource> source{};
+    bool operator==(const ResolvedEditorBundle &) const = default;
+};
+
 struct ResolvedStep
 {
     Operation operation;
@@ -109,6 +119,7 @@ struct ResolvedStep
     std::optional<PublishEffect> publish{};
     std::optional<ResolvedBuild> build{};
     std::optional<SecretBinding> secret{};
+    std::optional<ResolvedEditorBundle> editor_bundle{};
     bool operator==(const ResolvedStep &) const = default;
 };
 
@@ -210,6 +221,7 @@ struct PlanningOptions
     PlanningScope scope = PlanningScope::Definition;
     FindMachineInstallation find_machine_installation{};
     InspectPackageNaming inspect_package_naming{};
+    std::function<source_control::EditorSource()> inspect_editor_source{};
 };
 
 struct PlannedDependency

@@ -3,15 +3,14 @@
 import hashlib
 import json
 import os
-from pathlib import Path
 import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
-
 from perforce_engine_import import REVISION, SCHEMA, inventory
 
 
@@ -25,10 +24,12 @@ def test_import_tree_has_a_stable_allowlist_and_reports_review_paths():
         + tree_row("Build/Script.sh", "100755")
         + tree_row("Source/Unsupported@Name.txt")
         + tree_row("DerivedDataCache/Artifact.txt")
+        + tree_row("Source/Developer/DerivedDataCache/DerivedDataCache.Build.cs")
     )
     assert [(blob.path, blob.mode) for blob in blobs] == [
         ("Build/Script.sh", "100755"),
         ("Source/B.cpp", "100644"),
+        ("Source/Developer/DerivedDataCache/DerivedDataCache.Build.cs", "100644"),
     ]
     assert set(exclusions) == {
         "Source/Unsupported@Name.txt",
@@ -78,6 +79,7 @@ def server(tmp_path):
             result = subprocess.run(
                 [p4, "-p", env["P4PORT"], *args],
                 input=form,
+                check=False,
                 capture_output=True,
                 text=True,
                 cwd=tmp_path,
@@ -156,8 +158,20 @@ def test_perforce_plan_and_engine_attestation(server, tmp_path):
     game = workspace / "Game"
     game.mkdir()
     descriptor = game / "Game.uproject"
-    descriptor.write_bytes(b"{}\n")
-    p4("add", "-t", "binary", str(descriptor))
+    descriptor.write_bytes(b'{"FileVersion":3,"Description":"Initial revision"}\n')
+    source = game / "Source"
+    source.mkdir()
+    for name, role in (("Game", "Game"), ("GameEditor", "Editor")):
+        (source / f"{name}.Target.cs").write_text(
+            f"using UnrealBuildTool; public class {name}Target : TargetRules "
+            f"{{ public {name}Target(TargetInfo Target) : base(Target) "
+            f"{{ Type = TargetType.{role}; }} }}\n",
+            encoding="utf-8",
+        )
+
+    runtime = source / "Game.cpp"
+    runtime.write_text("// Initial runtime module\n", encoding="utf-8")
+    p4("add", "-t", "binary", "//fixture-work/Game/...")
     p4("submit", "-d", "Initial code")
 
     def latest(scope):
@@ -206,6 +220,10 @@ def test_perforce_plan_and_engine_attestation(server, tmp_path):
         'format 2\nengine unreal { project = "workspace/Game/Game.uproject" }\n'
         "environment inspection {}\n"
         "pipeline inspect { environment = @inspection validate }\n"
+        "pipeline artists { environment = @inspection build { role = editor configuration = development } "
+        'editor_bundle { format = ugs name = "Editor" } }\n'
+        "pipeline default_artists { build { role = editor configuration = development } "
+        'editor_bundle { format = ugs name = "Editor" } }\n'
         'pipeline named { environment = @inspection package { name = "test-${revision}-${changelist}" } }\n',
         encoding="utf-8",
     )
@@ -222,6 +240,7 @@ def test_perforce_plan_and_engine_attestation(server, tmp_path):
                 workspace,
                 "--json",
             ],
+            check=False,
             capture_output=True,
             text=True,
             cwd=tmp_path,
@@ -311,7 +330,12 @@ def test_perforce_plan_and_engine_attestation(server, tmp_path):
     assert report()["project_source"]["state"] == "modified"
     p4("revert", str(descriptor))
     descriptor.chmod(0o600)
-    descriptor.write_bytes(b'{"changed":true}\n')
+    original_stat = descriptor.stat()
+    original_bytes = descriptor.read_bytes()
+    replacement = original_bytes.replace(b'"FileVersion":3', b'"FileVersion":4')
+    assert replacement != original_bytes and len(replacement) == len(original_bytes)
+    descriptor.write_bytes(replacement)
+    os.utime(descriptor, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
     outside_edit = report()["project_source"]
     assert outside_edit["state"] == "modified", outside_edit
     p4("sync", "-f", str(descriptor))
@@ -320,15 +344,112 @@ def test_perforce_plan_and_engine_attestation(server, tmp_path):
     missing.chmod(0o600)
     missing.unlink()
     assert report()["project_source"]["state"] == "modified"
-    p4("sync", f"//fixture-work/Game/Map.umap#none")
+    p4("sync", "//fixture-work/Game/Map.umap#none")
     env["DARKHEPHY_P4_PROJECT_CHANGE"] = str(project_change)
     assert report()["project_source"]["state"] == "inconsistent"
     env.pop("DARKHEPHY_P4_PROJECT_CHANGE")
     p4("sync", "//fixture-work/Game/...")
 
+    def editor_bundle():
+        return report(pipeline="artists")["steps"][-1]["editor_bundle"]
+
+    original = editor_bundle()
+    assert original["stream_changelist"] == newer_code
+    assert original["code_changelist"] == newer_code
+    assert original["filename"] == "Editor.zip"
+
+    texture = game / "Texture.uasset"
+    texture.write_bytes(b"Blueprint and texture update")
+    p4("add", "-t", "binary", str(texture))
+    p4("submit", "-d", "Content-only update")
+    assert editor_bundle()["code_changelist"] == newer_code
+
+    config = game / "Build" / "UnrealGameSync.ini"
+    config.parent.mkdir()
+    config.write_text(
+        "[Options]\nUseFastModularVersioningV2=1\n"
+        "[//Fixture/Main/Game/Game.uproject]\nZippedBinariesPath=//Fixture/Binaries/Editor.zip\n",
+        encoding="utf-8",
+    )
+    p4("add", "-t", "binary", str(config))
+    p4("submit", "-d", "Configure archive discovery")
+    assert editor_bundle()["code_changelist"] == newer_code
+
+    p4("edit", str(runtime))
+    runtime.write_text("// Changed runtime module\n", encoding="utf-8")
+    p4("submit", "-d", "Game runtime C++")
+    runtime_code = latest(project_scope)
+    assert editor_bundle()["code_changelist"] == runtime_code
+
+    tools = workspace / "Tools"
+    tools.mkdir()
+    helper = tools / "EditorTool.cs"
+    helper.write_text("// Build tool\n", encoding="utf-8")
+    p4("add", "-t", "binary", str(helper))
+    p4("submit", "-d", "Stream-wide editor tool")
+    assert editor_bundle()["code_changelist"] == latest("//Fixture/Main/...")
+    assert editor_bundle()["filename"] == original["filename"]
+
+    p4("sync", f"//fixture-work/...@{imported_change}")
+    older = editor_bundle()
+    assert older["stream_changelist"] == imported_change
+    assert older["code_changelist"] == imported_change
+    assert older["filename"] == original["filename"]
+    p4("sync", "//fixture-work/Tools/...")
+    mixed = invoke(pipeline="artists")
+    assert mixed.returncode == 3
+    assert "complete, clean submitted stream snapshot" in mixed.stderr
+    p4("sync", f"//fixture-work/...@{imported_change}")
+
+    p4("sync", "//fixture-work/...")
+    supplement = "Source/Developer/DerivedDataCache/DerivedDataCache.Build.cs"
+    supplement_bytes = b"// Restored pinned code\n"
+    restored = workspace / "Engine" / supplement
+    restored.parent.mkdir(parents=True)
+    restored.write_bytes(supplement_bytes)
+    p4("add", "-t", "binary", str(restored))
+    p4("submit", "-d", "Additional pinned Engine source")
+    restored_change = latest("//Fixture/Main/Engine/...")
+    assert "source_revision" not in report()["engine_lifecycle"]
+
+    def bind_import(bytes_):
+        manifest.write_bytes(bytes_)
+        env["DARKHEPHY_P4_IMPORT_SHA256"] = hashlib.sha256(bytes_).hexdigest()
+
+    combined = (
+        f"darkhephy-engine-import-v2\n{REVISION}\n{env['P4PORT']}\n"
+        f"//Fixture/Main/Engine/\n{restored_change}\n"
+    )
+    for relative, payload in sorted(
+        (engine_paths | {supplement: supplement_bytes}).items()
+    ):
+        change = restored_change if relative == supplement else imported_change
+        combined += f"{hashlib.sha256(payload).hexdigest()}\t-\t{change}\t{relative}\n"
+
+    bind_import(combined.encode())
+    assert report()["engine_lifecycle"]["import_changelist"] == restored_change
+    assert editor_bundle()["code_changelist"] == restored_change
+    default_recipe = report(pipeline="default_artists")
+    assert default_recipe["engine_lifecycle"]["source_revision"] == REVISION
+    assert default_recipe["engine_lifecycle"]["import_changelist"] == restored_change
+    assert "has no source recipe" not in json.dumps(default_recipe)
+    bind_import(
+        combined.replace(f"\t{imported_change}\t", f"\t{restored_change}\t").encode()
+    )
+    assert "source_revision" not in report()["engine_lifecycle"]
+    bind_import(combined.encode())
+
     tampered = (
         workspace / "Engine/Source/Programs/UnrealBuildTool/UnrealBuildTool.csproj"
     )
+    untracked_engine = restored.parent / "Untracked.cpp"
+    untracked_engine.write_bytes(b"// Unknown engine input\n")
+    assert invoke(pipeline="artists").returncode == 3
+    untracked_engine.unlink()
+
     tampered.chmod(0o600)
     tampered.write_bytes(b"<Project><!-- changed --></Project>")
     assert "source_revision" not in report()["engine_lifecycle"]
+    rejected = invoke(pipeline="artists")
+    assert rejected.returncode == 3
+    assert "local content differs from attested evidence" in rejected.stderr

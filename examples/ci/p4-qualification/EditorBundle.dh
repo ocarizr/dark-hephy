@@ -1,0 +1,12 @@
+format 2
+
+parameter harbor_project { type = string default = "HarborGame/HarborGame.uproject" }
+
+engine unreal {
+    project = $harbor_project
+}
+
+pipeline artists {
+    build { role = editor configuration = development }
+    editor_bundle { format = ugs name = "Editor" }
+}

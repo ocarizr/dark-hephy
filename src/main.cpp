@@ -740,6 +740,11 @@ void print_build(const ResolvedBuild &resolved, bool json)
             std::cout << ",\"target\":" << json_string(*resolved.target);
         }
 
+        if (resolved.editor_code_changelist)
+        {
+            std::cout << ",\"editor_code_changelist\":" << *resolved.editor_code_changelist;
+        }
+
         std::cout << '}';
     }
     else
@@ -948,6 +953,16 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
                 print_content_policy(*step.package.content_policy, !step.package.scenes.empty(), false);
             }
 
+            if (const auto &bundle = step.editor_bundle)
+            {
+                std::cout << " ugs build step " << bundle->build_step << " -> "
+                          << artifacts::zip_filename(bundle->name);
+                if (bundle->source)
+                {
+                    std::cout << " (code CL " << bundle->source->code_change << ')';
+                }
+            }
+
             if (step.package.archive)
             {
                 std::cout << " -> " << artifacts::zip_export_directory << '/'
@@ -1024,6 +1039,19 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
             step.package.content_policy)
         {
             print_package_options(step.package);
+        }
+
+        if (const auto &bundle = step.editor_bundle)
+        {
+            std::cout << ",\"editor_bundle\":{\"format\":\"ugs\",\"build_step\":" << bundle->build_step
+                      << ",\"filename\":" << artifacts::json_string(artifacts::zip_filename(bundle->name));
+            if (bundle->source)
+            {
+                std::cout << ",\"stream_changelist\":" << bundle->source->stream_change
+                          << ",\"code_changelist\":" << bundle->source->code_change;
+            }
+
+            std::cout << '}';
         }
 
         if (step.publish)
@@ -1111,6 +1139,14 @@ fs::path unreal_project(const Options &o, const EngineResource &resource)
     return o.file.parent_path() / dh::from_utf8(resource.project);
 }
 
+const ResolvedEditorBundle *ugs_build(std::span<const ResolvedStep> steps, size_t ordinal)
+{
+    const auto matching = std::ranges::find_if(steps, [ordinal](const auto &step) {
+        return step.editor_bundle && step.editor_bundle->build_step == ordinal;
+    });
+    return matching == steps.end() ? nullptr : &*matching->editor_bundle;
+}
+
 std::string source_operation_blocker(const UnrealEngineLifecycle &engine, std::span<const ResolvedStep> steps)
 {
     if (engine.distribution != UnrealBuildDistribution::SourceBuilt)
@@ -1121,6 +1157,11 @@ std::string source_operation_blocker(const UnrealEngineLifecycle &engine, std::s
     std::string result;
     for (const auto &step : steps)
     {
+        if (ugs_build(steps, static_cast<size_t>(&step - steps.data()) + 1))
+        {
+            continue;
+        }
+
         const auto operation = step.operation;
         const std::string *blocker = nullptr;
         if (operation == Operation::Package)
@@ -1292,12 +1333,25 @@ EnvironmentInspection inspect_workflow_environment(const Options &o, const Defin
     const auto source_probe_scope = o.managed_setup_only && provisioning::has_machine_install_authority()
                                         ? UnrealSourceProbeScope::MachineHandoff
                                         : UnrealSourceProbeScope::Worker;
+    const bool isolated_ugs =
+        std::ranges::any_of(selected.steps,
+                            [](const auto &step) { return step.editor_bundle.has_value(); }) &&
+        std::ranges::all_of(selected.steps, [&](const auto &step) {
+            return step.required_capabilities.empty() || step.editor_bundle ||
+                   ugs_build(selected.steps, static_cast<size_t>(&step - selected.steps.data()) + 1);
+        });
     for (const auto &entry : require_resolved(resolution))
     {
         const auto &id = entry.first;
         const auto &requirement = entry.second;
         const auto from_engine = std::ranges::any_of(
             requirement.sources, [&](const auto &source) { return source.recipe == engine_default; });
+        if (source_engine && from_engine && isolated_ugs && !unreal_source_machine_component(id))
+        {
+            // The UGS producer provisions checkout tools inside the isolated build copy.
+            continue;
+        }
+
         const auto observe = [&] {
             if (!from_engine)
             {
@@ -2067,8 +2121,14 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
 #endif
 
     std::optional<InstalledUnreal> installed;
-    const bool has_engine_steps = std::ranges::any_of(
-        plan.steps(), [](const auto &step) { return !step.required_capabilities.empty(); });
+    const auto steps = plan.steps();
+    const bool has_engine_steps = std::ranges::any_of(steps, [&](const auto &step) {
+        return !step.required_capabilities.empty() && !step.editor_bundle &&
+               !ugs_build(steps, static_cast<size_t>(&step - steps.data()) + 1);
+    });
+    const bool isolated_ugs = !has_engine_steps && std::ranges::any_of(steps, [](const auto &step) {
+        return step.editor_bundle.has_value();
+    });
     if (has_engine_steps)
     {
         if (environment.engine_setup.empty())
@@ -2196,7 +2256,10 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
 
     const auto inspect_source = [&] {
         require_machine_recovery_clear();
-        return inspect_source_handoff(o, file, plan, reinspect_unreal_source(*source_engine, plan.host()));
+        // The isolated producer revalidates its source itself. This check refreshes the machine requirements.
+        return inspect_source_handoff(o, file, plan,
+                                      isolated_ugs ? *source_engine
+                                                   : reinspect_unreal_source(*source_engine, plan.host()));
     };
     stop_if_cancelled();
     if (source_engine && environment.recipe_version)
@@ -2211,8 +2274,10 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
     }
 
     UnrealProcessContext process{{}, cancellation_requested};
+    std::map<size_t, artifacts::VerifiedProduct> editor_builds;
     const auto qualify_step = [&](const ResolvedStep &step) {
-        if (step.build && step.build->target)
+        if (step.build && step.build->target &&
+            !ugs_build(plan.steps(), static_cast<size_t>(&step - plan.steps().data()) + 1))
         {
             const auto qualify =
                 unreal_build_target_resolver(installed->tools.root, installed->project, plan.host());
@@ -2236,6 +2301,37 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
         }
 
         auto product = out / (step_directory_prefix + std::to_string(index));
+#ifdef _WIN32
+        if (const auto *bundle = ugs_build(plan.steps(), index))
+        {
+            std::cout << name << " -> " << product << std::endl;
+            editor_builds.emplace(index, unreal_detail::build_ugs_editor(
+                                             require_engine_root(o), unreal_project(o, plan.engine()),
+                                             *step.build, *bundle, product, process, stop_if_cancelled));
+            return 0;
+        }
+
+        if (const auto &bundle = step.editor_bundle)
+        {
+            if (!bundle->source ||
+                source_control::inspect_ugs_source(unreal_project(o, plan.engine()),
+                                                   require_engine_root(o)) != *bundle->source)
+            {
+                throw std::runtime_error("UGS source changed after the editor build");
+            }
+
+            const auto &verified = editor_builds.at(bundle->build_step);
+            const auto archive =
+                artifacts::export_zip(verified, product / artifacts::zip_export_directory, stop_if_cancelled);
+            std::ofstream receipt(product / "editor-bundle.json", std::ios::binary);
+            receipt.exceptions(std::ios::badbit | std::ios::failbit);
+            receipt << artifacts::editor_bundle_receipt(verified, archive);
+            receipt.close();
+            std::cout << name << " -> " << archive.path << std::endl;
+            return 0;
+        }
+#endif
+
         if (step.publish)
         {
             OperatorProfile current(std::getenv(profile_environment));
@@ -2737,6 +2833,10 @@ int dispatch(const Options &o)
     const auto *source_report = project_source.perforce ? &*project_source.perforce : nullptr;
     std::optional<UnrealEngineLifecycle> engine;
     const auto pipeline = file.pipelines.find(o.name);
+    const bool ugs_requested =
+        pipeline != file.pipelines.end() && std::ranges::any_of(pipeline->second.steps, [](const auto &step) {
+            return step.operation == Operation::EditorBundle;
+        });
     const bool source_setup_requested = supports_unreal_source_setup(host) &&
                                         pipeline != file.pipelines.end() && !pipeline->second.steps.empty() &&
                                         pipeline->second.steps.front().operation == Operation::Setup;
@@ -2757,13 +2857,26 @@ int dispatch(const Options &o)
 
         return engine->distribution == UnrealBuildDistribution::SourceBuilt ? &*engine : nullptr;
     };
+    std::optional<source_control::EditorSource> editor_source;
+    const auto verified_editor_source = [&]() -> const source_control::EditorSource & {
+        if (!editor_source)
+        {
+            editor_source =
+                source_control::inspect_ugs_source(unreal_project(o, file.engine), require_engine_root(o));
+        }
+
+        return *editor_source;
+    };
     QualifyBuildTarget discovery;
     const auto qualify = [&](const build::BuildSpecification &spec, const ResolvedPackageOptions &package) {
         if (!discovery)
         {
             discovery = unreal_build_target_resolver(
                 require_engine_root(o), unreal_project(o, file.engine), host,
-                source_setup_requested || (o.command != Command::Run && source_recipe_engine() != nullptr));
+                source_setup_requested || ugs_requested ||
+                    (o.command != Command::Run && source_recipe_engine() != nullptr),
+                ugs_requested ? &engine : nullptr,
+                ugs_requested ? std::optional{verified_editor_source().engine} : std::nullopt);
         }
 
         return discovery(spec, package);
@@ -2775,9 +2888,10 @@ int dispatch(const Options &o)
         });
         if (legacy_package != selected.steps.end() && !engine_root(o).empty())
         {
-            const auto metadata = discover_unreal_targets(
-                require_engine_root(o), unreal_project(o, file.engine), selected.host,
-                source_setup_requested || (o.command != Command::Run && source_recipe_engine() != nullptr));
+            const auto metadata =
+                discover_unreal_targets(require_engine_root(o), unreal_project(o, file.engine), selected.host,
+                                        source_setup_requested || ugs_requested ||
+                                            (o.command != Command::Run && source_recipe_engine() != nullptr));
             const auto decision = metadata.qualify(legacy_package->build->specification);
             if (decision.eligibility == UnrealTargetEligibility::Ambiguous)
             {
@@ -2887,9 +3001,10 @@ int dispatch(const Options &o)
 
         if (needs(BuildContextVariable::Target) && !build.target && !engine_root(o).empty())
         {
-            const auto discovery = discover_unreal_targets(
-                require_engine_root(o), unreal_project(o, file.engine), host,
-                source_setup_requested || (o.command != Command::Run && source_recipe_engine() != nullptr));
+            const auto discovery =
+                discover_unreal_targets(require_engine_root(o), unreal_project(o, file.engine), host,
+                                        source_setup_requested || ugs_requested ||
+                                            (o.command != Command::Run && source_recipe_engine() != nullptr));
             const auto selected = discovery.qualify(build.specification);
             if (selected.target)
             {
@@ -2909,7 +3024,8 @@ int dispatch(const Options &o)
                                      return provisioning::preview_machine_install(
                                          component, required, profile ? profile->machine_install : no_policy);
                                  },
-                             .inspect_package_naming = package_naming};
+                             .inspect_package_naming = package_naming,
+                             .inspect_editor_source = verified_editor_source};
     if (named_doctor)
     {
         planning.scope = PlanningScope::Workflow;

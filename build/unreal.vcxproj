@@ -9,6 +9,7 @@
     <ClInclude Include="../src/perforce_source.hpp" />
     <ClCompile Include="../src/perforce_source.cpp" />
     <ClCompile Include="../src/unreal_build.cpp" />
+    <ClCompile Include="../src/unreal_editor_bundle_windows.cpp" />
     <ClInclude Include="../src/unreal_targets.hpp" />
     <ClInclude Include="../src/unreal_target_metadata.hpp" />
     <ClCompile Include="../src/unreal_targets.cpp" />

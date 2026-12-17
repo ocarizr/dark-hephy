@@ -415,6 +415,66 @@ pipeline build_only { build }
         Assert::IsTrue(artifact::measure(latest) == release_latest);
     }
 
+    TEST_METHOD(UgsReuseRequiresVerifiedMatchingArchivesAndCodeInputs)
+    {
+        Fixture fixture;
+        auto manifest = fixture.product.manifest;
+        manifest.product = artifact::EditorBundle{};
+        manifest.strict_game.reset();
+        manifest.logical_name = "Editor";
+        auto &origin = manifest.origin;
+        origin.build->role = dh::build::BuildRole::Editor;
+        origin.source_provider = artifact::SourceProvider::Perforce;
+        origin.source_changelist = 3;
+        origin.source_revision = "3";
+        origin.engine_revision = "fixture";
+        origin.engine_import_changelist = 6;
+        origin.engine_import_sha256 = std::string(64, 'a');
+        origin.engine_build_changelist = 6;
+        origin.editor_code_changelist = 6;
+        origin.stream_changelist = 6;
+        origin.editor_stream_sha256 = std::string(64, 'b');
+        origin.editor_inputs_sha256 = std::string(64, 'c');
+        const auto build = [&] {
+            return artifact::testing::ProductFixture::verified(manifest, fixture.stage);
+        };
+
+        const auto first = build();
+        const auto original = artifact::export_zip(first, fixture.root / "first");
+        const artifact::VerifiedEditorArchive previous{first, original};
+        Assert::IsTrue(artifact::editor_archive_update(previous, {}) ==
+                       artifact::EditorArchiveDecision::Publish);
+
+        origin.source_changelist = 7;
+        origin.source_revision = "7";
+        origin.stream_changelist = 7;
+        const auto content = build();
+        const auto second = artifact::export_zip(content, fixture.root / "second");
+        Assert::IsTrue(original.path.filename() == second.path.filename());
+        Assert::IsTrue(artifact::editor_archive_update({content, second}, previous) ==
+                       artifact::EditorArchiveDecision::Reuse);
+
+        origin.editor_inputs_sha256 = std::string(64, 'd');
+        const auto conflict = build();
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { artifact::editor_archive_update({conflict, second}, previous); });
+
+        origin.source_revision = "8";
+        origin.source_changelist = 8;
+        origin.stream_changelist = 8;
+        origin.engine_build_changelist = 8;
+        origin.editor_code_changelist = 8;
+        const auto code = build();
+        const auto third = artifact::export_zip(code, fixture.root / "third");
+        Assert::IsTrue(artifact::editor_archive_update({code, third}, previous) ==
+                       artifact::EditorArchiveDecision::Publish);
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { artifact::editor_archive_update(previous, artifact::VerifiedEditorArchive{code, third}); });
+        write(original.path, "corrupt");
+        Assert::ExpectException<std::runtime_error>(
+            [&] { artifact::editor_archive_update({code, third}, previous); });
+    }
+
     TEST_METHOD(PublishesArchiveToDirectory)
     {
         Fixture fixture;

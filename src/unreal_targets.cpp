@@ -418,7 +418,8 @@ std::string missing_tools(const std::vector<std::string> &missing)
     return result;
 }
 
-UnrealEngineLifecycle inspect_lifecycle(const fs::path &root, HostTarget host, const NativePlatform &platform)
+UnrealEngineLifecycle inspect_lifecycle(const fs::path &root, HostTarget host, const NativePlatform &platform,
+                                        const source_control::EngineImport *verified_import = nullptr)
 {
     UnrealEngineLifecycle evidence;
     evidence.root = root;
@@ -473,7 +474,12 @@ UnrealEngineLifecycle inspect_lifecycle(const fs::path &root, HostTarget host, c
     }
 
     const bool source = evidence.distribution == UnrealBuildDistribution::SourceBuilt;
-    if (source)
+    if (source && verified_import)
+    {
+        evidence.perforce_import = *verified_import;
+        evidence.source_revision = verified_import->revision;
+    }
+    else if (source)
     {
         try
         {
@@ -496,7 +502,10 @@ UnrealEngineLifecycle inspect_lifecycle(const fs::path &root, HostTarget host, c
         {
             evidence.source_blocker = error.what();
         }
+    }
 
+    if (source)
+    {
         const auto generated = host == HostTarget::Windows ? root / source_solution
                                : host == HostTarget::Linux ? root / "Makefile"
                                                            : root / "UE5.xcworkspace";
@@ -607,10 +616,11 @@ UnrealEngineLifecycle inspect_lifecycle(const fs::path &root, HostTarget host, c
     return evidence;
 }
 
-EngineEvidence inspect_engine(const fs::path &root, HostTarget host, const NativePlatform &platform)
+EngineEvidence inspect_engine(const fs::path &root, HostTarget host, const NativePlatform &platform,
+                              const source_control::EngineImport *verified_import)
 {
     EngineEvidence evidence;
-    evidence.lifecycle = inspect_lifecycle(root, host, platform);
+    evidence.lifecycle = inspect_lifecycle(root, host, platform, verified_import);
     evidence.blocker = evidence.lifecycle.metadata_blocker;
     if (evidence.lifecycle.distribution == UnrealBuildDistribution::Installed)
     {
@@ -1124,11 +1134,12 @@ std::string_view unreal_engine_state_name(UnrealEngineState state)
 }
 
 UnrealTargetDiscovery discover_unreal_targets(const fs::path &engine_root, const fs::path &project,
-                                              HostTarget host, bool source_setup)
+                                              HostTarget host, bool source_setup,
+                                              const source_control::EngineImport *verified_import)
 {
     const auto platform = native_platform(host);
     const auto target_platform = resolve(BuildOperation::Build, {}, host).platform;
-    auto engine = inspect_engine(engine_root, host, platform);
+    auto engine = inspect_engine(engine_root, host, platform, verified_import);
     const auto project_evidence = inspect_project(project);
     UnrealTargetDiscovery discovery{
         host, engine.lifecycle.distribution, project_evidence.kind, {}, {}, engine.lifecycle};

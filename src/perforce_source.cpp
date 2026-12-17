@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <ranges>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #ifdef _WIN32
@@ -90,11 +91,12 @@ constexpr auto endpoint_characters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnop
 constexpr auto reserved_path_characters = "\\:*?\"<>|%@#";
 constexpr auto lower_hex = "0123456789abcdef";
 constexpr auto small_command_timeout_ms = 15000u;
-constexpr auto inventory_timeout_ms = 180000u;
+constexpr auto inventory_timeout_ms = 600000u;
 constexpr size_t small_output_limit = 1024 * 1024;
 constexpr size_t inventory_limit = 128 * small_output_limit;
 constexpr auto engine_commit = "3eff67728f3af055923319b71972e86b39cc77bd";
 constexpr auto import_schema = "darkhephy-engine-import-v1";
+constexpr auto multi_change_import_schema = "darkhephy-engine-import-v2";
 constexpr auto perforce_empty = "17";
 constexpr auto unused_config = ".darkhephy-unused-p4-config";
 constexpr std::string_view code_extensions[]{
@@ -407,7 +409,8 @@ class Client
                                         static_cast<size_t>(end - contents.begin()));
         if (exit_code != 0 || invalid_utf8(response))
         {
-            fail("Perforce read failed, timed out or exceeded its response limit");
+            throw EvidenceError("Perforce " + command.front() +
+                                " read failed, timed out or exceeded its response limit");
         }
 
         auto result = parse_response(response, keys, allow_empty);
@@ -523,17 +526,57 @@ Revisions submitted(const Client &client, const Scope &scope, std::int64_t chang
     return expected;
 }
 
-bool dirty(const Client &client, const Scope &scope)
+bool dirty(const Client &client, const Scope &scope, const std::vector<std::string> &compare)
 {
     const auto path = scope.client + "...";
-    const auto have = path + "#have";
-    return !client.read({"opened", path}, {"depotFile"}, true).empty() ||
-           !client.read({"diff", "-se", have}, {"depotFile", "clientFile"}, true, inventory_limit).empty() ||
-           !client.read({"diff", "-sd", have}, {"depotFile", "clientFile"}, true, inventory_limit).empty() ||
-           !client
-                .read({"reconcile", "-n", "-a", "-I", path}, {"depotFile", "clientFile"}, true,
-                      inventory_limit)
-                .empty();
+    if (!client.read({"opened", path}, {"depotFile"}, true).empty() ||
+        !client
+             .read({"reconcile", "-n", "-a", "-I", path}, {"depotFile", "clientFile"}, true, inventory_limit)
+             .empty())
+    {
+        return true;
+    }
+
+    if (compare.empty())
+    {
+        return false;
+    }
+
+    std::vector<std::string> args{"diff", "-se"};
+    args.insert(args.end(), compare.begin(), compare.end());
+    if (!client.read(args, {"depotFile", "clientFile"}, true, inventory_limit).empty())
+    {
+        return true;
+    }
+
+    args[1] = "-sd";
+    return !client.read(args, {"depotFile", "clientFile"}, true, inventory_limit).empty();
+}
+
+bool dirty(const Client &client, const Scope &scope)
+{
+    return dirty(client, scope, {scope.client + "...#have"});
+}
+
+std::vector<std::string> non_engine_comparisons(const Scope &stream, const Scope &engine,
+                                                const Revisions &have)
+{
+    std::set<std::string> paths;
+    for (const auto &[name, _] : have)
+    {
+        if (name.starts_with(engine.depot))
+        {
+            continue;
+        }
+
+        const auto relative = std::string_view(name).substr(stream.depot.size());
+        const auto separator = relative.find('/');
+        const auto spec = separator == relative.npos ? std::string(relative)
+                                                     : std::string(relative.substr(0, separator + 1)) + "...";
+        paths.emplace(stream.client + spec + "#have");
+    }
+
+    return {paths.begin(), paths.end()};
 }
 
 std::optional<std::int64_t> code_change(const Client &client, const Scope &scope, std::int64_t change)
@@ -571,6 +614,55 @@ bool ugs_configuration(const Revisions &have)
         const auto slash = row.first.rfind('/');
         return _stricmp(row.first.c_str() + slash + 1, "UnrealGameSync.ini") == 0;
     });
+}
+
+// UE 5.9 classifies changes before the consumer applies its local version-file mode.
+bool has_unsupported_ugs_settings(const fs::path &path)
+{
+    const auto text = unreal_target_metadata::read(path);
+    if (text.size() > small_output_limit || invalid_utf8(text) || text.find('\0') != text.npos)
+    {
+        fail("Cannot verify UnrealGameSync configuration");
+    }
+
+    std::istringstream file(text);
+    std::string line;
+    while (std::getline(file, line))
+    {
+        const auto begin = line.find_first_not_of(" \t\r");
+        const auto equals = line.find('=');
+        if (begin == line.npos || line[begin] == ';' || equals == line.npos)
+        {
+            continue;
+        }
+
+        auto key = line.substr(begin, equals - begin);
+        std::erase_if(
+            key, [](char character) { return character == '+' || character == ' ' || character == '\t'; });
+        if (_stricmp(key.c_str(), "CodeFilter") == 0 || _stricmp(key.c_str(), "UEFNFilter") == 0)
+        {
+            return true;
+        }
+
+        if (_stricmp(key.c_str(), "VersionToLastCodeChange") == 0)
+        {
+            auto value = line.substr(equals + 1);
+            std::erase_if(value, [](char character) {
+                return character == ' ' || character == '\t' || character == '\r';
+            });
+            if (value != "1" && _stricmp(value.c_str(), "true") != 0)
+            {
+                return true;
+            }
+        }
+    }
+
+    if (!file.eof())
+    {
+        fail("Cannot read UnrealGameSync configuration");
+    }
+
+    return false;
 }
 
 bool digest(std::string_view text)
@@ -616,7 +708,13 @@ void check_import(const ImportManifest &manifest, const Client &client, const fs
             fail("Perforce engine import manifest does not match the selected source");
         }
     };
-    require(import_schema);
+    std::getline(lines, line);
+    const bool multi_change = line == multi_change_import_schema;
+    if (!multi_change && line != import_schema)
+    {
+        fail("Unsupported Perforce engine import manifest");
+    }
+
     require(engine_commit);
     require(client.port);
     require(engine.depot);
@@ -633,11 +731,29 @@ void check_import(const ImportManifest &manifest, const Client &client, const fs
             fail("Invalid Perforce engine import manifest row");
         }
 
-        const auto relative = std::string_view(line).substr(tab + 3);
+        auto relative = std::string_view(line).substr(tab + 3);
+        auto submitted_at = change;
+        if (multi_change)
+        {
+            const auto separator = relative.find('\t');
+            if (separator == relative.npos)
+            {
+                fail("Missing Perforce engine import file changelist");
+            }
+
+            submitted_at = number(relative.substr(0, separator));
+            if (submitted_at <= 0 || submitted_at > change)
+            {
+                fail("Perforce engine import file changelist is outside the attested snapshot");
+            }
+
+            relative.remove_prefix(separator + 1);
+        }
+
         const auto entry = have.find(engine.depot + std::string(relative));
         const auto local = root / "Engine" / from_utf8(relative);
         if (relative.empty() || invalid_utf8(relative) || relative <= previous || entry == have.end() ||
-            entry->second.change != change || entry->second.number != 1 ||
+            entry->second.change != submitted_at || entry->second.number != 1 ||
             entry->second.type != (line[tab + 1] == 'x' ? "binary+x" : "binary") ||
             !artifacts::contains_physical_path(root / "Engine", fs::canonical(local)) ||
             artifacts::measure(local).sha256 != hash)
@@ -790,6 +906,113 @@ std::optional<EngineImport> inspect_perforce_engine(const fs::path &root)
 #else
     static_cast<void>(root);
     throw std::runtime_error("Perforce engine source inspection requires a Windows worker");
+#endif
+}
+
+EditorSource inspect_ugs_source(const fs::path &project, const fs::path &root)
+{
+#ifdef _WIN32
+    try
+    {
+        const Client client;
+        if (!fs::equivalent(client.root, root) || !in_workspace(project))
+        {
+            fail("UGS requires the engine and project in one verified Perforce stream root");
+        }
+
+        const auto stream = scope(client, root);
+        require_read_scope(client, stream);
+        const auto have = synced(client, stream);
+        if (have.empty())
+        {
+            fail("UGS requires a complete synced stream");
+        }
+
+        const auto project_evidence = inspect_perforce_project(project);
+        if (project_evidence.state != State::Verified)
+        {
+            fail("UGS requires a verified synced project");
+        }
+
+        const auto engine_scope = scope(client, root / "Engine");
+        const auto compare = non_engine_comparisons(stream, engine_scope, have);
+        const auto bound = setting("DARKHEPHY_P4_UGS_CHANGE");
+        const auto change = bound.empty() ? latest_have(have) : number(bound);
+        const auto latest = client.one(
+            {"changes", "-s", "submitted", "-m", "1", stream.depot + "...@1," + std::to_string(change)},
+            {"change", "status"});
+        if (field(latest, "status") != "submitted" || number(field(latest, "change")) != change ||
+            (project_evidence.change && *project_evidence.change > change) ||
+            have != submitted(client, stream, change) || dirty(client, stream, compare))
+        {
+            fail("UGS requires a complete, clean submitted stream snapshot");
+        }
+
+        for (const auto &[path, revision] : have)
+        {
+            static_cast<void>(revision);
+            const auto relative = from_utf8(std::string_view(path).substr(stream.depot.size()));
+            if (_wcsicmp(relative.filename().c_str(), L"UnrealGameSync.ini") == 0 &&
+                has_unsupported_ugs_settings(root / relative))
+            {
+                fail("UGS editor bundles require default code classification and code-based versioning");
+            }
+        }
+
+        client.check_mapping(root / "Engine/Build/Build.version");
+        Revisions engine_have;
+        for (auto entry = have.lower_bound(engine_scope.depot);
+             entry != have.end() && entry->first.starts_with(engine_scope.depot); ++entry)
+        {
+            engine_have.insert(*entry);
+        }
+
+        if (engine_have.empty())
+        {
+            fail("UGS requires the complete pinned Engine import");
+        }
+
+        const auto engine_change = latest_have(engine_have);
+        const auto manifest = load_import(client);
+        const EngineImport engine{engine_commit, engine_change, manifest.sha256};
+        const auto code = code_change(client, stream, change);
+        if (!code || *code > change || *code <= 0 || synced(client, stream) != have ||
+            dirty(client, stream, compare))
+        {
+            fail("UGS stream or engine identity is incomplete or changed during inspection");
+        }
+
+        // The complete pinned Engine inventory verifies its tracked files directly.
+        check_import(manifest, client, root, engine_scope, engine_have, engine_change);
+
+        std::string inputs;
+        for (const auto &[path, revision] : have)
+        {
+            const auto local = from_utf8(path);
+            const auto extension = local.extension().wstring();
+            const bool asset =
+                _wcsicmp(extension.c_str(), L".uasset") == 0 || _wcsicmp(extension.c_str(), L".umap") == 0;
+            const bool config = _wcsicmp(local.filename().c_str(), L"UnrealGameSync.ini") == 0;
+            if (!asset && !config)
+            {
+                inputs += path + '\t' + std::to_string(revision.number) + '\n';
+            }
+        }
+
+        return {change, *code, client.stream, project_evidence, engine, artifacts::sha256(inputs)};
+    }
+    catch (const EvidenceError &)
+    {
+        throw;
+    }
+    catch (const std::exception &)
+    {
+        fail("Cannot verify the Perforce stream for a UGS editor bundle");
+    }
+#else
+    static_cast<void>(project);
+    static_cast<void>(root);
+    throw std::runtime_error("UGS editor bundles require a Windows Perforce worker");
 #endif
 }
 } // namespace dh::source_control

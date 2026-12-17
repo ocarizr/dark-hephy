@@ -1122,6 +1122,18 @@ std::string provenance_json(const Origin &origin)
         result += ",\"source_changelist\":" + std::to_string(*origin.source_changelist);
     }
 
+    if (origin.stream_changelist)
+    {
+        result += ",\"stream_changelist\":" + std::to_string(*origin.stream_changelist);
+    }
+
+    if (origin.editor_code_changelist)
+    {
+        result += ",\"editor_code_changelist\":" + std::to_string(*origin.editor_code_changelist) +
+                  ",\"editor_stream_sha256\":" + json_string(*origin.editor_stream_sha256) +
+                  ",\"editor_inputs_sha256\":" + json_string(*origin.editor_inputs_sha256);
+    }
+
     if (origin.source_code_changelist)
     {
         result += ",\"source_code_changelist\":" + std::to_string(*origin.source_code_changelist);
@@ -1845,6 +1857,22 @@ void validate_manifest(const Manifest &manifest)
         throw std::invalid_argument("Artifact origin contains inconsistent source provenance");
     }
 
+    if (origin.stream_changelist || origin.editor_code_changelist || origin.editor_stream_sha256 ||
+        origin.editor_inputs_sha256)
+    {
+        if (!std::holds_alternative<EditorBundle>(manifest.product) || !origin.source_changelist ||
+            !origin.stream_changelist || !origin.editor_code_changelist || !origin.engine_import_changelist ||
+            !origin.editor_stream_sha256 || !is_digest(*origin.editor_stream_sha256) ||
+            !origin.editor_inputs_sha256 || !is_digest(*origin.editor_inputs_sha256) ||
+            *origin.editor_code_changelist < *origin.engine_import_changelist ||
+            *origin.editor_code_changelist > *origin.stream_changelist ||
+            *origin.source_changelist > *origin.stream_changelist ||
+            origin.engine_build_changelist != origin.editor_code_changelist)
+        {
+            throw std::invalid_argument("Artifact origin contains inconsistent UGS version provenance");
+        }
+    }
+
     if (origin.build)
     {
         const auto &identity = *origin.build;
@@ -1908,6 +1936,81 @@ ContentIdentity content_identity(const Manifest &manifest)
 {
     validate_manifest(manifest);
     return identify_content(manifest);
+}
+
+EditorArchiveDecision editor_archive_update(const VerifiedEditorArchive &candidate,
+                                            const std::optional<VerifiedEditorArchive> &previous,
+                                            const std::function<void()> &checkpoint)
+{
+    const auto validate = [&](const VerifiedEditorArchive &entry) -> const Manifest & {
+        const auto &manifest = entry.product.manifest();
+        if (!std::holds_alternative<EditorBundle>(manifest.product) ||
+            !manifest.origin.editor_code_changelist || !manifest.origin.build || !manifest.logical_name ||
+            entry.archive.path.filename() != from_utf8(zip_filename(*manifest.logical_name)) ||
+            content_identity(manifest) != entry.archive.content ||
+            verify_zip(entry.archive.path, manifest.files, checkpoint) != entry.archive.archive)
+        {
+            throw std::invalid_argument("UGS archive or version provenance is incomplete or conflicts");
+        }
+
+        return manifest;
+    };
+
+    const auto &next = validate(candidate);
+    if (!previous)
+    {
+        return EditorArchiveDecision::Publish;
+    }
+
+    const auto &old = validate(*previous);
+    const auto &current = next.origin;
+    const auto &published = old.origin;
+    auto identity = *current.build;
+    identity.engine_build = published.build->engine_build;
+    if (next.logical_name != old.logical_name || current.project != published.project ||
+        current.editor_stream_sha256 != published.editor_stream_sha256 || identity != *published.build ||
+        current.editor_code_changelist < published.editor_code_changelist)
+    {
+        throw std::invalid_argument("UGS archive belongs to a different channel or would downgrade it");
+    }
+
+    if (current.editor_code_changelist > published.editor_code_changelist)
+    {
+        return EditorArchiveDecision::Publish;
+    }
+
+    if (current.editor_inputs_sha256 != published.editor_inputs_sha256 ||
+        current.engine_import_sha256 != published.engine_import_sha256)
+    {
+        throw std::invalid_argument("UGS archives disagree about inputs for the same code changelist");
+    }
+
+    return EditorArchiveDecision::Reuse;
+}
+
+std::string editor_bundle_receipt(const VerifiedProduct &product, const ZipExport &archive)
+{
+#ifdef _WIN32
+    const auto &manifest = product.manifest();
+    if (!std::holds_alternative<EditorBundle>(manifest.product) || !manifest.origin.editor_code_changelist ||
+        !manifest.logical_name || !manifest.origin.build || archive.content != content_identity(manifest))
+    {
+        throw std::invalid_argument("UGS receipt requires a matching verified Editor bundle and ZIP");
+    }
+
+    return "{\"schema\":1,\"product\":\"editor_bundle\",\"format\":\"ugs\",\"name\":" +
+           json_string(*manifest.logical_name) + ",\"identity\":" + identity_json(*manifest.origin.build) +
+           provenance_json(manifest.origin) +
+           ",\"archive\":{\"name\":" + json_string(zip_filename(*manifest.logical_name)) +
+           ",\"bytes\":" + std::to_string(archive.archive.bytes) +
+           ",\"sha256\":" + json_string(archive.archive.sha256) +
+           "},\"content_sha256\":" + json_string(archive.content.sha256) +
+           ",\"files\":" + files_json(manifest.files) + "}\n";
+#else
+    static_cast<void>(product);
+    static_cast<void>(archive);
+    throw std::runtime_error("UGS editor bundles require Windows");
+#endif
 }
 
 VerifiedProduct::VerifiedProduct(Manifest manifest, fs::path stage, bool legacy_schema1,

@@ -1,20 +1,22 @@
 """Inspect or stage a pinned Unreal Engine/ Git tree for an operator-managed import."""
 
 import argparse
-from dataclasses import dataclass
 import hashlib
 import json
-from pathlib import Path, PureWindowsPath
 import re
 import subprocess
 import sys
-
+from dataclasses import dataclass
+from io import BytesIO
+from pathlib import Path, PureWindowsPath
 
 REVISION = "3eff67728f3af055923319b71972e86b39cc77bd"
 SCHEMA = "darkhephy-engine-import-v1"
+MULTI_CHANGE_SCHEMA = "darkhephy-engine-import-v2"
+DDC_SOURCE = "Source/Developer/DerivedDataCache/"
 MODES = {"100644": "binary", "100755": "binary+x"}
 FORBIDDEN = {"deriveddatacache", "intermediate", "saved", ".git", ".vs"}
-REVIEWED_IGNORE_FOLDERS = {"binaries", "obj", "bin"}
+REVIEWED_IGNORE_FOLDERS = {"binaries", "obj", "bin", "deriveddatacache"}
 WINDOWS_INVALID = re.compile(r'[<>:"\\|?*#@%\x00-\x1f\x7f]')
 
 
@@ -65,7 +67,9 @@ def inventory(raw):
 
         lowered = [part.casefold() for part in parts]
         if (
-            FORBIDDEN.intersection(lowered)
+            FORBIDDEN.intersection(
+                lowered[3:] if relative.startswith(DDC_SOURCE) else lowered
+            )
             or any(part == ".env" or part.startswith(".env.") for part in lowered)
             or lowered[-1].endswith((".pfx", ".p12", ".key", ".ticket", ".tickets"))
         ):
@@ -123,7 +127,7 @@ def summarize(blobs):
     }
 
 
-def stream_blobs(repository, blobs, stage=None, attestation=None):
+def stream_blobs(repository, blobs, stage=None, attestation=None, change=None):
     with subprocess.Popen(
         git(repository, "cat-file", "--batch"),
         stdin=subprocess.PIPE,
@@ -165,7 +169,8 @@ def stream_blobs(repository, blobs, stage=None, attestation=None):
 
                 if attestation:
                     executable = "x" if blob.mode == "100755" else "-"
-                    row = f"{hashlib.sha256(payload).hexdigest()}\t{executable}\t{blob.path}\n"
+                    position = f"{change}\t" if change is not None else ""
+                    row = f"{hashlib.sha256(payload).hexdigest()}\t{executable}\t{position}{blob.path}\n"
                     attestation.write(row.encode("utf-8"))
         finally:
             # A failed consumer may leave Git waiting for another request or writing a blob.
@@ -175,6 +180,53 @@ def stream_blobs(repository, blobs, stage=None, attestation=None):
 
         if process.wait() != 0:
             raise ValueError("Git could not read the complete reviewed engine tree")
+
+
+def combine_attestation(
+    repository, blobs, previous, previous_sha, endpoint, depot, change, destination
+):
+    """Bind restored first revisions to their own submitted change."""
+    payload = previous.read_bytes()
+    if hashlib.sha256(payload).hexdigest() != previous_sha:
+        raise ValueError("Previous import attestation does not match the operator pin")
+
+    schema, revision, port, scope, base, *rows = payload.decode("utf-8").splitlines()
+    if (schema, revision, port, scope) != (SCHEMA, REVISION, endpoint, depot):
+        raise ValueError("Previous import attestation belongs to a different snapshot")
+
+    if not 0 < int(base) < change:
+        raise ValueError("Previous import must precede the supplemental submission")
+
+    by_path = {blob.path: blob for blob in blobs}
+    combined = {}
+    for row in rows:
+        digest, executable, path = row.split("\t", 2)
+        blob = by_path.pop(path, None)
+        if (
+            blob is None
+            or executable != ("x" if blob.mode == "100755" else "-")
+            or not re.fullmatch(r"[a-f0-9]{64}", digest)
+        ):
+            raise ValueError("Previous attestation differs from the pinned tree")
+
+        combined[path] = f"{digest}\t{executable}\t{base}\t{path}"
+
+    if not by_path or not all(path.startswith(DDC_SOURCE) for path in by_path):
+        raise ValueError(
+            "Only previously excluded pinned DerivedDataCache source can supplement this import"
+        )
+
+    with BytesIO() as restored:
+        stream_blobs(repository, by_path.values(), attestation=restored, change=change)
+        for row in restored.getvalue().decode("utf-8").splitlines():
+            combined[row.split("\t", 3)[3]] = row
+
+    with destination.open("x", encoding="utf-8", newline="\n") as manifest:
+        manifest.write(
+            f"{MULTI_CHANGE_SCHEMA}\n{REVISION}\n{endpoint}\n{depot}\n{change}\n"
+        )
+        for path in sorted(combined):
+            manifest.write(combined[path] + "\n")
 
 
 def private_destination(path, repository):
@@ -202,6 +254,8 @@ def main():
     parser.add_argument("--endpoint")
     parser.add_argument("--depot-engine")
     parser.add_argument("--change", type=int)
+    parser.add_argument("--previous-attestation", type=Path)
+    parser.add_argument("--previous-attestation-sha256")
     args = parser.parse_args()
     try:
         repository = args.repository.resolve(strict=True)
@@ -232,6 +286,15 @@ def main():
                 for blob in blobs:
                     types.write(f"{MODES[blob.mode]}\tEngine/{blob.path}\n")
 
+        if (args.previous_attestation or args.previous_attestation_sha256) and (
+            not args.attestation
+            or not args.previous_attestation
+            or not args.previous_attestation_sha256
+        ):
+            parser.error(
+                "supplemental attestation requires the previous manifest and its operator pin"
+            )
+
         if args.attestation:
             if (
                 not args.endpoint
@@ -246,10 +309,22 @@ def main():
                 )
 
             destination = private_destination(args.attestation, repository)
-            with destination.open("xb") as manifest:
-                header = f"{SCHEMA}\n{REVISION}\n{args.endpoint}\n{args.depot_engine}\n{args.change}\n"
-                manifest.write(header.encode("utf-8"))
-                stream_blobs(repository, blobs, attestation=manifest)
+            if args.previous_attestation:
+                combine_attestation(
+                    repository,
+                    blobs,
+                    private_destination(args.previous_attestation, repository),
+                    args.previous_attestation_sha256,
+                    args.endpoint,
+                    args.depot_engine,
+                    args.change,
+                    destination,
+                )
+            else:
+                with destination.open("xb") as manifest:
+                    header = f"{SCHEMA}\n{REVISION}\n{args.endpoint}\n{args.depot_engine}\n{args.change}\n"
+                    manifest.write(header.encode("utf-8"))
+                    stream_blobs(repository, blobs, attestation=manifest)
 
         print(
             json.dumps(

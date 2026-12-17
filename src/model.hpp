@@ -23,6 +23,7 @@ enum class Operation
     Test,
     Package,
     Publish,
+    EditorBundle,
     Setup,
     ConsumeSecret,
 };
@@ -39,13 +40,15 @@ inline constexpr OperationSpec build_operation{Operation::Build, "build", true};
 inline constexpr OperationSpec validate_operation{Operation::Validate, "validate", true};
 inline constexpr OperationSpec test_operation{Operation::Test, "test", true};
 inline constexpr OperationSpec package_operation{Operation::Package, "package", true};
+inline constexpr OperationSpec editor_bundle_operation{Operation::EditorBundle, "editor_bundle", true};
 inline constexpr OperationSpec publish_operation{Operation::Publish, "publish", true};
 inline constexpr OperationSpec setup_operation{Operation::Setup, "setup", true};
 inline constexpr OperationSpec consume_secret_operation{Operation::ConsumeSecret, "consume_secret", true};
 inline constexpr std::string_view directory_provider = "directory";
 inline constexpr OperationSpec operations[]{
-    build_editor_operation, build_operation,   validate_operation, test_operation,
-    package_operation,      publish_operation, setup_operation,    consume_secret_operation};
+    build_editor_operation, build_operation,          validate_operation,
+    test_operation,         package_operation,        publish_operation,
+    setup_operation,        consume_secret_operation, editor_bundle_operation};
 inline constexpr std::string_view engine_default_environment = "engine.default";
 
 inline constexpr std::string_view preflight_workflow = "preflight";
@@ -266,6 +269,18 @@ struct BuildRequest
     bool operator==(const BuildRequest &) const = default;
 };
 
+enum class EditorBundleFormat
+{
+    Ugs,
+};
+
+struct EditorBundleOptions
+{
+    EditorBundleFormat format;
+    std::optional<Located<std::string>> name{};
+    bool operator==(const EditorBundleOptions &) const = default;
+};
+
 struct Step
 {
     Operation operation;
@@ -275,6 +290,7 @@ struct Step
     BuildRequest build{};
     std::optional<Located<std::string>> secret_input{};
     std::optional<Located<PackageArchive>> publish_archive{};
+    std::optional<EditorBundleOptions> editor_bundle{};
     bool operator==(const Step &) const = default;
 };
 

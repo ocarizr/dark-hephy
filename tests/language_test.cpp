@@ -57,6 +57,23 @@ pipeline build_only { build }
         Assert::ExpectException<std::invalid_argument>([&] { dh::parse(unsafe); });
     }
 
+    TEST_METHOD(ParsesUgsEditorBundleAndRejectsUnstableNames)
+    {
+        const auto definition = [](std::string_view step) {
+            return dh::parse("format 2\nengine unreal { project = \"Harbor.uproject\" }\n"
+                             "pipeline artists { build { role = editor configuration = development } " +
+                             std::string(step) + " }");
+        };
+        Assert::AreEqual(size_t{2}, definition("editor_bundle { format = ugs name = \"Harbor-Editor\" }")
+                                        .pipelines.at("artists")
+                                        .steps.size());
+        Assert::ExpectException<std::invalid_argument>([&] { definition("editor_bundle { format = zip }"); });
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { definition("editor_bundle { name = \"Harbor\" }"); });
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { definition("editor_bundle { format = ugs name = \"$changelist\" }"); });
+    }
+
     TEST_METHOD(PackageNameBindsPublicInputsAndBuildContext)
     {
         const auto file = dh::parse(R"(format 2

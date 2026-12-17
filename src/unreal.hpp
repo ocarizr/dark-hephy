@@ -28,8 +28,22 @@ struct UnrealTools
     std::filesystem::path editor, dotnet, automation, root;
 };
 
-QualifyBuildTarget unreal_build_target_resolver(std::filesystem::path root, std::filesystem::path project,
-                                                HostTarget host, bool source_setup = false);
+#ifdef _WIN32
+namespace unreal_detail
+{
+artifacts::VerifiedProduct build_ugs_editor(const std::filesystem::path &source_root,
+                                            const std::filesystem::path &project, const ResolvedBuild &editor,
+                                            const ResolvedEditorBundle &bundle,
+                                            const std::filesystem::path &output,
+                                            const UnrealProcessContext &process,
+                                            const std::function<void()> &checkpoint);
+}
+#endif
+
+QualifyBuildTarget unreal_build_target_resolver(
+    std::filesystem::path root, std::filesystem::path project, HostTarget host, bool source_setup = false,
+    std::optional<UnrealEngineLifecycle> *inspected_engine = nullptr,
+    std::optional<source_control::EngineImport> verified_import = {});
 
 struct UnrealSourcePreparation
 {
