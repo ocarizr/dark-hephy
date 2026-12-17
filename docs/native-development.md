@@ -41,7 +41,7 @@ The shared MSVC settings enable level-four warnings as errors, standards-conform
 
 Each Windows domain test project produces a Microsoft Native Unit Test DLL discoverable in Visual Studio Test Explorer. The provisioning and CLI suites exercise preparation and child-process activation with controlled fixtures in isolated worker roots. Run it from a non-elevated account on local NTFS. Linux and macOS exercise their native binaries through the same pytest CLI suite. Keep Python tooling, dependencies and tests under the root python directory. CI upgrades pytest from PyPI on each run.
 
-EditorConfig covers encoding, line endings and indentation. clang-tidy checks native code during CI. PRs and pushes to main run native builds and tests on all three hosts plus formatting, static analysis and ASan. Each squash commit on main publishes those three tested binaries with checksums. See the [contribution and release workflow](../CONTRIBUTING.md) for version selection, merge checks and release retries.
+EditorConfig covers encoding, line endings and indentation. clang-tidy checks native code during CI. PRs and pushes to main run native builds and tests on all three hosts plus formatting, static analysis and ASan. A squash commit on main that introduces a validated new version publishes those three tested binaries with checksums. See the [contribution and release workflow](../CONTRIBUTING.md) for version selection, merge checks and release retries.
 
 ## Formatting
 

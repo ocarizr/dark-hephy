@@ -1,5 +1,7 @@
 # Delivery decisions and v1.0 acceptance
 
+The [Milestone 6 Phase C content qualification](content-qualification-acceptance.md) records the live Win64 policy matrix and publication readback.
+
 The [Milestone 5 provisioning matrix](provisioning-acceptance.md) records the supported source-worker scope, qualification gates and reproduction.
 
 The v1.0 design freezes the language edition, starter workflows, capability boundary and evidence required for a release. The following gates distinguish a design decision from a demonstrated product capability.

@@ -8,7 +8,7 @@ import subprocess
 import pytest
 
 import publish_release
-from release_version import next_version
+import release_version
 
 
 def header(version):
@@ -24,7 +24,7 @@ def header(version):
     ],
 )
 def test_version_increases_numerically(base, candidate):
-    assert next_version(header(base), header(candidate)) == candidate
+    assert release_version.next_version(header(base), header(candidate)) == candidate
 
 
 @pytest.mark.parametrize(
@@ -45,12 +45,89 @@ def test_version_increases_numerically(base, candidate):
 )
 def test_version_rejects_invalid_transition(base, candidate):
     with pytest.raises(ValueError):
-        next_version(header(base), header(candidate))
+        release_version.next_version(header(base), header(candidate))
 
 
 def test_requires_a_single_version_definition():
     with pytest.raises(ValueError):
-        next_version(header("1.0.0"), header("2.0.0") + header("3.0.0"))
+        release_version.next_version(header("1.0.0"), header("2.0.0") + header("3.0.0"))
+
+
+@pytest.fixture
+def release_commits(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    subprocess.run(["git", "init"], check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test"], check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.org"], check=True)
+
+    def commit():
+        subprocess.run(["git", "add", "."], check=True)
+        subprocess.run(
+            ["git", "commit", "-m", "Test revision"], check=True, capture_output=True
+        )
+        return subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+
+    return commit
+
+
+def write_version(version):
+    path = Path("src/version.hpp")
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(header(version), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("path", "requires_release"),
+    [
+        ("docs/acceptance.md", False),
+        (".github/workflows/health.yml", False),
+        ("tests/content_policy_test.cpp", False),
+        ("python/tests/test_release.py", False),
+        ("python/release_version.py", False),
+        ("src/features.cpp", True),
+        ("build/native.proj", True),
+        ("python/secret_worker.py", True),
+        ("CHANGELOG.md", True),
+        ("future/runtime.txt", True),
+    ],
+)
+def test_unchanged_version_follows_changed_paths(
+    release_commits, path, requires_release
+):
+    write_version("0.5.12")
+    base = release_commits()
+    change = Path(path)
+    change.parent.mkdir(parents=True, exist_ok=True)
+    change.write_text("test change", encoding="utf-8")
+    Path("README.md").write_text("accompanying documentation", encoding="utf-8")
+    candidate = release_commits()
+    if requires_release:
+        with pytest.raises(ValueError, match="Increase DARKHEPHY_VERSION"):
+            release_version.release_version(base, candidate)
+    else:
+        assert release_version.release_version(base, candidate) == ""
+
+
+def test_renaming_product_code_to_an_exempt_path_still_requires_a_bump(release_commits):
+    write_version("0.5.12")
+    source = Path("src/feature.cpp")
+    source.write_text("int feature;", encoding="ascii")
+    base = release_commits()
+    Path("docs").mkdir()
+    source.rename("docs/moved.cpp")
+    candidate = release_commits()
+    with pytest.raises(ValueError, match="src/feature.cpp"):
+        release_version.release_version(base, candidate)
+
+
+def test_voluntary_bump_still_validates_version_order(release_commits):
+    write_version("0.5.12")
+    base = release_commits()
+    write_version("0.5.13")
+    candidate = release_commits()
+    assert release_version.release_version(base, candidate) == "0.5.13"
+    with pytest.raises(ValueError, match="Increase DARKHEPHY_VERSION"):
+        release_version.release_version(candidate, base)
 
 
 def test_tag_retry_and_collision(tmp_path, monkeypatch):

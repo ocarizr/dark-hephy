@@ -196,6 +196,8 @@ The run writes `environment.json` under the run output for a custom environment 
 
 ## Review packaged content
 
+[Milestone 6 Phase C qualification](content-qualification-acceptance.md) records the policy outcomes across the Launcher and source Win64 container matrix.
+
 Select a [format 2 content policy](language-format-2.md#content-policies) on a Win64 Game package with explicit scenes. Qualified UE 5.9.0 Launcher and pinned source installations support Pak and IoStore, including companion Pak files and plugin mounts. The verifier evaluates each staged package against its resolved policy before export or publication. `check` and `plan` preview the selection without cooking or writing reports.
 
 ```text

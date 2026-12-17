@@ -311,6 +311,8 @@ Offline binding checks types, references and build option combinations. Engine t
 
 ## Content policies
 
+See the [live content qualification matrix](content-qualification-acceptance.md) for staged inventory and publication evidence.
+
 Declare a named `content_policy` at the top level and select it with `content_policy = @name` on a package step. Policy names are scoped to the definition. Forward references work, and the same policy can be used by several pipelines or several steps. The field resolves policy names contextually, so a scene or store may share the name. A package may also read a visible policy-valued binding, including a `parameter` of type `content_policy`.
 
 ```text

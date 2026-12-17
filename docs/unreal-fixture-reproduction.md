@@ -6,6 +6,8 @@ The CLI qualification tests write format 2 build definitions into their disposab
 
 ## Materialize a project
 
+The [Milestone 6 Phase C content qualification](content-qualification-acceptance.md) gives the policy harness invocation and live acceptance results for HarborGame.
+
 Use a new directory under a short scratch path. Run these commands from the repository root.
 
 ```powershell
