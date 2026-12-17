@@ -227,7 +227,8 @@ std::string decode(std::string_view raw, bool description)
 bool requested_field(std::span<const std::string_view> keys, std::string_view key)
 {
     return std::ranges::find(keys, key) != keys.end() ||
-           (key.starts_with("View") && std::ranges::find(keys, "View0") != keys.end());
+           (key.starts_with("View") && std::ranges::find(keys, "View0") != keys.end()) ||
+           (key.starts_with("LimitView") && std::ranges::find(keys, "LimitView0") != keys.end());
 }
 
 Rows parse_response(std::string_view text, std::span<const std::string_view> keys, bool allow_no_matches)
@@ -295,6 +296,17 @@ fs::path external_file(const fs::path &root, std::string_view configured)
     return fs::canonical(path);
 }
 
+bool opposite_update_path(std::string_view destination, std::string_view candidate)
+{
+    const auto base = destination.substr(0, destination.rfind('/') + 1);
+    const auto leaf = destination.substr(base.size());
+    const auto preview = artifacts::ugs_zip_name(artifacts::UgsChannel::Preview);
+    const auto live = artifacts::ugs_zip_name(artifacts::UgsChannel::Live);
+    const auto other = leaf == preview ? live : leaf == live ? preview : std::string_view{};
+    const auto opposite = std::string(base) + std::string(other);
+    return !other.empty() && _stricmp(std::string(candidate).c_str(), opposite.c_str()) == 0;
+}
+
 std::set<std::string, std::less<>> reviewed_publisher_paths(std::string_view destination)
 {
     std::set<std::string, std::less<>> result{std::string(destination)};
@@ -304,19 +316,12 @@ std::set<std::string, std::less<>> reviewed_publisher_paths(std::string_view des
         return result;
     }
 
-    const auto base = destination.substr(0, destination.rfind('/') + 1);
-    const auto leaf = destination.substr(base.size());
-    const auto preview = artifacts::ugs_zip_name(artifacts::UgsChannel::Preview);
-    const auto live = artifacts::ugs_zip_name(artifacts::UgsChannel::Live);
-    const auto other = leaf == preview ? live : leaf == live ? preview : std::string_view{};
-    const auto opposite = std::string(base) + std::string(other);
     for (;;)
     {
         const auto separator = configured.find(';');
         const auto path = configured.substr(0, separator);
         if (!artifacts::valid_depot_path(path) || !path.ends_with(".zip") ||
-            (!other.empty() && _stricmp(std::string(path).c_str(), opposite.c_str()) == 0) ||
-            !result.emplace(path).second)
+            opposite_update_path(destination, path) || !result.emplace(path).second)
         {
             fail("Additional publisher grants must be distinct exact ZIP paths outside the opposite update "
                  "channel");
@@ -408,8 +413,9 @@ class Client
         process.environment.emplace("P4CONFIG", unused_config);
 
         const auto info = one({"info"}, {"clientName", "clientRoot", "clientHost", "caseHandling"});
-        const auto spec = one({"client", "-o", name}, {"Client", "Root", "Host", "Stream", "AltRoots0",
-                                                       "StreamAtChange", "View0", "Owner", "Options"});
+        const auto spec =
+            one({"client", "-o", name}, {"Client", "Root", "Host", "Stream", "AltRoots0", "StreamAtChange",
+                                         "View0", "Owner", "Options", "LimitView0"});
         if (!destination.empty())
         {
             stream = field(spec, "Stream");
@@ -427,6 +433,8 @@ class Client
             const auto view = field(spec, "View0");
             const bool exact = view == std::string(destination) + " " + mapping;
             const bool complete_stream = !stream.empty() && view == prefix + "... //" + name + "/...";
+            const auto limit = field(spec, "LimitView0");
+            const bool limited = limit == destination || limit == mapping;
             if (field(info, "clientName") != name || field(info, "caseHandling") != "insensitive" ||
                 field(spec, "Client") != name || field(spec, "Owner") != user ||
                 field(spec, "Host").empty() ||
@@ -434,9 +442,12 @@ class Client
                 !field(spec, "Options").starts_with("noallwrite") ||
                 field(spec, "Options").find(" locked ") == std::string::npos || spec.contains("AltRoots0") ||
                 spec.contains("StreamAtChange") || (!exact && !complete_stream) ||
+                (!limit.empty() && !limited) ||
                 std::ranges::any_of(spec,
                                     [](const auto &item) {
-                                        return item.first.starts_with("View") && item.first != "View0";
+                                        return (item.first.starts_with("View") && item.first != "View0") ||
+                                               (item.first.starts_with("LimitView") &&
+                                                item.first != "LimitView0");
                                     }) ||
                 !fs::equivalent(root, from_utf8(field(info, "clientRoot"))) ||
                 !fs::equivalent(root, from_utf8(field(spec, "Root"))))
@@ -455,10 +466,13 @@ class Client
                     continue;
                 }
 
+                const bool outside_exact_client = limited && artifacts::valid_depot_path(granted) &&
+                                                  granted.ends_with(".zip") &&
+                                                  !opposite_update_path(destination, granted);
                 if (permission == "admin" || permission == "super" ||
                     ((permission == "open" || permission == "write" || permission == "=open" ||
                       permission == "=write") &&
-                     !approved_paths.contains(granted)))
+                     !approved_paths.contains(granted) && !outside_exact_client))
                 {
                     fail(
                         "Publisher identity has mutable Perforce access outside the reviewed exact archives");

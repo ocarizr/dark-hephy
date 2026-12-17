@@ -94,7 +94,8 @@ def test_native_perforce_publication(server, tmp_path, relative):
     source.write_bytes(b"read-only source fixture")
     p4("add", "-t", "binary", str(source))
     p4("submit", "-d", "Initialize synthetic source")
-    stream = relative == "Editor.zip"
+    limited = relative == "App/UnstableRelease.zip"
+    stream = relative == "Editor.zip" or limited
     if not stream:
         p4("depot", "-i", form="Depot: Delivery\nType: local\nMap: Delivery/...\n")
 
@@ -104,6 +105,9 @@ def test_native_perforce_publication(server, tmp_path, relative):
         if stream
         else f"View:\n\t{depot} //{client}/{Path(relative).name}\n"
     )
+    if limited:
+        mapping += f"LimitView:\n\t{depot}\n"
+
     p4(
         "user",
         "-f",
@@ -132,9 +136,7 @@ def test_native_perforce_publication(server, tmp_path, relative):
         ),
     )
 
-    extra_path = (
-        "//Delivery/Editor.zip" if relative == "App/UnstableRelease.zip" else ""
-    )
+    extra_path = "//Fixture/Binaries/Editor.zip" if limited else ""
 
     def publication(level):
         p4(
@@ -159,7 +161,7 @@ def test_native_perforce_publication(server, tmp_path, relative):
         "DARKHEPHY_P4_PUBLISH_CLIENT": client,
         "DARKHEPHY_P4_PUBLISH_USER": publisher,
         "DARKHEPHY_P4_PUBLISH_TICKETS": str(ticket_file),
-        "DARKHEPHY_P4_PUBLISH_ADDITIONAL_PATHS": extra_path,
+        "DARKHEPHY_P4_PUBLISH_ADDITIONAL_PATHS": "",
     }
 
     def run_native(**extra):
@@ -199,7 +201,11 @@ def test_native_perforce_publication(server, tmp_path, relative):
     for rev, name in [(1, "first"), (2, "next")]:
         downloaded = tmp_path / f"history-{rev}.zip"
         p4("print", "-q", "-o", str(downloaded), f"{depot}#{rev}")
-        root = tmp_path / "failed-attempt" if stream and rev == 1 else tmp_path
+        root = (
+            tmp_path / "failed-attempt"
+            if relative == "Editor.zip" and rev == 1
+            else tmp_path
+        )
         expected = root / name / "exports" / Path(relative).name
         assert downloaded.read_bytes() == expected.read_bytes()
 
@@ -213,7 +219,7 @@ def test_native_perforce_publication(server, tmp_path, relative):
         assert (
             "access denied" in denied.stderr or "must refer to client" in denied.stderr
         )
-        if stream:
+        if relative == "Editor.zip":
             head = json.loads(
                 p4("-u", publisher, "-ztag", "-Mj", "changes", "-m", "1", depot).stdout
             )
