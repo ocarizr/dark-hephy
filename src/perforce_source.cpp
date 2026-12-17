@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <ranges>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #ifdef _WIN32
@@ -525,17 +526,57 @@ Revisions submitted(const Client &client, const Scope &scope, std::int64_t chang
     return expected;
 }
 
-bool dirty(const Client &client, const Scope &scope)
+bool dirty(const Client &client, const Scope &scope, const std::vector<std::string> &compare)
 {
     const auto path = scope.client + "...";
-    const auto have = path + "#have";
-    return !client.read({"opened", path}, {"depotFile"}, true).empty() ||
-           !client.read({"diff", "-se", have}, {"depotFile", "clientFile"}, true, inventory_limit).empty() ||
-           !client.read({"diff", "-sd", have}, {"depotFile", "clientFile"}, true, inventory_limit).empty() ||
-           !client
-                .read({"reconcile", "-n", "-a", "-I", path}, {"depotFile", "clientFile"}, true,
-                      inventory_limit)
-                .empty();
+    if (!client.read({"opened", path}, {"depotFile"}, true).empty() ||
+        !client
+             .read({"reconcile", "-n", "-a", "-I", path}, {"depotFile", "clientFile"}, true, inventory_limit)
+             .empty())
+    {
+        return true;
+    }
+
+    if (compare.empty())
+    {
+        return false;
+    }
+
+    std::vector<std::string> args{"diff", "-se"};
+    args.insert(args.end(), compare.begin(), compare.end());
+    if (!client.read(args, {"depotFile", "clientFile"}, true, inventory_limit).empty())
+    {
+        return true;
+    }
+
+    args[1] = "-sd";
+    return !client.read(args, {"depotFile", "clientFile"}, true, inventory_limit).empty();
+}
+
+bool dirty(const Client &client, const Scope &scope)
+{
+    return dirty(client, scope, {scope.client + "...#have"});
+}
+
+std::vector<std::string> non_engine_comparisons(const Scope &stream, const Scope &engine,
+                                                const Revisions &have)
+{
+    std::set<std::string> paths;
+    for (const auto &[name, _] : have)
+    {
+        if (name.starts_with(engine.depot))
+        {
+            continue;
+        }
+
+        const auto relative = std::string_view(name).substr(stream.depot.size());
+        const auto separator = relative.find('/');
+        const auto spec = separator == relative.npos ? std::string(relative)
+                                                     : std::string(relative.substr(0, separator + 1)) + "...";
+        paths.emplace(stream.client + spec + "#have");
+    }
+
+    return {paths.begin(), paths.end()};
 }
 
 std::optional<std::int64_t> code_change(const Client &client, const Scope &scope, std::int64_t change)
@@ -893,6 +934,8 @@ EditorSource inspect_ugs_source(const fs::path &project, const fs::path &root)
             fail("UGS requires a verified synced project");
         }
 
+        const auto engine_scope = scope(client, root / "Engine");
+        const auto compare = non_engine_comparisons(stream, engine_scope, have);
         const auto bound = setting("DARKHEPHY_P4_UGS_CHANGE");
         const auto change = bound.empty() ? latest_have(have) : number(bound);
         const auto latest = client.one(
@@ -900,7 +943,7 @@ EditorSource inspect_ugs_source(const fs::path &project, const fs::path &root)
             {"change", "status"});
         if (field(latest, "status") != "submitted" || number(field(latest, "change")) != change ||
             (project_evidence.change && *project_evidence.change > change) ||
-            have != submitted(client, stream, change) || dirty(client, stream))
+            have != submitted(client, stream, change) || dirty(client, stream, compare))
         {
             fail("UGS requires a complete, clean submitted stream snapshot");
         }
@@ -916,7 +959,6 @@ EditorSource inspect_ugs_source(const fs::path &project, const fs::path &root)
             }
         }
 
-        const auto engine_scope = scope(client, root / "Engine");
         client.check_mapping(root / "Engine/Build/Build.version");
         Revisions engine_have;
         for (auto entry = have.lower_bound(engine_scope.depot);
@@ -932,13 +974,16 @@ EditorSource inspect_ugs_source(const fs::path &project, const fs::path &root)
 
         const auto engine_change = latest_have(engine_have);
         const auto manifest = load_import(client);
-        check_import(manifest, client, root, engine_scope, engine_have, engine_change);
         const EngineImport engine{engine_commit, engine_change, manifest.sha256};
         const auto code = code_change(client, stream, change);
-        if (!code || *code > change || *code <= 0 || synced(client, stream) != have || dirty(client, stream))
+        if (!code || *code > change || *code <= 0 || synced(client, stream) != have ||
+            dirty(client, stream, compare))
         {
             fail("UGS stream or engine identity is incomplete or changed during inspection");
         }
+
+        // The complete pinned Engine inventory verifies its tracked files directly.
+        check_import(manifest, client, root, engine_scope, engine_have, engine_change);
 
         std::string inputs;
         for (const auto &[path, revision] : have)

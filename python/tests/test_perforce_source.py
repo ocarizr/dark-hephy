@@ -330,7 +330,12 @@ def test_perforce_plan_and_engine_attestation(server, tmp_path):
     assert report()["project_source"]["state"] == "modified"
     p4("revert", str(descriptor))
     descriptor.chmod(0o600)
-    descriptor.write_bytes(b'{"changed":true}\n')
+    original_stat = descriptor.stat()
+    original_bytes = descriptor.read_bytes()
+    replacement = original_bytes.replace(b'"FileVersion":3', b'"FileVersion":4')
+    assert replacement != original_bytes and len(replacement) == len(original_bytes)
+    descriptor.write_bytes(replacement)
+    os.utime(descriptor, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
     outside_edit = report()["project_source"]
     assert outside_edit["state"] == "modified", outside_edit
     p4("sync", "-f", str(descriptor))
@@ -437,6 +442,14 @@ def test_perforce_plan_and_engine_attestation(server, tmp_path):
     tampered = (
         workspace / "Engine/Source/Programs/UnrealBuildTool/UnrealBuildTool.csproj"
     )
+    untracked_engine = restored.parent / "Untracked.cpp"
+    untracked_engine.write_bytes(b"// Unknown engine input\n")
+    assert invoke(pipeline="artists").returncode == 3
+    untracked_engine.unlink()
+
     tampered.chmod(0o600)
     tampered.write_bytes(b"<Project><!-- changed --></Project>")
     assert "source_revision" not in report()["engine_lifecycle"]
+    rejected = invoke(pipeline="artists")
+    assert rejected.returncode == 3
+    assert "local content differs from attested evidence" in rejected.stderr
