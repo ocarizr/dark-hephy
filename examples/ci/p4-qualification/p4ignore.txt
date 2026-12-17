@@ -1,0 +1,19 @@
+# Source workspace only. Review explicit GitDependencies inputs separately.
+p4config.harbor
+.git
+.vs
+*.sln
+*.suo
+**/DerivedDataCache/**
+**/Intermediate/**
+**/Saved/**
+**/Binaries/**
+**/obj/**
+**/bin/**
+**/.env
+**/.env.*
+**/*.pfx
+**/*.p12
+**/*.key
+**/*.ticket
+**/*.tickets
