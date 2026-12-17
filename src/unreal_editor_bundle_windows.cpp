@@ -1,3 +1,4 @@
+#ifdef _WIN32
 #include "paths.hpp"
 #include "unreal_detail.hpp"
 #include "unreal_target_metadata.hpp"
@@ -718,3 +719,4 @@ artifacts::VerifiedProduct build_ugs_editor(const fs::path &source_root, const f
                                             hosts.front().lexically_relative(work), checkpoint);
 }
 } // namespace dh::unreal_detail
+#endif
