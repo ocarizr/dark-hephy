@@ -763,9 +763,8 @@ void print_engine_lifecycle(const UnrealEngineLifecycle &engine, bool json)
         std::pair{"automation_tool", &engine.automation_tool},
     };
     const std::array blockers{
-        std::pair{"metadata", &engine.metadata_blocker},
-        std::pair{"compile", &engine.compile_blocker},
-        std::pair{"editor command", &engine.launch_blocker},
+        std::pair{"metadata", &engine.metadata_blocker}, std::pair{"source", &engine.source_blocker},
+        std::pair{"compile", &engine.compile_blocker},   std::pair{"editor command", &engine.launch_blocker},
         std::pair{"package", &engine.package_blocker},
     };
     if (json)
@@ -780,6 +779,13 @@ void print_engine_lifecycle(const UnrealEngineLifecycle &engine, bool json)
         if (engine.source_revision)
         {
             std::cout << ",\"source_revision\":" << json_string(*engine.source_revision);
+        }
+
+        if (engine.perforce_import)
+        {
+            std::cout << ",\"source_provider\":\"perforce\",\"import_changelist\":"
+                      << engine.perforce_import->change << ",\"attestation_sha256\":"
+                      << json_string(engine.perforce_import->attestation_sha256);
         }
 
         if (engine.editor_build_id)
@@ -832,6 +838,11 @@ void print_engine_lifecycle(const UnrealEngineLifecycle &engine, bool json)
         std::cout << " revision " << *engine.source_revision;
     }
 
+    if (engine.perforce_import)
+    {
+        std::cout << " from Perforce import CL " << engine.perforce_import->change;
+    }
+
     std::cout << '\n';
     for (const auto &[name, file] : files)
     {
@@ -855,8 +866,54 @@ void print_engine_lifecycle(const UnrealEngineLifecycle &engine, bool json)
     }
 }
 
+void print_project_source(const source_control::Snapshot &snapshot, bool json)
+{
+    const auto state = source_control::state_name(snapshot.state);
+    if (json)
+    {
+        std::cout << ",\"project_source\":{\"provider\":\"perforce\",\"state\":"
+                  << artifacts::json_string(state);
+        if (snapshot.change)
+        {
+            std::cout << ",\"changelist\":" << *snapshot.change;
+        }
+
+        if (snapshot.code_change)
+        {
+            std::cout << ",\"code_changelist\":" << *snapshot.code_change;
+        }
+
+        if (!snapshot.diagnostic.empty())
+        {
+            std::cout << ",\"diagnostic\":" << artifacts::json_string(snapshot.diagnostic);
+        }
+
+        std::cout << '}';
+        return;
+    }
+
+    std::cout << "Perforce project source " << state;
+    if (snapshot.change)
+    {
+        std::cout << " at CL " << *snapshot.change;
+    }
+
+    if (snapshot.code_change)
+    {
+        std::cout << ", code CL " << *snapshot.code_change;
+    }
+
+    if (!snapshot.diagnostic.empty())
+    {
+        std::cout << ". " << snapshot.diagnostic;
+    }
+
+    std::cout << '\n';
+}
+
 void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, bool json,
-                const UnrealEngineLifecycle *engine = nullptr)
+                const UnrealEngineLifecycle *engine = nullptr,
+                const source_control::Snapshot *source = nullptr)
 {
     const bool show_build_specs = has_qualified_build(plan.steps());
     if (!json)
@@ -864,6 +921,11 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
         if (engine)
         {
             print_engine_lifecycle(*engine, false);
+        }
+
+        if (source)
+        {
+            print_project_source(*source, false);
         }
 
         print_environment(plan.environment(), false);
@@ -927,6 +989,11 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
     if (engine)
     {
         print_engine_lifecycle(*engine, true);
+    }
+
+    if (source)
+    {
+        print_project_source(*source, true);
     }
 
     print_environment(plan.environment(), true);
@@ -1286,19 +1353,24 @@ bool environment_unready(const EnvironmentPlan &environment)
 }
 
 int doctor_workflow(const ResolvedPlan &plan, const Destinations &destinations, bool json,
-                    const UnrealEngineLifecycle *engine)
+                    const UnrealEngineLifecycle *engine, const source_control::Snapshot *source)
 {
     const auto &environment = plan.environment();
     const auto status = environment_unready(environment) ? unsatisfied_dependencies : 0;
     if (json)
     {
-        print_plan(plan, destinations, true, engine);
+        print_plan(plan, destinations, true, engine, source);
         return status;
     }
 
     if (engine)
     {
         print_engine_lifecycle(*engine, false);
+    }
+
+    if (source)
+    {
+        print_project_source(*source, false);
     }
 
     if (has_qualified_build(plan.steps()))
@@ -2014,8 +2086,18 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
     }
 
     const auto id = std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
+    const bool perforce_package = std::ranges::any_of(
+        plan.steps(), [](const auto &step) { return step.package.perforce_source.has_value(); });
+    const auto default_parent = perforce_package ? fs::temp_directory_path() : o.file.parent_path();
     const auto out =
-        fs::absolute(o.out.empty() ? o.file.parent_path() / state_directory / run_directory / id : o.out);
+        fs::absolute(o.out.empty() ? default_parent / state_directory / run_directory / id : o.out);
+    if (perforce_package &&
+        artifacts::contains_physical_path(
+            fs::weakly_canonical(unreal_project(o, plan.engine()).parent_path()), fs::weakly_canonical(out)))
+    {
+        throw std::invalid_argument("Use a run output directory outside the verified Perforce project scope");
+    }
+
     if (installed &&
         std::ranges::any_of(plan.steps(), [](const auto &step) { return !step.package.scenes.empty(); }))
     {
@@ -2335,10 +2417,20 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
         }
 
         const auto &engine = installed.value();
-        if (step.package.source_revision &&
-            unreal_project_revision(engine.project) != step.package.source_revision)
+        if (step.package.source_revision || step.package.perforce_source)
         {
-            throw std::runtime_error("Project source revision changed after resolving package.name");
+            const auto current = inspect_unreal_project_source(engine.project);
+            if (current.revision() != step.package.source_revision ||
+                current.perforce != step.package.perforce_source)
+            {
+                throw std::runtime_error("Project source changed after planning the package");
+            }
+
+            if (current.perforce && step.package.strict.value_or(false) &&
+                current.perforce->state != source_control::State::Verified)
+            {
+                throw std::runtime_error(current.perforce->diagnostic);
+            }
         }
 
         const auto requested = publication_products.find(index);
@@ -2619,8 +2711,14 @@ int dispatch(const Options &o)
             }
 
             const auto engine = inspect_unreal_engine(require_engine_root(o), host);
+            const auto project_source = inspect_unreal_project_source(project);
             std::cout << "Project " << project << '\n';
             print_engine_lifecycle(engine, false);
+            if (project_source.perforce)
+            {
+                print_project_source(*project_source.perforce, false);
+            }
+
             return engine.metadata_blocker.empty() && engine.package_blocker.empty()
                        ? 0
                        : unsatisfied_dependencies;
@@ -2635,6 +2733,8 @@ int dispatch(const Options &o)
     }
 
     const auto adapter = workflow_adapter(o, file, host);
+    const auto project_source = inspect_unreal_project_source(unreal_project(o, file.engine));
+    const auto *source_report = project_source.perforce ? &*project_source.perforce : nullptr;
     std::optional<UnrealEngineLifecycle> engine;
     const auto pipeline = file.pipelines.find(o.name);
     const bool source_setup_requested = supports_unreal_source_setup(host) &&
@@ -2761,9 +2861,15 @@ int dispatch(const Options &o)
         const auto needs = [&](BuildContextVariable key) {
             return std::ranges::find(parts, key, &ContextInterpolation::key) != parts.end();
         };
-        if (needs(BuildContextVariable::Revision))
+        evidence.perforce_source = project_source.perforce;
+        if (needs(BuildContextVariable::Revision) || source_report)
         {
-            evidence.source_revision = unreal_project_revision(unreal_project(o, file.engine));
+            evidence.source_revision = project_source.revision();
+        }
+
+        if (source_report && source_report->state == source_control::State::Verified)
+        {
+            evidence.source_changelist = source_report->change;
         }
 
         if (needs(BuildContextVariable::EngineVersion) && !engine_root(o).empty())
@@ -2816,12 +2922,22 @@ int dispatch(const Options &o)
     }
 
     const auto plan = dh::plan(file, o.name, std::span(&adapter, 1), host, planning);
+    const bool source_required =
+        source_report && source_report->state != source_control::State::Verified &&
+        std::ranges::any_of(plan.steps(), [](const auto &step) {
+            return step.operation == Operation::Package && step.package.strict.value_or(false);
+        });
     const auto *source_engine = supports_unreal_source_setup(host) && engine &&
                                         engine->distribution == UnrealBuildDistribution::SourceBuilt
                                     ? &*engine
                                     : nullptr;
     if (o.command == Command::Run)
     {
+        if (source_required)
+        {
+            throw std::runtime_error(source_report->diagnostic);
+        }
+
         if (o.managed_setup_only || !plan.environment().machine_installs.empty())
         {
             return run_machine_setup(o, file, plan, operator_profile, source_engine);
@@ -2849,16 +2965,22 @@ int dispatch(const Options &o)
             : publication_destinations(o.file, file, operator_profile, &plan, o.command == Command::Run);
     if (named_doctor)
     {
-        return doctor_workflow(plan, destinations, o.json, report);
+        const auto result = doctor_workflow(plan, destinations, o.json, report, source_report);
+        return source_required ? unsatisfied_dependencies : result;
     }
 
     if (o.command == Command::Plan)
     {
-        print_plan(plan, destinations, o.json, report);
-        return environment_unready(plan.environment()) ? unsatisfied_dependencies : 0;
+        print_plan(plan, destinations, o.json, report, source_report);
+        return environment_unready(plan.environment()) || source_required ? unsatisfied_dependencies : 0;
     }
 
     watch_cancellation();
+    if (source_report)
+    {
+        print_project_source(*source_report, false);
+    }
+
     return run(o, file, plan, destinations, operator_profile, source_engine);
 }
 } // namespace dh::cli

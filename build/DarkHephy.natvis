@@ -1,5 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <AutoVisualizer xmlns="http://schemas.microsoft.com/vstudio/debugger/natvis/2010">
+  <Type Name="dh::source_control::Snapshot">
+    <DisplayString>{state}</DisplayString>
+    <Expand>
+      <Item Name="Project change">change</Item>
+      <Item Name="Project code change">code_change</Item>
+      <Item Name="Diagnostic">diagnostic</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::source_control::EngineImport">
+    <DisplayString>Import CL {change}</DisplayString>
+    <Expand>
+      <Item Name="Epic revision">revision</Item>
+      <Item Name="Attestation SHA-256">attestation_sha256</Item>
+    </Expand>
+  </Type>
   <Type Name="dh::Definition"><DisplayString>{engine.provider} project {engine.project}</DisplayString><Expand><Item Name="Edition">edition</Item><Item Name="Engine">engine</Item><Item Name="Pipelines">pipelines</Item><Item Name="Stores">stores</Item><Item Name="Content Policies">content_policies</Item><Item Name="Environments">environments</Item><Item Name="Secret Stores">secret_stores</Item><Item Name="Secret Inputs">secret_inputs</Item><Item Name="Globals">globals</Item><Item Name="Modules">modules</Item></Expand></Type>
   <Type Name="dh::ResolvedContentPolicy">
     <DisplayString>@{name} at byte {source.byte}</DisplayString>

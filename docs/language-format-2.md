@@ -234,10 +234,10 @@ Read build-context values directly in `package.name` with `$name` for a string r
 | `role` | String | Resolved role, such as `Game`, `Client` or `Server`. |
 | `platform` | String | Native build platform `Win64`, `Linux` or `Mac`. |
 | `configuration` | String | Resolved configuration, such as `Development`, `DebugGame` or `Shipping`. |
-| `revision` | String | Git HEAD object ID from the checkout containing the project descriptor, when readable. |
-| `changelist` | Integer | Project source changelist. This read reports that the value is unavailable with the current adapter. |
+| `revision` | String | Readable project Git HEAD object ID or the decimal changelist of a verified Perforce project snapshot. |
+| `changelist` | Integer | Submitted changelist of a verified Perforce project snapshot. |
 
-`check` validates the field, its types and the available filename components. It can accept required inputs and build-context reads that will be resolved later. Named `doctor`, `plan` and `run` resolve the selected package using their supplied inputs and available metadata. If a requested value is unavailable, the diagnostic identifies the read. Project source facts are independent of the engine's Git revision and engine changelist.
+`check` validates the field, its types and the available filename components. It can accept required inputs and build-context reads that will be resolved later. Named `doctor`, `plan` and `run` resolve the selected package using their supplied inputs and available metadata. For a verified Perforce project, `revision` supplies the decimal changelist as a string. If a requested value is unavailable, the diagnostic identifies the read. Project source facts are independent of the Epic engine revision and engine changelist. [Perforce source identity](perforce-source.md)
 
 The resolved name must be one portable filename stem. Dark Hephy rejects empty names, path traversal and separators, invalid or reserved Windows names, trailing dots or spaces, control characters, unresolved interpolation and direct or indirect secret reads before package or publication effects.
 

@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.5.13
+
+### Added
+
+- Inspect synced Perforce project revisions and code changes on Windows workers. Resolve verified project changelists in package names and retain them in publication receipts. Recognize the pinned UE 5.9.0 Perforce source import using external operator evidence. [Perforce source identity](docs/perforce-source.md)
+
 ## 0.5.12
 
 ### Added

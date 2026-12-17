@@ -1,0 +1,17 @@
+format 2
+
+engine unreal {
+    project = "HarborGame/HarborGame.uproject"
+}
+
+environment inspection {}
+
+pipeline source_identity {
+    environment = @inspection
+    validate
+}
+
+pipeline engine_recipe {
+    setup
+    validate
+}

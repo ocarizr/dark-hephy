@@ -72,7 +72,8 @@ std::wstring environment_block(const UnrealProcessContext &context)
 
 int launch(const fs::path &exe, const std::vector<std::string> &args, const UnrealProcessContext &context,
            const fs::path &log, unsigned timeout_ms, const fs::path &working_directory,
-           std::string_view windows_command_tail, ProcessOutput output, std::span<std::byte> private_response)
+           std::string_view windows_command_tail, ProcessOutput output, std::span<std::byte> private_response,
+           bool allow_empty_response)
 {
     if (context.cancelled && context.cancelled())
     {
@@ -149,9 +150,8 @@ int launch(const fs::path &exe, const std::vector<std::string> &args, const Unre
             }
         }
 
-        if (!private_response.empty() &&
-            (!CreatePipe(&pipe_read, &pipe_write, &attributes, static_cast<DWORD>(private_response.size())) ||
-             !SetHandleInformation(pipe_read, HANDLE_FLAG_INHERIT, 0)))
+        if (!private_response.empty() && (!CreatePipe(&pipe_read, &pipe_write, &attributes, 0) ||
+                                          !SetHandleInformation(pipe_read, HANDLE_FLAG_INHERIT, 0)))
         {
             CloseHandle(capture);
             CloseHandle(input);
@@ -204,7 +204,43 @@ int launch(const fs::path &exe, const std::vector<std::string> &args, const Unre
     }
 
     CloseHandle(process.hThread);
-    const auto wait = WaitForSingleObject(process.hProcess, timeout_ms == 0 ? INFINITE : timeout_ms);
+    DWORD wait = WAIT_TIMEOUT;
+    size_t received = 0;
+    bool response_ok = true;
+    if (pipe_read)
+    {
+        const auto start = GetTickCount64();
+        do
+        {
+            DWORD available = 0;
+            if (PeekNamedPipe(pipe_read, nullptr, 0, nullptr, &available, nullptr) && available)
+            {
+                DWORD count = 0;
+                if (available >= private_response.size() - received ||
+                    !ReadFile(pipe_read, private_response.data() + received, available, &count, nullptr) ||
+                    count != available)
+                {
+                    response_ok = false;
+                    break;
+                }
+
+                received += count;
+                continue;
+            }
+
+            if (wait == WAIT_OBJECT_0)
+            {
+                break;
+            }
+
+            wait = WaitForSingleObject(process.hProcess, 10);
+        } while (GetTickCount64() - start < timeout_ms && wait != WAIT_FAILED);
+    }
+    else
+    {
+        wait = WaitForSingleObject(process.hProcess, timeout_ms == 0 ? INFINITE : timeout_ms);
+    }
+
     DWORD code = 1;
     if (wait == WAIT_OBJECT_0)
     {
@@ -219,12 +255,7 @@ int launch(const fs::path &exe, const std::vector<std::string> &args, const Unre
     CloseHandle(process.hProcess);
     if (pipe_read)
     {
-        DWORD available = 0;
-        DWORD count = 0;
-        if (code == 0 &&
-            (!PeekNamedPipe(pipe_read, nullptr, 0, nullptr, &available, nullptr) || !available ||
-             available >= private_response.size() ||
-             !ReadFile(pipe_read, private_response.data(), available, &count, nullptr) || count != available))
+        if (code == 0 && (!response_ok || (received == 0 && !allow_empty_response)))
         {
             code = 1;
         }
@@ -235,7 +266,7 @@ int launch(const fs::path &exe, const std::vector<std::string> &args, const Unre
     return static_cast<int>(code);
 #else
     if (timeout_ms != 0 || !working_directory.empty() || !windows_command_tail.empty() ||
-        !private_response.empty())
+        !private_response.empty() || allow_empty_response)
     {
         throw std::logic_error("This Unreal invocation mode is unavailable on this host");
     }

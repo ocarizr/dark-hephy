@@ -2,6 +2,7 @@
 
 #include "build.hpp"
 #include "environment.hpp"
+#include "perforce_source.hpp"
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -33,6 +34,7 @@ struct UnrealEngineLifecycle
     std::optional<environment::Version> source_version;
     std::optional<environment::Version> version{};
     std::optional<std::string> source_revision;
+    std::optional<source_control::EngineImport> perforce_import{};
     std::optional<std::string> editor_build_id;
     std::filesystem::path project_files;
     std::filesystem::path editor;
@@ -41,13 +43,23 @@ struct UnrealEngineLifecycle
     std::filesystem::path automation_tool;
     std::vector<std::filesystem::path> dotnet_hosts;
     std::string metadata_blocker;
+    std::string source_blocker{};
     std::string compile_blocker;
     std::string launch_blocker;
     std::string package_blocker;
 };
 
 UnrealEngineLifecycle inspect_unreal_engine(const std::filesystem::path &root, HostTarget host);
-std::optional<std::string> unreal_project_revision(const std::filesystem::path &project);
+
+struct UnrealProjectSource
+{
+    std::optional<std::string> git_revision{};
+    std::optional<source_control::Snapshot> perforce{};
+
+    std::optional<std::string> revision() const;
+};
+
+UnrealProjectSource inspect_unreal_project_source(const std::filesystem::path &project);
 std::string_view unreal_distribution_name(UnrealBuildDistribution distribution);
 std::string_view unreal_engine_state_name(UnrealEngineState state);
 enum class UnrealProjectKind

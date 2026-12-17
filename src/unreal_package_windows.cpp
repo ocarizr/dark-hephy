@@ -228,16 +228,22 @@ bool supports_io_store(const SelectedPackageBuild &build)
            build.build == dh::QualifiedUnrealBuild::ue59_source;
 }
 
-const SelectedPackageBuild *selected_package_build(const fs::path &root, dh::HostTarget target)
+const SelectedPackageBuild *selected_package_build(
+    const fs::path &root, dh::HostTarget target,
+    std::optional<dh::source_control::EngineImport> *import = nullptr)
 {
 #if defined(_M_X64)
     if (!root.empty() && target == dh::HostTarget::Windows)
     {
         if (!fs::exists(root / "Engine/Build/InstalledBuild.txt"))
         {
-            return dh::matches_unreal_source_recipe(dh::inspect_unreal_engine(root, target))
-                       ? &source_package_build
-                       : nullptr;
+            const auto engine = dh::inspect_unreal_engine(root, target);
+            if (import)
+            {
+                *import = engine.perforce_import;
+            }
+
+            return dh::matches_unreal_source_recipe(engine) ? &source_package_build : nullptr;
         }
 
         for (const auto &build : qualified_builds)
@@ -1206,12 +1212,13 @@ namespace dh::unreal_detail
 class StrictPackageVerification
 {
   public:
-    static artifacts::VerifiedProduct product(const fs::path &source, const fs::path &stage,
-                                              build::Identity identity, artifacts::FileInventory files,
-                                              const ResolvedPackageOptions &options,
-                                              std::string engine_revision, PackageContainer container,
-                                              bool legacy_schema1,
-                                              std::optional<artifacts::ContentQualification> content_policy)
+    static artifacts::VerifiedProduct product(
+        const fs::path &source, const fs::path &stage, build::Identity identity,
+        artifacts::FileInventory files, const ResolvedPackageOptions &options, std::string engine_revision,
+        PackageContainer container, bool legacy_schema1,
+        std::optional<artifacts::ContentQualification> content_policy,
+        const std::optional<source_control::EngineImport> &engine_import,
+        std::int64_t engine_build_changelist)
     {
         artifacts::StrictGameQualification qualification;
         qualification.container = container;
@@ -1229,17 +1236,31 @@ class StrictPackageVerification
             qualification.boot_scene = options.boot->asset_id;
         }
 
-        artifacts::Manifest manifest{artifacts::GamePackage{identity.role},
-                                     {.project = utf8(source.filename()),
-                                      .build = std::move(identity),
-                                      .engine_revision = std::move(engine_revision),
-                                      .source_provider = options.source_revision
-                                                             ? std::optional(artifacts::SourceProvider::Git)
-                                                             : std::nullopt,
-                                      .source_revision = options.source_revision},
-                                     std::move(files),
-                                     std::move(qualification),
-                                     options.name};
+        const auto &perforce = options.perforce_source;
+        if (perforce && perforce->state != source_control::State::Verified)
+        {
+            throw std::runtime_error("Verified package requires a clean, complete Perforce project snapshot");
+        }
+
+        artifacts::Manifest manifest{
+            artifacts::GamePackage{identity.role},
+            {.project = utf8(source.filename()),
+             .build = std::move(identity),
+             .engine_revision = std::move(engine_revision),
+             .source_provider = perforce                  ? std::optional(artifacts::SourceProvider::Perforce)
+                                : options.source_revision ? std::optional(artifacts::SourceProvider::Git)
+                                                          : std::nullopt,
+             .source_revision = options.source_revision,
+             .source_changelist = perforce ? perforce->change : std::nullopt,
+             .source_code_changelist = perforce ? perforce->code_change : std::nullopt,
+             .engine_import_changelist = engine_import ? std::optional(engine_import->change) : std::nullopt,
+             .engine_import_sha256 =
+                 engine_import ? std::optional(engine_import->attestation_sha256) : std::nullopt,
+             .engine_build_changelist =
+                 engine_import ? std::optional(engine_build_changelist) : std::nullopt},
+            std::move(files),
+            std::move(qualification),
+            options.name};
         return {std::move(manifest), stage, legacy_schema1,
                 options.content_policy ? stage.parent_path() / content_report_filename : fs::path{}};
     }
@@ -1250,7 +1271,8 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
                      std::optional<dh::artifacts::VerifiedProduct> *verified,
                      const UnrealProcessContext &process)
 {
-    const auto *build = selected_package_build(engine_root, target);
+    std::optional<dh::source_control::EngineImport> engine_import;
+    const auto *build = selected_package_build(engine_root, target, &engine_import);
     const auto requested = options.container.value_or(PackageContainer::Pak);
     if (!build || (requested != PackageContainer::Pak && !supports_io_store(*build)))
     {
@@ -1481,6 +1503,12 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
     write_report(ok ? (strict ? "verified" : "selection-checked") : "failed");
     if (ok && strict && verified)
     {
+        if (options.perforce_source &&
+            inspect_unreal_project_source(source).perforce != options.perforce_source)
+        {
+            throw std::runtime_error("Perforce project source changed during package verification");
+        }
+
         const bool legacy_schema1 = *inventory.mode == PackageContainer::Pak &&
                                     build != &source_package_build && !variant.specification.target &&
                                     identity.configuration == build::BuildConfiguration::Development;
@@ -1489,8 +1517,9 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
             source, stage, std::move(identity), std::move(inventory.files), options,
             qualified_engine.source_revision.empty() ? std::to_string(qualified_engine.changelist)
                                                      : std::string(qualified_engine.source_revision),
-            *inventory.mode, legacy_schema1 && !policy,
-            policy ? std::optional(std::move(policy->qualification)) : std::nullopt));
+            *inventory.mode, legacy_schema1 && !policy && !options.perforce_source && !engine_import,
+            policy ? std::optional(std::move(policy->qualification)) : std::nullopt, engine_import,
+            qualified_engine.changelist));
     }
 
     return ok ? 0 : 1;

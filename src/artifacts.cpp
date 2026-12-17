@@ -1099,6 +1099,45 @@ enum class DirectorySchema
     ResolvedBuild = 2,
 };
 
+std::string provenance_json(const Origin &origin)
+{
+    if (origin.source_provider != SourceProvider::Perforce && !origin.engine_import_changelist)
+    {
+        return {};
+    }
+
+    std::string result;
+    if (origin.source_provider)
+    {
+        result += ",\"source_provider\":" + json_string(source_provider_name(*origin.source_provider));
+    }
+
+    if (origin.source_revision)
+    {
+        result += ",\"source_revision\":" + json_string(*origin.source_revision);
+    }
+
+    if (origin.source_changelist)
+    {
+        result += ",\"source_changelist\":" + std::to_string(*origin.source_changelist);
+    }
+
+    if (origin.source_code_changelist)
+    {
+        result += ",\"source_code_changelist\":" + std::to_string(*origin.source_code_changelist);
+    }
+
+    if (origin.engine_import_changelist)
+    {
+        result += ",\"engine_revision\":" + json_string(*origin.engine_revision) +
+                  ",\"engine_build_changelist\":" + std::to_string(*origin.engine_build_changelist) +
+                  ",\"engine_import_changelist\":" + std::to_string(*origin.engine_import_changelist) +
+                  ",\"engine_import_sha256\":" + json_string(*origin.engine_import_sha256);
+    }
+
+    return result;
+}
+
 std::string directory_manifest(std::string_view store, const Manifest &manifest, DirectorySchema schema)
 {
     const auto strict_game_type = manifest.strict_game->container == PackageContainer::IoStore
@@ -1111,6 +1150,7 @@ std::string directory_manifest(std::string_view store, const Manifest &manifest,
     if (schema == DirectorySchema::ResolvedBuild)
     {
         result += ",\"identity\":" + identity_json(manifest.origin.build.value());
+        result += provenance_json(manifest.origin);
     }
 
     if (const auto &policy = manifest.strict_game->content_policy)
@@ -1701,6 +1741,8 @@ std::string_view source_provider_name(SourceProvider provider)
     {
     case SourceProvider::Git:
         return "git";
+    case SourceProvider::Perforce:
+        return "perforce";
     }
 
     throw std::invalid_argument("Invalid artifact source provider");
@@ -1785,6 +1827,22 @@ void validate_manifest(const Manifest &manifest)
     if (origin.source_provider)
     {
         source_provider_name(*origin.source_provider);
+    }
+
+    if ((origin.source_provider == SourceProvider::Perforce &&
+         (!origin.source_changelist || *origin.source_changelist <= 0 ||
+          origin.source_revision != std::to_string(*origin.source_changelist))) ||
+        (origin.source_changelist && origin.source_provider != SourceProvider::Perforce) ||
+        (origin.source_code_changelist && (!origin.source_changelist || *origin.source_code_changelist <= 0 ||
+                                           *origin.source_code_changelist > *origin.source_changelist)) ||
+        (origin.engine_import_changelist &&
+         (*origin.engine_import_changelist <= 0 || !origin.engine_revision || !origin.engine_import_sha256 ||
+          !is_digest(*origin.engine_import_sha256))) ||
+        (origin.engine_import_changelist &&
+         (!origin.engine_build_changelist || *origin.engine_build_changelist < 0)) ||
+        ((origin.engine_import_sha256 || origin.engine_build_changelist) && !origin.engine_import_changelist))
+    {
+        throw std::invalid_argument("Artifact origin contains inconsistent source provenance");
     }
 
     if (origin.build)
@@ -2747,11 +2805,12 @@ PublicationLocation HttpProvider::commit(const PublicationRequest &request, cons
         header_identity += json_string(name) + ':' + json_string(value) + '\n';
     }
 
-    const auto key = sha256(
-        "darkhephy-http-v1\n" + destination + '\n' + method + '\n' + identity_json(*manifest.origin.build) +
-        '\n' + content.sha256 + '\n' + evidence.sha256 + '\n' + filename + '\n' + options.file_field + '\n' +
-        options.metadata_field + '\n' + (options.json ? "json\n" : "binary\n") + header_identity +
-        settings.metadata + (policy_evidence.empty() ? "" : "\n" + policy_evidence));
+    const auto key =
+        sha256("darkhephy-http-v1\n" + destination + '\n' + method + '\n' +
+               identity_json(*manifest.origin.build) + '\n' + content.sha256 + '\n' + evidence.sha256 + '\n' +
+               filename + '\n' + options.file_field + '\n' + options.metadata_field + '\n' +
+               (options.json ? "json\n" : "binary\n") + header_identity + settings.metadata +
+               (policy_evidence.empty() ? "" : "\n" + policy_evidence) + provenance_json(manifest.origin));
     const auto root = fs::absolute(settings.receipt_root).lexically_normal();
     if (GetDriveTypeW(root.root_path().c_str()) != DRIVE_FIXED)
     {
@@ -2770,7 +2829,8 @@ PublicationLocation HttpProvider::commit(const PublicationRequest &request, cons
         ",\"content_sha256\":" + json_string(content.sha256) +
         ",\"archive\":{\"name\":" + json_string(filename) + ",\"bytes\":" + std::to_string(evidence.bytes) +
         ",\"sha256\":" + json_string(evidence.sha256) + '}' +
-        (policy_evidence.empty() ? "" : ",\"content_policy\":" + policy_evidence) + "}\n";
+        (policy_evidence.empty() ? "" : ",\"content_policy\":" + policy_evidence) +
+        provenance_json(manifest.origin) + "}\n";
     const auto verify_replay_source = [&] {
         if (archive.content_policy && measure(archive.path, checkpoint) != evidence)
         {

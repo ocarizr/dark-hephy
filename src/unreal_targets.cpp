@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cstdlib>
 #include <fstream>
 #include <ranges>
 #include <sstream>
@@ -474,13 +475,26 @@ UnrealEngineLifecycle inspect_lifecycle(const fs::path &root, HostTarget host, c
     const bool source = evidence.distribution == UnrealBuildDistribution::SourceBuilt;
     if (source)
     {
-        // Revision is optional evidence. A source archive or unreadable Git metadata can lack it.
         try
         {
-            evidence.source_revision = git_head_revision(root);
+            const auto git = fs::exists(fs::symlink_status(root / ".git"));
+            if (source_control::perforce_selected(root, git, true))
+            {
+                evidence.perforce_import = source_control::inspect_perforce_engine(root);
+                evidence.source_revision = evidence.perforce_import->revision;
+            }
+            else if (git)
+            {
+                evidence.source_revision = git_head_revision(root);
+            }
         }
-        catch (const std::runtime_error &)
+        catch (const fs::filesystem_error &)
         {
+            evidence.source_blocker = "Cannot inspect engine source metadata";
+        }
+        catch (const std::runtime_error &error)
+        {
+            evidence.source_blocker = error.what();
         }
 
         const auto generated = host == HostTarget::Windows ? root / source_solution
@@ -1011,12 +1025,24 @@ UnrealEngineLifecycle inspect_unreal_engine(const fs::path &root, HostTarget hos
     return inspect_lifecycle(root, host, native_platform(host));
 }
 
-std::optional<std::string> unreal_project_revision(const fs::path &project)
+std::optional<std::string> UnrealProjectSource::revision() const
 {
+    return perforce ? perforce->revision() : git_revision;
+}
+
+UnrealProjectSource inspect_unreal_project_source(const fs::path &project)
+{
+    fs::path git;
     try
     {
         if (!fs::is_regular_file(project))
         {
+            if (source_control::perforce_selected(project, false))
+            {
+                return {.perforce =
+                            source_control::Snapshot{.diagnostic = "Perforce project descriptor is missing"}};
+            }
+
             return {};
         }
 
@@ -1025,7 +1051,8 @@ std::optional<std::string> unreal_project_revision(const fs::path &project)
         {
             if (fs::exists(fs::symlink_status(directory / ".git")))
             {
-                return git_head_revision(directory);
+                git = directory;
+                break;
             }
 
             const auto parent = directory.parent_path();
@@ -1037,12 +1064,31 @@ std::optional<std::string> unreal_project_revision(const fs::path &project)
             directory = parent;
         }
     }
-    catch (const std::runtime_error &)
+    catch (const fs::filesystem_error &)
     {
-        // Missing or unreadable source metadata is unavailable evidence.
+        return {};
     }
 
-    return {};
+    if (source_control::perforce_selected(project, !git.empty()))
+    {
+        return {.perforce = source_control::inspect_perforce_project(project)};
+    }
+
+    if (const auto *binding = std::getenv("DARKHEPHY_SOURCE");
+        binding && std::string_view(binding) == "directory")
+    {
+        return {};
+    }
+
+    try
+    {
+        return git.empty() ? UnrealProjectSource{}
+                           : UnrealProjectSource{.git_revision = git_head_revision(git)};
+    }
+    catch (const std::runtime_error &)
+    {
+        return {};
+    }
 }
 
 std::string_view unreal_distribution_name(UnrealBuildDistribution distribution)
