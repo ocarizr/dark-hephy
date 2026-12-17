@@ -10,7 +10,7 @@ darkhephy plan artists --file EditorBundle.dh --input "harbor_project=D:/Perforc
 darkhephy run artists --file EditorBundle.dh --input "harbor_project=D:/Perforce/ExampleStream/HarborGame/HarborGame.uproject" --engine D:/Perforce/ExampleStream --out D:/BuildScratch/HarborUGS
 ~~~
 
-The worker needs the UE source recipe's Windows build prerequisites, access to Epic GitDependencies and NuGet, and scratch for a source copy, dependencies, native build intermediates, stage and stored ZIP. The Editor build materializes its own copy and prepares dependencies there. UAT BuildGraph stamps the verified code CL into Unreal version files before UBT compiles. Source verification applies to the original Perforce client. The run retains its isolated working copy and private build logs.
+The worker needs the UE source recipe's Windows build prerequisites, access to Epic GitDependencies and NuGet, and scratch for a source copy, dependencies, native build intermediates, stage and stored ZIP. The Editor build materializes its own copy and prepares dependencies there. An operator can set Epic's `UE_GITDEPS` to a dedicated writable pack cache outside the source and build checkouts. GitDependencies verifies the unpacked files against the pinned manifests. UAT BuildGraph stamps the verified code CL into Unreal version files before UBT compiles. Source verification applies to the original Perforce client. The run retains its isolated working copy and private build logs.
 
 ## Archive layout
 

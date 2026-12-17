@@ -3,6 +3,7 @@
 #include "unreal_target_metadata.hpp"
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <fstream>
 #include <set>
 #include <stdexcept>
@@ -593,8 +594,35 @@ artifacts::VerifiedProduct build_ugs_editor(const fs::path &source_root, const f
     const auto relative = fs::canonical(project).lexically_relative(root);
     const auto graph_path = output / "editor.xml";
     write_text(graph_path, graph(editor, bundle, relative, stage));
-    run_tool(work / "Engine/Binaries/DotNET/GitDependencies/win-x64/GitDependencies.exe",
-             {"--root=" + utf8(work), "--no-cache"}, work, output / "gitdependencies.log", process);
+    auto dependencies = process;
+    dependencies.environment["UE_GITDEPS_ARGS"] = fs::path{};
+    std::vector<std::string> dependency_args{"--root=" + utf8(work)};
+    if (const auto *configured = std::getenv("UE_GITDEPS"); configured && *configured)
+    {
+        const auto cache_path = from_utf8(configured);
+        if (!cache_path.is_absolute())
+        {
+            throw std::invalid_argument("The operator GitDependencies cache must be an absolute path");
+        }
+
+        const auto cache = fs::canonical(cache_path);
+        if (!fs::is_directory(cache) || artifacts::contains_path(root, cache) ||
+            artifacts::contains_path(cache, root) || artifacts::contains_path(work, cache) ||
+            artifacts::contains_path(cache, work))
+        {
+            throw std::invalid_argument(
+                "The operator GitDependencies cache must be separate from source checkouts");
+        }
+
+        dependency_args.emplace_back("--cache=" + utf8(cache));
+    }
+    else
+    {
+        dependency_args.emplace_back("--no-cache");
+    }
+
+    run_tool(work / "Engine/Binaries/DotNET/GitDependencies/win-x64/GitDependencies.exe", dependency_args,
+             work, output / "gitdependencies.log", dependencies);
     const auto hosts = bundled_dotnet_hosts(work, HostTarget::Windows);
     if (hosts.size() != 1)
     {
@@ -620,6 +648,7 @@ artifacts::VerifiedProduct build_ugs_editor(const fs::path &source_root, const f
         run_tool(hosts.front(), args, work, output / (std::string(tool) + ".log"), scoped);
     }
 
+    fs::create_directories(work / "Engine/Intermediate/Build");
     run_tool(hosts.front(),
              {utf8(automation_tool_path(work)), "BuildGraph", "-Script=" + utf8(graph_path),
               "-Target=Build UGS payload", "-NoP4", "-Unattended"},
