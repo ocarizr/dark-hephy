@@ -179,7 +179,7 @@ std::string_view field(const Row &row, std::string_view key)
     return entry != row.end() ? std::string_view(entry->second) : std::string_view{};
 }
 
-std::string decode(std::string_view raw)
+std::string decode(std::string_view raw, bool description)
 {
     if (!raw.starts_with('"'))
     {
@@ -194,8 +194,25 @@ std::string decode(std::string_view raw)
         auto character = raw[index];
         if (character == '\\')
         {
-            character = raw[++index];
-            if (character != '\\' && character != '"' && character != '/')
+            if (++index == raw.size())
+            {
+                fail("Incomplete escaped Perforce evidence");
+            }
+
+            character = raw[index];
+            if (description && character == 'n')
+            {
+                character = '\n';
+            }
+            else if (description && character == 'r')
+            {
+                character = '\r';
+            }
+            else if (description && character == 't')
+            {
+                character = '\t';
+            }
+            else if (character != '\\' && character != '"' && character != '/')
             {
                 fail("Unsupported escaped Perforce evidence");
             }
@@ -251,7 +268,7 @@ Rows parse_response(std::string_view text, std::span<const std::string_view> key
         {
             if (requested_field(keys, key))
             {
-                selected.emplace(key, decode(value));
+                selected.emplace(key, decode(value, key == "desc" || key == "Description"));
             }
         }
 
@@ -281,10 +298,17 @@ fs::path external_file(const fs::path &root, std::string_view configured)
 class Client
 {
   public:
-    Client()
-        : root(fs::canonical(from_utf8(setting(workspace_setting)))),
-          exe(external_file(root, setting("DARKHEPHY_P4_EXE"))), port(setting("P4PORT")),
-          name(setting("P4CLIENT")), user(setting("P4USER"))
+    Client() : Client(std::string_view{})
+    {
+    }
+
+    explicit Client(std::string_view destination)
+        : root(fs::canonical(
+              from_utf8(setting(destination.empty() ? workspace_setting : "DARKHEPHY_P4_PUBLISH_ROOT")))),
+          exe(external_file(root, setting("DARKHEPHY_P4_EXE"))),
+          port(setting(destination.empty() ? "P4PORT" : "DARKHEPHY_P4_PUBLISH_PORT")),
+          name(setting(destination.empty() ? "P4CLIENT" : "DARKHEPHY_P4_PUBLISH_CLIENT")),
+          user(setting(destination.empty() ? "P4USER" : "DARKHEPHY_P4_PUBLISH_USER"))
     {
         const auto address = port.starts_with("ssl:") || port.starts_with("tcp:")     ? port.substr(4)
                              : port.starts_with("ssl4:") || port.starts_with("tcp4:") ? port.substr(5)
@@ -301,7 +325,19 @@ class Client
             fail("Perforce requires an operator-selected TCP endpoint, executable, user and client");
         }
 
-        const auto tickets = external_file(root, setting("P4TICKETS"));
+        const auto tickets =
+            external_file(root, setting(destination.empty() ? "P4TICKETS" : "DARKHEPHY_P4_PUBLISH_TICKETS"));
+        if (!destination.empty() &&
+            (_stricmp(name.c_str(), std::string(setting("P4CLIENT")).c_str()) == 0 ||
+             _stricmp(user.c_str(), std::string(setting("P4USER")).c_str()) == 0 || in_workspace(root) ||
+             artifacts::contains_physical_path(root, fs::canonical(from_utf8(setting(workspace_setting)))) ||
+             in_workspace(exe) || in_workspace(tickets) ||
+             fs::equivalent(tickets, from_utf8(setting("P4TICKETS")))))
+        {
+            fail("Perforce publication requires a separate identity, ticket and client outside the source "
+                 "workspace");
+        }
+
         const auto unused_aliases = tickets.parent_path() / ".darkhephy-unused-p4-aliases";
         if (fs::exists(fs::symlink_status(unused_aliases)))
         {
@@ -336,8 +372,75 @@ class Client
         process.environment.emplace("P4CONFIG", unused_config);
 
         const auto info = one({"info"}, {"clientName", "clientRoot", "clientHost", "caseHandling"});
-        const auto spec = one({"client", "-o", name},
-                              {"Client", "Root", "Host", "Stream", "AltRoots0", "StreamAtChange", "View0"});
+        const auto spec = one({"client", "-o", name}, {"Client", "Root", "Host", "Stream", "AltRoots0",
+                                                       "StreamAtChange", "View0", "Owner", "Options"});
+        if (!destination.empty())
+        {
+            stream = field(spec, "Stream");
+            const auto prefix = stream + "/";
+            if (!stream.empty() &&
+                (!stream.starts_with("//") || !valid_scope(std::string_view(stream).substr(2)) ||
+                 !destination.starts_with(prefix)))
+            {
+                fail("Publisher stream does not contain the granted archive");
+            }
+
+            const auto relative = stream.empty() ? destination.substr(destination.rfind('/') + 1)
+                                                 : destination.substr(prefix.size());
+            const auto mapping = "//" + name + "/" + std::string(relative);
+            const auto view = field(spec, "View0");
+            const bool exact = view == std::string(destination) + " " + mapping;
+            const bool complete_stream = !stream.empty() && view == prefix + "... //" + name + "/...";
+            if (field(info, "clientName") != name || field(info, "caseHandling") != "insensitive" ||
+                field(spec, "Client") != name || field(spec, "Owner") != user ||
+                field(spec, "Host").empty() ||
+                _stricmp(spec.at("Host").c_str(), std::string(field(info, "clientHost")).c_str()) != 0 ||
+                !field(spec, "Options").starts_with("noallwrite") ||
+                field(spec, "Options").find(" locked ") == std::string::npos || spec.contains("AltRoots0") ||
+                spec.contains("StreamAtChange") || (!exact && !complete_stream) ||
+                std::ranges::any_of(spec,
+                                    [](const auto &item) {
+                                        return item.first.starts_with("View") && item.first != "View0";
+                                    }) ||
+                !fs::equivalent(root, from_utf8(field(info, "clientRoot"))) ||
+                !fs::equivalent(root, from_utf8(field(spec, "Root"))))
+            {
+                fail("Publisher client must be locked, host-bound and mapped to the single granted archive");
+            }
+
+            const auto protections = read({"protects", "//..."}, {"depotFile", "perm", "unmap"});
+            for (const auto &rule : protections)
+            {
+                const auto permission = field(rule, "perm");
+                const auto granted = field(rule, "depotFile");
+                if (rule.contains("unmap") || granted.starts_with('-'))
+                {
+                    continue;
+                }
+
+                if (permission == "admin" || permission == "super" ||
+                    ((permission == "open" || permission == "write" || permission == "=open" ||
+                      permission == "=write") &&
+                     granted != destination))
+                {
+                    fail("Publisher identity has mutable Perforce access outside the granted archive");
+                }
+            }
+
+            publication_file = root / from_utf8(relative);
+            const auto mapped =
+                one({"where", std::string(destination)}, {"clientFile", "depotFile", "path", "unmap"});
+            if (mapped.contains("unmap") || field(mapped, "depotFile") != destination ||
+                field(mapped, "clientFile") != mapping ||
+                from_utf8(field(mapped, "path")).lexically_normal() != publication_file.lexically_normal() ||
+                fs::weakly_canonical(publication_file) != publication_file)
+            {
+                fail("Publisher archive mapping does not match the granted path");
+            }
+
+            return;
+        }
+
         stream = field(spec, "Stream");
         const auto view = stream + "/... //" + name + "/...";
         if (field(info, "clientName") != name || field(spec, "Client") != name ||
@@ -422,6 +525,18 @@ class Client
         return result;
     }
 
+    void write(const std::vector<std::string> &command, unsigned timeout = small_command_timeout_ms,
+               const fs::path &input = {}) const
+    {
+        std::vector<std::string> args{"-p", port, "-u", user, "-c", name};
+        args.insert(args.end(), command.begin(), command.end());
+        if (unreal_detail::launch(exe, args, process, {}, timeout, exe.parent_path(), {},
+                                  unreal_detail::ProcessOutput::Discard, {}, false, input) != 0)
+        {
+            throw EvidenceError("Perforce " + command.front() + " failed or its result is unknown");
+        }
+    }
+
     Row one(const std::vector<std::string> &command, std::initializer_list<std::string_view> keys) const
     {
         auto rows = read(command, keys);
@@ -435,6 +550,7 @@ class Client
 
     fs::path root;
     fs::path exe;
+    fs::path publication_file;
     std::string port, name, user, stream;
     UnrealProcessContext process;
 };
@@ -698,7 +814,8 @@ ImportManifest load_import(const Client &client)
 }
 
 void check_import(const ImportManifest &manifest, const Client &client, const fs::path &root,
-                  const Scope &engine, const Revisions &have, std::int64_t change)
+                  const Scope &engine, const Revisions &have, std::int64_t change, const fs::path &work = {},
+                  const std::function<void()> &checkpoint = {})
 {
     std::istringstream lines(manifest.bytes);
     std::string line;
@@ -755,8 +872,21 @@ void check_import(const ImportManifest &manifest, const Client &client, const fs
         if (relative.empty() || invalid_utf8(relative) || relative <= previous || entry == have.end() ||
             entry->second.change != submitted_at || entry->second.number != 1 ||
             entry->second.type != (line[tab + 1] == 'x' ? "binary+x" : "binary") ||
-            !artifacts::contains_physical_path(root / "Engine", fs::canonical(local)) ||
-            artifacts::measure(local).sha256 != hash)
+            !artifacts::contains_physical_path(root / "Engine", fs::canonical(local)))
+        {
+            fail("Perforce engine import file inventory, revision or local content differs from attested "
+                 "evidence");
+        }
+
+        const auto target = work / "Engine" / from_utf8(relative);
+        if (!work.empty())
+        {
+            fs::create_directories(target.parent_path());
+        }
+
+        const auto bytes = work.empty() ? artifacts::measure(local, checkpoint)
+                                        : artifacts::copy_verified_file(local, target, checkpoint);
+        if (bytes.sha256 != hash)
         {
             fail("Perforce engine import file inventory, revision or local content differs from attested "
                  "evidence");
@@ -1013,6 +1143,488 @@ EditorSource inspect_ugs_source(const fs::path &project, const fs::path &root)
     static_cast<void>(project);
     static_cast<void>(root);
     throw std::runtime_error("UGS editor bundles require a Windows Perforce worker");
+#endif
+}
+
+UgsApplicationSource materialize_ugs_application(const fs::path &root, const fs::path &work,
+                                                 const std::function<void()> &checkpoint)
+{
+#ifdef _WIN32
+    const Client client;
+    if (!fs::equivalent(root, client.root) ||
+        (!work.empty() && (in_workspace(work) || !fs::create_directory(work))))
+    {
+        fail("UGS application requires its pinned Perforce root and fresh external scratch");
+    }
+
+    constexpr std::string_view programs = "Engine/Source/Programs/UnrealGameSync";
+    const auto selected = setting("DARKHEPHY_P4_UGS_SOURCE");
+    const bool stock = selected == "stock";
+    if (!stock && (!valid_component(selected) || _stricmp(std::string(selected).c_str(), "Engine") == 0))
+    {
+        fail("Select stock or a reviewed top-level studio UGS overlay");
+    }
+
+    const auto engine = scope(client, root / "Engine");
+    require_read_scope(client, engine);
+    const auto have = synced(client, engine);
+    const auto engine_change = latest_have(have);
+    if (have != submitted(client, engine, engine_change) || dirty(client, engine))
+    {
+        fail("UGS application requires a clean, complete pinned Engine import");
+    }
+
+    const auto manifest = load_import(client);
+    check_import(manifest, client, root, engine, have, engine_change, work, checkpoint);
+    const auto app_root = root / from_utf8(stock ? programs : selected);
+    const auto app = scope(client, app_root);
+    require_read_scope(client, app);
+    const auto files = synced(client, app);
+    const auto change =
+        stock ? latest_have(files)
+              : number(field(
+                    client.one({"changes", "-s", "submitted", "-m", "1", app.depot + "..."}, {"change"}),
+                    "change"));
+    if (files.empty() || files != submitted(client, app, change) || dirty(client, app))
+    {
+        fail("UGS application source differs from its submitted snapshot");
+    }
+
+    std::string approved;
+    if (!stock)
+    {
+        const auto pin = setting("DARKHEPHY_P4_UGS_SOURCE_SHA256");
+        if (!digest(pin))
+        {
+            fail("Studio UGS source requires an operator-pinned overlay digest");
+        }
+
+        for (const auto &[path, revision] : files)
+        {
+            const auto relative = std::string_view(path).substr(app.depot.size());
+            const auto local = app_root / from_utf8(relative);
+            if (!unambiguous_relative_path(relative) ||
+                (revision.type != "binary" && revision.type != "binary+x") ||
+                !artifacts::contains_physical_path(app_root, fs::canonical(local)))
+            {
+                fail("Studio UGS overlay must contain byte-preserving files inside its approved root");
+            }
+
+            const auto file = artifacts::measure(local, checkpoint);
+            if (!work.empty())
+            {
+                const auto target = work / from_utf8(programs) / from_utf8(relative);
+                fs::create_directories(target.parent_path());
+                if (fs::exists(target))
+                {
+                    fs::remove(target);
+                }
+
+                if (artifacts::copy_verified_file(local, target, checkpoint) != file)
+                {
+                    fail("Studio UGS overlay changed during materialization");
+                }
+            }
+
+            approved += file.sha256 + '\t' + std::string(relative) + '\n';
+        }
+
+        if (artifacts::sha256(approved) != pin)
+        {
+            fail("Studio UGS overlay does not match the operator pin");
+        }
+    }
+
+    if (synced(client, engine) != have || synced(client, app) != files || dirty(client, app))
+    {
+        fail("UGS application snapshot changed during materialization");
+    }
+
+    return {change, client.stream,
+            artifacts::sha256(manifest.sha256 + approved + "win-x64/ReleaseAutoUpdate/v1"),
+            artifacts::sha256(client.port + client.stream)};
+#else
+    (void)root;
+    (void)work;
+    (void)checkpoint;
+    throw std::runtime_error("UGS application updates require Windows x64");
+#endif
+}
+
+void validate_archive_publication_grant(std::string_view path, const fs::path &output)
+{
+    const auto root = from_utf8(setting("DARKHEPHY_P4_PUBLISH_ROOT"));
+    if (!artifacts::valid_depot_path(path) || path != setting("DARKHEPHY_P4_PUBLISH_PATH") ||
+        !path.ends_with(".zip") || !root.is_absolute() || !fs::is_directory(root))
+    {
+        throw std::invalid_argument("Operator grant does not authorize this exact Perforce ZIP and client");
+    }
+
+    const auto physical = fs::canonical(root);
+    const auto resolved = fs::weakly_canonical(output);
+    if (in_workspace(resolved) || artifacts::contains_physical_path(physical, resolved) ||
+        artifacts::contains_physical_path(resolved, physical))
+    {
+        throw std::invalid_argument(
+            "Publisher client, source client and output require separate directories");
+    }
+}
+
+#ifdef _WIN32
+namespace
+{
+constexpr unsigned archive_timeout_ms = 4 * 60 * 60 * 1000u;
+constexpr std::string_view marker = "darkhephy-archive-v1";
+
+struct Head
+{
+    std::int64_t revision;
+    std::int64_t change;
+    bool operator==(const Head &) const = default;
+};
+
+std::optional<Head> archive_head(const Client &client, const std::string &path)
+{
+    const auto rows = client.read({"fstat", "-T", "depotFile,headRev,headChange,headAction", path},
+                                  {"depotFile", "headRev", "headChange", "headAction"}, true);
+    if (rows.empty())
+    {
+        return {};
+    }
+
+    const auto &row = rows.front();
+    if (rows.size() == 1 && field(row, "depotFile") == path && !row.contains("headRev") &&
+        !row.contains("headChange") && !row.contains("headAction"))
+    {
+        // fstat also reports a mapped file opened for its first add.
+        return {};
+    }
+
+    const auto action = field(row, "headAction");
+    if (rows.size() != 1 || field(row, "depotFile") != path || action == "delete" ||
+        action == "move/delete" || action == "purge")
+    {
+        fail("Perforce ZIP HEAD is ambiguous, deleted or purged");
+    }
+
+    return Head{number(field(row, "headRev")), number(field(row, "headChange"))};
+}
+
+struct ArchiveEvidence
+{
+    artifacts::ArchiveVersion version;
+    artifacts::FileEvidence file;
+    bool operator==(const ArchiveEvidence &) const = default;
+};
+
+std::string description(const ArchiveEvidence &evidence)
+{
+    const auto &v = evidence.version;
+    const auto &file = evidence.file;
+    return "[CL " + std::to_string(v.code_change) + "] " + std::string(marker) + " " +
+           std::to_string(v.project_change.value_or(0)) + " " + v.channel_sha256 + " " + v.inputs_sha256 +
+           " " + file.sha256 + " " + std::to_string(file.bytes);
+}
+
+std::optional<ArchiveEvidence> parse_archive_description(std::string_view desc)
+{
+    std::istringstream line{std::string(desc)};
+    std::string cl, code, tag, project, channel, inputs, sha, size, extra;
+    if (!(line >> cl >> code >> tag >> project >> channel >> inputs >> sha >> size) || line >> extra ||
+        cl != "[CL" || !code.ends_with(']') || tag != marker || !digest(channel) || !digest(inputs) ||
+        !digest(sha))
+    {
+        return {};
+    }
+
+    code.pop_back();
+    return ArchiveEvidence{
+        {number(code), project == "0" ? std::nullopt : std::optional(number(project)), channel, inputs},
+        {static_cast<std::uint64_t>(number(size)), sha}};
+}
+
+std::optional<ArchiveEvidence> committed(const Client &client, const std::string &path, Head head)
+{
+    const auto row =
+        client.one({"describe", "-s", std::to_string(head.change)},
+                   {"change", "status", "user", "client", "desc", "depotFile0", "depotFile1", "rev0"});
+    if (field(row, "status") != "submitted" || number(field(row, "change")) != head.change ||
+        field(row, "user") != client.user || field(row, "client") != client.name ||
+        field(row, "depotFile0") != path || row.contains("depotFile1") ||
+        number(field(row, "rev0")) != head.revision)
+    {
+        return {};
+    }
+
+    return parse_archive_description(field(row, "desc"));
+}
+
+artifacts::FileEvidence read_archive(const Client &client, const std::string &path, Head head,
+                                     const fs::path &scratch, const std::function<void()> &checkpoint)
+{
+    const auto copy = scratch / "readback.zip";
+    client.write({"print", "-q", "-o", generic(copy), path + "#" + std::to_string(head.revision)},
+                 archive_timeout_ms);
+    const auto file = artifacts::measure(copy, checkpoint);
+    fs::remove(copy);
+    return file;
+}
+
+std::string publication_receipt(const std::string &path, Head head, const ArchiveEvidence &evidence,
+                                bool reused)
+{
+    const auto project = evidence.version.project_change;
+    return "{\"schema\":1,\"provider\":\"perforce\",\"depot_path\":" + artifacts::json_string(path) +
+           ",\"revision\":" + std::to_string(head.revision) +
+           ",\"submit_changelist\":" + std::to_string(head.change) +
+           (project ? ",\"editor_code_changelist\":" : ",\"ugs_source_changelist\":") +
+           std::to_string(evidence.version.code_change) +
+           ",\"project_changelist\":" + (project ? std::to_string(*project) : "null") +
+           ",\"channel_sha256\":" + artifacts::json_string(evidence.version.channel_sha256) +
+           ",\"inputs_sha256\":" + artifacts::json_string(evidence.version.inputs_sha256) +
+           ",\"sha256\":" + artifacts::json_string(evidence.file.sha256) +
+           ",\"bytes\":" + std::to_string(evidence.file.bytes) +
+           ",\"reused\":" + (reused ? "true" : "false") + "}\n";
+}
+
+class PublisherLock
+{
+  public:
+    explicit PublisherLock(const fs::path &root)
+        : handle(CreateFileW((root / ".darkhephy-publisher.lock").c_str(), GENERIC_READ, 0, nullptr,
+                             OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr))
+    {
+        if (handle == INVALID_HANDLE_VALUE)
+        {
+            fail("Perforce publisher client is already in use");
+        }
+    }
+
+    ~PublisherLock()
+    {
+        CloseHandle(handle);
+    }
+
+    PublisherLock(const PublisherLock &) = delete;
+    PublisherLock &operator=(const PublisherLock &) = delete;
+
+  private:
+    HANDLE handle;
+};
+
+std::string_view description_line(std::string_view text)
+{
+    while (text.ends_with('\n') || text.ends_with('\r'))
+    {
+        text.remove_suffix(1);
+    }
+
+    return text;
+}
+
+std::string find_pending(const Client &client, const std::string &desc)
+{
+    const auto changes = client.read({"changes", "-s", "pending", "-c", client.name, "-u", client.user, "-l"},
+                                     {"change", "desc", "client", "user", "status"}, true);
+    std::string result;
+    for (const auto &row : changes)
+    {
+        if (field(row, "client") == client.name && field(row, "user") == client.user &&
+            field(row, "status") == "pending" && description_line(field(row, "desc")) == desc)
+        {
+            if (!result.empty())
+            {
+                fail("More than one pending Perforce changelist matches this upload");
+            }
+
+            result = std::to_string(number(field(row, "change")));
+        }
+    }
+
+    return result;
+}
+
+std::string open_pending(const Client &client, const std::string &desc, const fs::path &scratch)
+{
+    auto pending = find_pending(client, desc);
+    if (!pending.empty())
+    {
+        return pending;
+    }
+
+    const auto input = scratch / "change.form";
+    std::ofstream form(input, std::ios::binary);
+    form.exceptions(std::ios::badbit | std::ios::failbit);
+    form << "Change: new\nClient: " << client.name << "\nUser: " << client.user << "\nDescription:\n\t"
+         << desc << "\nFiles:\n";
+    form.close();
+    client.write({"change", "-i"}, small_command_timeout_ms, input);
+    fs::remove(input);
+    pending = find_pending(client, desc);
+    if (pending.empty())
+    {
+        fail("Cannot identify the newly created Perforce publication changelist");
+    }
+
+    return pending;
+}
+
+struct PendingArchive
+{
+    std::string change;
+    ArchiveEvidence evidence;
+};
+
+PendingArchive prepare_submit(const Client &client, const std::string &path, const fs::path &local,
+                              const artifacts::ZipExport &archive, const std::optional<Head> &head,
+                              const ArchiveEvidence &candidate, const fs::path &scratch,
+                              const std::function<void()> &checkpoint)
+{
+    auto open = client.read({"opened"}, {"depotFile", "action", "change", "rev"}, true);
+    if (open.empty())
+    {
+        if (fs::exists(local))
+        {
+            fs::permissions(local, fs::perms::owner_write, fs::perm_options::add);
+            fs::remove(local);
+        }
+
+        if (artifacts::copy_verified_file(archive.path, local, checkpoint) != archive.archive)
+        {
+            fail("Archive changed while staging the Perforce upload");
+        }
+
+        const auto pending = open_pending(client, description(candidate), scratch);
+        if (head)
+        {
+            client.write({"sync", "-k", path + "#" + std::to_string(head->revision)});
+            client.write({"edit", "-c", pending, "-t", "binary+Fl", path});
+        }
+        else
+        {
+            client.write({"add", "-c", pending, "-t", "binary+Fl", generic(local)});
+        }
+
+        open = client.read({"opened"}, {"depotFile", "action", "change", "rev"});
+        if (open.empty())
+        {
+            fail("Perforce archive was not opened in the numbered publication change");
+        }
+    }
+
+    const auto &file = open.front();
+    if (open.size() != 1 || field(file, "depotFile") != path || field(file, "change") == "default" ||
+        field(file, "action") != (head ? "edit" : "add") ||
+        (head && number(field(file, "rev")) != head->revision))
+    {
+        fail("Publisher client contains an unrecognized or stale pending file");
+    }
+
+    const std::string pending(field(file, "change"));
+    const auto row = client.one({"change", "-o", pending}, {"Status", "Description", "User", "Client"});
+    const auto evidence = parse_archive_description(field(row, "Description"));
+    if (!evidence || field(row, "Status") != "pending" || field(row, "User") != client.user ||
+        field(row, "Client") != client.name ||
+        candidate.version.code_change != evidence->version.code_change ||
+        artifacts::archive_update(candidate.version, evidence->version) !=
+            artifacts::EditorArchiveDecision::Reuse ||
+        artifacts::measure(local, checkpoint) != evidence->file ||
+        client.read({"opened", "-c", pending}, {"depotFile"}).size() != 1)
+    {
+        fail("Perforce pending change does not belong to this exact upload");
+    }
+
+    return {pending, *evidence};
+}
+} // namespace
+#endif
+
+std::string publish_archive(std::string_view depot_path, const artifacts::ZipExport &archive,
+                            const artifacts::ArchiveVersion &version, const fs::path &scratch,
+                            const std::function<void()> &checkpoint)
+{
+#ifdef _WIN32
+    validate_archive_publication_grant(depot_path, scratch);
+    const Client client(depot_path);
+    const PublisherLock lock(client.root);
+    const std::string path(depot_path);
+    const auto &local = client.publication_file;
+    if (archive.path.filename() != local.filename() ||
+        artifacts::measure(archive.path, checkpoint) != archive.archive || !fs::create_directory(scratch))
+    {
+        fail("Perforce ZIP, mapped file or isolated scratch does not match the grant");
+    }
+
+    const auto head = archive_head(client, path);
+    if (head)
+    {
+        const auto prior = committed(client, path, *head);
+        const auto bytes = read_archive(client, path, *head, scratch, checkpoint);
+        if (prior)
+        {
+            if (bytes != prior->file)
+            {
+                fail("Perforce readback differs from trusted submission evidence");
+            }
+
+            if (artifacts::archive_update(version, prior->version) == artifacts::EditorArchiveDecision::Reuse)
+            {
+                return publication_receipt(path, *head, *prior, true);
+            }
+        }
+        else
+        {
+            const auto prefix = std::to_string(head->revision) + ":" + bytes.sha256 + ":";
+            const auto grant = setting("DARKHEPHY_P4_PUBLISH_MIGRATION");
+            if (!grant.starts_with(prefix) || version.code_change <= number(grant.substr(prefix.size())))
+            {
+                fail("Legacy archive requires an exact revision and digest plus a reviewed earlier code CL");
+            }
+        }
+    }
+
+    fs::create_directories(local.parent_path());
+    const ArchiveEvidence evidence{version, archive.archive};
+    const auto pending = prepare_submit(client, path, local, archive, head, evidence, scratch, checkpoint);
+    if (archive_head(client, path) != head)
+    {
+        fail("Perforce ZIP HEAD changed while staging the submit");
+    }
+
+    try
+    {
+        client.write({"submit", "-c", pending.change}, archive_timeout_ms);
+    }
+    catch (const std::runtime_error &)
+    {
+        // The client response can be lost after the server commits the change.
+    }
+
+    const auto submitted = archive_head(client, path);
+    if (!submitted || submitted == head)
+    {
+        fail("Perforce submit did not advance the depot revision. Check the dedicated client before "
+             "retrying.");
+    }
+
+    if (committed(client, path, *submitted) != pending.evidence)
+    {
+        fail("Perforce submit advanced the head but its version evidence differs from this upload");
+    }
+
+    if (read_archive(client, path, *submitted, scratch, checkpoint) != pending.evidence.file)
+    {
+        fail("Perforce submitted archive does not match the staged bytes");
+    }
+
+    return publication_receipt(path, *submitted, pending.evidence, false);
+#else
+    (void)depot_path;
+    (void)archive;
+    (void)version;
+    (void)scratch;
+    (void)checkpoint;
+    throw std::runtime_error("Perforce publication requires Windows x64");
 #endif
 }
 } // namespace dh::source_control

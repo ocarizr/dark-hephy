@@ -73,7 +73,7 @@ std::wstring environment_block(const UnrealProcessContext &context)
 int launch(const fs::path &exe, const std::vector<std::string> &args, const UnrealProcessContext &context,
            const fs::path &log, unsigned timeout_ms, const fs::path &working_directory,
            std::string_view windows_command_tail, ProcessOutput output, std::span<std::byte> private_response,
-           bool allow_empty_response)
+           bool allow_empty_response, const fs::path &private_input)
 {
     if (context.cancelled && context.cancelled())
     {
@@ -81,7 +81,8 @@ int launch(const fs::path &exe, const std::vector<std::string> &args, const Unre
     }
 
 #ifdef _WIN32
-    if (!private_response.empty() && (output != ProcessOutput::Discard || !log.empty() || timeout_ms == 0))
+    if ((!private_response.empty() || !private_input.empty()) &&
+        (output != ProcessOutput::Discard || !log.empty() || timeout_ms == 0))
     {
         throw std::invalid_argument(
             "Private process responses require a timeout and discarded diagnostic streams");
@@ -131,8 +132,9 @@ int launch(const fs::path &exe, const std::vector<std::string> &args, const Unre
         {
             capture = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &attributes,
                                   OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-            input = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &attributes,
-                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            input = CreateFileW(private_input.empty() ? L"NUL" : private_input.c_str(), GENERIC_READ,
+                                private_input.empty() ? FILE_SHARE_READ | FILE_SHARE_WRITE : FILE_SHARE_READ,
+                                &attributes, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
             if (capture == INVALID_HANDLE_VALUE || input == INVALID_HANDLE_VALUE)
             {
                 CloseHandle(capture);
@@ -266,7 +268,7 @@ int launch(const fs::path &exe, const std::vector<std::string> &args, const Unre
     return static_cast<int>(code);
 #else
     if (timeout_ms != 0 || !working_directory.empty() || !windows_command_tail.empty() ||
-        !private_response.empty() || allow_empty_response)
+        !private_response.empty() || allow_empty_response || !private_input.empty())
     {
         throw std::logic_error("This Unreal invocation mode is unavailable on this host");
     }

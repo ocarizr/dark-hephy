@@ -2,6 +2,10 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.5.15
+
+- Add protected Perforce publication for verified UnrealGameSync Editor bundles and a dedicated Win64 UnrealGameSync application update pipeline with live and preview channels.
+
 ## 0.5.14
 
 ### Added

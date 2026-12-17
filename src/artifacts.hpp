@@ -18,6 +18,7 @@ namespace dh::unreal_detail
 {
 class StrictPackageVerification;
 class EditorBundleVerification;
+class UgsApplicationVerification;
 } // namespace dh::unreal_detail
 
 namespace dh::artifacts
@@ -134,6 +135,7 @@ class VerifiedProduct
   private:
     friend class dh::unreal_detail::StrictPackageVerification;
     friend class dh::unreal_detail::EditorBundleVerification;
+    friend class dh::unreal_detail::UgsApplicationVerification;
     friend class DirectoryProvider;
     friend struct testing::ProductFixture;
 
@@ -189,6 +191,20 @@ enum class EditorArchiveDecision
     Publish,
     Reuse,
 };
+
+struct ArchiveVersion
+{
+    std::int64_t code_change;
+    std::optional<std::int64_t> project_change;
+    std::string channel_sha256;
+    std::string inputs_sha256;
+    bool operator==(const ArchiveVersion &) const = default;
+};
+
+ArchiveVersion editor_archive_version(const VerifiedEditorArchive &archive,
+                                      const std::function<void()> &checkpoint = {});
+EditorArchiveDecision archive_update(const ArchiveVersion &candidate,
+                                     const std::optional<ArchiveVersion> &previous);
 
 EditorArchiveDecision editor_archive_update(const VerifiedEditorArchive &candidate,
                                             const std::optional<VerifiedEditorArchive> &previous,

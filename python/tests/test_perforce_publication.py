@@ -1,0 +1,341 @@
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+
+import pytest
+from perforce_engine_import import REVISION, SCHEMA
+from test_perforce_source import server
+
+
+pytestmark = pytest.mark.skipif(
+    os.name != "nt" or not os.environ.get("DARKHEPHY_BINARY"),
+    reason="requires the Windows native executable",
+)
+
+
+@pytest.fixture
+def binary():
+    return Path(os.environ["DARKHEPHY_BINARY"]).resolve(strict=True)
+
+
+def check(binary, tmp_path, text):
+    definition = tmp_path / "publication.dh"
+    definition.write_text(text, encoding="utf-8")
+    return subprocess.run(
+        [str(binary), "check", "--file", str(definition)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+EDITOR = """
+format 2
+engine unreal { project = "Game/Game.uproject" }
+store artists { provider = perforce path = "//Binaries/Editor.zip" }
+pipeline publish_editor {
+    build { role = editor configuration = development }
+    editor_bundle { format = ugs name = "Editor" }
+    publish { to = @artists }
+}
+"""
+
+UGS = """
+format 2
+store studio { provider = perforce path = "//Binaries/UGS" }
+pipeline update_ugs {
+    ugs_update { channel = preview }
+    publish { to = @studio }
+}
+"""
+
+
+@pytest.mark.parametrize("definition", [EDITOR, UGS])
+def test_perforce_publication_definition(binary, tmp_path, definition):
+    result = check(binary, tmp_path, definition)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    "definition",
+    [
+        EDITOR.replace("//Binaries/Editor.zip", "//Binaries/.../Editor.zip"),
+        EDITOR.replace("//Binaries/Editor.zip", "//Binaries/Editor.zip#1"),
+        EDITOR.replace('    editor_bundle { format = ugs name = "Editor" }', ""),
+        UGS.replace("channel = preview", ""),
+        UGS.replace("channel = preview", "channel = Release.zip"),
+        UGS.replace("//Binaries/UGS", "//Binaries/UGS/Release.zip"),
+    ],
+)
+def test_perforce_publication_rejects_ambiguous_effects(binary, tmp_path, definition):
+    result = check(binary, tmp_path, definition)
+    assert result.returncode != 0
+
+
+@pytest.mark.parametrize(
+    "relative", ["Editor.zip", "App/Release.zip", "App/UnstableRelease.zip"]
+)
+def test_native_perforce_publication(server, tmp_path, relative):
+    runner = os.environ.get("DARKHEPHY_TEST_VSTEST")
+    if not runner:
+        pytest.skip("Set DARKHEPHY_TEST_VSTEST to the native MSTest console")
+
+    workspace, env, p4, executable = server
+    publisher = "fixture-publisher"
+    client = "fixture-publisher-work"
+    user_root = tmp_path / "publisher"
+    user_root.mkdir()
+    ticket_file = tmp_path / "publisher-tickets"
+    ticket_file.touch()
+    host = json.loads(p4("-ztag", "-Mj", "info").stdout)["clientHost"]
+    source = workspace / "OnlySource.txt"
+    source.write_bytes(b"read-only source fixture")
+    p4("add", "-t", "binary", str(source))
+    p4("submit", "-d", "Initialize synthetic source")
+    stream = relative == "Editor.zip"
+    if not stream:
+        p4("depot", "-i", form="Depot: Delivery\nType: local\nMap: Delivery/...\n")
+
+    depot = f"//Fixture/Binaries/{relative}" if stream else f"//Delivery/{relative}"
+    mapping = (
+        "Stream: //Fixture/Binaries\n"
+        if stream
+        else f"View:\n\t{depot} //{client}/{Path(relative).name}\n"
+    )
+    p4(
+        "user",
+        "-f",
+        "-i",
+        form=f"User: {publisher}\nEmail: fixture@example.test\nFullName: Publisher\n",
+    )
+    password = "Fixture-Standalone-Aa1\n"
+    p4("passwd", publisher, form=password * 2)
+    original_ticket_file = env["P4TICKETS"]
+    env["P4TICKETS"] = str(ticket_file)
+    try:
+        replacement = "Fixture-Final-Aa2\n"
+        p4("-u", publisher, "passwd", form=password + replacement * 2)
+        p4("-u", publisher, "login", form=replacement)
+    finally:
+        env["P4TICKETS"] = original_ticket_file
+
+    p4(
+        "client",
+        "-f",
+        "-i",
+        form=(
+            f"Client: {client}\nOwner: {publisher}\nHost: {host}\nRoot: {user_root}\n"
+            "Options: noallwrite noclobber nocompress locked nomodtime normdir\n"
+            + mapping
+        ),
+    )
+
+    def publication(level):
+        p4(
+            "protect",
+            "-i",
+            form=(
+                "Protections:\n"
+                "\tsuper user fixture * //...\n"
+                f"\t{level} user {publisher} * {depot}\n"
+            ),
+        )
+
+    process_env = {
+        **env,
+        "DARKHEPHY_TEST_P4_PUBLICATION_ROOT": str(tmp_path),
+        "DARKHEPHY_P4_ROOT": str(workspace),
+        "DARKHEPHY_P4_EXE": str(executable),
+        "DARKHEPHY_P4_PUBLISH_ROOT": str(user_root),
+        "DARKHEPHY_P4_PUBLISH_PATH": depot,
+        "DARKHEPHY_P4_PUBLISH_PORT": env["P4PORT"],
+        "DARKHEPHY_P4_PUBLISH_CLIENT": client,
+        "DARKHEPHY_P4_PUBLISH_USER": publisher,
+        "DARKHEPHY_P4_PUBLISH_TICKETS": str(ticket_file),
+    }
+
+    def run_native(**extra):
+        native = subprocess.run(
+            [
+                runner,
+                str(
+                    Path(os.environ["DARKHEPHY_BINARY"])
+                    .resolve()
+                    .with_name("unreal_test.dll")
+                ),
+                "/Tests:PerforceArchivePublicationCommitsAndReusesRealServerRevisions",
+                "/Logger:Console;Verbosity=detailed",
+            ],
+            cwd=tmp_path,
+            env={**process_env, **extra},
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        assert native.returncode == 0, native.stdout + native.stderr
+
+    if relative == "Editor.zip":
+        publication("open")
+        run_native(DARKHEPHY_TEST_P4_FAIL_SUBMIT="1")
+        pending = p4(
+            "-ztag", "-Mj", "changes", "-s", "pending", "-c", client
+        ).stdout.strip()
+        assert json.loads(pending)["status"] == "pending"
+        assert not p4(
+            "-ztag", "-Mj", "changes", "-s", "submitted", depot
+        ).stdout.strip()
+
+    publication("write")
+    run_native()
+    for rev, name in [(1, "first"), (2, "next")]:
+        downloaded = tmp_path / f"history-{rev}.zip"
+        p4("print", "-q", "-o", str(downloaded), f"{depot}#{rev}")
+        root = tmp_path / "failed-attempt" if stream and rev == 1 else tmp_path
+        expected = root / name / "exports" / Path(relative).name
+        assert downloaded.read_bytes() == expected.read_bytes()
+
+    env["P4TICKETS"] = str(ticket_file)
+    try:
+        assert p4("-u", publisher, "login", "-s").returncode == 0
+        denied = p4(
+            "-u", publisher, "print", "-q", "//Fixture/Main/OnlySource.txt", check=False
+        )
+        assert not denied.stdout
+        assert (
+            "access denied" in denied.stderr or "must refer to client" in denied.stderr
+        )
+        if stream:
+            head = json.loads(
+                p4("-u", publisher, "-ztag", "-Mj", "changes", "-m", "1", depot).stdout
+            )
+            prior = json.loads(
+                p4(
+                    "-u", publisher, "-ztag", "-Mj", "describe", "-s", head["change"]
+                ).stdout
+            )
+            p4("-u", publisher, "-c", client, "edit", depot)
+            (user_root / Path(relative).name).write_bytes(
+                b"wrong archive bytes from disposable fixture"
+            )
+            p4(
+                "-u",
+                publisher,
+                "-c",
+                client,
+                "submit",
+                "-d",
+                prior["desc"].strip(),
+                depot,
+            )
+            run_native(DARKHEPHY_TEST_P4_TAMPERED="1")
+    finally:
+        env["P4TICKETS"] = original_ticket_file
+
+
+def test_ugs_studio_source_and_unrelated_changes(server, tmp_path):
+    runner = os.environ.get("DARKHEPHY_TEST_VSTEST")
+    if not runner:
+        pytest.skip("Set DARKHEPHY_TEST_VSTEST to the native MSTest console")
+
+    workspace, env, p4, executable = server
+
+    def add(relative, contents):
+        path = workspace / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(contents)
+        p4("add", "-t", "binary", str(path))
+        return path
+
+    app = "Source/Programs/UnrealGameSync/UnrealGameSync/Program.cs"
+    engine = {
+        "Build/Build.version": b'{"MajorVersion":5,"MinorVersion":9,"PatchVersion":0,"Changelist":0}',
+        app: b"// synthetic pinned main\n",
+    }
+    for relative, contents in engine.items():
+        add(f"Engine/{relative}", contents)
+
+    p4("submit", "-d", "Synthetic pinned Unreal import")
+
+    def latest(scope):
+        return int(
+            json.loads(p4("-ztag", "-Mj", "changes", "-m", "1", scope).stdout)["change"]
+        )
+
+    build_change = latest("//Fixture/Main/Engine/...")
+    attest = tmp_path / "engine-import.tsv"
+    lines = [
+        SCHEMA,
+        REVISION,
+        env["P4PORT"],
+        "//Fixture/Main/Engine/",
+        str(build_change),
+        *(
+            f"{hashlib.sha256(content).hexdigest()}\t-\t{relative}"
+            for relative, content in sorted(engine.items())
+        ),
+    ]
+    attest.write_bytes(("\n".join(lines) + "\n").encode())
+    override = add("StudioUGS/UnrealGameSync/Program.cs", b"// reviewed studio v1\n")
+    p4("submit", "-d", "Studio UGS v1")
+    absolute_test = (
+        Path(os.environ["DARKHEPHY_BINARY"]).resolve().with_name("unreal_test.dll")
+    )
+
+    def qualify(name, **extra):
+        scratch = tmp_path / name
+        pin = hashlib.sha256(
+            f"{hashlib.sha256(override.read_bytes()).hexdigest()}\tUnrealGameSync/Program.cs\n".encode()
+        ).hexdigest()
+        result = subprocess.run(
+            [
+                runner,
+                str(absolute_test),
+                "/Tests:PerforceUgsApplicationSourceUsesOnlyReviewedStudioInputs",
+            ],
+            text=True,
+            capture_output=True,
+            check=False,
+            env={
+                **env,
+                "DARKHEPHY_P4_ROOT": str(workspace),
+                "DARKHEPHY_P4_EXE": str(executable),
+                "DARKHEPHY_P4_IMPORT": str(attest),
+                "DARKHEPHY_P4_IMPORT_SHA256": hashlib.sha256(
+                    attest.read_bytes()
+                ).hexdigest(),
+                "DARKHEPHY_P4_UGS_SOURCE": "StudioUGS",
+                "DARKHEPHY_P4_UGS_SOURCE_SHA256": pin,
+                "DARKHEPHY_TEST_UGS_SOURCE_OUTPUT": str(scratch),
+                **extra,
+            },
+            timeout=90,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        if "DARKHEPHY_TEST_UGS_BAD_PIN" in extra:
+            assert not scratch.exists()
+            return None
+
+        assert (scratch / "Engine" / app).read_bytes() == override.read_bytes()
+        assert (workspace / "Engine" / app).read_bytes() == engine[app]
+        return (scratch / "source-evidence.txt").read_text().splitlines()
+
+    initial = qualify("initial")
+    assert int(initial[0]) == latest("//Fixture/Main/StudioUGS/...")
+    add("Game/Content/Map.umap", b"unrelated project content")
+    p4("submit", "-d", "Unrelated project content")
+    assert qualify("unrelated") == initial
+    p4("edit", str(override))
+    override.write_bytes(b"// reviewed studio v2\n")
+    p4("submit", "-d", "Studio UGS v2")
+    updated = qualify("updated")
+    assert int(updated[0]) == latest("//Fixture/Main/StudioUGS/...")
+    assert int(updated[0]) > int(initial[0]) and updated[1] != initial[1]
+    assert updated[2] == initial[2]
+    qualify(
+        "bad-pin",
+        DARKHEPHY_P4_UGS_SOURCE_SHA256="0" * 64,
+        DARKHEPHY_TEST_UGS_BAD_PIN="1",
+    )

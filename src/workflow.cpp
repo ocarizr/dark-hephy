@@ -220,6 +220,7 @@ Capability operation_capability(Operation operation)
         return Capability::Compilation;
     case Operation::Publish:
     case Operation::Setup:
+    case Operation::UgsUpdate:
     case Operation::ConsumeSecret:
         break;
     }
@@ -236,7 +237,7 @@ struct CapabilityRequirement
 std::vector<CapabilityRequirement> step_capabilities(const Step &step)
 {
     if (step.operation == Operation::Setup || step.operation == Operation::Publish ||
-        step.operation == Operation::ConsumeSecret)
+        step.operation == Operation::ConsumeSecret || step.operation == Operation::UgsUpdate)
     {
         return {};
     }
@@ -806,6 +807,42 @@ size_t editor_bundle_build(const Definition &file, const std::vector<Step> &step
     return static_cast<size_t>(std::distance(producer, prior.rend()));
 }
 
+PerforcePublication bind_perforce_publication(const Definition &file, const std::vector<Step> &steps,
+                                              size_t index, HostTarget host, const std::string &store_name)
+{
+    const auto &step = steps.at(index);
+    if (host != HostTarget::Windows || file.edition != DefinitionEdition::Format2 || step.publish_archive ||
+        index == 0)
+    {
+        throw std::invalid_argument(
+            at_source(step.source, "Perforce publish requires a preceding verified UGS archive on Windows"));
+    }
+
+    const auto &producer = steps[index - 1];
+    const auto &path = file.stores.at(store_name).path.value;
+    if (producer.editor_bundle)
+    {
+        const auto name = producer.editor_bundle->name
+                              ? producer.editor_bundle->name->value
+                              : path_utf8(from_utf8(file.engine.project).stem()) + "-Editor";
+        if (path.ends_with('/' + artifacts::zip_filename(name)))
+        {
+            return {store_name, path, index, {}};
+        }
+    }
+    else if (producer.ugs_update && !path.ends_with(".zip"))
+    {
+        const auto destination = path + '/' + std::string(artifacts::ugs_zip_name(*producer.ugs_update));
+        if (artifacts::valid_depot_path(destination))
+        {
+            return {store_name, destination, index, producer.ugs_update};
+        }
+    }
+
+    throw std::invalid_argument(at_source(
+        step.source, "Perforce store path does not match its preceding Editor ZIP or UGS update base"));
+}
+
 void validate_workflow_steps(const Definition &file, const std::vector<Step> &steps, HostTarget host)
 {
     size_t package_step = 0;
@@ -827,9 +864,30 @@ void validate_workflow_steps(const Definition &file, const std::vector<Step> &st
         else if (step.operation == Operation::Publish)
         {
             const auto store = bind_publish_store(file, step);
+            if (store != file.stores.end() && store->second.provider.value == artifacts::perforce_provider)
+            {
+                bind_perforce_publication(file, steps, index, host, store->first);
+                continue;
+            }
+
             const auto *package = package_step ? &steps[package_step - 1] : nullptr;
             require_game_package_producer(step, package);
             bind_archive_publication(step, package, store == file.stores.end() ? nullptr : &store->second);
+        }
+        else if (step.operation == Operation::UgsUpdate)
+        {
+            if (index != 0 || host != HostTarget::Windows || file.engine.provider != "unreal" ||
+                !step.ugs_update || steps.size() > 2 ||
+                (steps.size() == 2 &&
+                 (steps.back().operation != Operation::Publish || !steps.back().publish_to ||
+                  !file.stores.contains(steps.back().publish_to->value) ||
+                  file.stores.at(steps.back().publish_to->value).provider.value !=
+                      artifacts::perforce_provider)))
+            {
+                throw std::invalid_argument(
+                    at_source(step.source, "ugs_update requires an independent Windows Unreal workflow with "
+                                           "optional Perforce publication"));
+            }
         }
         else if (step.operation == Operation::EditorBundle)
         {
@@ -911,7 +969,8 @@ void validate_bindings(const Definition &file, HostTarget host)
 {
     for (const auto &[name, store] : file.stores)
     {
-        if (store.provider.value != directory_provider && !store.http)
+        if (store.provider.value != directory_provider && !store.http &&
+            store.provider.value != artifacts::perforce_provider)
         {
             throw std::invalid_argument(
                 at_source(store.provider.source,
@@ -1213,9 +1272,18 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
                                           ": missing capability " + std::string(capability_name(capability)));
             }
         };
+        resolved.ugs_update = step.ugs_update;
         if (step.operation == Operation::Publish)
         {
             const auto store = bind_publish_store(file, step);
+            if (store->second.provider.value == artifacts::perforce_provider)
+            {
+                resolved.perforce_publish =
+                    bind_perforce_publication(file, steps, result.resolved_steps.size(), host, store->first);
+                result.resolved_steps.push_back(std::move(resolved));
+                continue;
+            }
+
             require_game_package_producer(step, package_step ? &steps[package_step - 1] : nullptr);
             const auto &producer = result.resolved_steps.at(package_step - 1);
             if (producer.package.strict != true)

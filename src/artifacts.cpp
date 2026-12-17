@@ -1938,54 +1938,72 @@ ContentIdentity content_identity(const Manifest &manifest)
     return identify_content(manifest);
 }
 
-EditorArchiveDecision editor_archive_update(const VerifiedEditorArchive &candidate,
-                                            const std::optional<VerifiedEditorArchive> &previous,
-                                            const std::function<void()> &checkpoint)
+ArchiveVersion editor_archive_version(const VerifiedEditorArchive &entry,
+                                      const std::function<void()> &checkpoint)
 {
-    const auto validate = [&](const VerifiedEditorArchive &entry) -> const Manifest & {
-        const auto &manifest = entry.product.manifest();
-        if (!std::holds_alternative<EditorBundle>(manifest.product) ||
-            !manifest.origin.editor_code_changelist || !manifest.origin.build || !manifest.logical_name ||
-            entry.archive.path.filename() != from_utf8(zip_filename(*manifest.logical_name)) ||
-            content_identity(manifest) != entry.archive.content ||
-            verify_zip(entry.archive.path, manifest.files, checkpoint) != entry.archive.archive)
-        {
-            throw std::invalid_argument("UGS archive or version provenance is incomplete or conflicts");
-        }
+    const auto &manifest = entry.product.manifest();
+    if (!std::holds_alternative<EditorBundle>(manifest.product) || !manifest.origin.editor_code_changelist ||
+        !manifest.origin.build || !manifest.logical_name ||
+        entry.archive.path.filename() != from_utf8(zip_filename(*manifest.logical_name)) ||
+        content_identity(manifest) != entry.archive.content ||
+        verify_zip(entry.archive.path, manifest.files, checkpoint) != entry.archive.archive)
+    {
+        throw std::invalid_argument("UGS archive or version provenance is incomplete or conflicts");
+    }
 
-        return manifest;
-    };
+    const auto &origin = manifest.origin;
+    const auto &build = *origin.build;
+#ifdef _WIN32
+    const auto channel = json_string(*manifest.logical_name) + json_string(origin.project.value_or("")) +
+                         json_string(origin.editor_stream_sha256.value_or("")) + json_string(build.engine) +
+                         json_string(build::role_name(build.role)) +
+                         json_string(build::configuration_name(build.configuration)) +
+                         json_string(build::platform_name(build.platform)) +
+                         json_string(build::architecture_name(build.architecture)) +
+                         json_string(build.target.value_or(""));
+    return {*origin.editor_code_changelist, origin.source_changelist, sha256(channel),
+            sha256(origin.editor_inputs_sha256.value_or("") + origin.engine_import_sha256.value_or(""))};
+#else
+    (void)build;
+    throw std::runtime_error("UGS archive evidence requires Windows");
+#endif
+}
 
-    const auto &next = validate(candidate);
+EditorArchiveDecision archive_update(const ArchiveVersion &candidate,
+                                     const std::optional<ArchiveVersion> &previous)
+{
     if (!previous)
     {
         return EditorArchiveDecision::Publish;
     }
 
-    const auto &old = validate(*previous);
-    const auto &current = next.origin;
-    const auto &published = old.origin;
-    auto identity = *current.build;
-    identity.engine_build = published.build->engine_build;
-    if (next.logical_name != old.logical_name || current.project != published.project ||
-        current.editor_stream_sha256 != published.editor_stream_sha256 || identity != *published.build ||
-        current.editor_code_changelist < published.editor_code_changelist)
+    if (candidate.channel_sha256 != previous->channel_sha256 || candidate.code_change < previous->code_change)
     {
         throw std::invalid_argument("UGS archive belongs to a different channel or would downgrade it");
     }
 
-    if (current.editor_code_changelist > published.editor_code_changelist)
+    if (candidate.code_change > previous->code_change)
     {
-        return EditorArchiveDecision::Publish;
+        return !candidate.project_change && candidate.inputs_sha256 == previous->inputs_sha256
+                   ? EditorArchiveDecision::Reuse
+                   : EditorArchiveDecision::Publish;
     }
 
-    if (current.editor_inputs_sha256 != published.editor_inputs_sha256 ||
-        current.engine_import_sha256 != published.engine_import_sha256)
+    if (candidate.inputs_sha256 != previous->inputs_sha256)
     {
         throw std::invalid_argument("UGS archives disagree about inputs for the same code changelist");
     }
 
     return EditorArchiveDecision::Reuse;
+}
+
+EditorArchiveDecision editor_archive_update(const VerifiedEditorArchive &candidate,
+                                            const std::optional<VerifiedEditorArchive> &previous,
+                                            const std::function<void()> &checkpoint)
+{
+    const auto next = editor_archive_version(candidate, checkpoint);
+    return archive_update(next, previous ? std::optional(editor_archive_version(*previous, checkpoint))
+                                         : std::nullopt);
 }
 
 std::string editor_bundle_receipt(const VerifiedProduct &product, const ZipExport &archive)

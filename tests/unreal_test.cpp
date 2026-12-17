@@ -1,16 +1,188 @@
+#include "../src/paths.hpp"
+#include "../src/perforce_source.hpp"
 #include "../src/unreal_detail.hpp"
 #include <CppUnitTest.h>
+#include <Windows.h>
 #include <algorithm>
+#include <cstdlib>
+#include <fstream>
 #include <sstream>
 #include <stdexcept>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
+
+namespace dh::artifacts::testing
+{
+struct ProductFixture
+{
+    static VerifiedProduct verified(const Manifest &manifest, const std::filesystem::path &stage)
+    {
+        return {manifest, stage, false, {}};
+    }
+};
+} // namespace dh::artifacts::testing
 
 namespace tests
 {
 TEST_CLASS(UnrealTests)
 {
   public:
+    TEST_METHOD(PerforceArchivePublicationCommitsAndReusesRealServerRevisions)
+    {
+        const auto *test_root = std::getenv("DARKHEPHY_TEST_P4_PUBLICATION_ROOT");
+        if (!test_root)
+        {
+            return;
+        }
+
+        using namespace dh;
+        namespace fs = std::filesystem;
+        const bool fail_submit = std::getenv("DARKHEPHY_TEST_P4_FAIL_SUBMIT") != nullptr;
+        const bool tampered = std::getenv("DARKHEPHY_TEST_P4_TAMPERED") != nullptr;
+        auto root = from_utf8(test_root);
+        if (fail_submit || tampered)
+        {
+            root /= fail_submit ? "failed-attempt" : "tampered";
+        }
+
+        const std::string depot = std::getenv("DARKHEPHY_P4_PUBLISH_PATH");
+        const auto filename = from_utf8(depot.substr(depot.rfind('/') + 1));
+        const auto package = [&](const fs::path &directory, std::string_view text) {
+            const auto payload = directory / "payload";
+            fs::create_directories(payload);
+            std::ofstream file(payload / "application.dll", std::ios::binary);
+            file << text;
+            file.close();
+            const artifacts::Manifest manifest{
+                artifacts::ToolBundle{},
+                {},
+                {{"application.dll", artifacts::measure(payload / "application.dll")}},
+                {},
+                path_utf8(filename.stem())};
+            const auto product = artifacts::testing::ProductFixture::verified(manifest, payload);
+            return artifacts::export_zip(product, directory / "exports");
+        };
+
+        const auto first =
+            package(root / "first", fail_submit ? "retained interrupted build" : "first studio build");
+        const artifacts::ArchiveVersion initial{
+            10, filename == "Editor.zip" ? std::optional<std::int64_t>(12) : std::nullopt,
+            artifacts::sha256(depot), artifacts::sha256("first inputs")};
+        if (fail_submit)
+        {
+            Assert::ExpectException<std::runtime_error>(
+                [&] { source_control::publish_archive(depot, first, initial, root / "posted"); });
+            return;
+        }
+
+        if (tampered)
+        {
+            try
+            {
+                source_control::publish_archive(depot, first, initial, root / "posted");
+            }
+            catch (const std::runtime_error &error)
+            {
+                Assert::IsTrue(std::string_view(error.what()).find("readback differs") !=
+                               std::string_view::npos);
+                return;
+            }
+
+            Assert::Fail(L"A valid-looking description must not authorize different depot bytes");
+        }
+
+        const auto next = package(root / "next", "second studio build");
+        const auto conflict = package(root / "rebuild", "same inputs, different reproducible-build bytes");
+        auto newer = initial;
+        newer.code_change = 11;
+        newer.inputs_sha256 = artifacts::sha256("next inputs");
+        Assert::ExpectException<std::invalid_argument>([&] {
+            source_control::publish_archive(depot + "-outside.zip", first, initial, root / "denied");
+        });
+
+        try
+        {
+            const auto posted = source_control::publish_archive(depot, first, initial, root / "posted");
+            Assert::IsTrue(posted.find("\"revision\":1") != posted.npos);
+            const auto recovered = root / "failed-attempt/first/exports" / filename;
+            const auto expected_first = fs::exists(recovered) ? artifacts::measure(recovered) : first.archive;
+            Assert::IsTrue(posted.find(expected_first.sha256) != posted.npos);
+            const auto publisher_root = from_utf8(std::getenv("DARKHEPHY_P4_PUBLISH_ROOT"));
+            const auto lock =
+                CreateFileW((publisher_root / ".darkhephy-publisher.lock").c_str(), GENERIC_READ, 0, nullptr,
+                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            Assert::IsTrue(lock != INVALID_HANDLE_VALUE);
+            bool refused_busy_client = false;
+            try
+            {
+                source_control::publish_archive(depot, conflict, initial, root / "contender");
+            }
+            catch (const std::runtime_error &error)
+            {
+                refused_busy_client =
+                    std::string_view(error.what()).find("already in use") != std::string_view::npos;
+            }
+
+            CloseHandle(lock);
+            Assert::IsTrue(refused_busy_client);
+            auto reuse_version = initial;
+            if (reuse_version.project_change)
+            {
+                ++*reuse_version.project_change;
+            }
+            else
+            {
+                ++reuse_version.code_change;
+            }
+
+            const auto replay =
+                source_control::publish_archive(depot, conflict, reuse_version, root / "replay");
+            Assert::IsTrue(replay.find("\"reused\":true") != replay.npos);
+            Assert::IsTrue(replay.find(expected_first.sha256) != replay.npos);
+            auto changed = initial;
+            changed.inputs_sha256 = newer.inputs_sha256;
+            Assert::ExpectException<std::invalid_argument>(
+                [&] { source_control::publish_archive(depot, conflict, changed, root / "conflict"); });
+            const auto updated = source_control::publish_archive(depot, next, newer, root / "updated");
+            Assert::IsTrue(updated.find("\"revision\":2") != updated.npos);
+            Assert::IsTrue(updated.find(next.archive.sha256) != updated.npos);
+            Assert::ExpectException<std::invalid_argument>(
+                [&] { source_control::publish_archive(depot, first, initial, root / "stale"); });
+        }
+        catch (const std::runtime_error &error)
+        {
+            Logger::WriteMessage(error.what());
+            throw;
+        }
+    }
+
+    TEST_METHOD(PerforceUgsApplicationSourceUsesOnlyReviewedStudioInputs)
+    {
+        const auto *output = std::getenv("DARKHEPHY_TEST_UGS_SOURCE_OUTPUT");
+        if (!output)
+        {
+            return;
+        }
+
+        using namespace dh;
+        const auto directory = from_utf8(output);
+        const auto workspace = from_utf8(std::getenv("DARKHEPHY_P4_ROOT"));
+        if (std::getenv("DARKHEPHY_TEST_UGS_BAD_PIN"))
+        {
+            Assert::ExpectException<std::runtime_error>(
+                [&] { source_control::materialize_ugs_application(workspace); });
+            return;
+        }
+
+        const auto evidence = source_control::materialize_ugs_application(workspace, directory);
+        std::ofstream report(directory / "source-evidence.txt", std::ios::binary);
+        report.exceptions(std::ios::badbit | std::ios::failbit);
+        report << evidence.change << '\n'
+               << evidence.inputs_sha256 << '\n'
+               << evidence.channel_sha256 << '\n';
+        report.close();
+    }
+
     TEST_METHOD(ReviewedEditorAndPrototypeRulesKeepRuntimeAssetsOutOfFindings)
     {
         const dh::content::Policy policy{.editor_content = dh::content::Severity::Report};
