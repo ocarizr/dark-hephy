@@ -25,7 +25,7 @@ GitDependencies supplies Swarm, the Trace Server and Zen for the pinned engine. 
 
 The archive excludes debugging symbols including stripped PDBs, symbol stores, caches and source. Windows runtime prerequisites such as the Visual C++ redistributable belong to the consumer workstation. The Perforce sync delivers the project descriptor, project content and the tracked engine configuration and shaders. Keep the archive and receipt within the entitled audience. [Epic's UGS precompiled binaries guide](https://dev.epicgames.com/community/learning/knowledge-base/dPXe/unreal-engine-ugs-precompiled-binaries-guide)
 
-The result is `exports/Editor.zip` in the bundle step directory with `editor-bundle.json` beside the export directory. The sidecar records SHA-256 and size for the archive and every member, the qualified Editor target, Epic import provenance, project CL, stream snapshot CL and editor code CL.
+The result is `exports/Editor.zip` in the bundle step directory with `editor-bundle.json` beside the export directory. The plan reports the code CL on the bound Editor build. The sidecar records SHA-256 and size for the archive and every member, the qualified Editor target, Epic import provenance, project CL, stream snapshot CL and editor code CL.
 
 Set `DARKHEPHY_UGS_RECEIPT` to the sidecar and run `python -m pytest python/tests/test_verified_zip.py -k ugs_editor_bundle` to independently read the ZIP, hash every member and verify version metadata, tools and module BuildIds. Use `DARKHEPHY_UGS_MODULES` for a space-separated list of project and plugin modules that must be present.
 

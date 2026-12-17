@@ -79,6 +79,7 @@ struct ResolvedBuild
 {
     build::BuildSpecification specification;
     std::optional<std::string> target{};
+    std::optional<std::int64_t> editor_code_changelist{};
     build::Identity identity(std::string_view engine) const;
     bool operator==(const ResolvedBuild &) const = default;
 };

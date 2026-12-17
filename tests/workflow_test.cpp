@@ -33,13 +33,21 @@ TEST_CLASS(WorkflowTests)
 engine unreal { project = "HarborGame/HarborGame.uproject" }
 pipeline artists { build { role = editor configuration = development } editor_bundle { format = ugs } }
 )");
-        const dh::PlanningOptions options{.qualify_build = [](const auto &spec, const auto &) {
-            return spec.role == dh::build::BuildRole::Editor ? "HarborEditor" : "HarborGame";
-        }};
+        const dh::PlanningOptions options{
+            .qualify_build =
+                [](const auto &spec, const auto &) {
+                    return spec.role == dh::build::BuildRole::Editor ? "HarborEditor" : "HarborGame";
+                },
+            .inspect_editor_source =
+                [] {
+                    return dh::source_control::EditorSource{
+                        8, 6, "//Fixture/Main", {}, {"fixture", 6, "attestation"}, "inputs"};
+                }};
         const auto plan = dh::plan(file, "artists", adapters, dh::HostTarget::Windows, options);
         const auto &bundle = plan.steps()[1].editor_bundle.value();
         Assert::AreEqual(size_t{1}, bundle.build_step);
         Assert::IsTrue(bundle.name == "HarborGame-Editor" && bundle.game_target == "HarborGame");
+        Assert::IsTrue(plan.steps().front().build->editor_code_changelist == 6);
         dh::validate_bindings(file, dh::HostTarget::Windows);
 
         auto wrong = file;

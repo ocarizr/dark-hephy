@@ -503,6 +503,7 @@ artifacts::VerifiedProduct build_ugs_editor(const fs::path &source_root, const f
 {
     const auto root = fs::canonical(source_root);
     if (!bundle.source || !editor.target || !bundle.game_target ||
+        editor.editor_code_changelist != bundle.source->code_change ||
         source_control::inspect_ugs_source(project, root) != *bundle.source)
     {
         throw std::runtime_error("UGS build source changed after planning");

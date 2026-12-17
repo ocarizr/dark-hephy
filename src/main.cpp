@@ -740,6 +740,11 @@ void print_build(const ResolvedBuild &resolved, bool json)
             std::cout << ",\"target\":" << json_string(*resolved.target);
         }
 
+        if (resolved.editor_code_changelist)
+        {
+            std::cout << ",\"editor_code_changelist\":" << *resolved.editor_code_changelist;
+        }
+
         std::cout << '}';
     }
     else

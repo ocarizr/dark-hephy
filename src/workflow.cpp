@@ -1334,6 +1334,8 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
             if (options.inspect_editor_source)
             {
                 resolved.editor_bundle->source = options.inspect_editor_source();
+                result.resolved_steps.at(ordinal - 1).build->editor_code_changelist =
+                    resolved.editor_bundle->source->code_change;
             }
         }
 
