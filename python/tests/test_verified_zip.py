@@ -262,6 +262,11 @@ def test_ugs_editor_bundle_matches_its_receipt():
                     hashlib.file_digest(entry, "sha256").hexdigest() == item["sha256"]
                 )
 
+            if path.suffix.lower() == ".pem":
+                pem = archive.read(name)
+                assert b"-----BEGIN CERTIFICATE-----" in pem
+                assert b"PRIVATE KEY-----" not in pem
+
             if name.endswith("/UnrealEditor.modules"):
                 manifest = json.loads(archive.read(name))
                 assert manifest["BuildId"] == editor["BuildId"]

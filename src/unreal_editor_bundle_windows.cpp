@@ -128,9 +128,9 @@ std::string graph(const ResolvedBuild &editor, const ResolvedEditorBundle &bundl
               "Win64/UnrealTraceServer.exe;"
               "Engine/Binaries/Win64/zen.exe;Engine/Binaries/Win64/zenserver.exe;"
               "Engine/Binaries/DotNET/Swarm*.dll;"
-              "Engine/Binaries/DotNET/Swarm*.exe;Engine/Binaries/DotNET/Swarm*.config;"
+              "Engine/Binaries/DotNET/Swarm*.exe;"
               "Engine/Binaries/DotNET/AgentInterface.dll;Engine/Binaries/DotNET/Ionic.Zip.Reduced.dll;"
-              "Engine/Binaries/DotNET/UnrealControls.dll;Engine/Binaries/DotNET/UnrealWindowsForms.*\" "
+              "Engine/Binaries/DotNET/UnrealControls.dll;Engine/Binaries/DotNET/UnrealWindowsForms.dll\" "
               "With=\"#Support\"/>"
               "<Tag Files=\"#Products;#Support\" Except=\".../Intermediate/...;.../*.pdb;.../*.ipdb;"
               ".../*.iobj;.../*.map;.../*.objpaths;.../*.lib;.../*.exp;.../*.obj;.../*.ilk;.../*.dbg;.../"
@@ -198,9 +198,9 @@ bool payload_path(const fs::path &path, const fs::path &project_dir)
     constexpr std::string_view python_runtime_extensions[]{
         "",    ".apache", ".bat", ".bsd", ".cat", ".csh", ".ctypes", ".fish", ".ini",
         ".md", ".ps1",    ".py",  ".pyd", ".rst", ".sh",  ".typed",  ".whl"};
-    const bool python_runtime =
-        relative.starts_with("engine/binaries/thirdparty/python3/") &&
-        std::ranges::find(python_runtime_extensions, extension) != std::end(python_runtime_extensions);
+    const bool python_path = relative.starts_with("engine/binaries/thirdparty/python3/");
+    const bool python_runtime = python_path && std::ranges::find(python_runtime_extensions, extension) !=
+                                                   std::end(python_runtime_extensions);
     const bool standalone_shader = relative.starts_with("engine/shaders/standalonerenderer/") &&
                                    (extension == ".hlsl" || extension == ".glsl");
     if (!python_runtime && !standalone_shader && std::ranges::find(allowed, extension) == std::end(allowed))
@@ -218,8 +218,11 @@ bool payload_path(const fs::path &path, const fs::path &project_dir)
         }
     }
 
-    // The engine's public TLS trust bundle is an explicit dependency. Other PEM files may contain keys.
-    if (extension == ".pem" && relative != "engine/content/certificates/thirdparty/cacert.pem")
+    // Only the engine and embedded Python public TLS trust bundles are runtime dependencies.
+    const bool python_certifi =
+        python_path && relative.ends_with("/win64/lib/site-packages/pip/_vendor/certifi/cacert.pem");
+    if (extension == ".pem" && relative != "engine/content/certificates/thirdparty/cacert.pem" &&
+        !python_certifi)
     {
         return false;
     }
@@ -359,6 +362,16 @@ void copy_runtime_file(const fs::path &root, const fs::path &work, const fs::pat
                        const fs::path &relative, const std::function<void()> &checkpoint)
 {
     check_path(work, work / relative);
+    if (lower(utf8(relative.extension())) == ".pem")
+    {
+        const auto certificates = metadata::read(work / relative);
+        if (certificates.find("-----BEGIN CERTIFICATE-----") == certificates.npos ||
+            certificates.find("PRIVATE KEY-----") != certificates.npos)
+        {
+            throw std::runtime_error("UGS TLS runtime dependency is not a public certificate bundle");
+        }
+    }
+
     const auto original = root / relative;
     if (fs::exists(original))
     {
@@ -491,6 +504,12 @@ class EditorBundleVerification
         // The source depot need not contain the non-code payload downloaded by GitDependencies.
         collect_content(root, work, stage, "Engine/Content", project_dir, checkpoint);
         collect_content(root, work, stage, "Engine/Binaries/DotNET/AutomationTool", project_dir, checkpoint);
+        for (const auto file :
+             {"SwarmAgent.exe.config", "SwarmCoordinator.exe.config", "UnrealWindowsForms.deps.json"})
+        {
+            copy_runtime_file(root, work, stage, fs::path("Engine/Binaries/DotNET") / file, checkpoint);
+        }
+
         const auto dotnet_runtime = dotnet.parent_path();
         collect_content(root, work, stage, dotnet_runtime / "host", project_dir, checkpoint);
         collect_content(root, work, stage, dotnet_runtime / "shared", project_dir, checkpoint);
