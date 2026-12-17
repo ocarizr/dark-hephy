@@ -1207,7 +1207,8 @@ UgsApplicationSource materialize_ugs_application(const fs::path &root, const fs:
     require_read_scope(client, engine);
     const auto have = synced(client, engine);
     const auto engine_change = latest_have(have);
-    if (have != submitted(client, engine, engine_change) || dirty(client, engine))
+    // The pinned inventory hashes every tracked Engine file while materializing it.
+    if (have != submitted(client, engine, engine_change) || dirty(client, engine, {}))
     {
         fail("UGS application requires a clean, complete pinned Engine import");
     }
