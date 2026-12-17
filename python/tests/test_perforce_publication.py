@@ -132,6 +132,10 @@ def test_native_perforce_publication(server, tmp_path, relative):
         ),
     )
 
+    extra_path = (
+        "//Delivery/Editor.zip" if relative == "App/UnstableRelease.zip" else ""
+    )
+
     def publication(level):
         p4(
             "protect",
@@ -140,6 +144,7 @@ def test_native_perforce_publication(server, tmp_path, relative):
                 "Protections:\n"
                 "\tsuper user fixture * //...\n"
                 f"\t{level} user {publisher} * {depot}\n"
+                + (f"\twrite user {publisher} * {extra_path}\n" if extra_path else "")
             ),
         )
 
@@ -154,6 +159,7 @@ def test_native_perforce_publication(server, tmp_path, relative):
         "DARKHEPHY_P4_PUBLISH_CLIENT": client,
         "DARKHEPHY_P4_PUBLISH_USER": publisher,
         "DARKHEPHY_P4_PUBLISH_TICKETS": str(ticket_file),
+        "DARKHEPHY_P4_PUBLISH_ADDITIONAL_PATHS": extra_path,
     }
 
     def run_native(**extra):

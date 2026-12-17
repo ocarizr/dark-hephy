@@ -484,6 +484,41 @@ void run_tool(const fs::path &exe, const std::vector<std::string> &args, const f
         throw std::runtime_error("UGS producer command failed. See the private " + utf8(log.filename()));
     }
 }
+
+void prepare_ugs_dependencies(const fs::path &root, const fs::path &work, const fs::path &log,
+                              const UnrealProcessContext &process)
+{
+    auto dependencies = process;
+    dependencies.environment["UE_GITDEPS_ARGS"] = fs::path{};
+    std::vector<std::string> dependency_args{"--root=" + utf8(work)};
+    if (const auto *configured = std::getenv("UE_GITDEPS"); configured && *configured)
+    {
+        const auto cache_path = from_utf8(configured);
+        if (!cache_path.is_absolute())
+        {
+            throw std::invalid_argument("The operator GitDependencies cache must be an absolute path");
+        }
+
+        const auto cache = fs::canonical(cache_path);
+        if (!fs::is_directory(cache) || artifacts::contains_path(root, cache) ||
+            artifacts::contains_path(cache, root) || artifacts::contains_path(work, cache) ||
+            artifacts::contains_path(cache, work))
+        {
+            throw std::invalid_argument(
+                "The operator GitDependencies cache must be separate from source checkouts");
+        }
+
+        dependency_args.emplace_back("--cache=" + utf8(cache));
+    }
+    else
+    {
+        dependency_args.emplace_back("--no-cache");
+    }
+
+    run_tool(work / "Engine/Binaries/DotNET/GitDependencies/win-x64/GitDependencies.exe", dependency_args,
+             work, log, dependencies);
+}
+
 } // namespace
 
 class EditorBundleVerification
@@ -657,35 +692,7 @@ artifacts::VerifiedProduct build_ugs_editor(const fs::path &source_root, const f
     const auto relative = fs::canonical(project).lexically_relative(root);
     const auto graph_path = output / "editor.xml";
     write_text(graph_path, graph(editor, bundle, relative, stage));
-    auto dependencies = process;
-    dependencies.environment["UE_GITDEPS_ARGS"] = fs::path{};
-    std::vector<std::string> dependency_args{"--root=" + utf8(work)};
-    if (const auto *configured = std::getenv("UE_GITDEPS"); configured && *configured)
-    {
-        const auto cache_path = from_utf8(configured);
-        if (!cache_path.is_absolute())
-        {
-            throw std::invalid_argument("The operator GitDependencies cache must be an absolute path");
-        }
-
-        const auto cache = fs::canonical(cache_path);
-        if (!fs::is_directory(cache) || artifacts::contains_path(root, cache) ||
-            artifacts::contains_path(cache, root) || artifacts::contains_path(work, cache) ||
-            artifacts::contains_path(cache, work))
-        {
-            throw std::invalid_argument(
-                "The operator GitDependencies cache must be separate from source checkouts");
-        }
-
-        dependency_args.emplace_back("--cache=" + utf8(cache));
-    }
-    else
-    {
-        dependency_args.emplace_back("--no-cache");
-    }
-
-    run_tool(work / "Engine/Binaries/DotNET/GitDependencies/win-x64/GitDependencies.exe", dependency_args,
-             work, output / "gitdependencies.log", dependencies);
+    prepare_ugs_dependencies(root, work, output / "gitdependencies.log", process);
     const auto hosts = bundled_dotnet_hosts(work, HostTarget::Windows);
     if (hosts.size() != 1)
     {
@@ -723,35 +730,6 @@ artifacts::VerifiedProduct build_ugs_editor(const fs::path &source_root, const f
 namespace
 {
 constexpr std::string_view app_programs = "Engine/Source/Programs/UnrealGameSync";
-constexpr std::array app_msbuild_files{"Directory.Build.props", "Directory.Build.targets",
-                                       "Directory.Packages.props"};
-
-std::string prepare_app_msbuild_files(const fs::path &work, const std::function<void()> &checkpoint)
-{
-    const auto *directory = std::getenv("DARKHEPHY_UGS_MSBUILD_ROOT");
-    const auto *pin = std::getenv("DARKHEPHY_UGS_MSBUILD_SHA256");
-    const auto source = directory ? from_utf8(directory) : fs::path{};
-    if (!source.is_absolute() || !fs::is_directory(source) || !pin)
-    {
-        throw std::runtime_error(
-            "UGS application requires the reviewed, separately pinned Epic root MSBuild files");
-    }
-
-    std::string inventory;
-    for (const auto *name : app_msbuild_files)
-    {
-        const auto evidence = artifacts::copy_verified_file(source / name, work / name, checkpoint);
-        inventory += evidence.sha256 + '\t' + name + '\n';
-    }
-
-    const auto digest = artifacts::sha256(inventory);
-    if (digest != pin)
-    {
-        throw std::runtime_error("UGS root MSBuild files differ from the operator pin");
-    }
-
-    return digest;
-}
 
 bool runtime_path(const fs::path &path)
 {
@@ -896,7 +874,6 @@ std::pair<artifacts::ZipExport, artifacts::ArchiveVersion> build_ugs_application
     const auto work = output / "w";
     fs::create_directory(output);
     auto source = source_control::materialize_ugs_application(root, work, checkpoint);
-    const auto properties = prepare_app_msbuild_files(work, checkpoint);
 
     auto scoped = process;
     for (const auto *name : {"P4PASSWD", "P4TICKETS", "P4TRUST", "DARKHEPHY_P4_PUBLISH_TICKETS",
@@ -906,8 +883,7 @@ std::pair<artifacts::ZipExport, artifacts::ArchiveVersion> build_ugs_application
         scoped.environment[name] = "";
     }
 
-    const auto dependencies = work / "Engine/Binaries/DotNET/GitDependencies/win-x64/GitDependencies.exe";
-    run_tool(dependencies, {"--force", "--no-cache"}, work, output / "gitdependencies.log", scoped);
+    prepare_ugs_dependencies(root, work, output / "gitdependencies.log", scoped);
     const auto hosts = bundled_dotnet_hosts(work, HostTarget::Windows);
     if (hosts.size() != 1)
     {
@@ -938,7 +914,7 @@ std::pair<artifacts::ZipExport, artifacts::ArchiveVersion> build_ugs_application
     const artifacts::ArchiveVersion provenance{source.change,
                                                {},
                                                artifacts::sha256(source.channel_sha256 + path_key(filename)),
-                                               artifacts::sha256(source.inputs_sha256 + properties)};
+                                               source.inputs_sha256};
     std::ofstream receipt(output / "ugs-update.json", std::ios::binary);
     receipt.exceptions(std::ios::badbit | std::ios::failbit);
     receipt << "{\"schema\":1,\"ugs_source_changelist\":" << source.change

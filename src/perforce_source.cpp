@@ -295,6 +295,42 @@ fs::path external_file(const fs::path &root, std::string_view configured)
     return fs::canonical(path);
 }
 
+std::set<std::string, std::less<>> reviewed_publisher_paths(std::string_view destination)
+{
+    std::set<std::string, std::less<>> result{std::string(destination)};
+    auto configured = setting("DARKHEPHY_P4_PUBLISH_ADDITIONAL_PATHS");
+    if (configured.empty())
+    {
+        return result;
+    }
+
+    const auto base = destination.substr(0, destination.rfind('/') + 1);
+    const auto leaf = destination.substr(base.size());
+    const auto preview = artifacts::ugs_zip_name(artifacts::UgsChannel::Preview);
+    const auto live = artifacts::ugs_zip_name(artifacts::UgsChannel::Live);
+    const auto other = leaf == preview ? live : leaf == live ? preview : std::string_view{};
+    const auto opposite = std::string(base) + std::string(other);
+    for (;;)
+    {
+        const auto separator = configured.find(';');
+        const auto path = configured.substr(0, separator);
+        if (!artifacts::valid_depot_path(path) || !path.ends_with(".zip") ||
+            (!other.empty() && _stricmp(std::string(path).c_str(), opposite.c_str()) == 0) ||
+            !result.emplace(path).second)
+        {
+            fail("Additional publisher grants must be distinct exact ZIP paths outside the opposite update "
+                 "channel");
+        }
+
+        if (separator == configured.npos)
+        {
+            return result;
+        }
+
+        configured.remove_prefix(separator + 1);
+    }
+}
+
 class Client
 {
   public:
@@ -408,6 +444,7 @@ class Client
                 fail("Publisher client must be locked, host-bound and mapped to the single granted archive");
             }
 
+            const auto approved_paths = reviewed_publisher_paths(destination);
             const auto protections = read({"protects", "//..."}, {"depotFile", "perm", "unmap"});
             for (const auto &rule : protections)
             {
@@ -421,9 +458,10 @@ class Client
                 if (permission == "admin" || permission == "super" ||
                     ((permission == "open" || permission == "write" || permission == "=open" ||
                       permission == "=write") &&
-                     granted != destination))
+                     !approved_paths.contains(granted)))
                 {
-                    fail("Publisher identity has mutable Perforce access outside the granted archive");
+                    fail(
+                        "Publisher identity has mutable Perforce access outside the reviewed exact archives");
                 }
             }
 
