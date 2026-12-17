@@ -12,6 +12,7 @@ jobs:
 
   publish:
     needs: health
+    if: needs.health.outputs.version != ''
     runs-on: ubuntu-24.04
     concurrency:
       group: publish-v${{ needs.health.outputs.version }}

@@ -5,7 +5,7 @@ on:
   workflow_call:
     outputs:
       version:
-        description: Numeric version from the tested commit
+        description: New release version from the tested commit, when applicable
         value: ${{ jobs.version.outputs.version }}
 
 permissions:
@@ -29,7 +29,11 @@ jobs:
         run: |
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             git fetch --no-tags origin refs/heads/main
-            base=$(git rev-parse FETCH_HEAD)
+            base=$(git rev-parse "$GITHUB_SHA^1")
+            if [[ "$base" != "$(git rev-parse FETCH_HEAD)" ]]; then
+              echo "Update the pull request to the latest main and rerun the checks" >&2
+              exit 1
+            fi
           else
             base=$BEFORE
             if [[ "$(git show -s --format=%P HEAD)" != "$base" ]]; then
@@ -39,8 +43,12 @@ jobs:
           fi
 
           version=$(python3 python/release_version.py "$base" "$GITHUB_SHA")
-          python3 python/changelog.py check --base "$base"
-          echo "version=$version" >>"$GITHUB_OUTPUT"
+          if [[ -n "$version" ]]; then
+            python3 python/changelog.py check --base "$base"
+            echo "version=$version" >>"$GITHUB_OUTPUT"
+          else
+            echo "No release version required for these changes"
+          fi
 
   native:
     strategy:
