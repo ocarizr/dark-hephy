@@ -27,7 +27,7 @@ darkhephy doctor validate --engine D:/Projects/UnrealEngine --json
 darkhephy plan validate --engine D:/Projects/UnrealEngine --json
 ```
 
-The engine needs valid Unreal 5 `Engine/Build/Build.version` metadata. A regular `InstalledBuild.txt` identifies an installed distribution. Without the marker, the UBT source project identifies a source distribution even before generated tools exist. Source CL 0 is valid. When readable Git metadata supplies a revision, the report records it separately from the changelist. The report also shows an editor BuildId when the module manifest supplies one.
+The engine needs valid Unreal 5 `Engine/Build/Build.version` metadata. A regular `InstalledBuild.txt` identifies an installed distribution. Without the marker, the UBT source project identifies a source distribution even before generated tools exist. Source CL 0 is valid. The report records the Epic revision when Git metadata or an attested Perforce import supplies it. Perforce discovery includes the import changelist and attestation digest. The report also shows an editor BuildId when the module manifest supplies one. [Perforce source identity](perforce-source.md)
 
 | State | Observed evidence |
 | --- | --- |

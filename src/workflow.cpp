@@ -360,6 +360,12 @@ void resolve_package_name(const Step &step, const EngineResource &engine, const 
                           const InspectPackageNaming &inspect, ResolvedPackageOptions &package)
 {
     auto identity = build.identity(engine.provider);
+    const auto parts = step.package.name
+                           ? std::span<const ContextInterpolation>(step.package.name->value.interpolations)
+                           : std::span<const ContextInterpolation>{};
+    const auto evidence = inspect ? inspect(build, parts) : PackageNamingEvidence{};
+    package.source_revision = evidence.source_revision;
+    package.perforce_source = evidence.perforce_source;
     if (!step.package.name)
     {
         // Stock Unreal targets are shared across projects. Explicit target names keep their spelling.
@@ -382,8 +388,6 @@ void resolve_package_name(const Step &step, const EngineResource &engine, const 
         throw std::invalid_argument(at_source(field.source, "package.name requires a runtime input"));
     }
 
-    const auto &parts = field.value.interpolations;
-    const auto evidence = inspect && !parts.empty() ? inspect(build, parts) : PackageNamingEvidence{};
     auto name = render_package_name(field.value, [&](const ContextInterpolation &part) {
         if (auto value = build_context_value(part.key, engine.project, identity, evidence);
             value && !value->empty())
@@ -392,15 +396,17 @@ void resolve_package_name(const Step &step, const EngineResource &engine, const 
         }
 
         const auto binding = std::ranges::find(build_context_bindings, part.key, &BuildContextBinding::key);
-        const auto reason =
-            part.key == BuildContextVariable::Changelist ? " (no project source changelist evidence)" : "";
+        const auto reason = evidence.perforce_source && !evidence.perforce_source->diagnostic.empty()
+                                ? " (" + evidence.perforce_source->diagnostic + ")"
+                            : part.key == BuildContextVariable::Changelist
+                                ? " (no project source changelist evidence)"
+                                : "";
         throw std::invalid_argument(at_source(part.source, "build-context variable '" +
                                                                std::string(binding->name) +
                                                                "' is unavailable for package.name" + reason));
     });
     validate_package_name(name, field.source);
     package.name = std::move(name);
-    package.source_revision = evidence.source_revision;
 }
 
 ResolvedPackageOptions bind_package(const Definition &file, const PackageOptions &options)

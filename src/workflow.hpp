@@ -2,6 +2,7 @@
 #include "artifacts.hpp"
 #include "host_target.hpp"
 #include "model.hpp"
+#include "perforce_source.hpp"
 #include "provisioning_types.hpp"
 #include <functional>
 #include <span>
@@ -67,6 +68,7 @@ struct ResolvedPackageOptions
     std::optional<bool> strict;
     std::optional<std::string> name{};
     std::optional<std::string> source_revision{};
+    std::optional<source_control::Snapshot> perforce_source{};
     std::optional<PackageArchive> archive{};
     std::optional<ResolvedContentPolicy> content_policy{};
     std::optional<PackageContainer> container{};
@@ -184,6 +186,7 @@ struct PackageNamingEvidence
     std::optional<std::string> engine_version{};
     std::optional<std::string> source_revision{};
     std::optional<std::int64_t> source_changelist{};
+    std::optional<source_control::Snapshot> perforce_source{};
 };
 
 std::optional<std::string> build_context_value(BuildContextVariable key, std::string_view project,

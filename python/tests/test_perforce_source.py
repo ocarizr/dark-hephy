@@ -1,0 +1,334 @@
+"""Local Perforce qualification with disposable private, synthetic inputs."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import time
+from uuid import uuid4
+
+import pytest
+
+from perforce_engine_import import REVISION, SCHEMA, inventory
+
+
+def tree_row(path, mode="100644"):
+    return (f"{mode} blob {'a' * 40} 12\tEngine/{path}\0").encode()
+
+
+def test_import_tree_has_a_stable_allowlist_and_reports_review_paths():
+    blobs, exclusions = inventory(
+        tree_row("Source/B.cpp")
+        + tree_row("Build/Script.sh", "100755")
+        + tree_row("Source/Unsupported@Name.txt")
+        + tree_row("DerivedDataCache/Artifact.txt")
+    )
+    assert [(blob.path, blob.mode) for blob in blobs] == [
+        ("Build/Script.sh", "100755"),
+        ("Source/B.cpp", "100644"),
+    ]
+    assert set(exclusions) == {
+        "Source/Unsupported@Name.txt",
+        "DerivedDataCache/Artifact.txt",
+    }
+
+
+def test_import_rejects_case_aliases_and_symlinks():
+    with pytest.raises(ValueError, match="case aliases"):
+        inventory(tree_row("Source/A.cpp") + tree_row("source/B.cpp"))
+
+    with pytest.raises(ValueError, match="file mode"):
+        inventory(tree_row("Source/A.cpp", "120000"))
+
+
+@pytest.fixture
+def server(tmp_path):
+    vendor = os.environ.get("DARKHEPHY_TEST_P4_BIN")
+    if sys.platform != "win32" or not vendor:
+        pytest.skip(
+            "Set DARKHEPHY_TEST_P4_BIN to a verified Windows P4 CLI and P4 Server directory"
+        )
+
+    vendor = Path(vendor).resolve()
+    p4 = vendor / "p4.exe"
+    p4d = vendor / "p4d.exe"
+    db = tmp_path / "db"
+    db.mkdir()
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("P4", "DARKHEPHY_P4_", "DARKHEPHY_SOURCE"))
+    }
+    env.update(
+        P4USER="fixture",
+        P4CLIENT="fixture-work",
+        P4CONFIG=".darkhephy-unused-fixture-config",
+        P4ENVIRO=str(tmp_path / "unused-p4-settings"),
+        P4TICKETS=str(tmp_path / "tickets"),
+    )
+    password = f"Fixture-Aa1-{uuid4().hex}\n"
+
+    def run(*args, form=None, check=True):
+        try:
+            result = subprocess.run(
+                [p4, "-p", env["P4PORT"], *args],
+                input=form,
+                capture_output=True,
+                text=True,
+                cwd=tmp_path,
+                env=env,
+                timeout=10,
+            )
+        except subprocess.TimeoutExpired:
+            pytest.fail(f"Disposable P4 fixture timed out in {args[0]}", pytrace=False)
+
+        if check:
+            assert result.returncode == 0, (args, result.stderr)
+
+        return result
+
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = reservation.getsockname()[1]
+
+    env["P4PORT"] = f"127.0.0.1:{port}"
+    with subprocess.Popen(
+        [p4d, "-r", db, "-p", f"tcp4:{env['P4PORT']}"],
+        cwd=tmp_path,
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    ) as daemon:
+        try:
+            for _ in range(100):
+                try:
+                    with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                        break
+                except OSError:
+                    if daemon.poll() is not None:
+                        pytest.fail("Disposable P4D exited on startup")
+
+                time.sleep(0.1)
+            else:
+                pytest.fail("Disposable P4D did not start on loopback")
+
+            run("info")
+            run("passwd", form=password * 2)
+            run("login", form=password)
+            run(
+                "depot",
+                "-i",
+                form="Depot: Fixture\nType: stream\nStreamDepth: //Fixture/1\nMap: Fixture/...\n",
+            )
+            for stream in ("Main", "Binaries"):
+                run(
+                    "stream",
+                    "-i",
+                    form=(
+                        f"Stream: //Fixture/{stream}\nOwner: fixture\nName: {stream}\n"
+                        "Parent: none\nType: mainline\nParentView: noinherit\nPaths:\n\tshare ...\n"
+                    ),
+                )
+
+            run(
+                "client",
+                "-i",
+                form=f"Client: fixture-work\nRoot: {workspace}\nStream: //Fixture/Main\n",
+            )
+            yield workspace, env, run, p4
+        finally:
+            daemon.terminate()
+
+
+def test_perforce_plan_and_engine_attestation(server, tmp_path):
+    workspace, env, p4, executable = server
+    binary = Path(os.environ["DARKHEPHY_BINARY"]).resolve()
+    env.update(
+        DARKHEPHY_SOURCE="perforce",
+        DARKHEPHY_P4_ROOT=str(workspace),
+        DARKHEPHY_P4_EXE=str(executable),
+    )
+    game = workspace / "Game"
+    game.mkdir()
+    descriptor = game / "Game.uproject"
+    descriptor.write_bytes(b"{}\n")
+    p4("add", "-t", "binary", str(descriptor))
+    p4("submit", "-d", "Initial code")
+
+    def latest(scope):
+        output = p4("-ztag", "-Mj", "changes", "-s", "submitted", "-m", "1", scope)
+        return int(json.loads(output.stdout)["change"])
+
+    project_scope = "//Fixture/Main/Game/..."
+    code = latest(project_scope)
+    content = game / "Map.umap"
+    content.write_bytes(b"map")
+    p4("add", "-t", "binary", str(content))
+    p4("submit", "-d", "Content only")
+    project_change = latest(project_scope)
+    assert project_change > code
+
+    engine_paths = {
+        "Build/Build.version": b'{"MajorVersion":5,"MinorVersion":9,"PatchVersion":0,"Changelist":0}',
+        "Source/Programs/UnrealBuildTool/UnrealBuildTool.csproj": b"<Project/>",
+    }
+    for relative, contents in engine_paths.items():
+        path = workspace / "Engine" / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(contents)
+
+    p4("add", "-t", "binary", "//fixture-work/Engine/...")
+    p4("submit", "-d", "Synthetic engine import")
+    imported_change = latest("//Fixture/Main/Engine/...")
+    assert imported_change > project_change
+    binaries = tmp_path / "binaries"
+    binaries.mkdir()
+    env["P4CLIENT"] = "fixture-binaries"
+    p4(
+        "client",
+        "-i",
+        form=f"Client: fixture-binaries\nRoot: {binaries}\nStream: //Fixture/Binaries\n",
+    )
+    archive = binaries / "Editor.zip"
+    archive.write_bytes(b"synthetic archive")
+    p4("add", "-t", "binary", str(archive))
+    p4("submit", "-d", "Unrelated binary submission")
+    assert latest("//Fixture/Binaries/...") > imported_change
+    env["P4CLIENT"] = "fixture-work"
+
+    definition = tmp_path / "Build.dh"
+    definition.write_text(
+        'format 2\nengine unreal { project = "workspace/Game/Game.uproject" }\n'
+        "environment inspection {}\n"
+        "pipeline inspect { environment = @inspection validate }\n"
+        'pipeline named { environment = @inspection package { name = "test-${revision}-${changelist}" } }\n',
+        encoding="utf-8",
+    )
+
+    def invoke(command="plan", pipeline="inspect"):
+        return subprocess.run(
+            [
+                binary,
+                command,
+                pipeline,
+                "--file",
+                definition,
+                "--engine",
+                workspace,
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            cwd=tmp_path,
+            env=env,
+            timeout=40,
+        )
+
+    def report(command="plan", pipeline="inspect"):
+        result = invoke(command, pipeline)
+        assert result.returncode in (0, 3) and result.stdout, (
+            result.stdout,
+            result.stderr,
+        )
+        return json.loads(result.stdout)
+
+    expected_project = {
+        "provider": "perforce",
+        "state": "verified",
+        "changelist": project_change,
+        "code_changelist": code,
+    }
+    unsigned = report()
+    assert unsigned["project_source"] == expected_project
+    assert unsigned["engine_lifecycle"]["changelist"] == 0
+    assert "source_revision" not in unsigned["engine_lifecycle"]
+    manifest = tmp_path / "engine-import.tsv"
+    content = f"{SCHEMA}\n{REVISION}\n{env['P4PORT']}\n//Fixture/Main/Engine/\n{imported_change}\n"
+    for relative, payload in sorted(engine_paths.items()):
+        content += f"{hashlib.sha256(payload).hexdigest()}\t-\t{relative}\n"
+
+    manifest.write_bytes(content.encode())
+    pin = hashlib.sha256(manifest.read_bytes()).hexdigest()
+    env.update(DARKHEPHY_P4_IMPORT=str(manifest), DARKHEPHY_P4_IMPORT_SHA256=pin)
+    signed = report("doctor")
+    assert signed["engine_lifecycle"].get("source_revision") == REVISION, signed[
+        "engine_lifecycle"
+    ]["blockers"]
+    assert signed["engine_lifecycle"]["import_changelist"] == imported_change
+    assert signed["engine_lifecycle"]["attestation_sha256"] == pin
+    assert not (workspace / ".git").exists()
+    assert f"test-{project_change}-{project_change}" in json.dumps(
+        report(pipeline="named")
+    )
+
+    manifest.write_bytes(manifest.read_bytes() + b"tamper\n")
+    assert "source_revision" not in report()["engine_lifecycle"]
+    manifest.write_bytes(content.encode())
+
+    self_asserted = workspace / "self-asserted.tsv"
+    self_asserted.write_bytes(manifest.read_bytes())
+    env["DARKHEPHY_P4_IMPORT"] = str(self_asserted)
+    assert "source_revision" not in report()["engine_lifecycle"]
+    env["DARKHEPHY_P4_IMPORT"] = str(manifest)
+    self_asserted.unlink()
+
+    p4("edit", str(descriptor))
+    descriptor.write_bytes(b'{"FileVersion":3}\n')
+    p4("submit", "-d", "Newer code revision of the same file")
+    newer_code = latest(project_scope)
+    assert newer_code > imported_change
+    assert report()["project_source"]["code_changelist"] == newer_code
+
+    p4("sync", f"//fixture-work/Game/...@{project_change}")
+    assert report()["project_source"] == expected_project
+    p4("sync", f"//fixture-work/Game/...@{code}")
+    earlier = report()
+    assert earlier["project_source"]["changelist"] == code
+    assert earlier["project_source"]["code_changelist"] == code
+    p4("sync", f"//fixture-work/Game/...@{project_change}")
+
+    git_marker = game / ".git"
+    git_marker.mkdir()
+    (git_marker / "HEAD").write_text("a" * 40 + "\n", encoding="ascii")
+    env.pop("DARKHEPHY_SOURCE")
+    assert "Both Git and Perforce were detected" in invoke().stderr
+    env["DARKHEPHY_SOURCE"] = "perforce"
+    (git_marker / "HEAD").unlink()
+    git_marker.rmdir()
+
+    extra = game / "Untracked.txt"
+    extra.write_bytes(b"untracked")
+    assert report()["project_source"]["state"] == "modified"
+    assert invoke(pipeline="named").returncode == 2
+    extra.unlink()
+
+    p4("edit", str(descriptor))
+    assert report()["project_source"]["state"] == "modified"
+    p4("revert", str(descriptor))
+    descriptor.chmod(0o600)
+    descriptor.write_bytes(b'{"changed":true}\n')
+    outside_edit = report()["project_source"]
+    assert outside_edit["state"] == "modified", outside_edit
+    p4("sync", "-f", str(descriptor))
+
+    missing = game / "Map.umap"
+    missing.chmod(0o600)
+    missing.unlink()
+    assert report()["project_source"]["state"] == "modified"
+    p4("sync", f"//fixture-work/Game/Map.umap#none")
+    env["DARKHEPHY_P4_PROJECT_CHANGE"] = str(project_change)
+    assert report()["project_source"]["state"] == "inconsistent"
+    env.pop("DARKHEPHY_P4_PROJECT_CHANGE")
+    p4("sync", "//fixture-work/Game/...")
+
+    tampered = (
+        workspace / "Engine/Source/Programs/UnrealBuildTool/UnrealBuildTool.csproj"
+    )
+    tampered.chmod(0o600)
+    tampered.write_bytes(b"<Project><!-- changed --></Project>")
+    assert "source_revision" not in report()["engine_lifecycle"]

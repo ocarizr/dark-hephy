@@ -198,6 +198,12 @@ UnrealSourcePreparation inspect_unreal_source_setup(const UnrealEngineLifecycle 
         }
     }
 
+    if (engine.perforce_import && !result.actions.empty())
+    {
+        result.actions.clear();
+        result.blocker = "Prepare the attested Perforce engine in a separately qualified operator workflow";
+    }
+
     return result;
 }
 
@@ -206,7 +212,8 @@ UnrealEngineLifecycle reinspect_unreal_source(const UnrealEngineLifecycle &engin
     auto current = inspect_unreal_engine(engine.root, host);
     if (!current.metadata_blocker.empty() || current.distribution != UnrealBuildDistribution::SourceBuilt ||
         current.source_version != engine.source_version ||
-        current.source_revision != engine.source_revision || current.changelist != engine.changelist)
+        current.source_revision != engine.source_revision || current.changelist != engine.changelist ||
+        current.perforce_import != engine.perforce_import)
     {
         throw std::runtime_error("The selected Unreal source checkout changed during setup or execution");
     }

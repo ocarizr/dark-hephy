@@ -50,6 +50,7 @@ using ProductDescriptor = std::variant<GamePackage, EditorBundle, ToolBundle>;
 enum class SourceProvider
 {
     Git,
+    Perforce,
 };
 
 std::string_view source_provider_name(SourceProvider provider);
@@ -62,6 +63,11 @@ struct Origin
     std::optional<std::string> engine_revision{};
     std::optional<SourceProvider> source_provider{};
     std::optional<std::string> source_revision{};
+    std::optional<std::int64_t> source_changelist{};
+    std::optional<std::int64_t> source_code_changelist{};
+    std::optional<std::int64_t> engine_import_changelist{};
+    std::optional<std::string> engine_import_sha256{};
+    std::optional<std::int64_t> engine_build_changelist{};
 };
 
 std::string default_logical_name(const ProductDescriptor &product, const Origin &origin);

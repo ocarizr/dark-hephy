@@ -256,7 +256,8 @@ Recipe source_recipe(std::span<const Capability> capabilities, bool builds_sourc
 std::string source_recipe_guidance()
 {
     return " Select the UE 5.9.0 CL 0 checkout at Git revision " + std::string(ue590_source.source_revision) +
-           " with readable Build.version and unambiguous Git HEAD metadata, or select a standalone "
+           " with readable Build.version and verified Git HEAD or Perforce import evidence, or select a "
+           "standalone "
            "custom environment for an externally prepared checkout.";
 }
 } // namespace

@@ -30,7 +30,7 @@ int launch(const std::filesystem::path &exe, const std::vector<std::string> &arg
            const UnrealProcessContext &context, const std::filesystem::path &log = {},
            unsigned timeout_ms = 0, const std::filesystem::path &working_directory = {},
            std::string_view windows_command_tail = {}, ProcessOutput output = ProcessOutput::Inherit,
-           std::span<std::byte> private_response = {});
+           std::span<std::byte> private_response = {}, bool allow_empty_response = false);
 std::vector<std::string> package_variant_arguments(const ResolvedBuild &build, HostTarget host,
                                                    const std::filesystem::path &project,
                                                    const std::filesystem::path &stage,

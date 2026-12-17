@@ -6,6 +6,8 @@
     <ClInclude Include="../src/paths.hpp" />
     <ClCompile Include="../src/unreal.cpp" />
     <ClCompile Include="../src/unreal_source_setup.cpp" />
+    <ClInclude Include="../src/perforce_source.hpp" />
+    <ClCompile Include="../src/perforce_source.cpp" />
     <ClCompile Include="../src/unreal_build.cpp" />
     <ClInclude Include="../src/unreal_targets.hpp" />
     <ClInclude Include="../src/unreal_target_metadata.hpp" />

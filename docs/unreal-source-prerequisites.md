@@ -1,6 +1,6 @@
 # Unreal Engine 5.9.0 source prerequisites
 
-Source recipe version 2 covers a Windows x64 host and Win64 target with Epic's UE 5.9.0 Git revision `3eff67728f3af055923319b71972e86b39cc77bd` and changelist `0`. The source identity uses the version and changelist in `Engine/Build/Build.version`, the source project layout and Git HEAD. It can resolve on a fresh checkout before UnrealBuildTool or the editor exists. A source archive without Git metadata, an ambiguous Git ref or a different revision returns an unresolved recipe with the supported revision and the standalone custom environment option. The Launcher build uses its own identity and recipe. [Source lifecycle evidence](unreal-target-discovery.md)
+Source recipe version 2 covers a Windows x64 host and Win64 target with Epic's UE 5.9.0 Git revision `3eff67728f3af055923319b71972e86b39cc77bd` and changelist `0`. The source identity uses the version and changelist in `Engine/Build/Build.version`, the source project layout, and either Git HEAD or a verified Perforce import. Discovery can resolve on a fresh checkout before UnrealBuildTool or the editor exists. The Launcher build uses its own identity and recipe. [Source lifecycle evidence](unreal-target-discovery.md) · [Perforce import attestation](perforce-source.md#engine-import-attestation)
 
 ## Inspect a selected pipeline
 
