@@ -222,6 +222,8 @@ def test_perforce_plan_and_engine_attestation(server, tmp_path):
         "pipeline inspect { environment = @inspection validate }\n"
         "pipeline artists { environment = @inspection build { role = editor configuration = development } "
         'editor_bundle { format = ugs name = "Editor" } }\n'
+        "pipeline default_artists { build { role = editor configuration = development } "
+        'editor_bundle { format = ugs name = "Editor" } }\n'
         'pipeline named { environment = @inspection package { name = "test-${revision}-${changelist}" } }\n',
         encoding="utf-8",
     )
@@ -422,6 +424,10 @@ def test_perforce_plan_and_engine_attestation(server, tmp_path):
     bind_import(combined.encode())
     assert report()["engine_lifecycle"]["import_changelist"] == restored_change
     assert editor_bundle()["code_changelist"] == restored_change
+    default_recipe = report(pipeline="default_artists")
+    assert default_recipe["engine_lifecycle"]["source_revision"] == REVISION
+    assert default_recipe["engine_lifecycle"]["import_changelist"] == restored_change
+    assert "has no source recipe" not in json.dumps(default_recipe)
     bind_import(
         combined.replace(f"\t{imported_change}\t", f"\t{restored_change}\t").encode()
     )

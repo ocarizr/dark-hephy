@@ -109,5 +109,6 @@ struct UnrealTargetDiscovery
 // compilation, SDK and cook/stage verification are separate.
 UnrealTargetDiscovery discover_unreal_targets(const std::filesystem::path &engine_root,
                                               const std::filesystem::path &project, HostTarget host,
-                                              bool source_setup = false);
+                                              bool source_setup = false,
+                                              const source_control::EngineImport *verified_import = nullptr);
 } // namespace dh

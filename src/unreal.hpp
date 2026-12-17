@@ -42,7 +42,8 @@ artifacts::VerifiedProduct build_ugs_editor(const std::filesystem::path &source_
 
 QualifyBuildTarget unreal_build_target_resolver(
     std::filesystem::path root, std::filesystem::path project, HostTarget host, bool source_setup = false,
-    std::optional<UnrealEngineLifecycle> *inspected_engine = nullptr);
+    std::optional<UnrealEngineLifecycle> *inspected_engine = nullptr,
+    std::optional<source_control::EngineImport> verified_import = {});
 
 struct UnrealSourcePreparation
 {

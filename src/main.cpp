@@ -2857,6 +2857,16 @@ int dispatch(const Options &o)
 
         return engine->distribution == UnrealBuildDistribution::SourceBuilt ? &*engine : nullptr;
     };
+    std::optional<source_control::EditorSource> editor_source;
+    const auto verified_editor_source = [&]() -> const source_control::EditorSource & {
+        if (!editor_source)
+        {
+            editor_source =
+                source_control::inspect_ugs_source(unreal_project(o, file.engine), require_engine_root(o));
+        }
+
+        return *editor_source;
+    };
     QualifyBuildTarget discovery;
     const auto qualify = [&](const build::BuildSpecification &spec, const ResolvedPackageOptions &package) {
         if (!discovery)
@@ -2865,7 +2875,8 @@ int dispatch(const Options &o)
                 require_engine_root(o), unreal_project(o, file.engine), host,
                 source_setup_requested || ugs_requested ||
                     (o.command != Command::Run && source_recipe_engine() != nullptr),
-                ugs_requested ? &engine : nullptr);
+                ugs_requested ? &engine : nullptr,
+                ugs_requested ? std::optional{verified_editor_source().engine} : std::nullopt);
         }
 
         return discovery(spec, package);
@@ -3014,11 +3025,7 @@ int dispatch(const Options &o)
                                          component, required, profile ? profile->machine_install : no_policy);
                                  },
                              .inspect_package_naming = package_naming,
-                             .inspect_editor_source =
-                                 [&] {
-                                     return source_control::inspect_ugs_source(unreal_project(o, file.engine),
-                                                                               require_engine_root(o));
-                                 }};
+                             .inspect_editor_source = verified_editor_source};
     if (named_doctor)
     {
         planning.scope = PlanningScope::Workflow;

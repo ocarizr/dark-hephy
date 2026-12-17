@@ -727,10 +727,11 @@ int package_variant(const UnrealTools &tools, const ResolvedBuild &variant,
 
 QualifyBuildTarget unreal_build_target_resolver(fs::path root, fs::path project, HostTarget host,
                                                 bool source_setup,
-                                                std::optional<UnrealEngineLifecycle> *inspected_engine)
+                                                std::optional<UnrealEngineLifecycle> *inspected_engine,
+                                                std::optional<source_control::EngineImport> verified_import)
 {
     return [root = std::move(root), project = std::move(project), host, source_setup, inspected_engine,
-            discovery = std::optional<UnrealTargetDiscovery>{}](
+            verified_import = std::move(verified_import), discovery = std::optional<UnrealTargetDiscovery>{}](
                const build::BuildSpecification &spec, const ResolvedPackageOptions &package) mutable {
         if (spec.operation == build::BuildOperation::Package)
         {
@@ -739,7 +740,8 @@ QualifyBuildTarget unreal_build_target_resolver(fs::path root, fs::path project,
 
         if (!discovery)
         {
-            discovery = discover_unreal_targets(root, project, host, source_setup);
+            discovery = discover_unreal_targets(root, project, host, source_setup,
+                                                verified_import ? &*verified_import : nullptr);
             if (inspected_engine)
             {
                 *inspected_engine = discovery->engine;
