@@ -19,7 +19,7 @@ enum class Capability
     PackageBootScene,
     StrictPackage,
     PackageIoStore,
-    PackageContentDetection,
+    PackageContentPolicy,
 };
 
 std::string_view operation_name(Operation operation);
@@ -57,9 +57,7 @@ struct ResolvedContentPolicy
 
 std::optional<ResolvedContentPolicy> resolve_content_policy(
     const Definition &file, const std::optional<ContentPolicyReference> &reference);
-std::string_view content_policy_enforcement(const content::Policy &policy);
-void require_standalone_content_policy(const ResolvedContentPolicy &selection, bool has_scenes,
-                                       bool artifact_effects);
+void require_content_policy_scenes(const ResolvedContentPolicy &selection, bool has_scenes);
 void require_content_policy_execution_supported(const Definition &file, std::string_view workflow);
 
 struct ResolvedPackageOptions

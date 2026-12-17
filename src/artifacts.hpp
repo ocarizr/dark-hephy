@@ -76,11 +76,22 @@ struct FileEvidence
 
 using FileInventory = std::map<std::string, FileEvidence, std::less<>>;
 
+struct ContentQualification
+{
+    std::string report_sha256;
+    size_t warnings;
+    size_t explained_unexpected;
+    bool operator==(const ContentQualification &) const = default;
+};
+
+std::string content_qualification_json(const ContentQualification &qualification);
+
 struct StrictGameQualification
 {
     std::vector<std::string> scenes;
     std::optional<std::string> boot_scene;
     PackageContainer container = PackageContainer::Pak;
+    std::optional<ContentQualification> content_policy{};
 };
 
 struct Manifest
@@ -107,16 +118,19 @@ class VerifiedProduct
   public:
     const Manifest &manifest() const;
     const std::filesystem::path &stage() const;
+    void verify_content_report(const std::function<void()> &checkpoint = {}) const;
 
   private:
     friend class dh::unreal_detail::StrictPackageVerification;
     friend class DirectoryProvider;
     friend struct testing::ProductFixture;
 
-    VerifiedProduct(Manifest manifest, std::filesystem::path stage, bool legacy_schema1);
+    VerifiedProduct(Manifest manifest, std::filesystem::path stage, bool legacy_schema1,
+                    std::filesystem::path content_report);
 
     Manifest evidence;
     std::filesystem::path stage_path;
+    std::filesystem::path content_report;
     bool legacy_schema1;
 };
 
@@ -129,6 +143,7 @@ class ZipExport
     const std::filesystem::path path;
     const FileEvidence archive;
     const ContentIdentity content;
+    const std::optional<ContentQualification> content_policy;
 
   private:
     friend class DirectoryProvider;
@@ -136,9 +151,9 @@ class ZipExport
                                 const std::function<void()> &);
 
     ZipExport(std::filesystem::path path, FileEvidence archive, ContentIdentity content,
-              std::array<std::uint32_t, 3> file_identity)
+              std::optional<ContentQualification> content_policy, std::array<std::uint32_t, 3> file_identity)
         : path(std::move(path)), archive(std::move(archive)), content(std::move(content)),
-          file_identity(file_identity)
+          content_policy(std::move(content_policy)), file_identity(file_identity)
     {
     }
 

@@ -4,6 +4,7 @@
 #include "paths.hpp"
 #include "provisioning.hpp"
 #include "workflow.hpp"
+#include <algorithm>
 #include <fstream>
 #include <iterator>
 #include <set>
@@ -19,6 +20,8 @@ struct Destinations
 {
     std::map<std::string, fs::path, std::less<>> directories;
     std::map<std::string, HttpGrant, std::less<>> http;
+    std::map<std::string, fs::path, std::less<>> deferred_directory_roots;
+    bool defer_destination_access = false;
     bool operator==(const Destinations &) const = default;
 };
 
@@ -182,6 +185,10 @@ inline Destinations publication_destinations(const fs::path &definition, const D
         return {};
     }
 
+    const bool defer_destinations =
+        running && plan && std::ranges::any_of(plan->steps(), [](const auto &step) {
+            return step.package.content_policy.has_value();
+        });
     const auto *profile = operator_profile.get();
     if (profile && running &&
         (!profile->effects.contains("read") || !profile->effects.contains("write_scratch")))
@@ -191,6 +198,7 @@ inline Destinations publication_destinations(const fs::path &definition, const D
     }
 
     Destinations result;
+    result.defer_destination_access = defer_destinations;
     for (const auto &name : names)
     {
         const auto &store = file.stores.at(name);
@@ -253,9 +261,10 @@ inline Destinations publication_destinations(const fs::path &definition, const D
                 throw std::invalid_argument("HTTP artifact publication requires Windows");
 #endif
                 const auto root = from_utf8(grant.receipt_root);
-                if (!root.is_absolute() || !fs::is_directory(root) ||
-                    artifacts::contains_physical_path(base, root) ||
-                    artifacts::contains_physical_path(root, base))
+                if (!root.is_absolute() ||
+                    (!defer_destinations &&
+                     (!fs::is_directory(root) || artifacts::contains_physical_path(base, root) ||
+                      artifacts::contains_physical_path(root, base))))
                 {
                     throw std::invalid_argument("HTTP publication requires an existing operator receiptRoot");
                 }
@@ -348,11 +357,17 @@ inline Destinations publication_destinations(const fs::path &definition, const D
                                             name);
             }
 
-            // Contact an explicitly authenticated share only under its isolated network logon.
-            auto path = store.credential ? artifacts::authorize_destination(base, root, store.path.value)
-                                         : artifacts::resolve_destination(base, root, store.path.value);
-            const auto contains =
-                store.credential ? artifacts::contains_path : artifacts::contains_physical_path;
+            // A policy-qualified publication may only inspect destination paths after the package passes.
+            // Authenticated shares always use the isolated network logon for physical inspection.
+            const bool lexical = store.credential || defer_destinations;
+            auto path = lexical ? artifacts::authorize_destination(base, root, store.path.value)
+                                : artifacts::resolve_destination(base, root, store.path.value);
+            if (defer_destinations && !store.credential)
+            {
+                result.deferred_directory_roots.emplace(name, root);
+            }
+
+            const auto contains = lexical ? artifacts::contains_path : artifacts::contains_physical_path;
             if (contains(path, base) || contains(base / ".git", path) ||
                 contains(base / state_directory, path))
             {
@@ -362,7 +377,7 @@ inline Destinations publication_destinations(const fs::path &definition, const D
 
             for (const auto &[other, destination] : result.directories)
             {
-                const auto overlap = store.credential || file.stores.at(other).credential
+                const auto overlap = lexical || file.stores.at(other).credential
                                          ? artifacts::contains_path
                                          : artifacts::contains_physical_path;
                 if (overlap(destination, path) || overlap(path, destination))

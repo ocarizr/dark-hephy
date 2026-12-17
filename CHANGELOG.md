@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.5.12
+
+### Added
+
+- Enforce content policies on qualified Unreal packages before ZIP export and publication. Report findings can explain specific strict inventory extras, while block findings stop the package and retain evidence. Verified directory and HTTP drops carry the content report digest and warning counts. [Qualify packaged content](docs/workflows.md#review-packaged-content)
+
 ## 0.5.11
 
 ### Added

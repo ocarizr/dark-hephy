@@ -114,6 +114,25 @@ std::vector<Finding> detect(const Policy &policy, std::string_view package,
     return findings;
 }
 
+Severity decision(std::span<const Finding> findings)
+{
+    auto result = Severity::Ignore;
+    for (const auto &finding : findings)
+    {
+        if (finding.severity == Severity::Block)
+        {
+            return Severity::Block;
+        }
+
+        if (finding.severity == Severity::Report)
+        {
+            result = Severity::Report;
+        }
+    }
+
+    return result;
+}
+
 std::optional<Severity> parse_severity(std::string_view spelling)
 {
     const auto found = std::ranges::find(severities, spelling, &SeveritySpelling::second);

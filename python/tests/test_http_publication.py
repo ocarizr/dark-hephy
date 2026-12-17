@@ -86,6 +86,7 @@ pipeline release {
         ("mismatch", 1),
         ("missing", 1),
         ("tamper", 0),
+        ("policy", 2),
     ],
 )
 def test_http_wire_and_replay(tmp_path, scenario, count):
@@ -228,6 +229,30 @@ def test_http_wire_and_replay(tmp_path, scenario, count):
         assert requests[0][2]["Idempotency-Key"] == requests[1][2]["Idempotency-Key"]
 
     committed = list(receipts.glob("*.json"))
+    if scenario == "policy":
+        assert archives[0] == archives[1]
+        first, second = (headers for _, _, headers in requests)
+        assert first["Idempotency-Key"] != second["Idempotency-Key"]
+        for headers, policy_bytes, warnings, explained in (
+            (first, b"QA", 2, 1),
+            (second, b"release", 0, 0),
+        ):
+            digest = sha256(policy_bytes).hexdigest()
+            assert {name.lower(): value for name, value in headers.items()}[
+                "x-darkhephy-content-report-sha256"
+            ] == digest
+            doc = json.loads(
+                (receipts / f"{headers['Idempotency-Key']}.json").read_text()
+            )
+            assert doc["content_policy"] == {
+                "report_sha256": digest,
+                "warnings": warnings,
+                "explained_unexpected": explained,
+            }
+
+        assert len(committed) == 2
+        return
+
     if scenario not in {"raw", "multipart", "json", "retry", "interrupt-retry"}:
         assert committed == []
         return

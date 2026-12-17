@@ -21,9 +21,9 @@ namespace dh::artifacts::testing
 struct ProductFixture
 {
     static VerifiedProduct verified(const Manifest &manifest, const std::filesystem::path &stage,
-                                    bool legacy_schema1 = false)
+                                    bool legacy_schema1 = false, const std::filesystem::path &report = {})
     {
-        return {manifest, stage, legacy_schema1};
+        return {manifest, stage, legacy_schema1, report};
     }
 };
 } // namespace dh::artifacts::testing
@@ -67,6 +67,7 @@ struct Fixture
         artifact::Manifest manifest;
         fs::path stage;
         bool legacy_schema1 = false;
+        fs::path report{};
     };
 
     StagedFixture product;
@@ -110,8 +111,8 @@ artifact::Receipt publish_directory(const fs::path &destination, std::string sto
     const artifact::PublicationRequest request{std::move(store), fixture.manifest.product,
                                                fixture.manifest.origin.build.value(),
                                                fixture.manifest.logical_name};
-    const auto product =
-        artifact::testing::ProductFixture::verified(fixture.manifest, fixture.stage, fixture.legacy_schema1);
+    const auto product = artifact::testing::ProductFixture::verified(fixture.manifest, fixture.stage,
+                                                                     fixture.legacy_schema1, fixture.report);
     return artifact::publish_verified(provider, request, product, checkpoint);
 }
 
@@ -276,7 +277,17 @@ pipeline build_only { build }
             manifest.logical_name = "Harbor-Custom";
         }
 
-        const auto product = artifact::testing::ProductFixture::verified(manifest, fixture.stage);
+        fs::path qa_report;
+        if (scenario == "policy")
+        {
+            qa_report = fixture.root / "qa.json";
+            write(qa_report, "QA");
+            manifest.strict_game->content_policy =
+                artifact::ContentQualification{artifact::sha256("QA"), 2, 1};
+        }
+
+        const auto product =
+            artifact::testing::ProductFixture::verified(manifest, fixture.stage, false, qa_report);
         const auto exported = artifact::export_zip(product, fixture.root / "exports");
         artifact::HttpOptions options;
         options.endpoint = endpoint;
@@ -291,7 +302,7 @@ pipeline build_only { build }
         }
 
         options.json = scenario == "json";
-        const bool idempotency = scenario == "retry" || scenario == "interrupt-retry";
+        const bool idempotency = scenario == "retry" || scenario == "interrupt-retry" || scenario == "policy";
         const artifact::PublicationRequest request{"studio", manifest.product, *manifest.origin.build,
                                                    manifest.logical_name, artifact::ArchivePublication{}};
         artifact::HttpProvider provider(
@@ -308,12 +319,100 @@ pipeline build_only { build }
             const auto first = publish();
             Assert::IsTrue(first.location.key == publish().location.key);
             Assert::IsTrue(fs::is_regular_file(dh::from_utf8(first.location.reference)));
+            if (scenario == "policy")
+            {
+                manifest.strict_game->content_policy =
+                    artifact::ContentQualification{artifact::sha256("release"), 0, 0};
+                const auto release_report = fixture.root / "release.json";
+                write(release_report, "release");
+                const auto release = artifact::testing::ProductFixture::verified(manifest, fixture.stage,
+                                                                                 false, release_report);
+                Assert::ExpectException<std::invalid_argument>(
+                    [&] { artifact::publish_verified(provider, request, release); });
+                const auto release_zip = artifact::export_zip(release, fixture.root / "release");
+                artifact::HttpProvider other(
+                    {options, root, R"({"project":"Harbor \"夜\"","build":42,"release":true})", idempotency},
+                    release_zip, [](const auto &use) { use(L"fake-test-secret"); }, true);
+                const auto second = artifact::publish_verified(other, request, release);
+                Assert::IsTrue(first.location.key != second.location.key);
+                Assert::IsTrue(second.location.key ==
+                               artifact::publish_verified(other, request, release).location.key);
+                write(release_zip.path, "changed");
+                Assert::ExpectException<std::runtime_error>(
+                    [&] { artifact::publish_verified(other, request, release); });
+            }
         }
         else
         {
             Assert::ExpectException<std::runtime_error>(publish);
             Assert::ExpectException<std::runtime_error>(publish);
         }
+    }
+
+    TEST_METHOD(PolicyEvidenceDistinguishesEqualBytesAndCannotBeReusedWithAnotherPolicy)
+    {
+        Fixture fixture;
+        auto manifest = fixture.product.manifest;
+        manifest.strict_game->content_policy = artifact::ContentQualification{artifact::sha256("QA"), 2, 1};
+        const auto qa_report = fixture.root / "qa.json";
+        write(qa_report, "QA");
+        const auto qa =
+            artifact::testing::ProductFixture::verified(manifest, fixture.stage, false, qa_report);
+        const auto zip = artifact::export_zip(qa, fixture.root / "qa");
+        const artifact::PublicationRequest request{
+            "qa",
+            manifest.product,
+            *manifest.origin.build,
+            {},
+            artifact::ArchivePublication{artifact::DirectoryTransfer::Copy, true}};
+        artifact::DirectoryProvider provider(fixture.store, &zip);
+        const auto first = artifact::publish_verified(provider, request, qa);
+        Assert::IsTrue(artifact::publish_verified(provider, request, qa).location.key == first.location.key);
+        const auto latest = fixture.store / "latest.json";
+        const auto qa_latest = artifact::measure(latest);
+        const auto receipt = drop_directory(first) / "receipt.json";
+        std::ifstream input(receipt);
+        const std::string json((std::istreambuf_iterator<char>(input)), {});
+        Assert::IsTrue(json.find(artifact::content_qualification_json(*zip.content_policy)) !=
+                       std::string::npos);
+
+        manifest.strict_game->content_policy =
+            artifact::ContentQualification{artifact::sha256("release"), 0, 0};
+        const auto release_report = fixture.root / "release.json";
+        write(release_report, "release");
+        const auto release =
+            artifact::testing::ProductFixture::verified(manifest, fixture.stage, false, release_report);
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { artifact::publish_verified(provider, request, release); });
+        Assert::IsTrue(artifact::measure(latest) == qa_latest);
+        const auto release_zip = artifact::export_zip(release, fixture.root / "release");
+        Assert::IsTrue(zip.content == release_zip.content && zip.archive == release_zip.archive);
+        artifact::DirectoryProvider release_provider(fixture.store, &release_zip);
+        Assert::IsTrue(artifact::publish_verified(release_provider, request, release).location.key !=
+                       first.location.key);
+
+        fixture.product.manifest = qa.manifest();
+        fixture.product.report = qa_report;
+        const auto direct_qa = publish_directory(fixture.root / "direct", "qa", fixture.product);
+        fixture.product.manifest = release.manifest();
+        fixture.product.report = release_report;
+        const auto direct_release = publish_directory(fixture.root / "direct", "qa", fixture.product);
+        Assert::IsTrue(direct_qa.location.key != direct_release.location.key);
+
+        const auto release_latest = artifact::measure(latest);
+        Assert::IsTrue(release_latest != qa_latest);
+        write(release_report, "altered report");
+        const auto rejected = fixture.root / "rejected-export";
+        Assert::ExpectException<std::runtime_error>([&] { artifact::export_zip(release, rejected); });
+        Assert::IsFalse(fs::exists(rejected));
+        Assert::ExpectException<std::runtime_error>(
+            [&] { artifact::publish_verified(release_provider, request, release); });
+        Assert::IsTrue(artifact::measure(latest) == release_latest);
+        write(release_report, "release");
+        write(fixture.stage / "game/artifact.pak", "altered after exporting");
+        Assert::ExpectException<std::runtime_error>(
+            [&] { artifact::publish_verified(release_provider, request, release); });
+        Assert::IsTrue(artifact::measure(latest) == release_latest);
     }
 
     TEST_METHOD(PublishesArchiveToDirectory)

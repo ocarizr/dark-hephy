@@ -2,6 +2,7 @@
 #include "../src/unreal.hpp"
 #include "../src/workflow.hpp"
 #include <CppUnitTest.h>
+#include <algorithm>
 #include <stdexcept>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -12,7 +13,7 @@ namespace
 {
 constexpr dh::Capability studio_capabilities[]{
     dh::Capability::AssetValidation,  dh::Capability::Packaging,     dh::Capability::PackageSceneSelection,
-    dh::Capability::PackageBootScene, dh::Capability::StrictPackage, dh::Capability::PackageContentDetection};
+    dh::Capability::PackageBootScene, dh::Capability::StrictPackage, dh::Capability::PackageContentPolicy};
 constexpr dh::EngineAdapter studio_adapter{"studio", studio_capabilities};
 constexpr dh::EngineAdapter adapters[]{dh::unreal_adapter, studio_adapter};
 
@@ -59,7 +60,7 @@ pipeline inherited { package { scenes = [@harbor] container = project_default } 
         Assert::IsTrue(inherited.steps()[0].package.container == dh::PackageContainer::ProjectDefault);
     }
 
-    TEST_METHOD(ContentPoliciesBindPerPackageAndGuardBlockPolicies)
+    TEST_METHOD(ContentPoliciesBindPerPackage)
     {
         const auto definition = dh::parse(R"(format 2
 engine studio { project = "Harbor.uproject" scenes = { harbor = "/Game/Maps/Harbor" } }
@@ -69,8 +70,8 @@ pipeline qa {
 }
 pipeline production {
     let selected = @production
-    package { configuration = development content_policy = $selected }
-    package { content_policy = @prototype }
+    package { configuration = development scenes = [@harbor] content_policy = $selected }
+    package { scenes = [@harbor] content_policy = @prototype }
     package
 }
 content_policy prototype {
@@ -94,28 +95,12 @@ content_policy production { editor_content = block }
         Assert::IsTrue(production.steps()[1].package.content_policy->policy ==
                        qa.steps()[1].package.content_policy->policy);
         Assert::IsFalse(production.steps()[2].package.content_policy.has_value());
-        bool effect = false;
-        try
-        {
-            dh::execute_plan(
-                production,
-                [&](const auto &, size_t) {
-                    effect = true;
-                    return 0;
-                },
-                [&](const auto &) { effect = true; });
-            Assert::Fail(L"Expected the content policy execution guard");
-        }
-        catch (const std::invalid_argument &error)
-        {
-            Assert::IsTrue(std::string_view(error.what()).find("content policy enforcement is unavailable") !=
-                           std::string_view::npos);
-        }
-
-        Assert::IsFalse(effect);
+        const auto &capabilities = production.steps()[0].required_capabilities;
+        Assert::IsTrue(std::ranges::find(capabilities, dh::Capability::PackageContentPolicy) !=
+                       capabilities.end());
     }
 
-    TEST_METHOD(ContentDetectionRequiresInventoryAndRejectsArtifactEffects)
+    TEST_METHOD(ContentPolicyRequiresScenesAndStopsAfterFailedPackage)
     {
         const auto definition = dh::parse(R"(format 2
 engine studio { project = "Harbor.uproject" scenes = { harbor = "/Game/Maps/Harbor" } }
@@ -127,6 +112,7 @@ pipeline guarded { package { scenes = [@harbor] content_policy = @maps } }
 pipeline ordinary { package { content_policy = @review } }
 pipeline export_zip { package { scenes = [@harbor] strict = true archive = zip content_policy = @review } }
 pipeline deliver {
+    package { scenes = [@harbor] strict = true content_policy = @review }
     package { scenes = [@harbor] strict = true content_policy = @maps }
     publish { to = @qa }
 }
@@ -147,20 +133,17 @@ pipeline deliver {
                              ++executed;
                              return 0;
                          }));
-        for (const auto *name : {"ordinary", "export_zip", "deliver"})
-        {
-            Assert::ExpectException<std::invalid_argument>(
-                [&] { dh::require_content_policy_execution_supported(definition, name); });
-            const auto guarded = dh::plan(definition, name, adapters, dh::HostTarget::Windows);
-            Assert::ExpectException<std::invalid_argument>([&] {
-                dh::execute_plan(guarded, [&](const auto &, size_t) {
-                    ++executed;
-                    return 0;
-                });
-            });
-        }
-
-        Assert::IsTrue(executed == 2);
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { dh::require_content_policy_execution_supported(definition, "ordinary"); });
+        dh::require_content_policy_execution_supported(definition, "export_zip");
+        const auto deliver = dh::plan(definition, "deliver", adapters, dh::HostTarget::Windows);
+        Assert::AreEqual(size_t{2}, deliver.steps().back().publish->package_step);
+        std::vector<size_t> attempts;
+        Assert::AreEqual(1, dh::execute_plan(deliver, [&](const auto &, size_t step) {
+                             attempts.push_back(step);
+                             return step == 2 ? 1 : 0;
+                         }));
+        Assert::IsTrue(attempts == std::vector<size_t>{1, 2});
     }
 
     TEST_METHOD(PackageNamesUseEachProductAndPublicParameter)
@@ -307,7 +290,7 @@ engine unreal { project = "Game.uproject" }
         constexpr dh::Capability capabilities[]{
             dh::Capability::Compilation,           dh::Capability::Packaging,
             dh::Capability::PackageSceneSelection, dh::Capability::PackageBootScene,
-            dh::Capability::StrictPackage,         dh::Capability::PackageContentDetection};
+            dh::Capability::StrictPackage,         dh::Capability::PackageContentPolicy};
         const dh::EngineAdapter harbor_adapter{dh::unreal_provider, capabilities};
         constexpr std::string_view resources = R"(
 engine unreal {

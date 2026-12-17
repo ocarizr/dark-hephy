@@ -4597,7 +4597,7 @@ pipeline with_setup {
         "restricted_content": "block",
         "restricted_paths": ["/game/temporary/"],
         "allowed_paths": ["/game/temporary/keep"],
-        "enforcement": "unavailable",
+        "enforcement": "requires_explicit_scenes",
     }
     assert "content_policy" not in steps[1]["package"]
     for workflow, flags in (
@@ -4614,7 +4614,7 @@ pipeline with_setup {
             *flags,
             code=2,
             stderr=f"byte {byte}: package uses content_policy @prototype; "
-            "content policy enforcement is unavailable for block rules\n",
+            "content policy enforcement requires explicit scenes\n",
         )
 
     assert set(tmp_path.iterdir()) == {definition}
@@ -4642,23 +4642,19 @@ pipeline publish_game {
         encoding="utf-8",
     )
     run("check")
-    exports = "content policy detection requires a pipeline without publication or archive export"
-    for workflow, message in (
-        ("ordinary", "content policy detection requires explicit scenes"),
-        ("export_zip", exports),
-        ("publish_game", exports),
-    ):
-        source = definition.read_bytes()
-        step = source.index(workflow.encode() + b" {")
-        byte = source.index(b"@review", step) + 1
-        run(
-            "run",
-            workflow,
-            "--out",
-            "results",
-            code=2,
-            stderr=f"byte {byte}: package uses content_policy @review; {message}\n",
-        )
+    source = definition.read_bytes()
+    byte = source.index(b"@review", source.index(b"pipeline ordinary")) + 1
+    run(
+        "run",
+        "ordinary",
+        "--out",
+        "results",
+        code=2,
+        stderr=f"byte {byte}: package uses content_policy @review; "
+        "content policy enforcement requires explicit scenes\n",
+    )
+    for workflow in ("inspect", "export_zip", "publish_game"):
+        run("run", workflow, "--out", "results", code=2)
 
     assert set(tmp_path.iterdir()) == {definition}
 

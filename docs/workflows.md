@@ -196,7 +196,7 @@ The run writes `environment.json` under the run output for a custom environment 
 
 ## Review packaged content
 
-Select a [format 2 content policy](language-format-2.md#content-policies) on a Win64 Game package with explicit scenes. Detection supports Pak and IoStore, including companion Pak files and plugin mounts, on qualified UE 5.9.0 Launcher and pinned source installations. It supports the selected-scene configurations and their normal boot and strict inventory checks. The workflow must be free of publication and ZIP export. Execution rejects `block` for `editor_content` or `restricted_content` before setup. `unlisted_maps = block` can fail the standalone package run after inspecting its stage. `check` and `plan` preview the selection without cooking or writing reports.
+Select a [format 2 content policy](language-format-2.md#content-policies) on a Win64 Game package with explicit scenes. Qualified UE 5.9.0 Launcher and pinned source installations support Pak and IoStore, including companion Pak files and plugin mounts. The verifier evaluates each staged package against its resolved policy before export or publication. `check` and `plan` preview the selection without cooking or writing reports.
 
 ```text
 format 2
@@ -207,21 +207,38 @@ engine unreal {
 content_policy review {
     editor_content = report
     restricted_content = report
+    unlisted_maps = report
     restricted_paths = ["/Game/Prototypes/"]
     allowed_paths = ["/Game/Prototypes/Shared/"]
 }
-pipeline inspect_content {
-    package { scenes = [@harbor] container = iostore content_policy = @review }
+content_policy release {
+    editor_content = block
+    restricted_content = block
+    unlisted_maps = block
+    restricted_paths = ["/Game/Prototypes/"]
+    allowed_paths = ["/Game/Prototypes/Shared/"]
+}
+store qa { provider = directory path = "artifacts/qa" }
+store production { provider = directory path = "artifacts/production" }
+pipeline deliver_qa {
+    package { configuration = development scenes = [@harbor] container = iostore strict = true content_policy = @review }
+    publish { to = @qa }
+}
+pipeline deliver_release {
+    package { configuration = shipping scenes = [@harbor] container = iostore strict = true content_policy = @release }
+    publish { to = @production }
 }
 ```
 
-Run `darkhephy run inspect_content --engine PATH --out review-run` and open `review-run/step-1/content-report.json`. A concise console summary shows whether detection completed and how many findings it recorded. Packages are evaluated from the staged container listings, including both expected dependencies and unexpected packages. The Unreal catalog covers the installed `/Engine/BasicShapes/` and the reviewed `/Engine/Editor*/` resource directories. A project exception only suppresses a restricted-path finding.
+Run `darkhephy run deliver_qa --engine PATH --out review-run` to qualify and publish the QA build. Run `darkhephy run deliver_release --engine PATH --out release-run` for the production build. Open each package step's `content-report.json` to review its warnings and blocks. The verifier reads staged container listings, including expected dependencies and unexpected packages. The Unreal catalog covers the installed `/Engine/BasicShapes/` and reviewed `/Engine/Editor*/` resource directories. A project exception only suppresses a restricted-path finding.
 
 For separate menu-plus-level and menu-plus-test builds, list each pair in its own package step. Select a policy with `unlisted_maps = report` to identify any other shipped map or `unlisted_maps = block` to fail the package step and keep the evidence. Each package compares the staged map IDs directly with its own scene list. A map that the dependency inventory already expected can still be unlisted. List streamed sublevels explicitly if they should ship. The built-in `/Engine/Maps/Entry` startup map is exempt. The report includes `selected_scenes` and an `unlisted_maps` count when this rule is active.
 
 The report records normalized policy rules, build identity, observed container mode, counts and findings ordered by canonical package ID and rule kind. Each finding includes its severity, matched path, reason and whether the package was expected. Its evidence points to the staged container, entry and retained listing. Use the adjacent `inventory.json` to inspect inventory failures and package verification results. An incomplete inventory may yield partial findings and is reported as `incomplete`, even when the finding count is zero.
 
-`complete` describes the evidence available to the detector. A finding with severity `report` leaves the normal package exit status unchanged. An unlisted map with severity `block` fails the standalone run. A strict mismatch, missing required map, unusable inventory or failed requested boot still fails the run. Content-policy workflows remain limited to standalone packaging.
+Each rule uses its own severity. Any blocking finding fails the package and stops downstream steps, while the run retains its stage, inventory and report. With strict inventory, a warning explains an unexpected ID only when a report finding matches that exact ID and no rule blocks it. `unexpected` keeps the full list, and `explained_unexpected` and `unexplained_unexpected` show how the verifier handled it. Missing required content, unexplained extras in strict mode, invalid or incomplete inventory, a failed cook or boot, and invalid executable evidence still fail the step.
+
+Export and publication require a strict package. The export result, directory manifests and receipts, and HTTP receipts carry the report SHA-256 and warning and explained-extra counts. HTTP sends the digest in `X-DarkHephy-Content-Report-SHA256`. Keep `content-report.json` with the run evidence to inspect the findings behind the digest. A different policy result has its own publication key even when the ZIP payload bytes match. Each publish step uses the verified product and policy evidence from its nearest preceding package. When a run selects content policies, publication checks destination access at the publish step after package verification succeeds.
 
 ## Publish a verified QA package
 

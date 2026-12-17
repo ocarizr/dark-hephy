@@ -643,8 +643,8 @@ std::string_view capability_name(Capability capability)
         return "strict_package";
     case Capability::PackageIoStore:
         return "package_iostore";
-    case Capability::PackageContentDetection:
-        return "package_content_detection";
+    case Capability::PackageContentPolicy:
+        return "package_content_policy";
     }
 
     throw std::logic_error("Unknown capability");
@@ -835,40 +835,13 @@ std::optional<ResolvedContentPolicy> resolve_content_policy(
     return ResolvedContentPolicy{name, policy->second.value, reference->source};
 }
 
-static bool has_deferred_block_rules(const content::Policy &policy)
+void require_content_policy_scenes(const ResolvedContentPolicy &selection, bool has_scenes)
 {
-    return policy.editor_content == content::Severity::Block ||
-           policy.restricted_content == content::Severity::Block;
-}
-
-std::string_view content_policy_enforcement(const content::Policy &policy)
-{
-    return policy.unlisted_maps == content::Severity::Block && !has_deferred_block_rules(policy)
-               ? "standalone_map_check"
-               : "unavailable";
-}
-
-void require_standalone_content_policy(const ResolvedContentPolicy &selection, bool has_scenes,
-                                       bool artifact_effects)
-{
-    std::string_view reason;
-    if (has_deferred_block_rules(selection.policy))
+    if (!has_scenes)
     {
-        reason = "content policy enforcement is unavailable for block rules";
-    }
-    else if (artifact_effects)
-    {
-        reason = "content policy detection requires a pipeline without publication or archive export";
-    }
-    else if (!has_scenes)
-    {
-        reason = "content policy detection requires explicit scenes";
-    }
-
-    if (!reason.empty())
-    {
-        throw std::invalid_argument(at_source(
-            selection.source, "package uses content_policy @" + selection.name + "; " + std::string(reason)));
+        throw std::invalid_argument(
+            at_source(selection.source, "package uses content_policy @" + selection.name +
+                                            "; content policy enforcement requires explicit scenes"));
     }
 }
 
@@ -880,15 +853,11 @@ void require_content_policy_execution_supported(const Definition &file, std::str
         return;
     }
 
-    const auto &steps = pipeline->second.steps;
-    const bool artifacts = std::ranges::any_of(steps, [](const auto &step) {
-        return step.operation == Operation::Publish || step.package.archive.has_value();
-    });
-    for (const auto &step : steps)
+    for (const auto &step : pipeline->second.steps)
     {
         if (const auto policy = resolve_content_policy(file, step.package.content_policy))
         {
-            require_standalone_content_policy(*policy, step.package.scenes.has_value(), artifacts);
+            require_content_policy_scenes(*policy, step.package.scenes.has_value());
         }
     }
 }
@@ -1248,9 +1217,9 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
             package_step = result.resolved_steps.size() + 1;
             resolved.package = bind_package(file, step.package);
             const auto &policy = resolved.package.content_policy;
-            if (policy && !resolved.package.scenes.empty() && !has_deferred_block_rules(policy->policy))
+            if (policy && !resolved.package.scenes.empty())
             {
-                require(Capability::PackageContentDetection, policy->source);
+                require(Capability::PackageContentPolicy, policy->source);
             }
         }
 
@@ -1313,15 +1282,11 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
 int execute_plan(const ResolvedPlan &plan, const std::function<int(const ResolvedStep &, size_t)> &perform,
                  const VerifyEnvironment &verify)
 {
-    const bool artifacts = std::ranges::any_of(plan.steps(), [](const auto &step) {
-        return step.operation == Operation::Publish || step.package.archive.has_value();
-    });
     for (const auto &step : plan.steps())
     {
         if (step.package.content_policy)
         {
-            require_standalone_content_policy(*step.package.content_policy, !step.package.scenes.empty(),
-                                              artifacts);
+            require_content_policy_scenes(*step.package.content_policy, !step.package.scenes.empty());
         }
     }
 

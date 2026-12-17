@@ -496,10 +496,13 @@ struct StageInventory
     std::optional<dh::PackageContainer> mode;
 };
 
-struct SceneInventory
+constexpr std::string_view content_report_filename = "content-report.json";
+
+struct ContentReport
 {
-    dh::PackageReasons selected;
-    std::set<std::string_view> unlisted;
+    dh::artifacts::ContentQualification qualification;
+    std::set<std::string> explained;
+    size_t blocked;
 };
 
 struct IoStoreToc
@@ -904,7 +907,7 @@ void write_observed_evidence(std::ostream &report, const ObservedPackage &eviden
            << ",\"listing\":" << json_string(evidence.listing) << '}';
 }
 
-void write_sequence(std::ostream &report, std::string_view field, const auto &values)
+void write_sequence(std::ostream &report, std::string_view field, auto &&values)
 {
     report << ",\n" << json_string(field) << ":[";
     std::string_view comma;
@@ -917,19 +920,17 @@ void write_sequence(std::ostream &report, std::string_view field, const auto &va
     report << ']';
 }
 
-void write_content_report(const fs::path &output, const dh::ResolvedContentPolicy &selection,
-                          const dh::build::Identity &identity, const dh::ExpectedPackages &expected,
-                          const StageInventory &inventory, const SceneInventory &scenes, bool complete)
+ContentReport write_content_report(const fs::path &output, const dh::ResolvedContentPolicy &selection,
+                                   const dh::build::Identity &identity, const dh::ExpectedPackages &expected,
+                                   const StageInventory &inventory, const dh::PackageReasons &selected,
+                                   const dh::PackageComparison &comparison, bool complete)
 {
     namespace content = dh::content;
-    constexpr auto report_file = "content-report.json";
     const auto status = complete ? "complete" : "incomplete";
     const auto &policy = selection.policy;
     const bool map_check = policy.unlisted_maps != content::Severity::Ignore;
-    const bool block_maps = policy.unlisted_maps == content::Severity::Block;
-    const auto mode = block_maps ? "standalone_map_check" : "detection_only";
     std::ostringstream report;
-    report << "{\n\"schema\":1,\n\"mode\":" << json_string(mode) << ",\n\"status\":" << json_string(status)
+    report << "{\n\"schema\":1,\n\"mode\":\"enforcement\",\n\"status\":" << json_string(status)
            << ",\n\"identity\":" << dh::artifacts::identity_json(identity)
            << ",\n\"inventory\":\"inventory.json\",\n\"container\":"
            << (inventory.mode ? json_string(container_name(*inventory.mode)) : "null")
@@ -947,18 +948,25 @@ void write_content_report(const fs::path &output, const dh::ResolvedContentPolic
     write_sequence(report, content::restricted_paths_field, policy.restricted_paths);
     write_sequence(report, content::allowed_paths_field, policy.allowed_paths);
     report << '}';
-    if (map_check)
-    {
-        write_sequence(report, "selected_scenes", std::views::keys(scenes.selected));
-    }
+    write_sequence(report, "selected_scenes", std::views::keys(selected));
 
     report << ",\n\"findings\":[";
 
     size_t count = 0;
     size_t editor = 0;
+    size_t unlisted = 0;
+    ContentReport result{};
     for (const auto &[id, evidence] : inventory.packages)
     {
-        for (const auto &finding : dh::unreal_content_findings(policy, id, scenes.unlisted.contains(id)))
+        const auto findings = dh::unreal_content_findings(
+            policy, id, map_check && dh::is_unlisted_map(id, evidence.package, selected));
+        if (complete && comparison.unexpected.contains(id) &&
+            content::decision(findings) == content::Severity::Report)
+        {
+            result.explained.insert(id);
+        }
+
+        for (const auto &finding : findings)
         {
             report << (count == 0 ? "" : ",") << "\n{\"package_id\":" << json_string(id)
                    << ",\"kind\":" << json_string(content::finding_kind_name(finding.kind))
@@ -970,23 +978,36 @@ void write_content_report(const fs::path &output, const dh::ResolvedContentPolic
             report << '}';
             ++count;
             editor += finding.kind == content::FindingKind::EditorContent;
+            unlisted += finding.kind == content::FindingKind::UnlistedMaps;
+            result.blocked += finding.severity == content::Severity::Block;
+            result.qualification.warnings += finding.severity == content::Severity::Report;
         }
     }
 
     report << "],\n\"counts\":{\"packages_scanned\":" << inventory.packages.size()
-           << ",\"editor_content\":" << editor
-           << ",\"restricted_content\":" << count - editor - scenes.unlisted.size();
+           << ",\"editor_content\":" << editor << ",\"restricted_content\":" << count - editor - unlisted;
     if (map_check)
     {
-        report << ',' << json_string(content::unlisted_maps_field) << ':' << scenes.unlisted.size();
+        report << ',' << json_string(content::unlisted_maps_field) << ':' << unlisted;
     }
 
-    report << ",\"findings\":" << count << "}\n}\n";
-    write_evidence(output / report_file, report.str());
-    std::cout << "Content detection @" << selection.name << " (" << status
-              << (block_maps ? ", unlisted maps block" : ", diagnostic only") << "): " << count
+    report << ",\"findings\":" << count << ",\"warnings\":" << result.qualification.warnings
+           << ",\"blocking\":" << result.blocked << '}';
+    const auto decision = result.blocked ? "blocked"
+                          : !complete    ? "undetermined"
+                          : count        ? "warnings"
+                                         : "clean";
+    report << ",\n\"decision\":" << json_string(decision);
+    write_sequence(report, "explained_unexpected", result.explained);
+    report << "\n}\n";
+    const auto document = report.str();
+    write_evidence(output / content_report_filename, document);
+    result.qualification.report_sha256 = dh::artifacts::sha256(document);
+    result.qualification.explained_unexpected = result.explained.size();
+    std::cout << "Content policy @" << selection.name << " (" << status << ", " << decision << "): " << count
               << " finding(s) across " << inventory.packages.size() << " observed package(s). See "
-              << report_file << ".\n";
+              << content_report_filename << ".\n";
+    return result;
 }
 
 void write_inventory(const fs::path &output, const SelectedPackageBuild &build,
@@ -994,7 +1015,8 @@ void write_inventory(const fs::path &output, const SelectedPackageBuild &build,
                      const dh::ExpectedPackages &expected, const StageInventory &inventory,
                      const dh::PackageComparison &comparison, std::string_view status,
                      std::optional<bool> booted, const std::vector<std::string> &errors,
-                     const std::optional<std::string> &name, dh::PackageContainer requested)
+                     const std::optional<std::string> &name, dh::PackageContainer requested,
+                     const std::optional<ContentReport> &policy)
 {
     using dh::PackageContainer;
     const auto format = inventory.mode.value_or(requested);
@@ -1061,6 +1083,15 @@ void write_inventory(const fs::path &output, const SelectedPackageBuild &build,
     report << '}';
     write_sequence(report, "missing", comparison.missing);
     write_sequence(report, "unexpected", comparison.unexpected);
+    if (policy)
+    {
+        write_sequence(report, "explained_unexpected", policy->explained);
+        write_sequence(report, "unexplained_unexpected",
+                       comparison.unexpected | std::views::filter([&](const auto &id) {
+                           return !policy->explained.contains(id);
+                       }));
+    }
+
     write_sequence(report, "errors", errors);
     report << "\n}\n";
     write_evidence(output / "inventory.json", report.str());
@@ -1130,7 +1161,7 @@ EngineAdapter unreal_package_adapter(const fs::path &root, HostTarget target)
                 std::array<Capability, std::size(capabilities) + 2> extended{};
                 std::ranges::copy(capabilities, extended.begin());
                 extended[std::size(capabilities)] = Capability::PackageIoStore;
-                extended.back() = Capability::PackageContentDetection;
+                extended.back() = Capability::PackageContentPolicy;
                 return extended;
             }();
             return {unreal_provider, supports_io_store(*build)
@@ -1179,10 +1210,12 @@ class StrictPackageVerification
                                               build::Identity identity, artifacts::FileInventory files,
                                               const ResolvedPackageOptions &options,
                                               std::string engine_revision, PackageContainer container,
-                                              bool legacy_schema1)
+                                              bool legacy_schema1,
+                                              std::optional<artifacts::ContentQualification> content_policy)
     {
         artifacts::StrictGameQualification qualification;
         qualification.container = container;
+        qualification.content_policy = std::move(content_policy);
         for (const auto &scene : options.scenes)
         {
             if (std::ranges::find(qualification.scenes, scene.asset_id) == qualification.scenes.end())
@@ -1207,7 +1240,8 @@ class StrictPackageVerification
                                      std::move(files),
                                      std::move(qualification),
                                      options.name};
-        return {std::move(manifest), stage, legacy_schema1};
+        return {std::move(manifest), stage, legacy_schema1,
+                options.content_policy ? stage.parent_path() / content_report_filename : fs::path{}};
     }
 };
 
@@ -1226,7 +1260,8 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
 
     if (options.content_policy && !supports_io_store(*build))
     {
-        throw std::invalid_argument("Unreal content detection requires a qualified UE 5.9.0 installation");
+        throw std::invalid_argument(
+            "Unreal content policy enforcement requires a qualified UE 5.9.0 installation");
     }
 
     const auto tools = locate(engine_root, target);
@@ -1234,7 +1269,8 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
     create_fresh_directory(output);
     dh::ExpectedPackages expected;
     StageInventory inventory;
-    SceneInventory scenes;
+    dh::PackageReasons selected;
+    std::optional<ContentReport> policy;
     dh::PackageComparison comparison;
     const bool strict = options.strict.value_or(false);
     std::optional<bool> booted = options.boot ? std::optional(false) : std::nullopt;
@@ -1244,14 +1280,31 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
     auto identity = variant.identity(unreal_provider);
     identity.engine_build = build->label;
     bool inventory_complete = false;
-    const auto write_reports = [&](std::string_view status) {
-        write_inventory(output, *build, identity, boot_executable, expected, inventory, comparison, status,
-                        booted, errors, options.name, requested);
+    const auto evaluate_policy = [&] {
         if (options.content_policy)
         {
-            write_content_report(output, *options.content_policy, identity, expected, inventory, scenes,
-                                 inventory_complete);
+            try
+            {
+                policy = write_content_report(output, *options.content_policy, identity, expected, inventory,
+                                              selected, comparison, inventory_complete);
+            }
+            catch (const std::exception &error)
+            {
+                errors.emplace_back(error.what());
+                return;
+            }
+
+            if (policy->blocked)
+            {
+                errors.emplace_back("Content policy @" + options.content_policy->name + " blocked with " +
+                                    std::to_string(policy->blocked) +
+                                    " finding(s). See content-report.json.");
+            }
         }
+    };
+    const auto write_report = [&](std::string_view status) {
+        write_inventory(output, *build, identity, boot_executable, expected, inventory, comparison, status,
+                        booted, errors, options.name, requested, policy);
     };
     const auto project = output / "project" / source.filename();
     try
@@ -1274,7 +1327,7 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
             maps += scene.asset_id;
         }
 
-        scenes.selected = dh::selected_package_roots(options);
+        selected = dh::selected_package_roots(options);
         prepare_package_project(source, project, options);
         if (fs::is_directory(project.parent_path() / "Source"))
         {
@@ -1286,9 +1339,9 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
 
         const auto project_list = list_cook(tools, project, output, "source-cook-list", maps, true,
                                             build->cook_instigators, process);
-        dh::cook_list_packages(project_list, scenes.selected);
+        dh::cook_list_packages(project_list, selected);
         const auto source_graph = read_source_graph(project);
-        expected = dh::expected_packages(source_graph, scenes.selected, {});
+        expected = dh::expected_packages(source_graph, selected, {});
         require_supported_dependencies(source_graph, expected);
         const auto baseline = output / "engine-startup/EngineStartup.uproject";
         create_fresh_directory(baseline.parent_path());
@@ -1318,7 +1371,8 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
     catch (const std::exception &e)
     {
         errors.emplace_back(e.what());
-        write_reports("failed");
+        evaluate_policy();
+        write_report("failed");
         return 1;
     }
 
@@ -1326,29 +1380,25 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
     try
     {
         inspect_stage(tools, output, stage, project_name, *build, requested, inventory, process);
-        std::set<std::string> ids;
-        for (const auto &[id, evidence] : inventory.packages)
-        {
-            ids.insert(id);
-        }
-
-        comparison = dh::compare_packages(expected, ids);
-        for (const auto &scene : options.scenes)
-        {
-            const auto id = dh::package_id(scene.asset_id);
-            const auto found = inventory.packages.find(id);
-            if (found != inventory.packages.end() && !found->second.package.map)
-            {
-                errors.emplace_back("Selected package is not a map: " + id);
-            }
-        }
-
-        inventory_complete = errors.empty() && comparison.missing.empty();
     }
     catch (const std::exception &e)
     {
         errors.emplace_back(e.what());
     }
+
+    const auto observed_ids = std::views::keys(inventory.packages);
+    comparison = dh::compare_packages(expected, {observed_ids.begin(), observed_ids.end()});
+    for (const auto &scene : options.scenes)
+    {
+        const auto id = dh::package_id(scene.asset_id);
+        const auto found = inventory.packages.find(id);
+        if (found != inventory.packages.end() && !found->second.package.map)
+        {
+            errors.emplace_back("Selected package is not a map: " + id);
+        }
+    }
+
+    inventory_complete = errors.empty() && comparison.missing.empty();
 
     if (errors.empty())
     {
@@ -1425,26 +1475,10 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
         }
     }
 
-    if (options.content_policy && options.content_policy->policy.unlisted_maps != content::Severity::Ignore)
-    {
-        for (const auto &[id, evidence] : inventory.packages)
-        {
-            if (dh::is_unlisted_map(id, evidence.package, scenes.selected))
-            {
-                scenes.unlisted.emplace(id);
-            }
-        }
-
-        if (!scenes.unlisted.empty() &&
-            options.content_policy->policy.unlisted_maps == content::Severity::Block)
-        {
-            errors.emplace_back("Content policy @" + options.content_policy->name + " blocked " +
-                                std::to_string(scenes.unlisted.size()) + " unlisted map(s)");
-        }
-    }
-
-    const bool ok = errors.empty() && comparison.missing.empty() && (!strict || comparison.verified());
-    write_reports(ok ? (strict ? "verified" : "selection-checked") : "failed");
+    evaluate_policy();
+    const bool strict_verified = policy ? comparison.verified(policy->explained) : comparison.verified();
+    const bool ok = errors.empty() && comparison.missing.empty() && (!strict || strict_verified);
+    write_report(ok ? (strict ? "verified" : "selection-checked") : "failed");
     if (ok && strict && verified)
     {
         const bool legacy_schema1 = *inventory.mode == PackageContainer::Pak &&
@@ -1455,7 +1489,8 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
             source, stage, std::move(identity), std::move(inventory.files), options,
             qualified_engine.source_revision.empty() ? std::to_string(qualified_engine.changelist)
                                                      : std::string(qualified_engine.source_revision),
-            *inventory.mode, legacy_schema1));
+            *inventory.mode, legacy_schema1 && !policy,
+            policy ? std::optional(std::move(policy->qualification)) : std::nullopt));
     }
 
     return ok ? 0 : 1;
