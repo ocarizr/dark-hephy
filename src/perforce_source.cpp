@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <ranges>
+#include <regex>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -19,6 +20,210 @@
 namespace dh::source_control
 {
 namespace fs = std::filesystem;
+
+namespace
+{
+constexpr std::string_view ugs_bom = "\xef\xbb\xbf";
+constexpr std::string_view ugs_legacy_key = "ZippedBinariesPath";
+constexpr std::string_view ugs_archive_key = "Archives";
+
+std::string_view trim_config(std::string_view text)
+{
+    constexpr std::string_view whitespace = " \t\r";
+    const auto first = text.find_first_not_of(whitespace);
+    return first == text.npos ? std::string_view{}
+                              : text.substr(first, text.find_last_not_of(whitespace) - first + 1);
+}
+
+bool same_config_key(std::string_view left, std::string_view right)
+{
+    const auto lower_ascii = [](char c) { return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c; };
+    return std::ranges::equal(left, right, {}, lower_ascii, lower_ascii);
+}
+
+void require_depot_file(std::string_view path, std::string_view extension)
+{
+    const auto parts = path.substr(std::min(path.size(), size_t{2}));
+    if (!path.starts_with("//") || parts.find('/') == path.npos || parts.starts_with('/') ||
+        parts.find("//") != path.npos || parts.starts_with("./") || parts.starts_with("../") ||
+        parts.find("/./") != path.npos || parts.find("/../") != path.npos || parts.find("...") != path.npos ||
+        !parts.ends_with(extension) || parts.find_first_of("\\[]@#*%\"=,();") != path.npos ||
+        std::ranges::any_of(parts, [](unsigned char c) { return c < 32 || c == 127; }) ||
+        trim_config(parts) != parts)
+    {
+        throw std::invalid_argument("UGS requires an exact Perforce depot file path");
+    }
+}
+
+std::map<std::string, std::string, std::less<>> archive_fields(std::string_view value)
+{
+    static const std::regex field(
+        R"ugs([ \t]*([a-zA-Z][a-zA-Z0-9_]*)[ \t]*=[ \t]*(?:"((?:[^"\\]|\\.)*)"|([^ \t,()="]+))[ \t]*(,|\)))ugs");
+    const auto invalid = [] { return std::invalid_argument("Malformed or ambiguous UGS Archives entry"); };
+    if (!value.starts_with('('))
+    {
+        throw invalid();
+    }
+
+    value.remove_prefix(1);
+    std::map<std::string, std::string, std::less<>> fields;
+    while (!value.empty())
+    {
+        std::match_results<std::string_view::const_iterator> match;
+        if (!std::regex_search(value.begin(), value.end(), match, field,
+                               std::regex_constants::match_continuous))
+        {
+            throw invalid();
+        }
+
+        auto key = match[1].str();
+        std::ranges::transform(key, key.begin(), [](char c) {
+            return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c;
+        });
+        auto field_value = match[2].matched ? match[2].str() : match[3].str();
+        if (!fields.emplace(std::move(key), std::move(field_value)).second)
+        {
+            throw invalid();
+        }
+
+        value.remove_prefix(match.length());
+        if (match[4].str() == ")")
+        {
+            if (value.empty() && fields.contains("name"))
+            {
+                return fields;
+            }
+
+            throw invalid();
+        }
+    }
+
+    throw invalid();
+}
+} // namespace
+
+std::string configure_ugs_archive(std::string_view config, std::string_view project, std::string_view archive,
+                                  UgsArchiveSyntax syntax)
+{
+    require_depot_file(project, ".uproject");
+    require_depot_file(archive, ".zip");
+    if (config.find('\0') != config.npos)
+    {
+        throw std::invalid_argument("UGS configuration requires UTF-8 text");
+    }
+
+    const std::string_view newline = config.find("\r\n") == config.npos ? "\n" : "\r\n";
+    std::string_view section;
+    std::optional<size_t> insertion;
+    bool found = false;
+    bool has_archives = false;
+    size_t offset = config.starts_with(ugs_bom) ? ugs_bom.size() : 0;
+    while (offset < config.size())
+    {
+        const auto end = config.find('\n', offset);
+        const auto raw = config.substr(offset, end == config.npos ? end : end - offset);
+        const auto line = trim_config(raw);
+        if (line.starts_with('[') && line.ends_with(']'))
+        {
+            section = trim_config(line.substr(1, line.size() - 2));
+            if (same_config_key(section, project))
+            {
+                if (section != project || insertion)
+                {
+                    throw std::invalid_argument("UGS project section must match the exact depot path once");
+                }
+
+                insertion = end == config.npos ? config.size() : end + 1;
+            }
+        }
+        else if (const auto equals = line.find('='); !line.starts_with(';') && equals != line.npos)
+        {
+            auto key = trim_config(line.substr(0, equals));
+            const bool append = key.starts_with('+');
+            if (append)
+            {
+                key = trim_config(key.substr(1));
+            }
+
+            const bool legacy = same_config_key(key, ugs_legacy_key);
+            if (legacy || same_config_key(key, ugs_archive_key))
+            {
+                if (!legacy && section == project)
+                {
+                    if (has_archives && !append)
+                    {
+                        throw std::invalid_argument("UGS Archives assignment overrides earlier entries");
+                    }
+
+                    has_archives = true;
+                }
+
+                const auto value = trim_config(line.substr(equals + 1));
+                const auto fields = legacy ? decltype(archive_fields(value)){} : archive_fields(value);
+                const auto type = fields.find("type");
+                const auto depot = fields.find("depotpath");
+                const auto path = legacy ? value : depot == fields.end() ? std::string_view{} : depot->second;
+                const bool editor = type == fields.end() || same_config_key(type->second, "Editor");
+                const bool misplaced = section == project || section.empty() ||
+                                       section.find('*') != section.npos || same_config_key(path, archive) ||
+                                       same_config_key(section.substr(section.find_last_of('/') + 1),
+                                                       project.substr(project.find_last_of('/') + 1));
+                if (editor && misplaced)
+                {
+                    if (section != project || found || path != archive || (legacy && append) ||
+                        (type != fields.end() && type->second != "Editor") ||
+                        (!legacy && fields.at("name").empty()) ||
+                        (!raw.empty() && (raw.front() == ' ' || raw.front() == '\t')) ||
+                        (legacy && !raw.empty() &&
+                         (trim_config(raw).size() != raw.size() - raw.ends_with('\r'))))
+                    {
+                        throw std::invalid_argument("Conflicting or misplaced UGS Editor archive discovery");
+                    }
+
+                    found = true;
+                }
+            }
+        }
+
+        offset = end == config.npos ? config.size() : end + 1;
+        if (section == project)
+        {
+            insertion = offset;
+        }
+    }
+
+    if (found)
+    {
+        return std::string(config);
+    }
+
+    std::string entry;
+    const auto position = insertion.value_or(config.size());
+    if (position > (config.starts_with(ugs_bom) ? ugs_bom.size() : 0) && config[position - 1] != '\n')
+    {
+        entry += newline;
+    }
+
+    if (!insertion)
+    {
+        entry += '[' + std::string(project) + ']';
+        entry += newline;
+    }
+
+    if (syntax == UgsArchiveSyntax::Modern)
+    {
+        entry += "+Archives=(Name=\"Editor\", Type=\"Editor\", DepotPath=\"" + std::string(archive) + "\")";
+    }
+    else
+    {
+        entry += "ZippedBinariesPath=" + std::string(archive);
+    }
+
+    entry += newline;
+    auto proposed = std::string(config);
+    proposed.insert(position, entry);
+    return proposed;
+}
 
 std::optional<std::string> Snapshot::revision() const
 {
@@ -651,11 +856,11 @@ void require_read_scope(const Client &client, const Scope &scope)
     }
 }
 
-Revisions synced(const Client &client, const Scope &scope)
+Revisions synced(const Client &client, const Scope &scope, bool allow_empty = false)
 {
     const auto rows = client.read(
         {"fstat", "-Rh", "-T", "depotFile,haveRev,headRev,headChange,headType", scope.client + "...#have"},
-        {"depotFile", "haveRev", "headRev", "headChange", "headType"}, false, inventory_limit);
+        {"depotFile", "haveRev", "headRev", "headChange", "headType"}, allow_empty, inventory_limit);
     Revisions have;
     for (const auto &row : rows)
     {
@@ -673,10 +878,10 @@ Revisions synced(const Client &client, const Scope &scope)
     return have;
 }
 
-Revisions submitted(const Client &client, const Scope &scope, std::int64_t change)
+Revisions submitted(const Client &client, const Scope &scope, std::int64_t change, bool allow_empty = false)
 {
     const auto rows = client.read({"files", "-e", scope.depot + "...@" + std::to_string(change)},
-                                  {"depotFile", "rev", "change", "type"}, false, inventory_limit);
+                                  {"depotFile", "rev", "change", "type"}, allow_empty, inventory_limit);
     Revisions expected;
     for (const auto &row : rows)
     {
@@ -1232,13 +1437,13 @@ UgsApplicationSource materialize_ugs_application(const fs::path &root, const fs:
     const auto app_root = root / from_utf8(stock ? programs : selected);
     const auto app = scope(client, app_root);
     require_read_scope(client, app);
-    const auto files = synced(client, app);
+    const auto files = synced(client, app, !stock);
     const auto change =
         stock ? latest_have(files)
               : number(field(
                     client.one({"changes", "-s", "submitted", "-m", "1", app.depot + "..."}, {"change"}),
                     "change"));
-    if (files.empty() || files != submitted(client, app, change) || dirty(client, app))
+    if (files != submitted(client, app, change, !stock) || dirty(client, app))
     {
         fail("UGS application source differs from its submitted snapshot");
     }
@@ -1289,7 +1494,7 @@ UgsApplicationSource materialize_ugs_application(const fs::path &root, const fs:
         }
     }
 
-    if (synced(client, engine) != have || synced(client, app) != files || dirty(client, app))
+    if (synced(client, engine) != have || synced(client, app, !stock) != files || dirty(client, app))
     {
         fail("UGS application snapshot changed during materialization");
     }
@@ -1630,9 +1835,24 @@ std::string publish_archive(std::string_view depot_path, const artifacts::ZipExp
         {
             const auto prefix = std::to_string(head->revision) + ":" + bytes.sha256 + ":";
             const auto grant = setting("DARKHEPHY_P4_PUBLISH_MIGRATION");
-            if (!grant.starts_with(prefix) || version.code_change <= number(grant.substr(prefix.size())))
+            if (!grant.starts_with(prefix))
             {
-                fail("Legacy archive requires an exact revision and digest plus a reviewed earlier code CL");
+                fail("Legacy archive requires an exact revision and digest in the operator migration grant");
+            }
+
+            const auto reviewed = grant.substr(prefix.size());
+            if (reviewed == "placeholder" && version.project_change)
+            {
+                const auto row = client.one({"describe", "-s", std::to_string(head->change)}, {"desc"});
+                const auto description = field(row, "desc");
+                if (description.starts_with("[CL") || description.find(marker) != std::string::npos)
+                {
+                    fail("A versioned Editor head cannot migrate as a placeholder");
+                }
+            }
+            else if (version.code_change <= number(reviewed))
+            {
+                fail("Legacy archive migration requires a reviewed earlier code CL");
             }
         }
     }

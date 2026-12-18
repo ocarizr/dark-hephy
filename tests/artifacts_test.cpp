@@ -441,6 +441,11 @@ pipeline build_only { build }
 
         const auto first = build();
         const auto original = artifact::export_zip(first, fixture.root / "first");
+        const auto retained = artifact::verify_zip_export(original.path, manifest, original.archive);
+        Assert::IsTrue(retained.content == original.content && retained.archive == original.archive);
+        const artifact::FileEvidence wrong_digest{original.archive.bytes, std::string(64, '0')};
+        Assert::ExpectException<std::runtime_error>(
+            [&] { artifact::verify_zip_export(original.path, manifest, wrong_digest); });
         const artifact::VerifiedEditorArchive previous{first, original};
         Assert::IsTrue(artifact::editor_archive_update(previous, {}) ==
                        artifact::EditorArchiveDecision::Publish);

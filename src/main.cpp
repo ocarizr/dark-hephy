@@ -25,6 +25,8 @@
 #include <utility>
 #ifdef _WIN32
 #define NOMINMAX
+#include <fcntl.h>
+#include <io.h>
 #include <windows.h>
 #endif
 
@@ -40,6 +42,7 @@ enum class Command
     Doctor,
     Plan,
     Run,
+    UgsConfig,
     Help,
     Version,
 };
@@ -54,6 +57,10 @@ enum class Option
     Json,
     Input,
     ManagedSetupOnly,
+    Config,
+    DepotProject,
+    EditorArchive,
+    Modern,
 };
 
 constexpr auto executable_name = "darkhephy";
@@ -65,6 +72,8 @@ constexpr auto source_setup_directory = "source-setup";
 constexpr auto tool_variable_prefix = "DARKHEPHY_TOOL_";
 constexpr auto sdk_variable_prefix = "DARKHEPHY_SDK_";
 constexpr auto step_directory_prefix = "step-";
+constexpr auto ugs_resume_receipt = "DARKHEPHY_UGS_RESUME_RECEIPT";
+constexpr auto ugs_resume_sha256 = "DARKHEPHY_UGS_RESUME_SHA256";
 constexpr dh::EngineAdapter adapters[]{dh::unreal_adapter};
 
 struct Options
@@ -72,6 +81,9 @@ struct Options
     Command command = Command::Unknown;
     std::string name;
     fs::path file = default_definition, project, engine, out;
+    fs::path config;
+    std::string depot_project, editor_archive;
+    bool modern = false;
     bool json = false;
     bool managed_setup_only = false;
     Inputs inputs;
@@ -84,6 +96,7 @@ struct OptionSpec
     std::string_view value_name;
     fs::path Options::*destination;
     bool Options::*flag = nullptr;
+    std::string Options::*text = nullptr;
 };
 
 constexpr OptionSpec file_option{Option::File, "--file", "PATH", &Options::file};
@@ -94,8 +107,16 @@ constexpr OptionSpec json_option{Option::Json, "--json", {}, nullptr, &Options::
 constexpr OptionSpec input_option{Option::Input, "--input", "NAME=VALUE", nullptr};
 constexpr OptionSpec managed_setup_option{
     Option::ManagedSetupOnly, "--managed-setup-only", {}, nullptr, &Options::managed_setup_only};
-constexpr OptionSpec option_specs[]{file_option, project_option, engine_option,       out_option,
-                                    json_option, input_option,   managed_setup_option};
+constexpr OptionSpec config_option{Option::Config, "--config", "INI", &Options::config};
+constexpr OptionSpec depot_project_option{
+    Option::DepotProject, "--depot-project", "DEPOT_UPROJECT", nullptr, nullptr, &Options::depot_project};
+constexpr OptionSpec editor_archive_option{
+    Option::EditorArchive, "--editor-archive", "DEPOT_ZIP", nullptr, nullptr, &Options::editor_archive};
+constexpr OptionSpec modern_option{Option::Modern, "--modern", {}, nullptr, &Options::modern};
+constexpr OptionSpec option_specs[]{
+    file_option,          project_option,        engine_option,        out_option,
+    json_option,          input_option,          managed_setup_option, config_option,
+    depot_project_option, editor_archive_option, modern_option};
 
 enum class WorkflowArgument
 {
@@ -110,7 +131,7 @@ struct CommandSpec
     std::string_view spelling;
     WorkflowArgument workflow;
     // All work commands accept --file. These are the command-specific additions.
-    std::array<Option, 4> extra_options;
+    std::array<Option, 5> extra_options;
 };
 
 constexpr CommandSpec help_command{Command::Help, "--help", WorkflowArgument::None, {}};
@@ -123,6 +144,10 @@ constexpr CommandSpec command_specs[]{
      "run",
      WorkflowArgument::Required,
      {Option::Engine, Option::Out, Option::Input, Option::ManagedSetupOnly}},
+    {Command::UgsConfig,
+     "ugs-config",
+     WorkflowArgument::None,
+     {Option::Config, Option::DepotProject, Option::EditorArchive, Option::Modern, Option::Out}},
     help_command,
     {Command::Version, "--version", WorkflowArgument::None, {}},
 };
@@ -135,7 +160,7 @@ bool is_standalone(Command command)
 bool accepts(const CommandSpec &command, Option option)
 {
     return !is_standalone(command.command) &&
-           (option == Option::File ||
+           ((option == Option::File && command.command != Command::UgsConfig) ||
             std::ranges::find(command.extra_options, option) != command.extra_options.end());
 }
 
@@ -263,6 +288,10 @@ Options options(int argc, char **argv)
         else if (option->option == Option::Input)
         {
             add_input(o.inputs, argv[i++]);
+        }
+        else if (option->text)
+        {
+            o.*(option->text) = argv[i++];
         }
         else
         {
@@ -2147,6 +2176,8 @@ void record_perforce_publication(const PerforcePublication &effect, const artifa
 }
 #endif
 
+std::optional<std::string> public_environment(std::string_view name);
+
 int run_ugs_application(const Options &o, const ResolvedPlan &plan)
 {
 #ifdef _WIN32
@@ -2180,9 +2211,20 @@ int run_ugs_application(const Options &o, const ResolvedPlan &plan)
 
     watch_cancellation();
     const UnrealProcessContext process{{}, cancellation_requested};
-    const auto [archive, version] = unreal_detail::build_ugs_application(
-        engine, *steps.front().ugs_update, output / (step_directory_prefix + std::to_string(1)), process,
-        stop_if_cancelled);
+    const auto resume_receipt = public_environment(ugs_resume_receipt);
+    const auto resume_pin = public_environment(ugs_resume_sha256);
+    if (resume_receipt.has_value() != resume_pin.has_value())
+    {
+        throw std::invalid_argument("Set both the UGS resume receipt and its independent SHA-256 pin");
+    }
+
+    const auto channel = *steps.front().ugs_update;
+    const auto step_output = output / (step_directory_prefix + std::to_string(1));
+    const auto [archive, version] =
+        resume_receipt
+            ? unreal_detail::resume_ugs_application(engine, channel, step_output, from_utf8(*resume_receipt),
+                                                    *resume_pin, stop_if_cancelled)
+            : unreal_detail::build_ugs_application(engine, channel, step_output, process, stop_if_cancelled);
     std::cout << "ugs_update -> " << archive.path << '\n';
     if (steps.size() == 2)
     {
@@ -2380,6 +2422,12 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
     std::map<size_t, artifacts::VerifiedProduct> editor_builds;
 #ifdef _WIN32
     std::map<size_t, std::pair<artifacts::ZipExport, artifacts::ArchiveVersion>> editor_archives;
+    const auto resume_receipt = public_environment(ugs_resume_receipt);
+    const auto resume_pin = public_environment(ugs_resume_sha256);
+    if (resume_receipt.has_value() != resume_pin.has_value())
+    {
+        throw std::invalid_argument("Set both the UGS resume receipt and its independent SHA-256 pin");
+    }
 #endif
     const auto qualify_step = [&](const ResolvedStep &step) {
         if (step.build && step.build->target &&
@@ -2410,6 +2458,12 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
 #ifdef _WIN32
         if (const auto *bundle = ugs_build(plan.steps(), index))
         {
+            if (resume_receipt)
+            {
+                std::cout << name << " -> verify retained UGS Editor bundle" << std::endl;
+                return 0;
+            }
+
             std::cout << name << " -> " << product << std::endl;
             editor_builds.emplace(index, unreal_detail::build_ugs_editor(
                                              require_engine_root(o), unreal_project(o, plan.engine()),
@@ -2419,6 +2473,17 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
 
         if (const auto &bundle = step.editor_bundle)
         {
+            if (resume_receipt)
+            {
+                const auto &build = plan.steps()[bundle->build_step - 1].build;
+                auto reused = unreal_detail::resume_ugs_editor(
+                    require_engine_root(o), unreal_project(o, plan.engine()), *build, *bundle, product,
+                    from_utf8(*resume_receipt), *resume_pin, stop_if_cancelled);
+                std::cout << name << " -> " << reused.first.path << std::endl;
+                editor_archives.emplace(index, std::move(reused));
+                return 0;
+            }
+
             if (!bundle->source ||
                 source_control::inspect_ugs_source(unreal_project(o, plan.engine()),
                                                    require_engine_root(o)) != *bundle->source)
@@ -2834,8 +2899,71 @@ std::optional<std::string> public_environment(std::string_view name)
 #endif
 }
 
+std::string read_ugs_config(const fs::path &path)
+{
+    std::ifstream input(path, std::ios::binary);
+    if (!input)
+    {
+        throw std::runtime_error("Cannot open the UGS configuration");
+    }
+
+    input.exceptions(std::ios::badbit);
+    std::ostringstream contents;
+    contents << input.rdbuf();
+    return contents.str();
+}
+
+void ugs_config(const Options &o)
+{
+    using namespace source_control;
+    const auto existing = o.config.empty() ? std::string{} : read_ugs_config(o.config);
+    const auto proposed =
+        configure_ugs_archive(existing, o.depot_project, o.editor_archive,
+                              o.modern ? UgsArchiveSyntax::Modern : UgsArchiveSyntax::Legacy);
+    if (o.out.empty())
+    {
+#ifdef _WIN32
+        if (_setmode(_fileno(stdout), _O_BINARY) == -1)
+        {
+            throw std::runtime_error("Cannot select binary output for the UGS configuration preview");
+        }
+#endif
+        std::cout << proposed;
+        return;
+    }
+
+    if (fs::is_regular_file(o.out) && read_ugs_config(o.out) == proposed)
+    {
+        return;
+    }
+
+    std::FILE *file = nullptr;
+#ifdef _WIN32
+    _wfopen_s(&file, o.out.c_str(), L"wbx");
+#else
+    file = std::fopen(o.out.c_str(), "wbx");
+#endif
+    if (!file)
+    {
+        throw std::runtime_error("Cannot create the proposed UGS configuration at a new path");
+    }
+
+    const auto written = std::fwrite(proposed.data(), 1, proposed.size(), file);
+    const auto closed = std::fclose(file);
+    if (written != proposed.size() || closed != 0)
+    {
+        throw std::runtime_error("Failed to write the proposed UGS configuration");
+    }
+}
+
 int dispatch(const Options &o)
 {
+    if (o.command == Command::UgsConfig)
+    {
+        ugs_config(o);
+        return 0;
+    }
+
     if (o.command == Command::Init)
     {
         init(o);

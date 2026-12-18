@@ -163,6 +163,8 @@ class ZipExport
     friend class DirectoryProvider;
     friend ZipExport export_zip(const VerifiedProduct &, const std::filesystem::path &,
                                 const std::function<void()> &);
+    friend ZipExport verify_zip_export(const std::filesystem::path &, const Manifest &, const FileEvidence &,
+                                       const std::function<void()> &);
 
     ZipExport(std::filesystem::path path, FileEvidence archive, ContentIdentity content,
               std::optional<ContentQualification> content_policy, std::array<std::uint32_t, 3> file_identity)
@@ -179,6 +181,8 @@ FileEvidence verify_zip(const std::filesystem::path &path, const FileInventory &
                         const std::function<void()> &checkpoint = {});
 ZipExport export_zip(const VerifiedProduct &product, const std::filesystem::path &directory,
                      const std::function<void()> &checkpoint = {});
+ZipExport verify_zip_export(const std::filesystem::path &path, const Manifest &manifest,
+                            const FileEvidence &expected, const std::function<void()> &checkpoint = {});
 
 struct VerifiedEditorArchive
 {
@@ -200,6 +204,8 @@ struct ArchiveVersion
     std::string inputs_sha256;
     bool operator==(const ArchiveVersion &) const = default;
 };
+
+ArchiveVersion editor_archive_version(const Manifest &manifest, const ZipExport &archive);
 
 ArchiveVersion editor_archive_version(const VerifiedEditorArchive &archive,
                                       const std::function<void()> &checkpoint = {});
