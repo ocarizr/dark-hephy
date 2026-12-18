@@ -72,8 +72,10 @@ constexpr auto source_setup_directory = "source-setup";
 constexpr auto tool_variable_prefix = "DARKHEPHY_TOOL_";
 constexpr auto sdk_variable_prefix = "DARKHEPHY_SDK_";
 constexpr auto step_directory_prefix = "step-";
+#ifdef _WIN32
 constexpr auto ugs_resume_receipt = "DARKHEPHY_UGS_RESUME_RECEIPT";
 constexpr auto ugs_resume_sha256 = "DARKHEPHY_UGS_RESUME_SHA256";
+#endif
 constexpr dh::EngineAdapter adapters[]{dh::unreal_adapter};
 
 struct Options
