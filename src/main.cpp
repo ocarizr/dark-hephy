@@ -5,6 +5,7 @@
 #include "paths.hpp"
 #include "provisioning.hpp"
 #include "unreal.hpp"
+#include "unreal_detail.hpp"
 #include "unreal_environment.hpp"
 #include "unreal_package.hpp"
 #include "version.hpp"
@@ -963,6 +964,18 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
                 }
             }
 
+            if (step.ugs_update)
+            {
+                std::cout << " -> " << artifacts::ugs_zip_name(*step.ugs_update);
+            }
+
+            if (step.perforce_publish)
+            {
+                const auto &effect = *step.perforce_publish;
+                std::cout << " ZIP step " << effect.producer_step << " -> @" << effect.store << " ("
+                          << effect.depot_path << ')';
+            }
+
             if (step.package.archive)
             {
                 std::cout << " -> " << artifacts::zip_export_directory << '/'
@@ -1052,6 +1065,24 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
             }
 
             std::cout << '}';
+        }
+
+        if (step.ugs_update)
+        {
+            std::cout << ",\"ugs_update\":{\"filename\":"
+                      << artifacts::json_string(artifacts::ugs_zip_name(*step.ugs_update)) << ",\"channel\":"
+                      << artifacts::json_string(*step.ugs_update == artifacts::UgsChannel::Live ? "live"
+                                                                                                : "preview")
+                      << '}';
+        }
+
+        if (step.perforce_publish)
+        {
+            const auto &effect = *step.perforce_publish;
+            std::cout << ",\"publish\":{\"effect\":\"write\",\"provider\":\"perforce\",\"to\":"
+                      << artifacts::json_string(effect.store)
+                      << ",\"path\":" << artifacts::json_string(effect.depot_path)
+                      << ",\"producer_step\":" << effect.producer_step << '}';
         }
 
         if (step.publish)
@@ -2100,6 +2131,73 @@ int run_machine_setup(const Options &o, const Definition &file, const ResolvedPl
     return status;
 }
 
+#ifdef _WIN32
+void record_perforce_publication(const PerforcePublication &effect, const artifacts::ZipExport &archive,
+                                 const artifacts::ArchiveVersion &version, const fs::path &output)
+{
+    const auto receipt =
+        source_control::publish_archive(effect.depot_path, archive, version, output, stop_if_cancelled);
+    const auto pending = output / "receipt.pending";
+    std::ofstream stream(pending, std::ios::binary);
+    stream.exceptions(std::ios::badbit | std::ios::failbit);
+    stream << receipt;
+    stream.close();
+    fs::rename(pending, output / artifacts::receipt_filename);
+    std::cout << "publish -> " << (output / artifacts::receipt_filename) << '\n';
+}
+#endif
+
+int run_ugs_application(const Options &o, const ResolvedPlan &plan)
+{
+#ifdef _WIN32
+    if (o.managed_setup_only || provisioning::has_machine_install_authority() || !o.project.empty() ||
+        o.out.empty())
+    {
+        throw std::invalid_argument(
+            "Run the independent UGS workflow from a standard worker with --engine and fresh external --out");
+    }
+
+    const auto engine = require_engine_root(o);
+    const auto output = fs::weakly_canonical(fs::absolute(o.out));
+    if (artifacts::contains_physical_path(fs::canonical(engine), output) || fs::exists(output))
+    {
+        throw std::invalid_argument(
+            "UGS application output must be fresh and outside the Perforce source root");
+    }
+
+    const auto steps = plan.steps();
+    if (steps.size() == 2)
+    {
+        source_control::validate_archive_publication_grant(steps.back().perforce_publish->depot_path, output);
+    }
+
+    require_machine_recovery_clear();
+    fs::create_directories(output.parent_path());
+    if (!fs::create_directory(output))
+    {
+        throw std::runtime_error("UGS application run output is already in use");
+    }
+
+    watch_cancellation();
+    const UnrealProcessContext process{{}, cancellation_requested};
+    const auto [archive, version] = unreal_detail::build_ugs_application(
+        engine, *steps.front().ugs_update, output / (step_directory_prefix + std::to_string(1)), process,
+        stop_if_cancelled);
+    std::cout << "ugs_update -> " << archive.path << '\n';
+    if (steps.size() == 2)
+    {
+        record_perforce_publication(*steps.back().perforce_publish, archive, version,
+                                    output / (step_directory_prefix + std::to_string(2)));
+    }
+
+    return 0;
+#else
+    (void)o;
+    (void)plan;
+    throw std::runtime_error("UGS application updates require Windows x64");
+#endif
+}
+
 int run(const Options &o, const Definition &file, const ResolvedPlan &plan, const Destinations &destinations,
         const OperatorProfile &operator_profile, const UnrealEngineLifecycle *source_engine)
 {
@@ -2199,6 +2297,11 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
     std::map<size_t, artifacts::ZipExport> publication_exports;
     for (const auto &step : plan.steps())
     {
+        if (step.perforce_publish)
+        {
+            source_control::validate_archive_publication_grant(step.perforce_publish->depot_path, out);
+        }
+
         if (step.publish)
         {
             if (!installed)
@@ -2275,6 +2378,9 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
 
     UnrealProcessContext process{{}, cancellation_requested};
     std::map<size_t, artifacts::VerifiedProduct> editor_builds;
+#ifdef _WIN32
+    std::map<size_t, std::pair<artifacts::ZipExport, artifacts::ArchiveVersion>> editor_archives;
+#endif
     const auto qualify_step = [&](const ResolvedStep &step) {
         if (step.build && step.build->target &&
             !ugs_build(plan.steps(), static_cast<size_t>(&step - plan.steps().data()) + 1))
@@ -2327,7 +2433,24 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
             receipt.exceptions(std::ios::badbit | std::ios::failbit);
             receipt << artifacts::editor_bundle_receipt(verified, archive);
             receipt.close();
+            if (std::ranges::any_of(plan.steps(), [&](const auto &consumer) {
+                    return consumer.perforce_publish && consumer.perforce_publish->producer_step == index;
+                }))
+            {
+                editor_archives.emplace(
+                    index, std::pair(archive, artifacts::editor_archive_version({verified, archive},
+                                                                                stop_if_cancelled)));
+            }
+
             std::cout << name << " -> " << archive.path << std::endl;
+            return 0;
+        }
+
+        if (step.perforce_publish)
+        {
+            const auto &effect = *step.perforce_publish;
+            const auto &[archive, version] = editor_archives.at(effect.producer_step);
+            record_perforce_publication(effect, archive, version, product);
             return 0;
         }
 #endif
@@ -2826,6 +2949,25 @@ int dispatch(const Options &o)
     if (o.command == Command::Run)
     {
         dh::require_content_policy_execution_supported(file, o.name);
+    }
+
+    const auto selected = file.pipelines.find(o.name);
+    if (selected != file.pipelines.end() && !selected->second.steps.empty() &&
+        selected->second.steps.front().ugs_update)
+    {
+        const auto plan = dh::plan(file, o.name, std::span(&unreal_adapter, 1), host, {});
+        if (o.command == Command::Run)
+        {
+            return run_ugs_application(o, plan);
+        }
+
+        if (named_doctor)
+        {
+            return doctor_workflow(plan, {}, o.json, nullptr, nullptr);
+        }
+
+        print_plan(plan, {}, o.json, nullptr, nullptr);
+        return 0;
     }
 
     const auto adapter = workflow_adapter(o, file, host);

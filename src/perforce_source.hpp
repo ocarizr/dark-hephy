@@ -1,5 +1,6 @@
 #pragma once
 
+#include "artifacts.hpp"
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -64,6 +65,23 @@ struct EditorSource
 };
 
 EditorSource inspect_ugs_source(const std::filesystem::path &project, const std::filesystem::path &root);
+
+struct UgsApplicationSource
+{
+    std::int64_t change;
+    std::string branch;
+    std::string inputs_sha256;
+    std::string channel_sha256;
+    bool operator==(const UgsApplicationSource &) const = default;
+};
+
+UgsApplicationSource materialize_ugs_application(const std::filesystem::path &root,
+                                                 const std::filesystem::path &work = {},
+                                                 const std::function<void()> &checkpoint = {});
+void validate_archive_publication_grant(std::string_view depot_path, const std::filesystem::path &output);
+std::string publish_archive(std::string_view depot_path, const artifacts::ZipExport &archive,
+                            const artifacts::ArchiveVersion &version, const std::filesystem::path &scratch,
+                            const std::function<void()> &checkpoint = {});
 Snapshot inspect_perforce_project(const std::filesystem::path &project);
 std::optional<EngineImport> inspect_perforce_engine(const std::filesystem::path &root);
 } // namespace dh::source_control

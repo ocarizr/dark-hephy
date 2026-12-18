@@ -1,0 +1,17 @@
+format 2
+
+store updates { provider = perforce path = "//Builds/Tools/UnrealGameSync" }
+
+pipeline build_preview {
+    ugs_update { channel = preview }
+}
+
+pipeline publish_preview {
+    ugs_update { channel = preview }
+    publish { to = @updates }
+}
+
+pipeline publish_live {
+    ugs_update { channel = live }
+    publish { to = @updates }
+}

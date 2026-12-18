@@ -24,6 +24,7 @@ enum class Operation
     Package,
     Publish,
     EditorBundle,
+    UgsUpdate,
     Setup,
     ConsumeSecret,
 };
@@ -41,14 +42,15 @@ inline constexpr OperationSpec validate_operation{Operation::Validate, "validate
 inline constexpr OperationSpec test_operation{Operation::Test, "test", true};
 inline constexpr OperationSpec package_operation{Operation::Package, "package", true};
 inline constexpr OperationSpec editor_bundle_operation{Operation::EditorBundle, "editor_bundle", true};
+inline constexpr OperationSpec ugs_update_operation{Operation::UgsUpdate, "ugs_update", true};
 inline constexpr OperationSpec publish_operation{Operation::Publish, "publish", true};
 inline constexpr OperationSpec setup_operation{Operation::Setup, "setup", true};
 inline constexpr OperationSpec consume_secret_operation{Operation::ConsumeSecret, "consume_secret", true};
 inline constexpr std::string_view directory_provider = "directory";
 inline constexpr OperationSpec operations[]{
-    build_editor_operation, build_operation,          validate_operation,
-    test_operation,         package_operation,        publish_operation,
-    setup_operation,        consume_secret_operation, editor_bundle_operation};
+    build_editor_operation,  build_operation,     validate_operation, test_operation,
+    package_operation,       publish_operation,   setup_operation,    consume_secret_operation,
+    editor_bundle_operation, ugs_update_operation};
 inline constexpr std::string_view engine_default_environment = "engine.default";
 
 inline constexpr std::string_view preflight_workflow = "preflight";
@@ -291,6 +293,7 @@ struct Step
     std::optional<Located<std::string>> secret_input{};
     std::optional<Located<PackageArchive>> publish_archive{};
     std::optional<EditorBundleOptions> editor_bundle{};
+    std::optional<artifacts::UgsChannel> ugs_update{};
     bool operator==(const Step &) const = default;
 };
 

@@ -92,6 +92,15 @@ struct SecretBinding
     bool operator==(const SecretBinding &) const = default;
 };
 
+struct PerforcePublication
+{
+    std::string store;
+    std::string depot_path;
+    size_t producer_step;
+    std::optional<artifacts::UgsChannel> channel;
+    bool operator==(const PerforcePublication &) const = default;
+};
+
 struct PublishEffect
 {
     artifacts::PublicationRequest request;
@@ -120,6 +129,8 @@ struct ResolvedStep
     std::optional<ResolvedBuild> build{};
     std::optional<SecretBinding> secret{};
     std::optional<ResolvedEditorBundle> editor_bundle{};
+    std::optional<PerforcePublication> perforce_publish{};
+    std::optional<artifacts::UgsChannel> ugs_update{};
     bool operator==(const ResolvedStep &) const = default;
 };
 

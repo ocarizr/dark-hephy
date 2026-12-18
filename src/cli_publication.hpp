@@ -176,7 +176,10 @@ inline Destinations publication_destinations(const fs::path &definition, const D
     {
         for (const auto &[name, store] : file.stores)
         {
-            names.insert(name);
+            if (store.provider.value != artifacts::perforce_provider)
+            {
+                names.insert(name);
+            }
         }
     }
 

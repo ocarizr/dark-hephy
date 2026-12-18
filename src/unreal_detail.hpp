@@ -30,12 +30,17 @@ int launch(const std::filesystem::path &exe, const std::vector<std::string> &arg
            const UnrealProcessContext &context, const std::filesystem::path &log = {},
            unsigned timeout_ms = 0, const std::filesystem::path &working_directory = {},
            std::string_view windows_command_tail = {}, ProcessOutput output = ProcessOutput::Inherit,
-           std::span<std::byte> private_response = {}, bool allow_empty_response = false);
+           std::span<std::byte> private_response = {}, bool allow_empty_response = false,
+           const std::filesystem::path &private_input = {});
 std::vector<std::string> package_variant_arguments(const ResolvedBuild &build, HostTarget host,
                                                    const std::filesystem::path &project,
                                                    const std::filesystem::path &stage,
                                                    const std::filesystem::path &archive = {});
 #ifdef _WIN32
+std::pair<artifacts::ZipExport, artifacts::ArchiveVersion> build_ugs_application(
+    const std::filesystem::path &root, artifacts::UgsChannel channel, const std::filesystem::path &output,
+    const UnrealProcessContext &process, const std::function<void()> &checkpoint);
+
 struct NetFxRegistration
 {
     std::filesystem::path root;

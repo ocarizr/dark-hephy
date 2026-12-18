@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
 #include <set>
 #include <stdexcept>
 
@@ -483,6 +484,41 @@ void run_tool(const fs::path &exe, const std::vector<std::string> &args, const f
         throw std::runtime_error("UGS producer command failed. See the private " + utf8(log.filename()));
     }
 }
+
+void prepare_ugs_dependencies(const fs::path &root, const fs::path &work, const fs::path &log,
+                              const UnrealProcessContext &process)
+{
+    auto dependencies = process;
+    dependencies.environment["UE_GITDEPS_ARGS"] = fs::path{};
+    std::vector<std::string> dependency_args{"--root=" + utf8(work)};
+    if (const auto *configured = std::getenv("UE_GITDEPS"); configured && *configured)
+    {
+        const auto cache_path = from_utf8(configured);
+        if (!cache_path.is_absolute())
+        {
+            throw std::invalid_argument("The operator GitDependencies cache must be an absolute path");
+        }
+
+        const auto cache = fs::canonical(cache_path);
+        if (!fs::is_directory(cache) || artifacts::contains_path(root, cache) ||
+            artifacts::contains_path(cache, root) || artifacts::contains_path(work, cache) ||
+            artifacts::contains_path(cache, work))
+        {
+            throw std::invalid_argument(
+                "The operator GitDependencies cache must be separate from source checkouts");
+        }
+
+        dependency_args.emplace_back("--cache=" + utf8(cache));
+    }
+    else
+    {
+        dependency_args.emplace_back("--no-cache");
+    }
+
+    run_tool(work / "Engine/Binaries/DotNET/GitDependencies/win-x64/GitDependencies.exe", dependency_args,
+             work, log, dependencies);
+}
+
 } // namespace
 
 class EditorBundleVerification
@@ -656,35 +692,7 @@ artifacts::VerifiedProduct build_ugs_editor(const fs::path &source_root, const f
     const auto relative = fs::canonical(project).lexically_relative(root);
     const auto graph_path = output / "editor.xml";
     write_text(graph_path, graph(editor, bundle, relative, stage));
-    auto dependencies = process;
-    dependencies.environment["UE_GITDEPS_ARGS"] = fs::path{};
-    std::vector<std::string> dependency_args{"--root=" + utf8(work)};
-    if (const auto *configured = std::getenv("UE_GITDEPS"); configured && *configured)
-    {
-        const auto cache_path = from_utf8(configured);
-        if (!cache_path.is_absolute())
-        {
-            throw std::invalid_argument("The operator GitDependencies cache must be an absolute path");
-        }
-
-        const auto cache = fs::canonical(cache_path);
-        if (!fs::is_directory(cache) || artifacts::contains_path(root, cache) ||
-            artifacts::contains_path(cache, root) || artifacts::contains_path(work, cache) ||
-            artifacts::contains_path(cache, work))
-        {
-            throw std::invalid_argument(
-                "The operator GitDependencies cache must be separate from source checkouts");
-        }
-
-        dependency_args.emplace_back("--cache=" + utf8(cache));
-    }
-    else
-    {
-        dependency_args.emplace_back("--no-cache");
-    }
-
-    run_tool(work / "Engine/Binaries/DotNET/GitDependencies/win-x64/GitDependencies.exe", dependency_args,
-             work, output / "gitdependencies.log", dependencies);
+    prepare_ugs_dependencies(root, work, output / "gitdependencies.log", process);
     const auto hosts = bundled_dotnet_hosts(work, HostTarget::Windows);
     if (hosts.size() != 1)
     {
@@ -717,6 +725,223 @@ artifacts::VerifiedProduct build_ugs_editor(const fs::path &source_root, const f
              work, output / "buildgraph.log", scoped);
     return EditorBundleVerification::verify(root, work, stage, relative, editor, bundle,
                                             hosts.front().lexically_relative(work), checkpoint);
+}
+
+namespace
+{
+constexpr std::string_view app_programs = "Engine/Source/Programs/UnrealGameSync";
+
+bool runtime_path(const fs::path &path)
+{
+    const auto file = lower(path_key(path.filename()));
+    const auto ext = lower(path_key(path.extension()));
+    constexpr std::array forbidden{"cache", "caches", "obj", "source", ".git", ".vs", "secrets"};
+    for (const auto &part : path)
+    {
+        const auto key = lower(path_key(part));
+        if (std::ranges::find(forbidden, key) != forbidden.end())
+        {
+            return false;
+        }
+    }
+
+    if (file == "toolbox.json")
+    {
+        return true;
+    }
+
+    return ext == ".exe" || ext == ".dll" || file.ends_with(".deps.json") ||
+           file.ends_with(".runtimeconfig.json");
+}
+
+void require_x64_application(const fs::path &path)
+{
+    std::ifstream file(path, std::ios::binary);
+    std::array<unsigned char, 64> dos{};
+    file.read(reinterpret_cast<char *>(dos.data()), dos.size());
+    const auto offset = static_cast<unsigned>(dos[60]) | (static_cast<unsigned>(dos[61]) << 8) |
+                        (static_cast<unsigned>(dos[62]) << 16) | (static_cast<unsigned>(dos[63]) << 24);
+    if (!file || dos[0] != 'M' || dos[1] != 'Z' || offset < dos.size())
+    {
+        throw std::runtime_error("UGS application has an invalid Windows executable header");
+    }
+
+    std::array<unsigned char, 6> pe{};
+    file.seekg(offset);
+    file.read(reinterpret_cast<char *>(pe.data()), pe.size());
+    if (!file || pe != std::array<unsigned char, 6>{'P', 'E', 0, 0, 0x64, 0x86})
+    {
+        throw std::runtime_error("UGS application requires a Win64 executable");
+    }
+}
+
+void require_informational_version(const fs::path &path, const std::string &version)
+{
+    std::ifstream input(path, std::ios::binary);
+    const std::string bytes{std::istreambuf_iterator<char>(input), {}};
+    // The UTF-8 assembly attribute is emitted even when the Windows resource is localized.
+    if (bytes.find(version) == bytes.npos)
+    {
+        throw std::runtime_error("UGS assembly does not contain the expected informational version");
+    }
+}
+} // namespace
+
+class UgsApplicationVerification
+{
+  public:
+    static artifacts::VerifiedProduct stage(const fs::path &published, const fs::path &destination,
+                                            std::string name,
+                                            const source_control::UgsApplicationSource &source,
+                                            const std::string &version,
+                                            const std::function<void()> &checkpoint)
+    {
+        constexpr std::array required{"UnrealGameSync.exe",
+                                      "UnrealGameSync.dll",
+                                      "UnrealGameSync.deps.json",
+                                      "UnrealGameSync.runtimeconfig.json",
+                                      "ugs.exe",
+                                      "ugs.dll",
+                                      "ugs.deps.json",
+                                      "ugs.runtimeconfig.json",
+                                      "UnrealGameSyncShared.dll",
+                                      "EpicGames.Perforce.dll",
+                                      "System.Windows.Forms.dll",
+                                      "coreclr.dll",
+                                      "hostfxr.dll",
+                                      "hostpolicy.dll",
+                                      "Toolbox.json"};
+        for (const auto *name_required : required)
+        {
+            if (!fs::is_regular_file(published / name_required) ||
+                fs::file_size(published / name_required) == 0)
+            {
+                throw std::runtime_error("UGS publish is missing required runtime file " +
+                                         std::string(name_required));
+            }
+        }
+
+        for (const auto *file : {"UnrealGameSync.exe", "ugs.exe"})
+        {
+            require_x64_application(published / file);
+        }
+
+        for (const auto *file : {"UnrealGameSync.dll", "ugs.dll"})
+        {
+            require_informational_version(published / file, version);
+        }
+
+        artifacts::FileInventory files;
+        for (const auto &entry : fs::recursive_directory_iterator(published))
+        {
+            check_path(published, entry.path());
+            const auto relative = entry.path().lexically_relative(published);
+            if (entry.is_directory())
+            {
+                continue;
+            }
+
+            if (!entry.is_regular_file())
+            {
+                throw std::runtime_error("UGS publish contains an unsupported filesystem entry");
+            }
+
+            if (runtime_path(relative))
+            {
+                const auto target = destination / relative;
+                fs::create_directories(target.parent_path());
+                files.emplace(path_key(relative),
+                              artifacts::copy_verified_file(entry.path(), target, checkpoint));
+            }
+        }
+
+        artifacts::Origin origin;
+        origin.source_provider = artifacts::SourceProvider::Perforce;
+        origin.source_revision = std::to_string(source.change);
+        origin.source_changelist = source.change;
+        origin.source_code_changelist = source.change;
+        artifacts::Manifest manifest{
+            artifacts::ToolBundle{}, std::move(origin), std::move(files), {}, std::move(name)};
+        artifacts::validate_manifest(manifest);
+        return artifacts::VerifiedProduct(std::move(manifest), destination, false, {});
+    }
+};
+
+std::pair<artifacts::ZipExport, artifacts::ArchiveVersion> build_ugs_application(
+    const fs::path &root, artifacts::UgsChannel channel, const fs::path &output,
+    const UnrealProcessContext &process, const std::function<void()> &checkpoint)
+{
+    const auto work = output / "w";
+    fs::create_directory(output);
+    auto source = source_control::materialize_ugs_application(root, work, checkpoint);
+
+    auto scoped = process;
+    for (const auto *name : {"P4PASSWD", "P4TICKETS", "P4TRUST", "DARKHEPHY_P4_PUBLISH_TICKETS",
+                             "DARKHEPHY_P4_PUBLISH_MIGRATION", "DARKHEPHY_PROFILE",
+                             "CustomBeforeMicrosoftCommonTargets", "CustomAfterMicrosoftCommonTargets"})
+    {
+        scoped.environment[name] = "";
+    }
+
+    prepare_ugs_dependencies(root, work, output / "gitdependencies.log", scoped);
+    const auto hosts = bundled_dotnet_hosts(work, HostTarget::Windows);
+    if (hosts.size() != 1)
+    {
+        throw std::runtime_error("UGS application requires the pinned Unreal bundled .NET SDK");
+    }
+
+    const auto dotnet_root = hosts.front().parent_path();
+    std::vector<fs::path> sdks;
+    for (const auto &entry : fs::directory_iterator(dotnet_root / "sdk"))
+    {
+        const auto candidates = entry.path() / "Sdks";
+        if (fs::is_regular_file(candidates / "Microsoft.NET.Sdk/Sdk/Sdk.props"))
+        {
+            sdks.push_back(candidates);
+        }
+    }
+
+    if (sdks.size() != 1)
+    {
+        throw std::runtime_error("UGS application requires exactly one SDK in the pinned Win64 dotnet host");
+    }
+
+    scoped.environment["DOTNET_ROOT"] = dotnet_root;
+    scoped.environment["MSBuildSDKsPath"] = sdks.front();
+    const auto programs = work / from_utf8(app_programs);
+    const auto published = output / "published";
+    const auto stage = output / "payload";
+    std::ranges::replace(source.branch, '/', '+');
+    const auto version = source.branch + "-CL-" + std::to_string(source.change);
+    for (const auto *name : {"UnrealGameSyncCmd", "UnrealGameSync"})
+    {
+        const auto command_line = std::string_view(name) == "UnrealGameSyncCmd";
+        run_tool(hosts.front(),
+                 {"publish", utf8(programs / name / (std::string(name) + ".csproj")), "--output",
+                  utf8(published), "--self-contained", "-c", command_line ? "Release" : "ReleaseAutoUpdate",
+                  "-r", "win-x64", "-p:Version=5.9.0.0", "-p:InformationalVersion=" + version,
+                  "-p:IncludeSourceRevisionInInformationalVersion=false"},
+                 work, output / (std::string(name) + ".log"), scoped);
+    }
+
+    const auto filename = fs::path(artifacts::ugs_zip_name(channel));
+    const auto product = UgsApplicationVerification::stage(published, stage, utf8(filename.stem()), source,
+                                                           version, checkpoint);
+    const auto archive = artifacts::export_zip(product, output / artifacts::zip_export_directory, checkpoint);
+    const artifacts::ArchiveVersion provenance{source.change,
+                                               {},
+                                               artifacts::sha256(source.channel_sha256 + path_key(filename)),
+                                               source.inputs_sha256};
+    std::ofstream receipt(output / "ugs-update.json", std::ios::binary);
+    receipt.exceptions(std::ios::badbit | std::ios::failbit);
+    receipt << "{\"schema\":1,\"ugs_source_changelist\":" << source.change
+            << ",\"version\":" << artifacts::json_string(version)
+            << ",\"channel_sha256\":" << artifacts::json_string(provenance.channel_sha256)
+            << ",\"inputs_sha256\":" << artifacts::json_string(provenance.inputs_sha256)
+            << ",\"archive_sha256\":" << artifacts::json_string(archive.archive.sha256)
+            << ",\"archive_bytes\":" << archive.archive.bytes << "}\n";
+    receipt.close();
+    return {archive, provenance};
 }
 } // namespace dh::unreal_detail
 #endif

@@ -1,0 +1,13 @@
+format 2
+
+parameter project { type = string default = "Game/Game.uproject" }
+
+engine unreal { project = $project }
+
+store editor_binaries { provider = perforce path = "//Builds/Editor/Editor.zip" }
+
+pipeline publish_editor {
+    build { role = editor configuration = development }
+    editor_bundle { format = ugs name = "Editor" }
+    publish { to = @editor_binaries }
+}

@@ -18,6 +18,52 @@ enum class PackageContainer
 namespace dh::artifacts
 {
 inline constexpr std::string_view http_provider = "http";
+inline constexpr std::string_view perforce_provider = "perforce";
+
+enum class UgsChannel
+{
+    Live,
+    Preview,
+};
+
+inline constexpr std::string_view ugs_zip_name(UgsChannel channel)
+{
+    return channel == UgsChannel::Live ? "Release.zip" : "UnstableRelease.zip";
+}
+
+inline bool valid_depot_path(std::string_view path)
+{
+    if (!path.starts_with("//") || path.size() > 230)
+    {
+        return false;
+    }
+
+    constexpr std::string_view characters =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-./";
+    path.remove_prefix(2);
+    if (path.find('/') == path.npos || path.find_first_not_of(characters) != path.npos)
+    {
+        return false;
+    }
+
+    for (;;)
+    {
+        const auto slash = path.find('/');
+        const auto component = path.substr(0, slash);
+        if (component.empty() || component.front() == '.' || component.ends_with('.') ||
+            component.find("...") != component.npos)
+        {
+            return false;
+        }
+
+        if (slash == path.npos)
+        {
+            return true;
+        }
+
+        path.remove_prefix(slash + 1);
+    }
+}
 
 enum class HttpMethod
 {

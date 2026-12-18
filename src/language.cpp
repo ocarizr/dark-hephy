@@ -475,7 +475,16 @@ class Reader
 
         if (result.engine.provider.empty())
         {
-            fail("missing engine declaration");
+            if (!explicit_values() || result.pipelines.empty() ||
+                !std::ranges::all_of(result.pipelines, [](const auto &entry) {
+                    const auto &steps = entry.second.steps;
+                    return !steps.empty() && steps.front().operation == Operation::UgsUpdate;
+                }))
+            {
+                fail("missing engine declaration");
+            }
+
+            result.engine.provider = "unreal";
         }
 
         return result;
@@ -1197,6 +1206,26 @@ class Reader
 
                 step.editor_bundle = editor_bundle_options();
             }
+            else if (step.operation == Operation::UgsUpdate)
+            {
+                if (!explicit_values())
+                {
+                    fail("ugs_update requires format 2", start);
+                }
+
+                expect("{");
+                expect("channel");
+                expect("=");
+                const auto channel = identifier_value("a bare UGS update channel (live or preview)");
+                if (channel.value != "live" && channel.value != "preview")
+                {
+                    fail("UGS update channel must be live or preview", channel.source);
+                }
+
+                step.ugs_update =
+                    channel.value == "live" ? artifacts::UgsChannel::Live : artifacts::UgsChannel::Preview;
+                expect("}");
+            }
             else if (step.operation == Operation::Publish)
             {
                 publish(step);
@@ -1541,7 +1570,15 @@ class Reader
             }
         }
 
-        if (result.provider.value == artifacts::http_provider && explicit_values())
+        if (result.provider.value == artifacts::perforce_provider)
+        {
+            if (!explicit_values() || result.path.source.token != SourceToken::String ||
+                !artifacts::valid_depot_path(result.path.value) || seen.size() != 2)
+            {
+                fail("Perforce store requires format 2 and a literal depot path");
+            }
+        }
+        else if (result.provider.value == artifacts::http_provider && explicit_values())
         {
             if (!result.http || !seen.contains(StoreField::Method) ||
                 !artifacts::valid_http_endpoint(result.http->options.endpoint) ||
