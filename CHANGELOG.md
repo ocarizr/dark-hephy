@@ -2,6 +2,10 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.5.16
+
+- Preview and generate UE 5.9 project archive discovery settings. Resume verified Editor and UnrealGameSync application publication from pinned producer evidence without repeating source preparation or compilation. [Configure UnrealGameSync](docs/ugs-perforce-publication.md#configure-editor-archive-discovery)
+
 ## 0.5.15
 
 - Add protected Perforce publication for verified UnrealGameSync Editor bundles and a dedicated Win64 UnrealGameSync application update pipeline with live and preview channels.

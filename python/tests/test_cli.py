@@ -2003,7 +2003,9 @@ def test_help_text(run):
         "darkhephy init [--project PATH] | check [--input NAME=VALUE]..."
         " | doctor [NAME] [--json] [--input NAME=VALUE]..."
         " | plan NAME [--json] [--input NAME=VALUE]..."
-        " | run NAME [--out NEW_DIR] [--input NAME=VALUE]... [--managed-setup-only]",
+        " | run NAME [--out NEW_DIR] [--input NAME=VALUE]... [--managed-setup-only]"
+        " | ugs-config --depot-project DEPOT_UPROJECT --editor-archive DEPOT_ZIP"
+        " [--config INI] [--out NEW_FILE] [--modern]",
         "Use --file PATH to select a definition. doctor/plan/run accept --engine UE_ROOT.",
         "Built-in workflows: preflight, validate, test, package, build",
     ]

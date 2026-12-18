@@ -31,13 +31,19 @@ struct UnrealTools
 #ifdef _WIN32
 namespace unreal_detail
 {
+std::pair<artifacts::ZipExport, artifacts::ArchiveVersion> resume_ugs_editor(
+    const std::filesystem::path &source_root, const std::filesystem::path &project,
+    const ResolvedBuild &editor, const ResolvedEditorBundle &bundle, const std::filesystem::path &output,
+    const std::filesystem::path &receipt, std::string_view receipt_pin,
+    const std::function<void()> &checkpoint);
+
 artifacts::VerifiedProduct build_ugs_editor(const std::filesystem::path &source_root,
                                             const std::filesystem::path &project, const ResolvedBuild &editor,
                                             const ResolvedEditorBundle &bundle,
                                             const std::filesystem::path &output,
                                             const UnrealProcessContext &process,
                                             const std::function<void()> &checkpoint);
-}
+} // namespace unreal_detail
 #endif
 
 QualifyBuildTarget unreal_build_target_resolver(

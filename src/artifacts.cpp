@@ -1942,11 +1942,20 @@ ArchiveVersion editor_archive_version(const VerifiedEditorArchive &entry,
                                       const std::function<void()> &checkpoint)
 {
     const auto &manifest = entry.product.manifest();
+    if (verify_zip(entry.archive.path, manifest.files, checkpoint) != entry.archive.archive)
+    {
+        throw std::invalid_argument("UGS archive no longer matches its verified inventory");
+    }
+
+    return editor_archive_version(manifest, entry.archive);
+}
+
+ArchiveVersion editor_archive_version(const Manifest &manifest, const ZipExport &archive)
+{
     if (!std::holds_alternative<EditorBundle>(manifest.product) || !manifest.origin.editor_code_changelist ||
         !manifest.origin.build || !manifest.logical_name ||
-        entry.archive.path.filename() != from_utf8(zip_filename(*manifest.logical_name)) ||
-        content_identity(manifest) != entry.archive.content ||
-        verify_zip(entry.archive.path, manifest.files, checkpoint) != entry.archive.archive)
+        archive.path.filename() != from_utf8(zip_filename(*manifest.logical_name)) ||
+        content_identity(manifest) != archive.content)
     {
         throw std::invalid_argument("UGS archive or version provenance is incomplete or conflicts");
     }
@@ -2080,6 +2089,37 @@ FileEvidence verify_zip(const fs::path &path, const FileInventory &inventory,
     (void)inventory;
     (void)checkpoint;
     throw std::runtime_error("Verified ZIP export requires Windows");
+#endif
+}
+
+ZipExport verify_zip_export(const fs::path &path, const Manifest &manifest, const FileEvidence &expected,
+                            const std::function<void()> &checkpoint)
+{
+#ifdef _WIN32
+    if (!std::holds_alternative<EditorBundle>(manifest.product) &&
+        !std::holds_alternative<ToolBundle>(manifest.product))
+    {
+        throw std::invalid_argument("UGS ZIP resume requires an Editor or tool bundle");
+    }
+
+    const auto identity = content_identity(manifest);
+    check_zip_name_lengths(manifest.files);
+    const auto absolute = fs::absolute(path).make_preferred();
+    require_component(utf8(absolute.filename()));
+    const DirectoryPins pins(absolute.parent_path(), false);
+    const File file(absolute, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING);
+    if (read_zip(file, absolute, manifest.files, checkpoint) != expected)
+    {
+        throw std::runtime_error("Retained ZIP differs from the pinned producer receipt");
+    }
+
+    return ZipExport(absolute, expected, identity, std::nullopt, file_identity(file, absolute));
+#else
+    (void)path;
+    (void)manifest;
+    (void)expected;
+    (void)checkpoint;
+    throw std::runtime_error("Verified ZIP reuse requires Windows");
 #endif
 }
 
