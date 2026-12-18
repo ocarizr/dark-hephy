@@ -229,6 +229,25 @@ def test_ugs_editor_bundle_matches_its_receipt():
         ):
             assert f"Engine/Binaries/Win64/{executable}.exe" in names
 
+        python_plugin = "Engine/Plugins/Experimental/PythonScriptPlugin/"
+        python_descriptor = (
+            "$(EngineDir)/"
+            + python_plugin.removeprefix("Engine/")
+            + "PythonScriptPlugin.uplugin"
+        )
+        if any(
+            dependency["Path"] == python_descriptor
+            for name in names
+            if name.endswith(".target")
+            for dependency in json.loads(archive.read(name)).get(
+                "RuntimeDependencies", []
+            )
+        ):
+            assert (
+                python_plugin + "Content/Python/_unreal_content_lifecycle.py"
+                in name_set
+            )
+
         editor = json.loads(archive.read("Engine/Binaries/Win64/UnrealEditor.version"))
         code = receipt["editor_code_changelist"]
         assert editor["Changelist"] == editor["CompatibleChangelist"] == code

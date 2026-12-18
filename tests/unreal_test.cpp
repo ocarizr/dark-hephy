@@ -27,6 +27,21 @@ namespace tests
 TEST_CLASS(UnrealTests)
 {
   public:
+    TEST_METHOD(UgsEditorPayloadIncludesPythonPluginScriptsOnlyInItsRuntimeContent)
+    {
+        using dh::unreal_detail::ugs_editor_payload_path;
+        const std::filesystem::path project("Game");
+        const std::filesystem::path plugin("Engine/Plugins/Experimental/PythonScriptPlugin");
+        const auto scripts = plugin / "Content/Python";
+        Assert::IsTrue(ugs_editor_payload_path(scripts / "init_unreal.py", project));
+        Assert::IsTrue(ugs_editor_payload_path(scripts / "_unreal_content_lifecycle.py", project));
+        Assert::IsTrue(ugs_editor_payload_path(scripts / "package/helpers.py", project));
+        Assert::IsFalse(ugs_editor_payload_path(scripts / "__pycache__/helpers.pyc", project));
+        Assert::IsFalse(ugs_editor_payload_path(scripts / "Private/helpers.py", project));
+        Assert::IsFalse(ugs_editor_payload_path(plugin / "Source/Python/helper.py", project));
+        Assert::IsFalse(ugs_editor_payload_path("Engine/Plugins/Other/Content/Python/helper.py", project));
+    }
+
     TEST_METHOD(UgsArchiveConfigurationPreservesSettingsAndIsIdempotent)
     {
         using namespace dh::source_control;

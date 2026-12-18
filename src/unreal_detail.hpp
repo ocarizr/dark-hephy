@@ -37,6 +37,8 @@ std::vector<std::string> package_variant_arguments(const ResolvedBuild &build, H
                                                    const std::filesystem::path &stage,
                                                    const std::filesystem::path &archive = {});
 #ifdef _WIN32
+bool ugs_editor_payload_path(const std::filesystem::path &path, const std::filesystem::path &project_dir);
+
 std::pair<artifacts::ZipExport, artifacts::ArchiveVersion> resume_ugs_application(
     const std::filesystem::path &root, artifacts::UgsChannel channel, const std::filesystem::path &output,
     const std::filesystem::path &receipt, std::string_view receipt_pin,
