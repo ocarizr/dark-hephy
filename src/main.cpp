@@ -189,8 +189,9 @@ void print_help()
         separator = " | ";
         if (command.command == Command::UgsConfig)
         {
-            std::cout << ' ' << option_usage(depot_project_option) << ' ' << option_usage(editor_archive_option)
-                      << " [" << option_usage(config_option) << "] [--out NEW_FILE] [--modern]";
+            std::cout << ' ' << option_usage(depot_project_option) << ' '
+                      << option_usage(editor_archive_option) << " [" << option_usage(config_option)
+                      << "] [--out NEW_FILE] [--modern]";
             continue;
         }
 
