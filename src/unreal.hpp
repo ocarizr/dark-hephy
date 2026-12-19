@@ -2,6 +2,7 @@
 #include "artifacts.hpp"
 #include "unreal_package.hpp"
 #include "unreal_targets.hpp"
+#include <darkhephy/engine_contracts/engine.hpp>
 #include <darkhephy/platform_contracts/process.hpp>
 #include <darkhephy/source_evidence/source_snapshot.hpp>
 #include <filesystem>
@@ -53,11 +54,6 @@ inline PackageNamingEvidence package_source_naming(const UnrealProjectSource &so
     }
 
     return evidence;
-}
-
-inline bool requires_project_snapshot(const ResolvedStep &step)
-{
-    return static_cast<bool>(step.package.source_proof);
 }
 
 inline std::optional<source_control::Snapshot> package_snapshot(const ResolvedPackageOptions &package)
@@ -124,6 +120,8 @@ struct UnrealSourcePreparation
     std::string blocker;
 };
 
+struct ResolvedStep;
+
 bool supports_unreal_source_setup(HostTarget host);
 UnrealSourcePreparation inspect_unreal_source_setup(const UnrealEngineLifecycle &engine, HostTarget host,
                                                     std::span<const ResolvedStep> steps);
@@ -133,6 +131,25 @@ void prepare_unreal_source(const UnrealEngineLifecycle &engine, HostTarget host,
                            std::span<const ResolvedStep> steps, std::span<const EngineSetupAction> planned,
                            const std::filesystem::path &output, const UnrealProcessContext &process,
                            const VerifySourcePrerequisites &verify_prerequisites);
+
+class UnrealOperationPorts final : public engine::DescribePort,
+                                   public engine::ProbePort,
+                                   public engine::LowerPort,
+                                   public engine::CollectPort
+{
+  public:
+    explicit UnrealOperationPorts(UnrealTools tools = {});
+
+    EngineAdapter describe() const override;
+    engine::ProbeResult probe(const engine::ProbeRequest &request) const override;
+    engine::LoweredOperation lower(const engine::LowerRequest &request) const override;
+    engine::Collection collect(engine::EvidenceKind expected,
+                               const engine::CompletedOperation &completed) const override;
+
+  private:
+    UnrealTools tools;
+};
+
 EngineAdapter unreal_package_adapter(const std::filesystem::path &root, HostTarget target);
 void validate_unreal_package_output(const std::filesystem::path &project,
                                     const std::filesystem::path &output);
@@ -140,7 +157,7 @@ UnrealTools locate(const std::filesystem::path &root, HostTarget target);
 UnrealTools locate_program_tools(const std::filesystem::path &root, HostTarget target);
 std::vector<std::string> package_arguments(const std::string &project, const std::string &archive,
                                            HostTarget target);
-int execute(const UnrealTools &tools, const ResolvedStep &step, HostTarget target,
+int execute(const UnrealTools &tools, const engine::BoundOperation &step, HostTarget target,
             const std::filesystem::path &project, const std::filesystem::path &output,
             std::optional<artifacts::VerifiedProduct> *verified = nullptr,
             const UnrealProcessContext &process = {});

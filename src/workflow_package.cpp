@@ -56,16 +56,6 @@ std::optional<ResolvedContentPolicy> resolve_content_policy(
     return ResolvedContentPolicy{name, policy->second.value, reference->source};
 }
 
-void require_content_policy_scenes(const ResolvedContentPolicy &selection, bool has_scenes)
-{
-    if (!has_scenes)
-    {
-        throw std::invalid_argument(
-            at_source(selection.source, "package uses content_policy @" + selection.name +
-                                            "; content policy enforcement requires explicit scenes"));
-    }
-}
-
 void require_content_policy_execution_supported(const Definition &file, std::string_view workflow)
 {
     const auto pipeline = file.pipelines.find(workflow);

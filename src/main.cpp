@@ -1601,11 +1601,11 @@ EngineAdapter workflow_adapter(const Options &o, const Definition &file, HostTar
         const auto root = engine_root(o);
         if (!root.empty())
         {
-            return unreal_package_adapter(fs::absolute(root), target);
+            return UnrealOperationPorts{}.probe({fs::absolute(root), target, true}).adapter;
         }
     }
 
-    return unreal_adapter;
+    return UnrealOperationPorts{}.describe();
 }
 
 void revalidate_capabilities(const ResolvedPlan &plan, const EngineAdapter &adapter)
@@ -2427,15 +2427,15 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
             qualify_step(step);
         }
 
-        const auto &engine = installed.value();
-        verify_package_source(engine.project, step.package);
+        verify_package_source(installed->project, step.package);
         const auto requested = publication_products.find(index);
         std::optional<artifacts::VerifiedProduct> archive_product;
         auto *verified = requested != publication_products.end() ? &requested->second
                          : step.package.archive                  ? &archive_product
                                                                  : nullptr;
         std::cout << name << " -> " << product << std::endl;
-        if (dh::execute(engine.tools, step, plan.host(), engine.project, product, verified, process) != 0)
+        if (dh::execute(installed->tools, step.engine_operation(), plan.host(), installed->project, product,
+                        verified, process) != 0)
         {
             stop_if_cancelled();
             std::cerr << name << " failed\n";

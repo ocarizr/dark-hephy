@@ -1,14 +1,8 @@
 #pragma once
+#include <darkhephy/models/host_target.hpp>
 
 namespace dh
 {
-enum class HostTarget
-{
-    Windows,
-    Linux,
-    MacOS,
-};
-
 constexpr HostTarget current_host_target()
 {
 #if defined(_WIN32)

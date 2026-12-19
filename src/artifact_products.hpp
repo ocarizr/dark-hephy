@@ -2,10 +2,32 @@
 #include "artifact_options.hpp"
 #include "build.hpp"
 #include <cstdint>
+#include <darkhephy/source_evidence/source_proof.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <variant>
+
+namespace dh
+{
+struct EditorSourceStamp
+{
+    std::int64_t stream_change;
+    std::int64_t code_change;
+    SourceProof proof{};
+    bool operator==(const EditorSourceStamp &) const = default;
+};
+
+struct ResolvedEditorBundle
+{
+    std::string name;
+    size_t build_step;
+    std::optional<std::string> game_target{};
+    std::optional<EditorSourceStamp> source{};
+    bool operator==(const ResolvedEditorBundle &) const = default;
+};
+
+} // namespace dh
 
 namespace dh::artifacts
 {

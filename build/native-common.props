@@ -21,7 +21,7 @@
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
-      <AdditionalIncludeDirectories>$(MSBuildProjectDirectory)\..\src\syntax\include;$(MSBuildProjectDirectory)\..\src\models\include;$(MSBuildProjectDirectory)\..\src\source_evidence\include;$(MSBuildProjectDirectory)\..\src\platform_contracts\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(MSBuildProjectDirectory)\..\src\artifacts\include;$(MSBuildProjectDirectory)\..\src\build_specification\include;$(MSBuildProjectDirectory)\..\src\content_policy\include;$(MSBuildProjectDirectory)\..\src\environment\include;$(MSBuildProjectDirectory)\..\src\engine_contracts\include;$(MSBuildProjectDirectory)\..\src\syntax\include;$(MSBuildProjectDirectory)\..\src\models\include;$(MSBuildProjectDirectory)\..\src\source_evidence\include;$(MSBuildProjectDirectory)\..\src\platform_contracts\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <WarningLevel>Level4</WarningLevel>
       <TreatWarningAsError>true</TreatWarningAsError>
@@ -37,7 +37,7 @@
   <ItemDefinitionGroup Condition="'$(ProjectSubType)' == 'NativeUnitTestProject' and
                                   ('$(MSBuildProjectName)' == 'artifacts_test' or
                                    '$(MSBuildProjectName)' == 'provisioning_test' or
-                                   '$(MSBuildProjectName)' == 'workflow_test')">
+                                   '$(MSBuildProjectName)' == 'workflow_test' or '$(MSBuildProjectName)' == 'unreal_test')">
     <ClCompile><AdditionalIncludeDirectories>$(MSBuildProjectDirectory)\..;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup><Natvis Include="DarkHephy.natvis" /></ItemGroup>
