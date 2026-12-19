@@ -4,7 +4,7 @@
 #include <stdexcept>
 #include <utility>
 
-namespace dh::syntax
+namespace dh::language
 {
 namespace
 {
@@ -81,7 +81,7 @@ Definition EntryProjection::finish()
 {
     const auto location = source.value_or(event.cursor);
     throw std::invalid_argument(event.file_diagnostic
-                                    ? variable_diagnostic({location, std::string(file)}, message)
+                                    ? syntax::variable_diagnostic({location, std::string(file)}, message)
                                     : at_source(location, message));
 }
 
@@ -254,34 +254,6 @@ void EntryProjection::parameter_field(const EntryEvent &event, Variable &paramet
     }
 }
 
-namespace
-{
-[[noreturn]] void variable_issue(std::string_view file, SourceLocation source, std::string_view message)
-{
-    throw std::invalid_argument(variable_diagnostic({source, std::string(file)}, message));
-}
-
-std::filesystem::path checked_module_path(const Located<std::string> &path, std::string_view file)
-{
-    constexpr std::string_view extension = ".dh";
-    auto relative = from_utf8(path.value);
-    if (relative.has_root_path() || relative.extension() != extension)
-    {
-        variable_issue(file, path.source, "expected a relative .dh module path");
-    }
-
-    return relative;
-}
-
-void insert_import(Imports &imports, const Located<std::string> &alias, ModuleImport import)
-{
-    if (!imports.try_emplace(alias.value, std::move(import)).second)
-    {
-        variable_issue(import.source.file, alias.source, "duplicate module alias '" + alias.value + "'");
-    }
-}
-} // namespace
-
 void EntryProjection::import(const EntryEvent &event)
 {
     const auto &node = *event.node;
@@ -296,44 +268,10 @@ void EntryProjection::import(const EntryEvent &event)
     }
 }
 
-void read_module_declarations(std::string_view text, std::string_view file, VariableScope &scope,
-                              Imports &imports)
-{
-    ModuleImport pending;
-    parse_module(
-        text, file,
-        {
-            .prefix =
-                [&](ModuleDeclaration kind, const Located<std::string> &prefix) {
-                    if (kind == ModuleDeclaration::Import)
-                    {
-                        pending = {checked_module_path(prefix, file), {prefix.source, std::string(file)}};
-                    }
-                    else if (scope.contains(prefix.value))
-                    {
-                        variable_issue(file, prefix.source, "duplicate variable '" + prefix.value + "'");
-                    }
-                },
-            .member =
-                [&](const ModuleMember &member) {
-                    if (const auto *import = std::get_if<ImportDeclaration>(&member))
-                    {
-                        insert_import(imports, import->alias, std::move(pending));
-                        return;
-                    }
-
-                    const auto &let = std::get<VariableDeclaration>(member);
-                    Variable variable{{let.name.source, std::string(file)}, {}, {}, let.exported};
-                    set_initializer(variable, let.initializer, file);
-                    scope.emplace(let.name.value, std::move(variable));
-                },
-        });
-}
-
 Definition read_entry(std::string_view text, std::string_view file, Imports &imports, FieldReads &reads)
 {
     EntryProjection projection(file, imports, reads);
-    parse_entry(text, file, [&](const EntryEvent &event) { projection.receive(event); });
+    syntax::parse_entry(text, file, [&](const EntryEvent &event) { projection.receive(event); });
     return projection.finish();
 }
-} // namespace dh::syntax
+} // namespace dh::language

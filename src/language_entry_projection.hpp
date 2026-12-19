@@ -1,8 +1,12 @@
 #pragma once
 #include "language_entry.hpp"
 
-namespace dh::syntax
+namespace dh::language
 {
+using syntax::EntryEvent;
+using syntax::EntryKind;
+using syntax::EntryNode;
+using syntax::EntryStage;
 using EntryIssues = std::map<content::PolicyField, SourceLocation>;
 using EntryPathIssues = std::map<content::PolicyField, std::vector<SourceLocation>>;
 
@@ -77,4 +81,4 @@ class EntryProjection
     void policy_field(const EntryEvent &event, content::Policy &policy);
     void secret(const EntryEvent &event);
 };
-} // namespace dh::syntax
+} // namespace dh::language

@@ -123,6 +123,14 @@
     <NativeSource Include="../src/syntax/grammar.cpp" Owner="syntax" />
     <NativeSource Include="../src/syntax/lexer.cpp" Owner="syntax" />
     <NativeSource Include="../src/syntax/source_text.cpp" Owner="syntax" />
+    <NativeSource Include="../src/language_fields.cpp" Owner="language" />
+    <NativeSource Include="../src/language_inputs.cpp" Owner="language" />
+    <NativeSource Include="../src/language_interpolation.cpp" Owner="language" />
+    <NativeSource Include="../src/language_modules.cpp" Owner="language" />
+    <NativeSource Include="../src/language_profile.cpp" Owner="language" />
+    <NativeSource Include="../src/language_resources.cpp" Owner="language" />
+    <NativeSource Include="../src/language_scope.cpp" Owner="language" />
+    <NativeSource Include="../src/language_types.cpp" Owner="language" />
     <NativeSource Include="../src/language.cpp" Owner="language" />
     <NativeSource Include="../tests/language_test.cpp" Owner="language_test" />
     <NativeSource Include="../src/provisioning.cpp" Owner="provisioning" />
@@ -176,6 +184,9 @@
     <NativeHeader Include="../src/syntax/include/darkhephy/syntax/grammar.hpp" Owner="syntax" Public="true" />
     <NativeHeader Include="../src/syntax/include/darkhephy/syntax/lexer.hpp" Owner="syntax" Public="true" />
     <NativeHeader Include="../src/models/include/darkhephy/models/utf8.hpp" Owner="models" Public="true" />
+    <NativeHeader Include="../src/language_binding.hpp" Owner="language" />
+    <NativeHeader Include="../src/language_inputs.hpp" Owner="language" />
+    <NativeHeader Include="../src/language_types.hpp" Owner="language" />
     <NativeHeader Include="../src/language.hpp" Owner="language" Public="true" />
     <NativeHeader Include="../src/host_target.hpp" Owner="models" Public="true" />
     <NativeHeader Include="../src/definition.hpp" Owner="language" Public="true" />

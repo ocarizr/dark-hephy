@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.6
+
+### Changed
+
+- Separate definition binding, typed inputs, variable and module resolution, and operator profile reading within the native Language library. Existing definitions and profiles keep their public behavior.
+
 ## 0.6.5
 
 ### Changed

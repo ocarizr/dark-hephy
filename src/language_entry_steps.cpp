@@ -1,7 +1,7 @@
 #include "language_entry_projection.hpp"
 #include <stdexcept>
 
-namespace dh::syntax
+namespace dh::language
 {
 namespace
 {
@@ -229,4 +229,4 @@ Located<PackageArchive> EntryProjection::archive(const EntryEvent &event)
 
     return {PackageArchive::Zip, value.source};
 }
-} // namespace dh::syntax
+} // namespace dh::language
