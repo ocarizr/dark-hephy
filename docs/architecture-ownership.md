@@ -17,14 +17,16 @@ A project reference documents a link relationship. Includes can expose additiona
 
 ## CORE-03 ownership
 
-[Syntax](../src/syntax) is a static library with a Models-only dependency. It owns UTF-8 source handling,
-edition detection, token boundaries, byte spans, declaration heads, module syntax, scalar and reference
-initializers, and reusable object-field and array productions. Its AST values own their text. The Syntax
-MSTest project links Syntax without the engine or operator profile libraries.
+[Syntax](../src/syntax) is a static library with a Models-only dependency. It parses complete format 1 and
+2 entries and format 2 modules from caller-provided text. Its AST owns declaration names, decoded literal
+values, references, templates, and ordered children for fields, objects, arrays, and operations. It retains byte
+spans and can represent unresolved references and imports without opening a path.
 
-[Language](../src/language.cpp) invokes these productions from the entry reader and module loader.
-Language owns the contextual declaration bodies, scope rules, input lookup, provider validation and
-operator profile. The module syntax API consumes caller-provided text without opening imported paths.
+[Language](../src/language_entry.cpp) projects entry AST nodes into the definition in source order. Syntax
+notifies the projection at declaration, value, and closing-delimiter boundaries. This lets the existing
+contextual checks report an earlier error before Syntax reads a later malformed token. Language owns
+provider validation, type checks, scopes, module and input lookup, and the operator profile. The Syntax MSTest
+project links Syntax and Models.
 
 ## CORE-01 ownership
 

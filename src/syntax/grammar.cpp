@@ -134,7 +134,7 @@ Located<std::string> Grammar::import_alias()
     return identifier_value("a module alias");
 }
 
-Module parse_module(std::string_view text, std::string_view file)
+Module parse_module(std::string_view text, std::string_view file, const ModuleObserver &observe)
 {
     Grammar grammar(text, true, file);
     grammar.begin_module();
@@ -144,13 +144,28 @@ Module parse_module(std::string_view text, std::string_view file)
         if (*declaration == ModuleDeclaration::Import)
         {
             auto path = grammar.string_value();
+            if (observe.prefix)
+            {
+                observe.prefix(*declaration, path);
+            }
+
             module.emplace_back(ImportDeclaration{std::move(path), grammar.import_alias()});
         }
         else
         {
             auto name = grammar.identifier_value("a variable name");
+            if (observe.prefix)
+            {
+                observe.prefix(*declaration, name);
+            }
+
             module.emplace_back(VariableDeclaration{std::move(name), grammar.variable_initializer(),
                                                     *declaration == ModuleDeclaration::Export});
+        }
+
+        if (observe.member)
+        {
+            observe.member(module.back());
         }
     }
 

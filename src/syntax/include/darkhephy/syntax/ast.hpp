@@ -66,5 +66,6 @@ struct VariableDeclaration
     bool exported;
 };
 
-using Module = std::vector<std::variant<ImportDeclaration, VariableDeclaration>>;
+using ModuleMember = std::variant<ImportDeclaration, VariableDeclaration>;
+using Module = std::vector<ModuleMember>;
 } // namespace dh::syntax

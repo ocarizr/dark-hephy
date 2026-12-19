@@ -436,4 +436,22 @@ void Lexer::read_escape(std::string &value, SourceLocation start)
 
     value += input[offset++];
 }
+
+Located<bool> Lexer::boolean_value()
+{
+    const auto start = location();
+    if (explicit_values() && value_kind() != SourceToken::Boolean)
+    {
+        wrong_type("a boolean");
+    }
+
+    const bool enabled = remaining().starts_with("true");
+    if (!enabled && !remaining().starts_with("false"))
+    {
+        fail("expected a boolean", start);
+    }
+
+    expect(enabled ? "true" : "false");
+    return {enabled, span(start, SourceToken::Boolean)};
+}
 } // namespace dh::syntax

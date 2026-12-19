@@ -25,6 +25,7 @@ class Lexer
     [[noreturn]] void wrong_type(std::string_view expected);
     Located<std::string> identifier_value(std::string_view expected);
     Located<std::string> string_value();
+    Located<bool> boolean_value();
     Located<std::string> reference_value(std::string_view expected);
     std::string_view remaining();
     std::string word();

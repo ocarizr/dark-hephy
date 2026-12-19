@@ -1,7 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <darkhephy/syntax/lexer.hpp>
-#include <set>
+#include <functional>
 
 namespace dh::syntax
 {
@@ -16,10 +16,10 @@ enum class ModuleDeclaration
     Export,
 };
 
-template <typename Field> struct FieldSpec
+struct ModuleObserver
 {
-    Field field;
-    std::string_view spelling;
+    std::function<void(ModuleDeclaration, const Located<std::string> &)> prefix{};
+    std::function<void(const ModuleMember &)> member{};
 };
 
 enum class EntryDeclaration
@@ -53,31 +53,6 @@ class Grammar : public Lexer
     Located<Initializer> read_initializer();
     std::optional<DeclarationHead> next_entry_declaration();
 
-    template <typename Field, size_t N>
-    Field read_field(const FieldSpec<Field> (&catalog)[N], std::set<Field> &seen,
-                     bool expect_assignment = true)
-    {
-        const auto start = location();
-        const auto name = word();
-        const auto match = std::ranges::find(catalog, name, &FieldSpec<Field>::spelling);
-        if (match == std::end(catalog))
-        {
-            fail("unknown field: " + name, start);
-        }
-
-        if (!seen.insert(match->field).second)
-        {
-            fail("duplicate field: " + name, start);
-        }
-
-        if (expect_assignment)
-        {
-            expect("=");
-        }
-
-        return match->field;
-    }
-
     template <typename ReadElement> auto array_elements(ReadElement read)
     {
         std::vector<decltype(read())> elements;
@@ -102,8 +77,8 @@ class Grammar : public Lexer
     Located<std::string> import_alias();
 
   private:
-    friend Module parse_module(std::string_view text, std::string_view file);
+    friend Module parse_module(std::string_view text, std::string_view file, const ModuleObserver &observe);
 };
 
-Module parse_module(std::string_view text, std::string_view file = {});
+Module parse_module(std::string_view text, std::string_view file = {}, const ModuleObserver &observe = {});
 } // namespace dh::syntax

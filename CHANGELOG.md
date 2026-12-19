@@ -6,7 +6,7 @@ These sections track versions in source. Published builds appear in [GitHub Rele
 
 ### Changed
 
-- Share source text handling, tokenization and module syntax between the definition reader and the Syntax library.
+- Parse both definition formats and module syntax in the Syntax library. The definition reader consumes the parsed syntax and preserves existing diagnostics.
 
 ## 0.6.4
 

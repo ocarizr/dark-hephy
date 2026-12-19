@@ -1,4 +1,5 @@
 #include <CppUnitTest.h>
+#include <darkhephy/syntax/entry.hpp>
 #include <darkhephy/syntax/grammar.hpp>
 #include <stdexcept>
 
@@ -76,24 +77,14 @@ let label = "a\${literal}/${lib.absent}"
 
     TEST_METHOD(ReadsObjectFieldsAndReferenceArrayWithoutResolvingNames)
     {
-        enum class Field
-        {
-            Scenes,
-        };
-        constexpr FieldSpec<Field> fields[]{{Field::Scenes, "scenes"}};
-        Grammar grammar("format 2 {scenes=[@missing,@other]}");
-        grammar.read_edition();
-        grammar.expect("{");
-        std::set<Field> seen;
-        Assert::IsTrue(grammar.read_field(fields, seen) == Field::Scenes);
-        grammar.expect_value_delimiter("[", "a scene list");
-        const auto references =
-            grammar.array_elements([&] { return grammar.reference_value("a scene reference"); });
-        grammar.expect("}");
-        Assert::AreEqual(size_t{2}, references.size());
-        Assert::AreEqual(std::string("missing"), references[0].value);
-        Assert::IsTrue(references[1].source.token == SourceToken::Reference);
-        Assert::IsTrue(grammar.value_kind() == SourceToken::End);
+        const auto tree = parse_entry("format 2 pipeline qa { package { scenes=[@missing,@other] } }");
+        const auto &scenes = tree.declarations.at(0).children.at(0).children.at(0);
+        Assert::IsTrue(scenes.kind == EntryKind::Scenes);
+        Assert::AreEqual(size_t{2}, scenes.children.size());
+        const auto &first = *scenes.children.at(0).value;
+        Assert::AreEqual(std::string("missing"), std::get<Located<std::string>>(first.value).value);
+        Assert::IsTrue(scenes.children.at(1).value->source.token == SourceToken::Reference);
+        Assert::IsTrue(scenes.extent.token == SourceToken::Array);
     }
 
     TEST_METHOD(DistinguishesQuotedNamesAndRejectsIncompleteValues)
@@ -109,6 +100,78 @@ let label = "a\${literal}/${lib.absent}"
         Assert::ExpectException<std::invalid_argument>([] { parse_module("format 2 import \"mod.dh\" as"); });
         Assert::ExpectException<std::invalid_argument>([] { parse_module("format 2 let x = \"bad\\q\""); });
         Assert::ExpectException<std::invalid_argument>([] { parse_module("format 2 let x = 01"); });
+    }
+
+    TEST_METHOD(ParsesCompleteFormatOneEntry)
+    {
+        const auto entry = parse_entry(R"(format 1
+engine unknown { project = "Project.uproject" }
+store qa { provider = "directory" path = "drop" }
+pipeline delivery { package { configuration = "shipping" } publish { to = "qa" } })");
+        Assert::IsTrue(entry.edition == DefinitionEdition::Format1);
+        Assert::AreEqual(size_t{3}, entry.declarations.size());
+        Assert::IsTrue(entry.declarations[2].kind == EntryKind::Pipeline);
+        Assert::AreEqual(size_t{2}, entry.declarations[2].children.size());
+    }
+
+    TEST_METHOD(ParsesCompleteFormatTwoEntryWithoutBinding)
+    {
+        const auto entry = parse_entry(R"(format 2
+import "absent.dh" as library
+let selected = $library.scene
+engine unknown { project = "Project.uproject" scenes = { harbor = "/Game/Harbor" } }
+pipeline delivery { package { scenes = [@absent, $selected] boot = @absent } publish { to = @absent } })");
+        Assert::IsTrue(entry.edition == DefinitionEdition::Format2);
+        Assert::AreEqual(size_t{4}, entry.declarations.size());
+        const auto &pipeline = entry.declarations[3];
+        const auto &scenes = pipeline.children[0].children[0];
+        Assert::IsTrue(scenes.kind == EntryKind::Scenes);
+        Assert::AreEqual(size_t{2}, scenes.children.size());
+        Assert::IsTrue(scenes.children[0].value->source.token == SourceToken::Reference);
+        Assert::IsTrue(scenes.children[1].value->source.token == SourceToken::VariableReference);
+    }
+
+    TEST_METHOD(CompleteEntryTracksUtf8CrLfAndContainerSpans)
+    {
+        const std::string prefix = "\xef\xbb\xbf# \xc3\xa9\r\nformat 2\r\n";
+        const std::string body = R"(engine unknown { project = "Project.uproject" })";
+        const auto tree = parse_entry(prefix + body);
+        const auto &engine = tree.declarations.at(0);
+        Assert::IsTrue(engine.extent == SourceLocation{prefix.size() + 1, body.size(), SourceToken::Object});
+        const auto &project = *engine.children.at(0).value;
+        Assert::IsTrue(project.source ==
+                       SourceLocation{prefix.size() + body.find('"') + 1, 18, SourceToken::String});
+    }
+
+    TEST_METHOD(ParsesExtendedEntryDeclarationsWithoutDomainLookups)
+    {
+        const auto tree = parse_entry(R"(
+format 2
+engine missing { project = $unknown }
+parameter jobs { type = integer source = env("ABSENT") default = 1 }
+environment studio { extends = @missing tool sdk { version = $unknown } }
+content_policy qa { restricted_paths = ["/Game/Private"] editor_content = block }
+secret_store vault { provider = unknown }
+secret token { store = @unknown }
+store remote { provider = http endpoint = "https://example.invalid"
+               method = post body = { tag = $unknown } headers = { "X-Test" = "ok" } }
+pipeline package_qa { environment = @studio consume_secret { input = @token } }
+)");
+        Assert::AreEqual(size_t{8}, tree.declarations.size());
+        Assert::IsTrue(tree.declarations[1].children[1].kind == EntryKind::Source);
+        Assert::IsTrue(tree.declarations[2].children[1].kind == EntryKind::Tool);
+        Assert::IsTrue(tree.declarations[3].children[0].extent.token == SourceToken::Array);
+        Assert::IsTrue(tree.declarations[6].children[3].children[0].kind == EntryKind::Property);
+        Assert::IsTrue(tree.declarations[7].children[1].operation == Operation::ConsumeSecret);
+    }
+
+    TEST_METHOD(RejectsIncompleteOrMalformedEntryBodies)
+    {
+        Assert::ExpectException<std::invalid_argument>([] { parse_entry("format 1 engine unreal"); });
+        Assert::ExpectException<std::invalid_argument>(
+            [] { parse_entry("format 2 engine unreal { project = @missing }"); });
+        Assert::ExpectException<std::invalid_argument>(
+            [] { parse_entry("format 2 pipeline delivery { package { scenes = [@missing,] } }"); });
     }
 
     TEST_METHOD(RejectsAJoinedEditionKeyword)

@@ -113,6 +113,13 @@
     <NativeSource Include="../src/environment.cpp" Owner="environment" />
     <NativeSource Include="../tests/environment_test.cpp" Owner="environment_test" />
     <NativeSource Include="../tests/syntax_test.cpp" Owner="syntax_test" />
+    <NativeSource Include="../src/syntax/entry.cpp" Owner="syntax" />
+    <NativeSource Include="../src/syntax/entry_resources.cpp" Owner="syntax" />
+    <NativeSource Include="../src/syntax/entry_steps.cpp" Owner="syntax" />
+    <NativeSource Include="../src/syntax/entry_values.cpp" Owner="syntax" />
+    <NativeSource Include="../src/language_entry.cpp" Owner="language" />
+    <NativeSource Include="../src/language_entry_resources.cpp" Owner="language" />
+    <NativeSource Include="../src/language_entry_steps.cpp" Owner="language" />
     <NativeSource Include="../src/syntax/grammar.cpp" Owner="syntax" />
     <NativeSource Include="../src/syntax/lexer.cpp" Owner="syntax" />
     <NativeSource Include="../src/syntax/source_text.cpp" Owner="syntax" />
@@ -162,6 +169,10 @@
     <NativeHeader Include="../src/environment_identity.hpp" Owner="environment" Public="true" />
     <NativeHeader Include="../src/environment.hpp" Owner="environment" Public="true" />
     <NativeHeader Include="../src/syntax/include/darkhephy/syntax/ast.hpp" Owner="syntax" Public="true" />
+    <NativeHeader Include="../src/syntax/include/darkhephy/syntax/entry.hpp" Owner="syntax" Public="true" />
+    <NativeHeader Include="../src/syntax/entry_parser.hpp" Owner="syntax" />
+    <NativeHeader Include="../src/language_entry.hpp" Owner="language" />
+    <NativeHeader Include="../src/language_entry_projection.hpp" Owner="language" />
     <NativeHeader Include="../src/syntax/include/darkhephy/syntax/grammar.hpp" Owner="syntax" Public="true" />
     <NativeHeader Include="../src/syntax/include/darkhephy/syntax/lexer.hpp" Owner="syntax" Public="true" />
     <NativeHeader Include="../src/models/include/darkhephy/models/utf8.hpp" Owner="models" Public="true" />
