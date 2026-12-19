@@ -1,11 +1,12 @@
 #pragma once
+#include <darkhephy/platform_contracts/process.hpp>
 
 #include "cli_publication.hpp"
-#include "unreal_detail.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <exception>
+#include <vector>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -104,7 +105,7 @@ inline SecretInvocation secret_invocation(const OperatorProfile &profile, const 
 
 inline int consume_secret(const OperatorProfile &profile, const fs::path &definition,
                           std::string_view workflow, size_t index, const SecretBinding &binding,
-                          const UnrealProcessContext &context)
+                          const platform::ProcessContext &context)
 {
     const auto invocation = secret_invocation(profile, definition, workflow, index, binding);
     const auto &grant = invocation.grant;
@@ -129,11 +130,23 @@ inline int consume_secret(const OperatorProfile &profile, const fs::path &defini
 #ifdef _WIN32
         working_directory = invocation.worker.parent_path();
 #endif
-        status = unreal_detail::launch(
-            invocation.python,
-            {"-I", "-B", path_utf8(invocation.worker), std::string(secret_provider_name(binding.provider)),
-             grant.scope, grant.identifier, grant.version, grant.identity, path_utf8(*consumer)},
-            {{}, context.cancelled}, {}, 0, working_directory, {}, unreal_detail::ProcessOutput::Discard);
+        const std::vector<std::string> arguments{"-I",
+                                                 "-B",
+                                                 path_utf8(invocation.worker),
+                                                 std::string(secret_provider_name(binding.provider)),
+                                                 grant.scope,
+                                                 grant.identifier,
+                                                 grant.version,
+                                                 grant.identity,
+                                                 path_utf8(*consumer)};
+        status = platform::run_process({invocation.python,
+                                        arguments,
+                                        {{}, context.cancelled},
+                                        {},
+                                        working_directory,
+                                        {},
+                                        {},
+                                        platform::ProcessOutput::Discard});
     }
     catch (const std::exception &)
     {
@@ -223,19 +236,30 @@ class SmbLogon
 
 inline void private_credential(const SecretInvocation &invocation, SecretProvider provider,
                                std::string_view mode, PrivateCredentialResponse &response,
-                               const UnrealProcessContext &context)
+                               const platform::ProcessContext &context)
 {
     const auto &grant = invocation.grant;
     try
     {
         constexpr unsigned secret_timeout_ms = 60000;
-        const int status = unreal_detail::launch(
-            invocation.python,
-            {"-I", "-B", path_utf8(invocation.worker), std::string(mode),
-             std::string(secret_provider_name(provider)), grant.scope, grant.identifier, grant.version,
-             grant.identity},
-            {{}, context.cancelled}, {}, secret_timeout_ms, invocation.worker.parent_path(), {},
-            unreal_detail::ProcessOutput::Discard, std::as_writable_bytes(std::span(response.value)));
+        const std::vector<std::string> arguments{"-I",
+                                                 "-B",
+                                                 path_utf8(invocation.worker),
+                                                 std::string(mode),
+                                                 std::string(secret_provider_name(provider)),
+                                                 grant.scope,
+                                                 grant.identifier,
+                                                 grant.version,
+                                                 grant.identity};
+        const int status = platform::run_process({invocation.python,
+                                                  arguments,
+                                                  {{}, context.cancelled},
+                                                  {},
+                                                  invocation.worker.parent_path(),
+                                                  std::chrono::milliseconds(secret_timeout_ms),
+                                                  {},
+                                                  platform::ProcessOutput::Discard,
+                                                  std::as_writable_bytes(std::span(response.value))});
         if (status != 0)
         {
             throw std::runtime_error(secret_unavailable);
@@ -254,7 +278,7 @@ inline void private_credential(const SecretInvocation &invocation, SecretProvide
 
 inline SmbLogon logon_smb(const OperatorProfile &profile, const fs::path &definition,
                           std::string_view workflow, size_t index, const SecretBinding &binding,
-                          const UnrealProcessContext &context)
+                          const platform::ProcessContext &context)
 {
     const auto invocation = secret_invocation(profile, definition, workflow, index, binding);
     const auto &grant = invocation.grant;

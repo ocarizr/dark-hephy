@@ -26,11 +26,7 @@ int compile(const UnrealTools &tools, const ResolvedStep &step, HostTarget host,
             const std::filesystem::path &project, const std::filesystem::path &output,
             const UnrealProcessContext &process);
 std::vector<std::filesystem::path> bundled_dotnet_hosts(const std::filesystem::path &root, HostTarget host);
-enum class ProcessOutput
-{
-    Inherit,
-    Discard,
-};
+using platform::ProcessOutput;
 
 int launch(const std::filesystem::path &exe, const std::vector<std::string> &args,
            const UnrealProcessContext &context, const std::filesystem::path &log = {},

@@ -1,21 +1,18 @@
 #include "perforce_source.hpp"
 #include "artifacts.hpp"
 #include "paths.hpp"
-#include "unreal_detail.hpp"
 #include "unreal_target_metadata.hpp"
 #include <algorithm>
 #include <charconv>
-#include <cstdlib>
+#include <cstring>
+#include <darkhephy/platform_contracts/files.hpp>
+#include <darkhephy/platform_contracts/process.hpp>
 #include <fstream>
 #include <ranges>
 #include <regex>
 #include <set>
 #include <sstream>
 #include <stdexcept>
-#ifdef _WIN32
-#define NOMINMAX
-#include <Windows.h>
-#endif
 
 namespace dh::source_control
 {
@@ -230,10 +227,9 @@ namespace
 constexpr auto source_binding = "DARKHEPHY_SOURCE";
 constexpr auto workspace_setting = "DARKHEPHY_P4_ROOT";
 
-std::string_view setting(const char *name)
+std::string setting(const char *name)
 {
-    const auto *value = std::getenv(name);
-    return value ? value : "";
+    return platform::environment_value(name).value_or("");
 }
 
 bool in_workspace(const fs::path &path)
@@ -467,7 +463,8 @@ bool opposite_update_path(std::string_view destination, std::string_view candida
 std::set<std::string, std::less<>> reviewed_publisher_paths(std::string_view destination)
 {
     std::set<std::string, std::less<>> result{std::string(destination)};
-    auto configured = setting("DARKHEPHY_P4_PUBLISH_ADDITIONAL_PATHS");
+    const auto additional = setting("DARKHEPHY_P4_PUBLISH_ADDITIONAL_PATHS");
+    std::string_view configured(additional);
     if (configured.empty())
     {
         return result;
@@ -526,8 +523,8 @@ class Client
         const auto tickets =
             external_file(root, setting(destination.empty() ? "P4TICKETS" : "DARKHEPHY_P4_PUBLISH_TICKETS"));
         if (!destination.empty() &&
-            (_stricmp(name.c_str(), std::string(setting("P4CLIENT")).c_str()) == 0 ||
-             _stricmp(user.c_str(), std::string(setting("P4USER")).c_str()) == 0 || in_workspace(root) ||
+            (_stricmp(name.c_str(), setting("P4CLIENT").c_str()) == 0 ||
+             _stricmp(user.c_str(), setting("P4USER").c_str()) == 0 || in_workspace(root) ||
              artifacts::contains_physical_path(root, fs::canonical(from_utf8(setting(workspace_setting)))) ||
              in_workspace(exe) || in_workspace(tickets) ||
              fs::equivalent(tickets, from_utf8(setting("P4TICKETS")))))
@@ -708,8 +705,10 @@ class Client
         {
             const auto timeout =
                 capacity == inventory_limit ? inventory_timeout_ms : small_command_timeout_ms;
-            exit_code = unreal_detail::launch(exe, args, process, {}, timeout, exe.parent_path(), {},
-                                              unreal_detail::ProcessOutput::Discard, contents, allow_empty);
+            auto invocation = request(args, timeout);
+            invocation.private_response = contents;
+            invocation.allow_empty_response = allow_empty;
+            exit_code = platform::run_process(invocation);
         }
         catch (const std::runtime_error &)
         {
@@ -739,8 +738,9 @@ class Client
     {
         std::vector<std::string> args{"-p", port, "-u", user, "-c", name};
         args.insert(args.end(), command.begin(), command.end());
-        if (unreal_detail::launch(exe, args, process, {}, timeout, exe.parent_path(), {},
-                                  unreal_detail::ProcessOutput::Discard, {}, false, input) != 0)
+        auto invocation = request(args, timeout);
+        invocation.private_input = input;
+        if (platform::run_process(invocation) != 0)
         {
             throw EvidenceError("Perforce " + command.front() + " failed or its result is unknown");
         }
@@ -758,10 +758,23 @@ class Client
     }
 
     fs::path root;
+
+    platform::ProcessRequest request(const std::vector<std::string> &arguments, unsigned timeout) const
+    {
+        return {exe,
+                arguments,
+                process,
+                {},
+                exe.parent_path(),
+                std::chrono::milliseconds(timeout),
+                {},
+                platform::ProcessOutput::Discard};
+    }
+
     fs::path exe;
     fs::path publication_file;
     std::string port, name, user, stream;
-    UnrealProcessContext process;
+    platform::ProcessContext process;
 };
 
 struct Scope
@@ -1645,30 +1658,17 @@ std::string publication_receipt(const std::string &path, Head head, const Archiv
            ",\"reused\":" + (reused ? "true" : "false") + "}\n";
 }
 
-class PublisherLock
+std::unique_ptr<platform::ExclusiveFileLock> lock_publisher(const fs::path &root)
 {
-  public:
-    explicit PublisherLock(const fs::path &root)
-        : handle(CreateFileW((root / ".darkhephy-publisher.lock").c_str(), GENERIC_READ, 0, nullptr,
-                             OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr))
+    std::error_code error;
+    auto lock = platform::ExclusiveFileLock::try_open(root / ".darkhephy-publisher.lock", error);
+    if (!lock)
     {
-        if (handle == INVALID_HANDLE_VALUE)
-        {
-            fail("Perforce publisher client is already in use");
-        }
+        fail("Perforce publisher client is already in use");
     }
 
-    ~PublisherLock()
-    {
-        CloseHandle(handle);
-    }
-
-    PublisherLock(const PublisherLock &) = delete;
-    PublisherLock &operator=(const PublisherLock &) = delete;
-
-  private:
-    HANDLE handle;
-};
+    return lock;
+}
 
 std::string_view description_line(std::string_view text)
 {
@@ -1804,7 +1804,7 @@ std::string publish_archive(std::string_view depot_path, const artifacts::ZipExp
 #ifdef _WIN32
     validate_archive_publication_grant(depot_path, scratch);
     const Client client(depot_path);
-    const PublisherLock lock(client.root);
+    const auto lock = lock_publisher(client.root);
     const std::string path(depot_path);
     const auto &local = client.publication_file;
     if (archive.path.filename() != local.filename() ||

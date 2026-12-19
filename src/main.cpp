@@ -12,11 +12,12 @@
 #include "workflow.hpp"
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <chrono>
-#include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <darkhephy/platform_contracts/effects.hpp>
+#include <darkhephy/platform_contracts/files.hpp>
+#include <darkhephy/platform_contracts/process.hpp>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -27,7 +28,6 @@
 #define NOMINMAX
 #include <fcntl.h>
 #include <io.h>
-#include <windows.h>
 #endif
 
 namespace fs = std::filesystem;
@@ -1553,53 +1553,8 @@ int doctor_workflow(const ResolvedPlan &plan, const Destinations &destinations, 
     return status;
 }
 
-#ifdef _WIN32
-std::atomic_bool run_cancelled{false};
-
-BOOL WINAPI cancel_run(DWORD event)
-{
-    if (event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT)
-    {
-        run_cancelled.store(true, std::memory_order_relaxed);
-        return TRUE;
-    }
-
-    return FALSE;
-}
-
-bool cancellation_requested()
-{
-    return run_cancelled.load(std::memory_order_relaxed);
-}
-
-void watch_cancellation()
-{
-    if (!SetConsoleCtrlHandler(cancel_run, TRUE))
-    {
-        throw std::runtime_error("Could not enable run cancellation");
-    }
-}
-#else
-volatile std::sig_atomic_t run_cancelled = 0;
-
-void cancel_run(int)
-{
-    run_cancelled = 1;
-}
-
-bool cancellation_requested()
-{
-    return run_cancelled != 0;
-}
-
-void watch_cancellation()
-{
-    if (std::signal(SIGINT, cancel_run) == SIG_ERR || std::signal(SIGTERM, cancel_run) == SIG_ERR)
-    {
-        throw std::runtime_error("Could not enable run cancellation");
-    }
-}
-#endif
+using platform::cancellation_requested;
+using platform::watch_cancellation;
 
 void stop_if_cancelled()
 {
@@ -2295,7 +2250,7 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
         }
     }
 
-    const auto id = std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
+    const auto id = std::to_string(platform::WallClock::now().time_since_epoch().count());
     const bool perforce_package = std::ranges::any_of(
         plan.steps(), [](const auto &step) { return step.package.perforce_source.has_value(); });
     const auto default_parent = perforce_package ? fs::temp_directory_path() : o.file.parent_path();
@@ -2854,73 +2809,12 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
 
 std::optional<std::string> public_environment(std::string_view name)
 {
-#ifdef _WIN32
-    const auto key = from_utf8(name).wstring();
-    for (;;)
-    {
-        SetLastError(ERROR_SUCCESS);
-        const auto size = GetEnvironmentVariableW(key.c_str(), nullptr, 0);
-        if (size == 0)
-        {
-            const auto error = GetLastError();
-            if (error == ERROR_ENVVAR_NOT_FOUND)
-            {
-                return {};
-            }
-
-            if (error == ERROR_SUCCESS)
-            {
-                return std::string{};
-            }
-
-            throw std::runtime_error("Cannot read public environment input");
-        }
-
-        std::wstring text(size, L'\0');
-        SetLastError(ERROR_SUCCESS);
-        const auto length = GetEnvironmentVariableW(key.c_str(), text.data(), size);
-        if (length == 0)
-        {
-            const auto error = GetLastError();
-            if (error == ERROR_ENVVAR_NOT_FOUND)
-            {
-                return {};
-            }
-
-            if (error != ERROR_SUCCESS)
-            {
-                throw std::runtime_error("Cannot read public environment input");
-            }
-        }
-
-        if (length < size)
-        {
-            text.resize(length);
-            return path_utf8(text);
-        }
-    }
-#else
-    if (const auto *text = std::getenv(std::string(name).c_str()))
-    {
-        return std::string(text);
-    }
-
-    return {};
-#endif
+    return platform::environment_value(name);
 }
 
 std::string read_ugs_config(const fs::path &path)
 {
-    std::ifstream input(path, std::ios::binary);
-    if (!input)
-    {
-        throw std::runtime_error("Cannot open the UGS configuration");
-    }
-
-    input.exceptions(std::ios::badbit);
-    std::ostringstream contents;
-    contents << input.rdbuf();
-    return contents.str();
+    return platform::read_file(path, "Cannot open the UGS configuration");
 }
 
 void ugs_config(const Options &o)

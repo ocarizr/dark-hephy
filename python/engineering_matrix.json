@@ -260,6 +260,8 @@
     "content_policy_test": "content_policy",
     "environment_test": "environment",
     "language_test": "language",
+    "platform_fixture": "platform_services",
+    "platform_services_test": "platform_services",
     "provisioning_fixture": "provisioning",
     "provisioning_managed_test": "provisioning",
     "provisioning_staged_test": "provisioning",

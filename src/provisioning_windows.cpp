@@ -1,3 +1,4 @@
+#include <darkhephy/platform_contracts/effects.hpp>
 #ifdef _WIN32
 #include "artifacts.hpp"
 #include "dependency_inspection.hpp"
@@ -101,7 +102,7 @@ class DirectoryPins
 
 Handle acquire(const fs::path &path, const Cancellation &stop)
 {
-    const auto deadline = std::chrono::steady_clock::now() + lock_timeout;
+    const auto deadline = platform::MonotonicClock::now() + lock_timeout;
     for (;;)
     {
         detail::check_cancellation(stop);
@@ -126,7 +127,7 @@ Handle acquire(const fs::path &path, const Cancellation &stop)
             windows_error("Cannot open provisioning lock", path, error);
         }
 
-        if (std::chrono::steady_clock::now() >= deadline)
+        if (platform::MonotonicClock::now() >= deadline)
         {
             throw Error(Failure::Conflict, "Timed out waiting for provisioning lock: " + path_utf8(path));
         }
@@ -523,10 +524,10 @@ Outcome prepare(const Action &action, const fs::path &root, const Grants &grants
         verify(current, staged);
         write_record(staged / detail::receipt_filename, receipt(current, tree));
         detail::check_cancellation(stop);
-        if (!MoveFileExW(staged.c_str(), current.destination.c_str(), MOVEFILE_WRITE_THROUGH))
+        if (const auto error = platform::move_file(staged, current.destination, false))
         {
-            windows_error("Cannot publish verified dependency without replacing existing data",
-                          current.destination);
+            throw fs::filesystem_error("Cannot publish verified dependency without replacing existing data",
+                                       current.destination, error);
         }
 
         reclaim_committed_workspace(workspace);

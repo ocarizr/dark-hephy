@@ -1,3 +1,5 @@
+#include <darkhephy/platform_contracts/effects.hpp>
+#include <darkhephy/platform_contracts/process.hpp>
 #if defined(_WIN32) && defined(_M_X64)
 #include "artifacts.hpp"
 #include "dependency_inspection.hpp"
@@ -8,8 +10,6 @@
 #include <array>
 #include <bcrypt.h>
 #include <bit>
-#include <chrono>
-#include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <memory>
@@ -517,26 +517,6 @@ class InstallerScratch
     fs::path path;
 };
 
-std::wstring quote_argument(const std::wstring &value)
-{
-    std::wstring quoted = L"\"";
-    size_t slash_count = 0;
-    for (const auto character : value)
-    {
-        if (character == L'\\')
-        {
-            ++slash_count;
-            continue;
-        }
-
-        quoted.append(character == L'"' ? 2 * slash_count + 1 : slash_count, L'\\');
-        quoted += character;
-        slash_count = 0;
-    }
-
-    return quoted.append(2 * slash_count, L'\\') + L"\"";
-}
-
 std::wstring windows_folder(int folder)
 {
     wchar_t path[MAX_PATH]{};
@@ -682,10 +662,10 @@ void stop_tree(HANDLE job)
         win_error("Cannot terminate the managed installer process tree");
     }
 
-    const auto deadline = std::chrono::steady_clock::now() + stop_timeout;
+    const auto deadline = platform::MonotonicClock::now() + stop_timeout;
     while (active_processes(job))
     {
-        if (std::chrono::steady_clock::now() >= deadline)
+        if (platform::MonotonicClock::now() >= deadline)
         {
             throw Error(Failure::Unavailable,
                         "Timed out waiting for the stopped installer tree. Inspect the worker");
@@ -808,7 +788,7 @@ MachineInstallResult detail::run_machine_installer(const MachineInstallRecipe &r
     startup.lpAttributeList = attributes.list;
     PROCESS_INFORMATION created{};
     const auto &file = recipe.payload.file;
-    auto command = quote_argument(file.wstring());
+    auto command = platform::quote_windows_argument(file.wstring());
     for (const auto &arg : recipe.arguments)
     {
         if (arg.find('\0') != std::string::npos)
@@ -816,7 +796,7 @@ MachineInstallResult detail::run_machine_installer(const MachineInstallRecipe &r
             throw Error(Failure::Denied, "Managed installer arguments cannot contain NUL");
         }
 
-        command += L' ' + quote_argument(from_utf8(arg).wstring());
+        command += L' ' + platform::quote_windows_argument(from_utf8(arg).wstring());
     }
 
     auto environment = installer_environment(scratch);
@@ -842,7 +822,7 @@ MachineInstallResult detail::run_machine_installer(const MachineInstallRecipe &r
     CloseHandle(created.hThread);
 
     writer.reset();
-    const auto deadline = std::chrono::steady_clock::now() + machine_timeout;
+    const auto deadline = platform::MonotonicClock::now() + machine_timeout;
     MachineInstallResult result{MachineInstallOutcome::Failed};
     bool truncated = false;
     try
@@ -874,7 +854,7 @@ MachineInstallResult detail::run_machine_installer(const MachineInstallRecipe &r
             }
 
             const bool cancelled = stop && stop();
-            if (cancelled || std::chrono::steady_clock::now() >= deadline)
+            if (cancelled || platform::MonotonicClock::now() >= deadline)
             {
                 stop_tree(job.get());
                 result.outcome = cancelled ? MachineInstallOutcome::Cancelled : MachineInstallOutcome::Failed;

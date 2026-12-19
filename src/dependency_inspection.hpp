@@ -1,6 +1,7 @@
 #pragma once
 
 #include "environment.hpp"
+#include <darkhephy/platform_contracts/effects.hpp>
 #include <filesystem>
 
 namespace dh
@@ -13,13 +14,8 @@ inline constexpr auto custom_tool_executable = "bin/tool";
 #endif
 
 #ifdef _WIN32
-enum class WindowsExecutable
-{
-    X86,
-    X64
-};
-
-std::optional<WindowsExecutable> windows_executable(const std::filesystem::path &path);
+using platform::windows_executable;
+using platform::WindowsExecutable;
 #endif
 
 std::filesystem::path worker_dependency_root();

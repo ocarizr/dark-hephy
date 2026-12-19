@@ -1,0 +1,178 @@
+#ifdef _WIN32
+#include "windows_handle.hpp"
+#include <atomic>
+#include <darkhephy/platform_contracts/effects.hpp>
+#include <darkhephy/platform_contracts/files.hpp>
+#include <darkhephy/platform_contracts/paths.hpp>
+#include <darkhephy/platform_contracts/process.hpp>
+#include <fstream>
+#include <stdexcept>
+
+namespace dh::platform
+{
+namespace
+{
+std::atomic_bool cancelled{false};
+
+BOOL WINAPI cancel(DWORD event)
+{
+    if (event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT)
+    {
+        cancelled.store(true, std::memory_order_relaxed);
+        return TRUE;
+    }
+
+    return FALSE;
+}
+} // namespace
+
+void watch_cancellation()
+{
+    if (!SetConsoleCtrlHandler(cancel, TRUE))
+    {
+        throw std::runtime_error("Could not enable run cancellation");
+    }
+}
+
+bool cancellation_requested() noexcept
+{
+    return cancelled.load(std::memory_order_relaxed);
+}
+
+std::optional<std::string> environment_value(std::string_view name)
+{
+    const auto key = from_utf8(name).wstring();
+    for (DWORD size = 256;;)
+    {
+        std::wstring value(size, L'\0');
+        SetLastError(ERROR_SUCCESS);
+        const auto length = GetEnvironmentVariableW(key.c_str(), value.data(), size);
+        if (!length)
+        {
+            const auto error = GetLastError();
+            if (error == ERROR_ENVVAR_NOT_FOUND)
+            {
+                return {};
+            }
+
+            if (error != ERROR_SUCCESS)
+            {
+                throw std::runtime_error("Cannot read public environment input");
+            }
+        }
+
+        if (length < size)
+        {
+            value.resize(length);
+            return path_utf8(value);
+        }
+
+        size = length;
+    }
+}
+
+std::filesystem::path native_path_for_io(const std::filesystem::path &path)
+{
+    auto native = std::filesystem::path(path).make_preferred().native();
+    if (native.starts_with(L"\\\\"))
+    {
+        return L"\\\\?\\UNC\\" + native.substr(2);
+    }
+
+    return L"\\\\?\\" + native;
+}
+
+namespace
+{
+bool read_executable_header(std::ifstream &executable, IMAGE_FILE_HEADER &file, WORD &format)
+{
+    DWORD signature{};
+    return executable.read(reinterpret_cast<char *>(&signature), sizeof signature) &&
+           executable.read(reinterpret_cast<char *>(&file), sizeof file) &&
+           executable.read(reinterpret_cast<char *>(&format), sizeof format) &&
+           signature == IMAGE_NT_SIGNATURE && (file.Characteristics & IMAGE_FILE_EXECUTABLE_IMAGE) &&
+           !(file.Characteristics & IMAGE_FILE_DLL) && file.NumberOfSections;
+}
+} // namespace
+
+std::optional<WindowsExecutable> windows_executable(const std::filesystem::path &path)
+{
+    std::ifstream executable(path, std::ios::binary);
+    IMAGE_DOS_HEADER dos{};
+    IMAGE_FILE_HEADER file{};
+    WORD format{};
+    if (!executable.read(reinterpret_cast<char *>(&dos), sizeof dos) || dos.e_magic != IMAGE_DOS_SIGNATURE ||
+        dos.e_lfanew < static_cast<LONG>(sizeof dos))
+    {
+        return {};
+    }
+
+    executable.seekg(dos.e_lfanew);
+    if (!read_executable_header(executable, file, format))
+    {
+        return {};
+    }
+
+    if (file.Machine == IMAGE_FILE_MACHINE_AMD64 && format == IMAGE_NT_OPTIONAL_HDR64_MAGIC &&
+        file.SizeOfOptionalHeader >= sizeof(IMAGE_OPTIONAL_HEADER64))
+    {
+        return WindowsExecutable::X64;
+    }
+
+    if (file.Machine == IMAGE_FILE_MACHINE_I386 && format == IMAGE_NT_OPTIONAL_HDR32_MAGIC &&
+        file.SizeOfOptionalHeader >= sizeof(IMAGE_OPTIONAL_HEADER32))
+    {
+        return WindowsExecutable::X86;
+    }
+
+    return {};
+}
+
+bool executable_file(const std::filesystem::path &path)
+{
+    DWORD type{};
+    return GetBinaryTypeW(std::filesystem::path(path).make_preferred().c_str(), &type) &&
+           (type == SCS_32BIT_BINARY || type == SCS_64BIT_BINARY);
+}
+
+std::error_code move_file(const std::filesystem::path &from, const std::filesystem::path &to, bool replace)
+{
+    const DWORD flags = MOVEFILE_WRITE_THROUGH | (replace ? MOVEFILE_REPLACE_EXISTING : 0);
+    if (MoveFileExW(from.c_str(), to.c_str(), flags))
+    {
+        return {};
+    }
+
+    return {static_cast<int>(GetLastError()), std::system_category()};
+}
+
+// This capability uses a sharing-denied open on Windows. It never deletes the lock file.
+struct ExclusiveFileLock::State
+{
+    windows::Handle file;
+};
+
+ExclusiveFileLock::ExclusiveFileLock(std::unique_ptr<State> state) : state_(std::move(state))
+{
+}
+
+ExclusiveFileLock::~ExclusiveFileLock() = default;
+
+std::unique_ptr<ExclusiveFileLock> ExclusiveFileLock::try_open(const std::filesystem::path &path,
+                                                               std::error_code &error)
+{
+    auto file =
+        windows::own_handle(CreateFileW(path.c_str(), GENERIC_READ, 0, nullptr, OPEN_ALWAYS,
+                                        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    if (!file)
+    {
+        error = {static_cast<int>(GetLastError()), std::system_category()};
+        return {};
+    }
+
+    error.clear();
+    auto state = std::make_unique<State>(State{std::move(file)});
+    return std::unique_ptr<ExclusiveFileLock>(new ExclusiveFileLock(std::move(state)));
+}
+} // namespace dh::platform
+#endif
