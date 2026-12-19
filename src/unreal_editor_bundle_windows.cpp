@@ -176,7 +176,9 @@ std::string graph(const ResolvedBuild &editor, const ResolvedEditorBundle &bundl
     return result;
 }
 
-bool payload_path(const fs::path &path, const fs::path &project_dir)
+} // namespace
+
+bool ugs_editor_payload_path(const fs::path &path, const fs::path &project_dir)
 {
     const auto relative = lower(path_key(path));
     const auto extension = lower(utf8(path.extension()));
@@ -236,9 +238,13 @@ bool payload_path(const fs::path &path, const fs::path &project_dir)
     const bool python_path = relative.starts_with("engine/binaries/thirdparty/python3/");
     const bool python_runtime = python_path && std::ranges::find(python_runtime_extensions, extension) !=
                                                    std::end(python_runtime_extensions);
+    const bool python_plugin =
+        extension == ".py" &&
+        relative.starts_with("engine/plugins/experimental/pythonscriptplugin/content/python/");
     const bool standalone_shader = relative.starts_with("engine/shaders/standalonerenderer/") &&
                                    (extension == ".hlsl" || extension == ".glsl");
-    if (!python_runtime && !standalone_shader && std::ranges::find(allowed, extension) == std::end(allowed))
+    if (!python_runtime && !python_plugin && !standalone_shader &&
+        std::ranges::find(allowed, extension) == std::end(allowed))
     {
         return false;
     }
@@ -275,6 +281,8 @@ bool payload_path(const fs::path &path, const fs::path &project_dir)
            relative.starts_with(project + "content/slate/");
 }
 
+namespace
+{
 std::string_view required_string(const metadata::Fields &fields, std::string_view key)
 {
     const auto value = metadata::json_string(fields, key);
@@ -442,7 +450,7 @@ void collect_content(const fs::path &root, const fs::path &work, const fs::path 
         checkpoint();
         check_path(work, entry.path());
         const auto relative = entry.path().lexically_relative(work);
-        if (entry.is_regular_file() && payload_path(relative, project_dir))
+        if (entry.is_regular_file() && ugs_editor_payload_path(relative, project_dir))
         {
             copy_runtime_file(root, work, stage, relative, checkpoint);
         }
@@ -496,15 +504,21 @@ void collect_runtime(const fs::path &root, const fs::path &work, const fs::path 
             continue;
         }
 
-        if (!payload_path(relative, project_dir))
+        if (!ugs_editor_payload_path(relative, project_dir))
         {
             throw std::runtime_error("Unrecognized Unreal runtime dependency for the UGS payload");
         }
 
         copy_runtime_file(root, work, stage, relative, checkpoint);
-        if (relative.extension() == ".uplugin")
+        if (extension == ".uplugin")
         {
-            collect_content(root, work, stage, relative.parent_path() / "Content", project_dir, checkpoint);
+            const auto content = relative.parent_path() / "Content";
+            if (path == "engine/plugins/experimental/pythonscriptplugin/pythonscriptplugin.uplugin")
+            {
+                require_binary(work, content / "Python/_unreal_content_lifecycle.py");
+            }
+
+            collect_content(root, work, stage, content, project_dir, checkpoint);
         }
     }
 }
@@ -619,7 +633,7 @@ class EditorBundleVerification
             }
 
             const auto path = entry.path().lexically_relative(stage);
-            if (!entry.is_regular_file() || !payload_path(path, project_dir))
+            if (!entry.is_regular_file() || !ugs_editor_payload_path(path, project_dir))
             {
                 throw std::runtime_error("UGS staging contains a private, symbolic or unsupported product");
             }
@@ -734,7 +748,7 @@ std::pair<artifacts::ZipExport, artifacts::ArchiveVersion> resume_ugs_editor(
         checkpoint();
         const auto path = required_string(row, "path");
         const auto local = from_utf8(path);
-        if (!payload_path(local, project_dir) ||
+        if (!ugs_editor_payload_path(local, project_dir) ||
             (path != "Engine/Build/Build.version" && fs::exists(root / local)) ||
             !files
                  .emplace(path, artifacts::FileEvidence{receipt_number(row, "bytes"),
