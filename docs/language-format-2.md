@@ -247,7 +247,7 @@ JSON plans and named doctor reports show the stem in `package.name` and `publish
 
 ### Export a verified package as ZIP
 
-Set `archive = zip` in a format 2 package with `strict = true` and explicit scenes. The [interpolated drop example](../examples/interpolated-drop/Build.dh) requests the export and publishes the staged files to a directory store. Either action can be used on its own. The usual Win64 legacy Pak qualification applies, including any requested boot check.
+Set `archive = zip` in a format 2 package with `strict = true` and explicit scenes. The [interpolated drop example](../examples/interpolated-drop/Build.dh) requests the export and publishes the staged files to a directory store. Either action can be used on its own. The [Win64 strict package matrix](content-qualification-acceptance.md#live-package-matrix) covers both Pak and IoStore on UE 5.9.0. Boot has its own eligibility checks.
 
 `plan --json` and named `doctor --json` show `package.archive.format` and `package.archive.path`. That path is relative to the package step. With an output directory of `run`, the first package in the interpolated example with build number 42 writes `run/step-1/exports/Harbor-Win64-Development-42.zip`. The run prints an `export_zip` JSON event with the package step, full path, archive bytes, archive SHA-256 and original content SHA-256. [Verified ZIP exports](providers.md#verified-zip-exports)
 
@@ -264,7 +264,7 @@ A valid entry file contains exactly one engine and may contain any number of sto
 | `engine <provider>` | Required bare registered engine adapter ID. The shipped CLI registers `unreal`. | Same spelling. |
 | `engine.project` | Required nonempty string. Relative project paths resolve from the definition directory. | Same spelling. |
 | `engine.scenes` | Optional object. Each key declares a scene alias and each value is a quoted adapter asset ID. | Same spelling. Omitted or empty gives no aliases. |
-| `store <name>.provider` | Required bare registered store provider ID. The shipped CLI recognizes `directory`. | Quoted `"directory"`. |
+| `store <name>.provider` | Required bare registered store provider ID. The shipped CLI recognizes `directory` and `http` for packages. UGS uses [dedicated Perforce publication steps](ugs-perforce-publication.md). | Quoted `"directory"`. |
 | `store <name>.path` | Required nonempty string for `directory`. Relative paths resolve from the definition directory. | Same spelling. Operator policy still governs allowed destinations. |
 | `store <name>.transfer` | Optional bare `copy` (default) or `move` for verified ZIP publication. | Unavailable. |
 | `store <name>.latest` | Optional boolean literal. `true` advances the shared folder's latest pointer for new verified ZIP drops. Defaults to `false`. | Unavailable. |
@@ -292,13 +292,15 @@ The catalog below covers the shipped user-pipeline operations. The type column s
 | `package.scenes` | Optional ordered, nonempty array of distinct scene references. | Array of quoted scene aliases. Omitted delegates selection to project settings. |
 | `package.boot` | Optional scene reference that must also occur in this package's explicit `scenes` array. | Quoted scene alias. Omitted leaves the boot map unoverridden. |
 | `package.strict` | Optional boolean. `true` requires explicit `scenes` and requests verification. | Same spelling. Omitted requests no strict verification. |
+| `package.container` | Optional bare `project`, `pak` or `iostore`. The default respects project settings. | Unavailable. |
+| `package.content_policy` | Optional named policy reference or typed policy input. Requires strict package verification and explicit scenes. | Unavailable. |
 | `package.archive` | Optional literal `zip` in format 2. Requires `strict = true` and the usual strict package eligibility. | Omitted by default. |
 | `publish.to` | Required store reference. Publish consumes the nearest preceding package in the same pipeline, which must have `strict = true`. | Quoted store name. No default. |
 | `publish.archive` | Optional bare `zip`. The nearest preceding strict package must also declare `archive = zip`. Omitting this field selects directory-tree publication. | Unavailable. |
 
 Declaration and field order have no effect on binding. Pipeline step order and scene array order are preserved. Built-in workflow lookup is unchanged. `preflight`, `validate`, `test` and `package` are built-in workflow names, and `lightbake` is reserved. A declared pipeline named `build` overrides the built-in one-step Game Development build. Built-in `preflight` runs the internal Editor build, then validation and the adapter smoke test. Built-in `validate`, `test` and `package` each run their corresponding step. There is no implicit `default` workflow.
 
-The 0.3.0 parser and binder cover the fields and steps above. Its definition strings accept the three escapes for double quote, backslash and slash, and interpolation markers in format 1 strings are ordinary text. Its format 1 grammar does not accept scalar integer fields. The broader edition 1 design describes `engine.suites`, `engine.bake_scenes`, `test { suite = ... }`, separate `cook`, `stage` and `bake` operations, qualified adapter step names and other providers. These remain future designs outside this format 2 catalog. `build_editor` is an internal `preflight` operation.
+The current parser and binder cover the fields and steps above. Its definition strings accept the three escapes for double quote, backslash and slash, and interpolation markers in format 1 strings are ordinary text. Its format 1 grammar does not accept scalar integer fields. The broader edition 1 design describes `engine.suites`, `engine.bake_scenes`, `test { suite = ... }`, separate `cook`, `stage` and `bake` operations, qualified adapter step names and other providers. These remain future designs outside this format 2 catalog. `build_editor` is an internal `preflight` operation.
 
 Offline binding checks types, references and build option combinations. Engine target discovery, asset existence, installed capabilities and store destination policy still apply at their existing stages. For example, a valid platform enum spelling does not establish that the adapter can execute on that platform. See the [build qualification matrix](build-qualification.md) and [directory store policy](providers.md#directory-qa-drops).
 

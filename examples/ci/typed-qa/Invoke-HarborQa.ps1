@@ -34,8 +34,20 @@ foreach ($operation in 'doctor', 'plan', 'run') {
     @{ binary = $Binary; argv = $arguments; branch = $Branch } |
         ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 (Join-Path $reports "$operation.argv.json")
     & $Binary @arguments | Out-File -Encoding utf8 $output
-    if ($LASTEXITCODE -ne 0) {
-        exit $LASTEXITCODE
+    $status = $LASTEXITCODE
+    if ($operation -eq 'run') {
+        $package = Join-Path $reports 'run/step-1'
+        foreach ($name in 'inventory.json', 'content-report.json', 'uat.stdout.log') {
+            $file = Join-Path $package $name
+            if (Test-Path -LiteralPath $file -PathType Leaf) {
+                Copy-Item -LiteralPath $file -Destination $reports
+            }
+        }
+    }
+
+    if ($status -ne 0) {
+        Get-Content -LiteralPath $output
+        exit $status
     }
 }
 

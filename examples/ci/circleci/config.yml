@@ -47,18 +47,22 @@ jobs:
     steps:
       - checkout
       - run:
-          name: Package and publish Harbor Game
+          name: Qualify Harbor Game content and publish a verified QA ZIP
           shell: powershell.exe
           command: |
             $ErrorActionPreference = 'Stop'
             & ./typed-qa/Invoke-HarborQa.ps1
             exit $LASTEXITCODE
+      - run:
+          name: Collect compact QA evidence
+          when: always
+          shell: powershell.exe
+          command: |
+            New-Item -Force -ItemType Directory reports/qa-evidence | Out-Null
+            Get-ChildItem reports/typed-qa -File -ErrorAction SilentlyContinue |
+              Copy-Item -Destination reports/qa-evidence
       - store_artifacts:
-          path: reports/typed-qa/doctor.json
-      - store_artifacts:
-          path: reports/typed-qa/plan.json
-      - store_artifacts:
-          path: reports/typed-qa/run.log
+          path: reports/qa-evidence
 
 workflows:
   harbor_qa:

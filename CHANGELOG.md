@@ -2,6 +2,32 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.0
+
+Milestone 6 qualifies Unreal Engine 5.9.0 workflows for Windows x64 build workers, QA package delivery, and precompiled Editor delivery through UnrealGameSync. See the [acceptance matrix](https://github.com/ocarizr/dark-hephy/blob/main/docs/milestone-6-acceptance.md) for versions, exercised environments, and evidence.
+
+### Added
+
+- Inspect the native .NET Framework SDK for pinned UE 5.9.0 source builds. Use approved, pinned Microsoft payloads for unattended provisioning through Editor, Client, and Server workflows. Recover across a worker restart and reuse satisfied requirements on prepared workers.
+- Export strict packages as independently verified ZIP or ZIP64 archives. Name packages using build context and typed public inputs. Publish immutable copies or moves to local and SMB directory stores with an optional latest pointer.
+- Publish verified archives using HTTPS POST and PUT with raw, multipart, or JSON bodies, pinned bearer authentication, idempotency keys, and response digest and byte-count verification.
+- Reuse named content policies with Editor content, restricted path, and unlisted map rules. Report findings for prototype QA or block production packages before publication. The qualified Win64 Game matrix covers Pak and IoStore on Launcher and pinned source UE 5.9.0.
+- Verify Perforce project and Engine source provenance, track project and code changelists separately, produce and publish symbol-free UGS Editor bundles, and generate stock UGS archive discovery settings. Publish independently versioned UGS application archives to preview and live, and resume publication from verified producer evidence.
+
+### Changed
+
+- Carry typed build, strict package, and content-policy evidence into publication receipts while preserving existing directory-tree drops and format 1 inputs.
+- The Jenkins, Horde, TeamCity, and CircleCI examples share a typed policy-aware QA ZIP workflow. The operator guide covers scoped grants, evidence retention, failures, and separate source build and UGS jobs.
+
+### Fixed
+
+- Include the enabled Python plugin's pinned runtime scripts and required lifecycle helper in precompiled Editor bundles. Stock UGS installed the corrected 43,600-file bundle and ran embedded Python 3.13.17 on a compiler-free artist worker.
+
+**Limitations**
+
+- Live qualification is scoped to the recorded Windows x64 UE 5.9.0 builds and provider combinations. Real ZIP64 boundary tests used controlled local fixtures. The CI adapters are examples with local contract coverage.
+- Timing Insights and Render Resource Viewer still assert on the pinned Engine. The two Sequencer Scripting startup diagnostics also reproduce on the producer. The embedded Python smoke passed.
+
 ## 0.5.17
 
 - Include the embedded Python plugin's required runtime scripts in precompiled UnrealGameSync Editor bundles.

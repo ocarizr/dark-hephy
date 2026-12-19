@@ -26,7 +26,7 @@ Run the complete MSTest and pytest suites from the [native development guide](na
 
 ## Reproduce the worker matrix
 
-On a provisioned Windows worker, build the native Release CLI. Set two existing engine roots. The second engine only runs BuildGraph from its already built AutomationTool and script assemblies. A separate path keeps the outer BuildGraph invocation and the retail package UAT invocation on separate AutomationTool mutexes.
+Use the Milestone 4 example and test harness at commit `b626e6e` for the original directory-tree replay. The [Milestone 6 CI example](ci.md#typed-harbor-qa) now publishes verified ZIPs. On a provisioned Windows worker, build the native Release CLI. Set two existing engine roots. The second engine only runs BuildGraph from its already built AutomationTool and script assemblies. A separate path keeps the outer BuildGraph invocation and the retail package UAT invocation on separate AutomationTool mutexes.
 
 ~~~powershell
 $ue = 'D:/EpicGames/UE/UE_5.9/UE_5.9'

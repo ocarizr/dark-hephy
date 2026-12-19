@@ -32,9 +32,15 @@ Format 2 parameters take [typed CLI, CI and environment inputs](docs/language-fo
 
 Existing format 1 files continue to work. See [migrating to format 2](docs/language-format-2.md#migrate-from-format-1) to update an existing definition.
 
+## Unreal Engine 5.9 delivery
+
+On qualified Windows x64 workers, Dark Hephy exports verified ZIP or ZIP64 packages from strict Pak and IoStore staging. Reuse named content policies to report prototype findings or block a production drop. Publish immutable archives to local folders, operator-approved SMB destinations, or approved HTTPS APIs. [Packaging and publication](docs/workflows.md#publish-a-verified-qa-package) · [CI examples](docs/ci.md#typed-harbor-qa)
+
+Prepared source workers can use the [UE 5.9 provisioning recipe](docs/unreal-source-prerequisites.md) with separately approved Microsoft payloads. Perforce studios can [produce a precompiled Editor bundle](docs/ugs-editor-bundles.md), configure [stock UnrealGameSync archive discovery](docs/ugs-perforce-publication.md), and update the UGS application independently. See the [Milestone 6 acceptance matrix](docs/milestone-6-acceptance.md) for exact live and fixture coverage.
+
 ## Build environments
 
-Use `darkhephy doctor NAME` to inspect the selected workflow's dependencies and `darkhephy plan NAME --json` to preview readiness. The built-in Unreal recipe inspects the installed editor, AutomationTool, bundled .NET, UnrealPak, MSVC and Windows SDK as needed for the selected operations on the exact qualified Windows x64 builds. Install those prerequisites outside Dark Hephy.
+Use `darkhephy doctor NAME` to inspect the selected workflow's dependencies and `darkhephy plan NAME --json` to preview readiness. The built-in Unreal recipe inspects the installed editor, AutomationTool, bundled .NET, UnrealPak, MSVC and Windows SDK as needed for the selected operations on the exact qualified Windows x64 builds. On supported source workers, explicit setup can provision the pinned Microsoft prerequisites from operator-approved payloads. Launcher workers use their externally prepared toolchain.
 
 A custom `environment` can inherit `@engine.default` and pin studio tools or SDKs. Use an externally prepared worker, or add `setup` first to allow preparation of missing custom dependencies with exact-version operator grants on Windows x64. Runs verify the selected requirements and give child processes the resolved custom tool and SDK paths. See [worker setup and verification](docs/workflows.md#run-with-a-selected-environment), [CI examples](docs/ci.md) and [qualification evidence](docs/environment-qualification.md).
 

@@ -244,6 +244,9 @@ Export and publication require a strict package. The export result, directory ma
 
 ## Publish a verified QA package
 
+For a CI job, start with the [shared QA ZIP definition and worker](ci.md#typed-harbor-qa). Keep the selected source, profile, typed inputs, plan and doctor records with the run. Retain the content report from a blocked package. For a completed drop, retain the store receipt, manifest and archive and compare them with the producer's evidence before handing the drop to QA.
+
+
 Copy [the Harbor example](../examples/project/Build.dh) into your game checkout as `Build.dh`. Update the project path and map IDs to match your game. The example uses two `/Game` map package names, selects both maps, boots into `harbor`, verifies the package strictly and publishes the verified stage to the `qa` directory store.
 
 Provision an exact Epic Launcher build from the [Unreal qualification matrix](unreal-package-qualification.md#build-matrix), spanning 5.3.2 through 5.9.0 final, with its Win64 components and matching toolchain. Verified publication supports Win64 Game Development, Shipping and DebugGame. The adapter uses an isolated project copy with the selected container mode. UE 5.9.0 source workers can use the [pinned checkout and source setup workflow](#prepare-a-win64-unreal-source-checkout). To publish two configurations to one store, follow each strict package with its own publish step. Omit boot from a Shipping package. Include the project's default map in the selected scenes if the cook includes it. The 5.9.0 final Shipping control rejected a project default outside the selected set.

@@ -1,5 +1,7 @@
 format 2
 
+# Asset validation and ordinary builds. See typed-qa/Build.dh for verified QA ZIPs.
+
 engine unreal { project = "Harbor/Harbor.uproject" }
 
 environment studio {

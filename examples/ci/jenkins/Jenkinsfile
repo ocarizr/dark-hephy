@@ -2,7 +2,7 @@ pipeline {
     agent { label 'darkhephy-ue5-win64' }
 
     parameters {
-        booleanParam(name: 'HARBOR_QA', defaultValue: false, description: 'Package and publish Harbor Game to QA')
+        booleanParam(name: 'HARBOR_QA', defaultValue: false, description: 'Qualify Harbor Game content and publish a verified QA ZIP')
         choice(name: 'DARKHEPHY_QA_FLAVOR', choices: ['default', 'development', 'shipping'],
                description: 'Harbor Game configuration')
         string(name: 'DARKHEPHY_INPUT_QA_BRANCH', defaultValue: 'local', description: 'Public QA branch slug')
