@@ -7,7 +7,7 @@ Target 0.7.0. The [engineering constitution](engineering-constitution.md) sets t
 | Task | Owner | Acceptance and handoff |
 | --- | --- | --- |
 | ENG-01 Constitution and matrix | Engineering maintainer | Review linked decisions, graph, observed gaps, 25 tasks and measurable gates. Hand the limits and dependency rules to ENG-02. |
-| ENG-02 Quality checks baseline | Engineering maintainer | Publish reproducible syntax metrics, include and reference policy, duplication checks and violation inventory with owners. Demonstrate deliberate violations fail and existing debt can only decrease absent an approved temporary exception. |
+| ENG-02 [Quality checks baseline](engineering-quality.md) | Engineering maintainer | Publish reproducible syntax metrics, include and reference policy, duplication checks and violation inventory with owners. Demonstrate deliberate violations fail and existing debt can only decrease absent an approved temporary exception. |
 | ENG-03 Shared build inventory and parity | Build owner | Use one MSBuild inventory of targets, sources and dependencies. Compare the inventories consumed by Windows, Linux and macOS with only declared platform deltas. Build all three targets and pass the parity check. |
 | ENG-04 Characterization | QA owner | Record baseline positives and failures for formats, CLI, operations, planning, provisioning and receipts. Retain a reproducible 0.6.0 performance comparison baseline and the evidence locations for DIST-02. |
 | ENG-05 Split tests and optional reporting | QA owner | Assign tests to owning MSTest and pytest suites, reconcile discovery and coverage of the characterization cases, and exercise skipped, blocked and completed qualifications. |

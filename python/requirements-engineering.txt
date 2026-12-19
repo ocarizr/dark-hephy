@@ -1,0 +1,4 @@
+-r requirements-format.txt
+tree-sitter-c-sharp==0.25.0
+tree-sitter-groovy==0.1.2
+tree-sitter-kotlin==1.1.0
