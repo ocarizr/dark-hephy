@@ -57,7 +57,8 @@ int spawn_descendant(const fs::path &self)
 
     if (child == 0)
     {
-        _exit(delayed_child());
+        execl(self.c_str(), self.c_str(), "delay", static_cast<char *>(nullptr));
+        _exit(127);
     }
 #endif
     return 0;

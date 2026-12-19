@@ -70,12 +70,15 @@
   <Target Name="Build" DependsOnTargets="CreateArchives">
     <ItemGroup>
       <EntrySource Include="@(BuildSource->WithMetadataValue('Owner', 'darkhephy'))" />
-      <PlatformFixtureSource Include="@(BuildSource->WithMetadataValue('Owner', 'platform_fixture'))" />
     </ItemGroup>
     <Exec Command="&quot;$(Compiler)&quot; $(Options) @(EntrySource->'&quot;$(ObjectDir)/%(ObjectStem).o&quot;', ' ') @(LinkArchive->'&quot;$(ArchiveDir)/lib%(Identity).a&quot;', ' ') -o &quot;$(OutputDir)/darkhephy&quot;" />
-    <OrderArchives Targets="@(BuildTarget)" Edges="@(BuildEdge)" Entry="platform_fixture">
+    <ItemGroup>
+      <PlatformFixture Include="@(BuildTarget)" Condition="'%(BuildTarget.Identity)' == 'platform_fixture'" />
+      <PlatformFixtureSource Include="@(BuildSource->WithMetadataValue('Owner', 'platform_fixture'))" />
+    </ItemGroup>
+    <OrderArchives Targets="@(BuildTarget)" Edges="@(BuildEdge)" Entry="platform_fixture" Condition="'@(PlatformFixture)' != ''">
       <Output TaskParameter="Archives" ItemName="PlatformFixtureArchive" />
     </OrderArchives>
-    <Exec Command="&quot;$(Compiler)&quot; $(Options) @(PlatformFixtureSource->'&quot;$(ObjectDir)/%(ObjectStem).o&quot;', ' ') @(PlatformFixtureArchive->'&quot;$(ArchiveDir)/lib%(Identity).a&quot;', ' ') -o &quot;$(OutputDir)/platform_fixture&quot;" />
+    <Exec Command="&quot;$(Compiler)&quot; $(Options) @(PlatformFixtureSource->'&quot;$(ObjectDir)/%(ObjectStem).o&quot;', ' ') @(PlatformFixtureArchive->'&quot;$(ArchiveDir)/lib%(Identity).a&quot;', ' ') -o &quot;$(OutputDir)/platform_fixture&quot;" Condition="'@(PlatformFixture)' != ''" />
   </Target>
 </Project>
