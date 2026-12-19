@@ -1,0 +1,204 @@
+{
+  "preflight": {
+    "exit": 0,
+    "stdout": "build_editor -> \"<fixture>/preflight\\\\step-1\"\nvalidate -> \"<fixture>/preflight\\\\step-2\"\ntest -> \"<fixture>/preflight\\\\step-3\"\nSucceeded: \"<fixture>/preflight\"\n",
+    "stderr": ""
+  },
+  "editor build result": {
+    "project": "<fixture>/Native & Project\\Harbor.uproject",
+    "engine_root": "<fixture>/Fixture Engine",
+    "role": "editor",
+    "configuration": "development",
+    "platform": "windows",
+    "identity": {
+      "engine": "unreal",
+      "role": "editor",
+      "configuration": "development",
+      "platform": "windows",
+      "architecture": "x64",
+      "target": "HarborClient"
+    },
+    "target": "HarborClient",
+    "command": [
+      "<fixture>/Fixture Engine\\Engine/Binaries/ThirdParty/DotNet\\10.0\\win-x64\\dotnet.exe",
+      "<fixture>/Fixture Engine\\Engine/Binaries/DotNET/AutomationTool/AutomationTool.dll",
+      "BuildTarget",
+      "-target=Editor",
+      "-project=<fixture>/Native & Project\\Harbor.uproject",
+      "-notools",
+      "-unattended",
+      "-nop4",
+      "-ubtargs=-NoUBTMakefiles -WaitMutex -Manifest=\"<fixture>/preflight\\step-1\\ubt-manifest.xml\""
+    ],
+    "outcome": "succeeded",
+    "exit_code": 0,
+    "manifest": "ubt-manifest.xml",
+    "receipt": "target-receipt.json",
+    "source_receipt": "<fixture>/Native & Project\\Binaries\\Win64\\HarborClient-Development.target",
+    "binaries": [
+      {
+        "path": "<fixture>/Native & Project\\Binaries\\Win64\\HarborClient-Development.bin",
+        "size": 12
+      }
+    ]
+  },
+  "editor target receipt": {
+    "TargetName": "HarborClient",
+    "Platform": "Win64",
+    "TargetType": "Editor",
+    "Configuration": "Development",
+    "Project": "../../Harbor.uproject",
+    "Launch": "$(ProjectDir)/Binaries/Win64/HarborClient-Development.bin",
+    "BuildProducts": [
+      {
+        "Path": "$(ProjectDir)/Binaries/Win64/HarborClient-Development.bin",
+        "Type": "DynamicLibrary"
+      }
+    ]
+  },
+  "typed plan": {
+    "exit": 0,
+    "stdout": {
+      "workflow": "qa",
+      "engine_provider": "unreal",
+      "host_target": "windows",
+      "engine_lifecycle": {
+        "root": "<fixture>/Fixture Engine",
+        "distribution": "source",
+        "state": "editor_available",
+        "changelist": 123,
+        "project_files": null,
+        "editor": null,
+        "editor_command": "<fixture>/Fixture Engine/Engine/Binaries/Win64/UnrealEditor-Cmd.exe",
+        "build_tool": "<fixture>/Fixture Engine/Engine/Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.dll",
+        "automation_tool": "<fixture>/Fixture Engine/Engine/Binaries/DotNET/AutomationTool/AutomationTool.dll",
+        "dotnet_hosts": [
+          "<fixture>/Fixture Engine/Engine/Binaries/ThirdParty/DotNet/10.0/win-x64/dotnet.exe"
+        ],
+        "blockers": {}
+      },
+      "environment": {
+        "recipe": "inspection",
+        "status": "ready",
+        "requirements": []
+      },
+      "steps": [
+        {
+          "operation": "package",
+          "required_capabilities": [
+            "packaging"
+          ],
+          "build": {
+            "role": "game",
+            "configuration": "shipping",
+            "platform": "windows",
+            "target": "Marina"
+          },
+          "package": {
+            "name": "Marina-Win64-Shipping"
+          }
+        }
+      ]
+    },
+    "stderr": ""
+  },
+  "typed package": {
+    "exit": 0,
+    "stdout": "Environment verified: \"<fixture>/packages\\\\environment.json\"\npackage -> \"<fixture>/packages\\\\step-1\"\nSucceeded: \"<fixture>/packages\"\n",
+    "stderr": ""
+  },
+  "package result": {
+    "target": "Marina",
+    "role": "game",
+    "configuration": "shipping",
+    "platform": "windows",
+    "native_platform": "Win64",
+    "identity": {
+      "engine": "unreal",
+      "role": "game",
+      "configuration": "shipping",
+      "platform": "windows",
+      "architecture": "x64",
+      "target": "Marina"
+    },
+    "stage": "stage",
+    "archive": "archive",
+    "outcome": "succeeded",
+    "name": "Marina-Win64-Shipping",
+    "exit_code": 0,
+    "source_receipt": "<fixture>/Native & Project\\Binaries\\Win64\\Marina-Win64-Shipping.target",
+    "command": [
+      "<fixture>/Fixture Engine\\Engine/Binaries/ThirdParty/DotNet\\10.0\\win-x64\\dotnet.exe",
+      "<fixture>/Fixture Engine\\Engine/Binaries/DotNET/AutomationTool/AutomationTool.dll",
+      "-WaitForUATMutex",
+      "uebp_LOCAL_ROOT=<fixture>/Fixture Engine",
+      "uebp_EngineSavedFolder=<fixture>/packages\\step-1\\uat-saved",
+      "uebp_LogFolder=<fixture>/packages\\step-1\\uat-logs",
+      "uebp_FinalLogFolder=<fixture>/packages\\step-1\\uat-logs",
+      "BuildCookRun",
+      "-project=<fixture>/Native & Project/Harbor.uproject",
+      "-platform=Win64",
+      "-clientconfig=Shipping",
+      "-build",
+      "-cook",
+      "-stage",
+      "-pak",
+      "-package",
+      "-unattended",
+      "-nop4",
+      "-target=Marina",
+      "-stagingdirectory=<fixture>/packages\\step-1\\stage",
+      "-archive",
+      "-archivedirectory=<fixture>/packages\\step-1\\archive"
+    ]
+  },
+  "package arguments": [
+    "BuildCookRun",
+    "-project=<fixture>/Native & Project/Harbor.uproject",
+    "-platform=Win64",
+    "-clientconfig=Shipping",
+    "-build",
+    "-cook",
+    "-stage",
+    "-pak",
+    "-package",
+    "-unattended",
+    "-nop4",
+    "-target=Marina",
+    "-stagingdirectory=<fixture>/packages\\step-1\\stage",
+    "-archive",
+    "-archivedirectory=<fixture>/packages\\step-1\\archive"
+  ],
+  "failed build": {
+    "exit": 1,
+    "stdout": "build_editor -> \"<fixture>/failure\\\\step-1\"\n",
+    "stderr": "build_editor failed\n"
+  },
+  "failed build result": {
+    "project": "<fixture>/Native & Project\\Harbor.uproject",
+    "engine_root": "<fixture>/Fixture Engine",
+    "role": "editor",
+    "configuration": "development",
+    "platform": "windows",
+    "identity": {
+      "engine": "unreal",
+      "role": "editor",
+      "configuration": "development",
+      "platform": "windows",
+      "architecture": "x64"
+    },
+    "command": [
+      "<fixture>/Fixture Engine\\Engine/Binaries/ThirdParty/DotNet\\10.0\\win-x64\\dotnet.exe",
+      "<fixture>/Fixture Engine\\Engine/Binaries/DotNET/AutomationTool/AutomationTool.dll",
+      "BuildTarget",
+      "-target=Editor",
+      "-project=<fixture>/Native & Project\\Harbor.uproject",
+      "-notools",
+      "-unattended",
+      "-nop4",
+      "-ubtargs=-NoUBTMakefiles -WaitMutex -Manifest=\"<fixture>/failure\\step-1\\ubt-manifest.xml\""
+    ],
+    "outcome": "failed",
+    "exit_code": 47
+  }
+}

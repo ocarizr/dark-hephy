@@ -1,0 +1,81 @@
+{
+  "help": {
+    "exit": 0,
+    "stdout": "darkhephy init [--project PATH] | check [--input NAME=VALUE]... | doctor [NAME] [--json] [--input NAME=VALUE]... | plan NAME [--json] [--input NAME=VALUE]... | run NAME [--out NEW_DIR] [--input NAME=VALUE]... [--managed-setup-only] | ugs-config --depot-project DEPOT_UPROJECT --editor-archive DEPOT_ZIP [--config INI] [--out NEW_FILE] [--modern]\nUse --file PATH to select a definition. doctor/plan/run accept --engine UE_ROOT.\nBuilt-in workflows: preflight, validate, test, package, build\n",
+    "stderr": ""
+  },
+  "version": {
+    "exit": 0,
+    "stdout": "darkhephy <version>\n",
+    "stderr": ""
+  },
+  "duplicate flag": {
+    "exit": 2,
+    "stdout": "",
+    "stderr": "Missing value or repeated option: --json\n"
+  },
+  "unsupported option": {
+    "exit": 2,
+    "stdout": "",
+    "stderr": "Unsupported option: --engine\n"
+  },
+  "format one": {
+    "exit": 0,
+    "stdout": "Definition valid\n",
+    "stderr": ""
+  },
+  "preflight text": {
+    "exit": 0,
+    "stdout": "build_editor\nvalidate\ntest\n",
+    "stderr": ""
+  },
+  "preflight JSON": {
+    "exit": 0,
+    "stdout": {
+      "workflow": "preflight",
+      "engine_provider": "unreal",
+      "host_target": "<native host>",
+      "steps": [
+        {
+          "operation": "build_editor",
+          "required_capabilities": [
+            "editor_build"
+          ]
+        },
+        {
+          "operation": "validate",
+          "required_capabilities": [
+            "asset_validation"
+          ]
+        },
+        {
+          "operation": "test",
+          "required_capabilities": [
+            "automation_tests"
+          ]
+        }
+      ]
+    },
+    "stderr": ""
+  },
+  "format two": {
+    "exit": 0,
+    "stdout": "Definition valid\n",
+    "stderr": ""
+  },
+  "invalid input": {
+    "exit": 2,
+    "stdout": "",
+    "stderr": "<fixture>/Offline Build.dh: byte 68: invalid input 'flavor': expected configuration\n"
+  },
+  "missing project": {
+    "exit": 3,
+    "stdout": "",
+    "stderr": "Missing Unreal project: <fixture>/Absent.uproject\n"
+  },
+  "invalid definition": {
+    "exit": 2,
+    "stdout": "",
+    "stderr": "byte 37: expected a string, got an integer\n"
+  }
+}

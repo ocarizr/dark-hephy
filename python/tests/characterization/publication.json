@@ -1,0 +1,12 @@
+{
+  "publication binding": {
+    "exit": 0,
+    "stdout": "Definition valid\n",
+    "stderr": ""
+  },
+  "denied publication": {
+    "exit": 2,
+    "stdout": "",
+    "stderr": "Operator profile denies publication to store: studio\n"
+  }
+}

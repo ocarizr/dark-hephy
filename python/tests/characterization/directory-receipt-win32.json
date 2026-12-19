@@ -1,0 +1,50 @@
+{
+  "first publish": {
+    "key": "44dae6df08e662220c41138a685e02beae2b32345b6c55e729939db03ba78d03",
+    "manifest": {
+      "schema": 2,
+      "store": "qa",
+      "type": "unreal-selected-scene-pak",
+      "identity": {
+        "engine": "unreal",
+        "role": "game",
+        "configuration": "development",
+        "platform": "windows",
+        "architecture": "x64",
+        "target": "Harbor",
+        "engine_build": "fixture-engine-build"
+      },
+      "files": [
+        {
+          "path": "artifact.pak",
+          "bytes": 27,
+          "sha256": "90586cdb8e0d47ec368e638e413889195f4f6595a914b830f1d3f676b7026960"
+        }
+      ]
+    }
+  },
+  "verified replay": {
+    "key": "44dae6df08e662220c41138a685e02beae2b32345b6c55e729939db03ba78d03",
+    "manifest": {
+      "schema": 2,
+      "store": "qa",
+      "type": "unreal-selected-scene-pak",
+      "identity": {
+        "engine": "unreal",
+        "role": "game",
+        "configuration": "development",
+        "platform": "windows",
+        "architecture": "x64",
+        "target": "Harbor",
+        "engine_build": "fixture-engine-build"
+      },
+      "files": [
+        {
+          "path": "artifact.pak",
+          "bytes": 27,
+          "sha256": "90586cdb8e0d47ec368e638e413889195f4f6595a914b830f1d3f676b7026960"
+        }
+      ]
+    }
+  }
+}

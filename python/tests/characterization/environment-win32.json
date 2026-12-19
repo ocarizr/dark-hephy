@@ -1,0 +1,282 @@
+{
+  "doctor text": {
+    "exit": 3,
+    "stdout": "satisfied tool compiler (required 3.2.0, detected 3.2.0): Worker metadata at <fixture>/Worker Dependencies\\tool\\id-compiler\\version.txt\nmissing tool formatter (required 1.0.0): Provide <fixture>/Worker Dependencies\\tool\\id-formatter\\bin/tool.exe\nmissing sdk console (required 7.0.0): Provide <fixture>/Worker Dependencies\\sdk\\id-console\\include\n",
+    "stderr": ""
+  },
+  "doctor JSON": {
+    "exit": 3,
+    "stdout": {
+      "workflow": "prepare",
+      "engine_provider": "unreal",
+      "host_target": "windows",
+      "environment": {
+        "recipe": "studio",
+        "status": "blocked",
+        "requirements": [
+          {
+            "kind": "tool",
+            "name": "compiler",
+            "required_version": "3.2.0",
+            "inspection": "satisfied",
+            "disposition": "reused",
+            "detail": "Worker metadata at <fixture>/Worker Dependencies\\tool\\id-compiler\\version.txt",
+            "detected_version": "3.2.0"
+          },
+          {
+            "kind": "tool",
+            "name": "formatter",
+            "required_version": "1.0.0",
+            "inspection": "missing",
+            "disposition": "blocked",
+            "detail": "Provide <fixture>/Worker Dependencies\\tool\\id-formatter\\bin/tool.exe",
+            "reason": "No supported preparation is available"
+          },
+          {
+            "kind": "sdk",
+            "name": "console",
+            "required_version": "7.0.0",
+            "inspection": "missing",
+            "disposition": "blocked",
+            "detail": "Provide <fixture>/Worker Dependencies\\sdk\\id-console\\include",
+            "reason": "No supported preparation is available"
+          }
+        ]
+      },
+      "steps": [
+        {
+          "operation": "setup",
+          "required_capabilities": [],
+          "setup": {
+            "actions": []
+          }
+        }
+      ]
+    },
+    "stderr": ""
+  },
+  "denied run": {
+    "exit": 3,
+    "stdout": "environment studio (blocked)\n  reused satisfied tool compiler (required 3.2.0, detected 3.2.0): Worker metadata at <fixture>/Worker Dependencies\\tool\\id-compiler\\version.txt\n  preparable missing tool formatter (required 1.0.0): Provide <fixture>/Worker Dependencies\\tool\\id-formatter\\bin/tool.exe. The operator authorized preparation of this exact dependency\n  denied missing sdk console (required 7.0.0): Provide <fixture>/Worker Dependencies\\sdk\\id-console\\include. The operator profile does not authorize this preparation\n",
+    "stderr": "The workflow environment is not ready for execution\n"
+  },
+  "authorized plan": {
+    "exit": 0,
+    "stdout": {
+      "workflow": "prepare",
+      "engine_provider": "unreal",
+      "host_target": "windows",
+      "environment": {
+        "recipe": "studio",
+        "status": "preparable",
+        "requirements": [
+          {
+            "kind": "tool",
+            "name": "compiler",
+            "required_version": "3.2.0",
+            "inspection": "satisfied",
+            "disposition": "reused",
+            "detail": "Worker metadata at <fixture>/Worker Dependencies\\tool\\id-compiler\\version.txt",
+            "detected_version": "3.2.0"
+          },
+          {
+            "kind": "tool",
+            "name": "formatter",
+            "required_version": "1.0.0",
+            "inspection": "missing",
+            "disposition": "preparable",
+            "detail": "Provide <fixture>/Worker Dependencies\\tool\\id-formatter\\bin/tool.exe",
+            "reason": "The operator authorized preparation of this exact dependency"
+          },
+          {
+            "kind": "sdk",
+            "name": "console",
+            "required_version": "7.0.0",
+            "inspection": "missing",
+            "disposition": "preparable",
+            "detail": "Provide <fixture>/Worker Dependencies\\sdk\\id-console\\include",
+            "reason": "The operator authorized preparation of this exact dependency"
+          }
+        ]
+      },
+      "steps": [
+        {
+          "operation": "setup",
+          "required_capabilities": [],
+          "setup": {
+            "actions": [
+              {
+                "action": "activate_staged_dependency",
+                "kind": "tool",
+                "name": "formatter",
+                "version": "1.0.0",
+                "effects": [
+                  "read",
+                  "write"
+                ],
+                "source": "<fixture>/Operator Staging/tool/id-formatter",
+                "destination": "<fixture>/Worker Dependencies/tool/id-formatter"
+              },
+              {
+                "action": "activate_staged_dependency",
+                "kind": "sdk",
+                "name": "console",
+                "version": "7.0.0",
+                "effects": [
+                  "read",
+                  "write"
+                ],
+                "source": "<fixture>/Operator Staging/sdk/id-console",
+                "destination": "<fixture>/Worker Dependencies/sdk/id-console"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "stderr": ""
+  },
+  "activate staged dependencies": {
+    "exit": 0,
+    "stdout": "Environment verified: \"<fixture>/first\\\\environment.json\"\nSucceeded: \"<fixture>/first\"\n",
+    "stderr": ""
+  },
+  "preparation report": {
+    "recipe": "studio",
+    "status": "verified",
+    "preparation": [
+      {
+        "kind": "tool",
+        "name": "formatter",
+        "action": "activate_staged_dependency",
+        "version": "1.0.0",
+        "outcome": "installed"
+      },
+      {
+        "kind": "sdk",
+        "name": "console",
+        "action": "activate_staged_dependency",
+        "version": "7.0.0",
+        "outcome": "installed"
+      }
+    ],
+    "requirements": [
+      {
+        "kind": "tool",
+        "name": "compiler",
+        "required_version": "3.2.0",
+        "inspection": "satisfied",
+        "detail": "Worker metadata at <fixture>/Worker Dependencies\\tool\\id-compiler\\version.txt",
+        "detected_version": "3.2.0"
+      },
+      {
+        "kind": "tool",
+        "name": "formatter",
+        "required_version": "1.0.0",
+        "inspection": "satisfied",
+        "detail": "Worker metadata at <fixture>/Worker Dependencies\\tool\\id-formatter\\version.txt",
+        "detected_version": "1.0.0"
+      },
+      {
+        "kind": "sdk",
+        "name": "console",
+        "required_version": "7.0.0",
+        "inspection": "satisfied",
+        "detail": "Worker metadata at <fixture>/Worker Dependencies\\sdk\\id-console\\version.txt",
+        "detected_version": "7.0.0"
+      }
+    ]
+  },
+  "ready plan text": {
+    "exit": 0,
+    "stdout": "environment studio (ready)\n  reused satisfied tool compiler (required 3.2.0, detected 3.2.0): Worker metadata at <fixture>/Worker Dependencies\\tool\\id-compiler\\version.txt\n  reused satisfied tool formatter (required 1.0.0, detected 1.0.0): Worker metadata at <fixture>/Worker Dependencies\\tool\\id-formatter\\version.txt\n  reused satisfied sdk console (required 7.0.0, detected 7.0.0): Worker metadata at <fixture>/Worker Dependencies\\sdk\\id-console\\version.txt\nsetup\n  No preparation needed\n",
+    "stderr": ""
+  },
+  "ready doctor JSON": {
+    "exit": 0,
+    "stdout": {
+      "workflow": "prepare",
+      "engine_provider": "unreal",
+      "host_target": "windows",
+      "environment": {
+        "recipe": "studio",
+        "status": "ready",
+        "requirements": [
+          {
+            "kind": "tool",
+            "name": "compiler",
+            "required_version": "3.2.0",
+            "inspection": "satisfied",
+            "disposition": "reused",
+            "detail": "Worker metadata at <fixture>/Worker Dependencies\\tool\\id-compiler\\version.txt",
+            "detected_version": "3.2.0"
+          },
+          {
+            "kind": "tool",
+            "name": "formatter",
+            "required_version": "1.0.0",
+            "inspection": "satisfied",
+            "disposition": "reused",
+            "detail": "Worker metadata at <fixture>/Worker Dependencies\\tool\\id-formatter\\version.txt",
+            "detected_version": "1.0.0"
+          },
+          {
+            "kind": "sdk",
+            "name": "console",
+            "required_version": "7.0.0",
+            "inspection": "satisfied",
+            "disposition": "reused",
+            "detail": "Worker metadata at <fixture>/Worker Dependencies\\sdk\\id-console\\version.txt",
+            "detected_version": "7.0.0"
+          }
+        ]
+      },
+      "steps": [
+        {
+          "operation": "setup",
+          "required_capabilities": [],
+          "setup": {
+            "actions": []
+          }
+        }
+      ]
+    },
+    "stderr": ""
+  },
+  "reuse": {
+    "exit": 0,
+    "stdout": "Environment verified: \"<fixture>/repeat\\\\environment.json\"\nSucceeded: \"<fixture>/repeat\"\n",
+    "stderr": ""
+  },
+  "reuse report": {
+    "recipe": "studio",
+    "status": "verified",
+    "preparation": [],
+    "requirements": [
+      {
+        "kind": "tool",
+        "name": "compiler",
+        "required_version": "3.2.0",
+        "inspection": "satisfied",
+        "detail": "Worker metadata at <fixture>/Worker Dependencies\\tool\\id-compiler\\version.txt",
+        "detected_version": "3.2.0"
+      },
+      {
+        "kind": "tool",
+        "name": "formatter",
+        "required_version": "1.0.0",
+        "inspection": "satisfied",
+        "detail": "Worker metadata at <fixture>/Worker Dependencies\\tool\\id-formatter\\version.txt",
+        "detected_version": "1.0.0"
+      },
+      {
+        "kind": "sdk",
+        "name": "console",
+        "required_version": "7.0.0",
+        "inspection": "satisfied",
+        "detail": "Worker metadata at <fixture>/Worker Dependencies\\sdk\\id-console\\version.txt",
+        "detected_version": "7.0.0"
+      }
+    ]
+  }
+}
