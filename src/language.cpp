@@ -5,6 +5,7 @@
 #include <cctype>
 #include <charconv>
 #include <cstdint>
+#include <darkhephy/syntax/grammar.hpp>
 #include <deque>
 #include <fstream>
 #include <set>
@@ -76,12 +77,6 @@ enum class RequirementField
 
 inline constexpr std::string_view pipeline_environment_field = "environment";
 
-template <typename Field> struct FieldSpec
-{
-    Field field;
-    std::string_view spelling;
-};
-
 constexpr FieldSpec<EngineField> engine_fields[]{{EngineField::Project, "project"},
                                                  {EngineField::Scenes, "scenes"}};
 constexpr FieldSpec<BuildStepField> build_fields[]{
@@ -130,7 +125,6 @@ constexpr FieldSpec<EnvironmentMember> environment_members[]{{EnvironmentMember:
                                                              {EnvironmentMember::Sdk, "sdk"}};
 constexpr FieldSpec<RequirementField> requirement_fields[]{{RequirementField::Version, "version"}};
 
-constexpr std::string_view format_two_version = "2";
 enum class ParameterField
 {
     Type,
@@ -151,16 +145,11 @@ constexpr FieldSpec<ValueType> value_types[]{{ValueType::String, "string"},
                                              {ValueType::Scene, "scene"},
                                              {ValueType::ContentPolicy, content::policy_keyword}};
 
-constexpr std::string_view secret_store_keyword = "secret_store";
-constexpr std::string_view secret_input_keyword = "secret";
 constexpr std::string_view secret_store_field = "store";
 constexpr std::string_view secret_use_field = "input";
 constexpr std::string_view provider_field = "provider";
 constexpr std::string_view environment_source_function = "env";
 constexpr std::string_view parameter_keyword = "parameter";
-constexpr std::string_view variable_keyword = "let";
-constexpr std::string_view export_keyword = "export";
-constexpr std::string_view import_keyword = "import";
 constexpr std::string_view module_extension = ".dh";
 
 struct ModuleImport
@@ -190,25 +179,6 @@ std::optional<Value> enum_member(std::span<const Value> members, std::string_vie
     return match == members.end() ? std::nullopt : std::optional{*match};
 }
 
-std::optional<std::int64_t> parse_integer(std::string_view token)
-{
-    if (token.empty())
-    {
-        return {};
-    }
-
-    const auto digits = token.starts_with('-') ? token.substr(1) : token;
-    std::int64_t integer{};
-    const auto end = token.data() + token.size();
-    const auto [next, error] = std::from_chars(token.data(), end, integer);
-    if (error != std::errc{} || next != end || (digits.size() > 1 && digits.starts_with('0')))
-    {
-        return {};
-    }
-
-    return integer;
-}
-
 std::optional<VariableValue> typed_enum(ValueType type, std::string_view spelling)
 {
     switch (type)
@@ -224,14 +194,6 @@ std::optional<VariableValue> typed_enum(ValueType type, std::string_view spellin
         return {};
     }
 }
-
-struct BareInitializer
-{
-    std::string spelling;
-};
-
-using Initializer =
-    std::variant<VariableValue, VariableReference, BareInitializer, Located<std::string>, StringTemplate>;
 
 ValueType value_type(const VariableValue &value)
 {
@@ -273,109 +235,36 @@ ValueType value_type(const VariableValue &value)
         value);
 }
 
-std::string variable_diagnostic(const VariableSource &source, std::string_view message)
+VariableValue lower_scalar(ScalarLiteral value)
 {
-    const auto diagnostic = at_source(source.span, message);
-    return source.file.empty() ? diagnostic : source.file + ": " + diagnostic;
+    return std::visit([](auto &&literal) -> VariableValue { return std::move(literal); }, std::move(value));
 }
 
-constexpr std::string_view interpolation_opener = "${";
-constexpr std::string_view definition_punctuation = "{}[]=,()\"";
-
-bool ascii_lower(char c)
-{
-    return c >= 'a' && c <= 'z';
-}
-
-bool ascii_digit(char c)
-{
-    return c >= '0' && c <= '9';
-}
-
-bool identifier_tail(char c)
-{
-    return ascii_lower(c) || ascii_digit(c) || c == '_';
-}
-
-bool valid_identifier(std::string_view token)
-{
-    return !token.empty() && ascii_lower(token.front()) && std::ranges::all_of(token, identifier_tail);
-}
-
-bool definition_space(std::string_view text)
-{
-    return text.starts_with(' ') || text.starts_with('\t') || text.starts_with('\n') ||
-           text.starts_with("\r\n");
-}
-
-bool token_boundary(std::string_view text)
-{
-    return text.empty() || definition_space(text) || text.starts_with('#') ||
-           definition_punctuation.find(text.front()) != std::string_view::npos;
-}
-
-std::string_view token_name(SourceToken kind)
-{
-    switch (kind)
-    {
-    case SourceToken::Identifier:
-        return "an identifier";
-    case SourceToken::String:
-        return "a string";
-    case SourceToken::Reference:
-        return "a reference";
-    case SourceToken::VariableReference:
-        return "a variable reference";
-    case SourceToken::StringTemplate:
-        return "a string template";
-    case SourceToken::UnboundInput:
-        return "an unbound input";
-    case SourceToken::Boolean:
-        return "a boolean";
-    case SourceToken::Integer:
-        return "an integer";
-    case SourceToken::Array:
-        return "an array";
-    case SourceToken::Object:
-        return "an object";
-    case SourceToken::End:
-        return "end of input";
-    case SourceToken::Other:
-    case SourceToken::Unspecified:
-        return "unexpected syntax";
-    }
-
-    throw std::logic_error("Unknown source token");
-}
-
-class Reader
+class Reader : public Grammar
 {
   public:
-    explicit Reader(std::string_view text, bool comments = true, std::string_view source_file = {})
-        : input(text), offset(text.starts_with("\xef\xbb\xbf") ? 3 : 0), allow_comments(comments),
-          source_file(source_file)
-    {
-    }
+    using Grammar::Grammar;
 
     dh::Definition read(Imports &imports, FieldReads &reads)
     {
         dh::Definition result;
         field_reads = &reads;
         result.edition = read_edition();
-        while (!remaining().empty())
+        while (const auto head = next_entry_declaration())
         {
-            const auto declaration_start = location();
-            auto declaration = word();
-            if (explicit_values() && declaration == "engine" && !result.engine.provider.empty())
+            const SourceLocation declaration_start{head->source.byte};
+            const auto declaration = head->kind;
+            if (explicit_values() && declaration == EntryDeclaration::Engine &&
+                !result.engine.provider.empty())
             {
                 fail("duplicate engine declaration", declaration_start);
             }
 
-            if (declaration == "engine" && result.engine.provider.empty())
+            if (declaration == EntryDeclaration::Engine && result.engine.provider.empty())
             {
                 result.engine = engine();
             }
-            else if (declaration == "store")
+            else if (declaration == EntryDeclaration::Store)
             {
                 const auto start = location();
                 auto name = word();
@@ -386,7 +275,7 @@ class Reader
 
                 result.stores.emplace(std::move(name), store());
             }
-            else if (explicit_values() && declaration == content::policy_keyword)
+            else if (declaration == EntryDeclaration::ContentPolicy)
             {
                 auto name = identifier_value("a content_policy name");
                 if (result.content_policies.contains(name.value))
@@ -397,7 +286,7 @@ class Reader
                 result.content_policies.emplace(std::move(name.value),
                                                 Located<content::Policy>{content_policy(), name.source});
             }
-            else if (explicit_values() && declaration == secret_store_keyword)
+            else if (declaration == EntryDeclaration::SecretStore)
             {
                 auto name = identifier_value("a secret store alias");
                 if (result.secret_stores.contains(name.value))
@@ -414,7 +303,7 @@ class Reader
                     Located<SecretProvider>{read_secret_provider(provider.value), provider.source});
                 expect("}");
             }
-            else if (explicit_values() && declaration == secret_input_keyword)
+            else if (declaration == EntryDeclaration::SecretInput)
             {
                 auto name = identifier_value("a secret input alias");
                 if (result.secret_inputs.contains(name.value))
@@ -425,7 +314,7 @@ class Reader
                 result.secret_inputs.emplace(
                     std::move(name.value), secret_reference(secret_store_field, "a secret store reference"));
             }
-            else if (declaration == pipeline_environment_field)
+            else if (declaration == EntryDeclaration::Environment)
             {
                 const auto start = location();
                 auto name = word();
@@ -437,7 +326,7 @@ class Reader
                 result.environments.emplace(std::move(name),
                                             environment_declaration(span(start, SourceToken::Identifier)));
             }
-            else if (declaration == "pipeline")
+            else if (declaration == EntryDeclaration::Pipeline)
             {
                 const auto start = location();
                 auto name = word();
@@ -451,76 +340,45 @@ class Reader
 
                 result.pipelines.emplace(std::move(name), pipeline());
             }
-            else if (explicit_values() && declaration == variable_keyword)
+            else if (declaration == EntryDeclaration::Variable)
             {
                 declare_variable(result.globals);
             }
-            else if (explicit_values() && declaration == parameter_keyword)
+            else if (declaration == EntryDeclaration::Parameter)
             {
                 declare_parameter(result.globals);
             }
-            else if (explicit_values() && declaration == import_keyword)
+            else if (declaration == EntryDeclaration::Import)
             {
                 declare_import(imports);
             }
-            else if (explicit_values() && declaration == export_keyword)
+            else if (declaration == EntryDeclaration::Export)
             {
                 variable_error("export is only allowed in a module declaration", declaration_start);
             }
             else
             {
-                fail("unknown or duplicate declaration: " + declaration,
+                fail("unknown or duplicate declaration: " + head->spelling,
                      explicit_values() ? declaration_start : SourceLocation{offset + 1});
             }
         }
 
-        if (result.engine.provider.empty())
-        {
-            if (!explicit_values() || result.pipelines.empty() ||
-                !std::ranges::all_of(result.pipelines, [](const auto &entry) {
-                    const auto &steps = entry.second.steps;
-                    return !steps.empty() && steps.front().operation == Operation::UgsUpdate;
-                }))
-            {
-                fail("missing engine declaration");
-            }
-
-            result.engine.provider = "unreal";
-        }
-
+        require_engine(result);
         return result;
     }
 
     void read_module(VariableScope &variables, Imports &imports)
     {
-        module_file = true;
-        const bool format_two = read_edition() == DefinitionEdition::Format2;
-        if (!format_two)
+        begin_module();
+        while (const auto member = next_module_declaration())
         {
-            fail("expected format 2 module", {offset});
-        }
-
-        while (!remaining().empty())
-        {
-            const auto start = location();
-            const auto declaration = word();
-            if (declaration == import_keyword)
+            if (*member == ModuleDeclaration::Import)
             {
                 declare_import(imports);
             }
-            else if (declaration == variable_keyword || declaration == export_keyword)
-            {
-                const bool exported = declaration == export_keyword;
-                if (exported)
-                {
-                    expect(variable_keyword);
-                }
-
-                declare_variable(variables, exported);
-            }
             else
             {
-                fail("expected a module declaration (import, let or export let)", start);
+                declare_variable(variables, *member == ModuleDeclaration::Export);
             }
         }
     }
@@ -676,47 +534,23 @@ class Reader
     }
 
   private:
-    std::string_view input;
-    size_t offset;
-    bool allow_comments;
-    std::string_view source_file;
-    bool diagnose_variable_source = false;
     FieldReads *field_reads = nullptr;
-    bool module_file = false;
-    DefinitionEdition edition = DefinitionEdition::Format1;
 
-    bool explicit_values() const
+    void require_engine(Definition &result)
     {
-        return edition == DefinitionEdition::Format2;
-    }
-
-    DefinitionEdition read_edition()
-    {
-        const auto start = offset;
-        const auto number = [&] {
-            expect("format");
-            const auto version = bare_token();
-            if (version != definition_format_version && version != format_two_version)
-            {
-                fail("expected format 1 or format 2");
-            }
-
-            offset += version.size();
-            return version;
-        };
-
-        if (number() == format_two_version)
+        if (result.engine.provider.empty())
         {
-            edition = DefinitionEdition::Format2;
-            offset = start;
-            number();
-            if (const auto invalid = invalid_utf8(input))
+            if (!explicit_values() || result.pipelines.empty() ||
+                !std::ranges::all_of(result.pipelines, [](const auto &entry) {
+                    const auto &steps = entry.second.steps;
+                    return !steps.empty() && steps.front().operation == Operation::UgsUpdate;
+                }))
             {
-                fail("invalid UTF-8", {*invalid + 1});
+                fail("missing engine declaration");
             }
-        }
 
-        return edition;
+            result.engine.provider = "unreal";
+        }
     }
 
     static constexpr auto managed_revision_key = "revision";
@@ -1085,57 +919,6 @@ class Reader
         return fields;
     }
 
-    SourceLocation location()
-    {
-        remaining();
-        return {offset + 1};
-    }
-
-    [[noreturn]] void variable_error(std::string_view message, SourceLocation source) const
-    {
-        throw std::invalid_argument(variable_diagnostic({source, std::string(source_file)}, message));
-    }
-
-    [[noreturn]] void fail(const std::string &message, SourceLocation source) const
-    {
-        if (module_file || diagnose_variable_source)
-        {
-            variable_error(message, source);
-        }
-
-        throw std::invalid_argument(at_source(source, message));
-    }
-
-    [[noreturn]] void fail(const std::string &message) const
-    {
-        fail(message, {offset + 1});
-    }
-
-    template <typename Field, size_t N>
-    Field read_field(const FieldSpec<Field> (&catalog)[N], std::set<Field> &seen,
-                     bool expect_assignment = true)
-    {
-        const auto start = location();
-        const auto name = word();
-        const auto match = std::ranges::find(catalog, name, &FieldSpec<Field>::spelling);
-        if (match == std::end(catalog))
-        {
-            fail("unknown field: " + name, start);
-        }
-
-        if (!seen.insert(match->field).second)
-        {
-            fail("duplicate field: " + name, start);
-        }
-
-        if (expect_assignment)
-        {
-            expect("=");
-        }
-
-        return match->field;
-    }
-
     Located<std::string> secret_reference(std::string_view key, std::string_view description)
     {
         expect("{");
@@ -1464,9 +1247,9 @@ class Reader
                 else
                 {
                     auto value = read_initializer();
-                    if (auto *scalar = std::get_if<VariableValue>(&value.value))
+                    if (auto *scalar = std::get_if<ScalarLiteral>(&value.value))
                     {
-                        property = {std::move(*scalar), value.source};
+                        property = {lower_scalar(std::move(*scalar)), {value.source.byte}};
                     }
                     else
                     {
@@ -1728,20 +1511,11 @@ class Reader
             fail("content policy path list must be nonempty", start);
         }
 
-        do
+        for (auto &path : array_elements([&] { return string_value(); }))
         {
-            auto path = string_value();
             locations.push_back(path.source);
             paths.push_back(std::move(path.value));
-            if (!remaining().starts_with(","))
-            {
-                break;
-            }
-
-            expect(",");
-        } while (true);
-
-        expect("]");
+        }
     }
 
     content::Policy content_policy()
@@ -1889,18 +1663,7 @@ class Reader
             case BuildStepField::Scenes: {
                 const auto array_start = location();
                 expect_value_delimiter("[", "an array of scene references");
-                std::vector<SceneReference> scenes;
-                if (!remaining().starts_with("]"))
-                {
-                    scenes.push_back(reference_field<SceneId>("a scene reference"));
-                    while (remaining().starts_with(","))
-                    {
-                        expect(",");
-                        scenes.push_back(reference_field<SceneId>("a scene reference"));
-                    }
-                }
-
-                expect("]");
+                auto scenes = array_elements([&] { return reference_field<SceneId>("a scene reference"); });
                 step.package.scenes = Located<std::vector<SceneReference>>{
                     std::move(scenes),
                     explicit_values() ? span(array_start, SourceToken::Array) : field_start};
@@ -1952,114 +1715,6 @@ class Reader
         }
 
         expect("}");
-    }
-
-    SourceLocation span(SourceLocation start, SourceToken kind) const
-    {
-        return explicit_values() ? SourceLocation{start.byte, offset + 1 - start.byte, kind} : start;
-    }
-
-    std::string_view bare_token()
-    {
-        const auto text = remaining();
-        size_t length = 0;
-        while (!token_boundary(text.substr(length)) &&
-               (explicit_values() || !std::isspace(static_cast<unsigned char>(text[length]))))
-        {
-            ++length;
-        }
-
-        return text.substr(0, length);
-    }
-
-    VariableReference named_reference(std::string_view token, SourceLocation source, std::string_view error)
-    {
-        const auto dot = token.find('.');
-        auto name = token;
-        std::string_view alias;
-        if (dot != std::string_view::npos)
-        {
-            alias = token.substr(0, dot);
-            name = token.substr(dot + 1);
-        }
-
-        if (!valid_identifier(name) || (dot != std::string_view::npos && !valid_identifier(alias)))
-        {
-            variable_error(std::string(error), source);
-        }
-
-        return {std::string(alias), std::string(name), {source, std::string(source_file)}};
-    }
-
-    VariableReference variable_reference()
-    {
-        const auto start = location();
-        const auto token = bare_token().substr(1);
-        offset += 1 + token.size();
-        return named_reference(token, span(start, SourceToken::VariableReference),
-                               "invalid variable reference: expected $name or $alias.name");
-    }
-
-    VariableReference interpolation()
-    {
-        const SourceLocation start{offset + 1};
-        offset += interpolation_opener.size();
-        const auto text = input.substr(offset);
-        const auto end = text.find_first_of("}\"\r\n");
-        if (end == std::string_view::npos || text[end] != '}')
-        {
-            variable_error("unclosed interpolation: expected '}'", start);
-        }
-
-        offset += end + 1;
-        return named_reference(text.substr(0, end), span(start, SourceToken::StringTemplate),
-                               "invalid interpolation: expected ${name} or ${alias.name}");
-    }
-
-    std::int64_t integer_literal(std::string_view token)
-    {
-        const auto integer = parse_integer(token);
-        if (!integer)
-        {
-            fail("invalid integer literal");
-        }
-
-        return *integer;
-    }
-
-    Located<Initializer> read_initializer()
-    {
-        const auto start = location();
-        const auto token = bare_token();
-        switch (value_kind(false))
-        {
-        case SourceToken::VariableReference:
-            return {variable_reference(), start};
-        case SourceToken::String: {
-            StringTemplate value;
-            value.literal = quoted(&value.interpolations);
-            if (!value.interpolations.empty())
-            {
-                return {std::move(value), start};
-            }
-
-            return {VariableValue{std::move(value.literal)}, start};
-        }
-        case SourceToken::Boolean:
-            offset += token.size();
-            return {VariableValue{token == "true"}, start};
-        case SourceToken::Integer: {
-            const auto integer = integer_literal(token);
-            offset += token.size();
-            return {VariableValue{integer}, start};
-        }
-        case SourceToken::Identifier:
-            return {BareInitializer{identifier_value("an enum member").value}, start};
-        case SourceToken::Reference:
-            return {reference_value("a resource reference"), start};
-        default:
-            wrong_type("a scalar literal or variable reference");
-        }
     }
 
     VariableValue enum_initializer(std::string_view spelling, std::optional<ValueType> expected,
@@ -2137,7 +1792,7 @@ class Reader
             return;
         }
 
-        auto &value = std::get<VariableValue>(initializer.value);
+        auto value = lower_scalar(std::get<ScalarLiteral>(std::move(initializer.value)));
         if (variable.declared_type && value_type(value) != *variable.declared_type)
         {
             fail("expected " + std::string(type_name(*variable.declared_type)) + ", got " +
@@ -2163,9 +1818,8 @@ class Reader
     {
         diagnose_variable_source = true;
         auto name = binding_name(scope, "a variable name");
-        expect("=");
-        Variable variable{{name.source, std::string(source_file)}, {}, {}, exported};
-        set_initializer(variable, read_initializer());
+        Variable variable{{name.source, source_file}, {}, {}, exported};
+        set_initializer(variable, variable_initializer());
         scope.emplace(std::move(name.value), std::move(variable));
         diagnose_variable_source = false;
     }
@@ -2248,8 +1902,7 @@ class Reader
             fail("expected a relative .dh module path", path.source);
         }
 
-        expect("as");
-        auto alias = identifier_value("a module alias");
+        auto alias = import_alias();
         if (!imports
                  .emplace(alias.value,
                           ModuleImport{std::move(relative_path), {path.source, std::string(source_file)}})
@@ -2259,94 +1912,6 @@ class Reader
         }
 
         diagnose_variable_source = false;
-    }
-
-    SourceToken value_kind(bool validate_integer = true)
-    {
-        const auto text = remaining();
-        if (text.empty())
-        {
-            return SourceToken::End;
-        }
-
-        if (text.starts_with('['))
-        {
-            return SourceToken::Array;
-        }
-
-        if (text.starts_with('{'))
-        {
-            return SourceToken::Object;
-        }
-
-        if (text.starts_with('"'))
-        {
-            return SourceToken::String;
-        }
-
-        if (text.starts_with('@'))
-        {
-            return SourceToken::Reference;
-        }
-
-        if (text.starts_with('$'))
-        {
-            return SourceToken::VariableReference;
-        }
-
-        const auto token = bare_token();
-        if (token == "true" || token == "false")
-        {
-            return SourceToken::Boolean;
-        }
-
-        if (!token.empty() && (ascii_digit(token.front()) || token.front() == '-'))
-        {
-            if (validate_integer)
-            {
-                integer_literal(token);
-            }
-
-            return SourceToken::Integer;
-        }
-
-        if (!token.empty() && (ascii_lower(token.front()) || (token.front() >= 'A' && token.front() <= 'Z')))
-        {
-            return SourceToken::Identifier;
-        }
-
-        return SourceToken::Other;
-    }
-
-    [[noreturn]] void wrong_type(std::string_view expected)
-    {
-        const auto start = location();
-        const auto kind = value_kind();
-        const auto message = "expected " + std::string(expected) + ", got " + std::string(token_name(kind));
-        if (kind == SourceToken::VariableReference)
-        {
-            variable_error(message, start);
-        }
-
-        fail(message, start);
-    }
-
-    Located<std::string> identifier_value(std::string_view expected)
-    {
-        const auto start = location();
-        const auto token = bare_token();
-        if (!valid_identifier(token))
-        {
-            if (value_kind() == SourceToken::Identifier)
-            {
-                fail("expected " + std::string(expected) + ", got an invalid identifier", start);
-            }
-
-            wrong_type(expected);
-        }
-
-        offset += token.size();
-        return {std::string(token), span(start, SourceToken::Identifier)};
     }
 
     std::optional<SourceLocation> field_read()
@@ -2362,13 +1927,6 @@ class Reader
         const auto source = reference.source.span;
         field_reads->emplace(source.byte, std::move(reference));
         return source;
-    }
-
-    Located<std::string> string_value()
-    {
-        const auto start = location();
-        auto value = quoted();
-        return {std::move(value), span(start, SourceToken::String)};
     }
 
     Located<std::string> string_field()
@@ -2399,170 +1957,6 @@ class Reader
 
         auto reference = reference_value(expected);
         return {T{std::move(reference.value)}, reference.source};
-    }
-
-    Located<std::string> reference_value(std::string_view expected)
-    {
-        if (!explicit_values())
-        {
-            return string_value();
-        }
-
-        const auto start = location();
-        if (!remaining().starts_with('@'))
-        {
-            wrong_type(expected);
-        }
-
-        const auto token = bare_token().substr(1);
-        if (token != environment::engine_default_recipe && !valid_identifier(token))
-        {
-            fail("invalid reference: expected @ followed by a name or " +
-                     std::string(environment::engine_default_recipe),
-                 start);
-        }
-
-        offset += 1 + token.size();
-        return {std::string(token), span(start, SourceToken::Reference)};
-    }
-
-    std::string_view remaining()
-    {
-        while (offset < input.size())
-        {
-            if (allow_comments && input[offset] == '#')
-            {
-                while (offset < input.size() && input[offset] != '\n' &&
-                       (!explicit_values() || input[offset] != '\r'))
-                {
-                    ++offset;
-                }
-            }
-            else if (explicit_values() ? definition_space(input.substr(offset))
-                                       : std::isspace(static_cast<unsigned char>(input[offset])))
-            {
-                ++offset;
-            }
-            else
-            {
-                break;
-            }
-        }
-
-        return input.substr(offset);
-    }
-
-    std::string word()
-    {
-        if (explicit_values())
-        {
-            return identifier_value("an identifier").value;
-        }
-
-        remaining();
-        auto start = offset;
-        while (offset < input.size() &&
-               (std::islower(static_cast<unsigned char>(input[offset])) ||
-                std::isdigit(static_cast<unsigned char>(input[offset])) || input[offset] == '_'))
-        {
-            ++offset;
-        }
-
-        if (offset == start || !std::islower(static_cast<unsigned char>(input[start])))
-        {
-            fail("expected identifier");
-        }
-
-        return std::string(input.substr(start, offset - start));
-    }
-
-    void expect(std::string_view token)
-    {
-        if (!remaining().starts_with(token))
-        {
-            fail("expected " + std::string(token));
-        }
-
-        offset += token.size();
-        if (std::isalnum(static_cast<unsigned char>(token.back())) && offset < input.size() &&
-            (std::isalnum(static_cast<unsigned char>(input[offset])) || input[offset] == '_'))
-        {
-            fail("missing token boundary");
-        }
-    }
-
-    void expect_value_delimiter(std::string_view delimiter, std::string_view expected)
-    {
-        if (explicit_values() && !remaining().starts_with(delimiter))
-        {
-            wrong_type(expected);
-        }
-
-        expect(delimiter);
-    }
-
-    std::string quoted(std::vector<Interpolation> *interpolations = nullptr)
-    {
-        if (!remaining().starts_with('"'))
-        {
-            if (explicit_values())
-            {
-                wrong_type("a string");
-            }
-
-            fail("expected a string");
-        }
-
-        ++offset;
-        std::string value;
-        while (offset < input.size())
-        {
-            const SourceLocation start{offset + 1};
-            if (explicit_values() && input.substr(offset).starts_with(interpolation_opener))
-            {
-                if (!interpolations)
-                {
-                    variable_error(R"(expected a literal string; use \${ for literal text)", start);
-                }
-
-                interpolations->push_back({value.size(), interpolation()});
-                continue;
-            }
-
-            char c = input[offset++];
-            if (c == '"')
-            {
-                return value;
-            }
-
-            if (static_cast<unsigned char>(c) < 32)
-            {
-                fail("control character in string", explicit_values() ? start : SourceLocation{offset + 1});
-            }
-
-            if (c == '\\')
-            {
-                if (explicit_values() && input.substr(offset).starts_with(interpolation_opener))
-                {
-                    value += interpolation_opener;
-                    offset += interpolation_opener.size();
-                    continue;
-                }
-
-                if (offset == input.size() ||
-                    (input[offset] != '\\' && input[offset] != '"' && input[offset] != '/'))
-                {
-                    fail("unsupported string escape",
-                         explicit_values() && offset < input.size() ? start : SourceLocation{offset + 1});
-                }
-
-                c = input[offset++];
-            }
-
-            value += c;
-        }
-
-        fail("unterminated string");
     }
 };
 

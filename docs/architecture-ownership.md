@@ -15,6 +15,17 @@ Use the [engineering constitution](engineering-constitution.md) to review extrac
 
 A project reference documents a link relationship. Includes can expose additional dependencies, even where a project does not declare an edge. An archive grouping can hide coupling that would otherwise become visible as a cycle. Check all three views when reconciling the baseline.
 
+## CORE-03 ownership
+
+[Syntax](../src/syntax) is a static library with a Models-only dependency. It owns UTF-8 source handling,
+edition detection, token boundaries, byte spans, declaration heads, module syntax, scalar and reference
+initializers, and reusable object-field and array productions. Its AST values own their text. The Syntax
+MSTest project links Syntax without the engine or operator profile libraries.
+
+[Language](../src/language.cpp) invokes these productions from the entry reader and module loader.
+Language owns the contextual declaration bodies, scope rules, input lookup, provider validation and
+operator profile. The module syntax API consumes caller-provided text without opening imported paths.
+
 ## CORE-01 ownership
 
 [Models](../src/models/include/darkhephy/models) exports source locations, located values, diagnostic formatting and operation spellings without project dependencies. Language owns the [bound definition](../src/definition.hpp) and its scene identifiers. Environment, content policy and artifact products own their recipe, policy and publication facts.

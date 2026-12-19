@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.5
+
+### Changed
+
+- Share source text handling, tokenization and module syntax between the definition reader and the Syntax library.
+
 ## 0.6.4
 
 ### Changed

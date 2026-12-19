@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <darkhephy/models/operation.hpp>
 #include <darkhephy/models/source_location.hpp>
+#include <darkhephy/syntax/ast.hpp>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -25,37 +26,6 @@ inline constexpr std::string_view package_workflow = package_operation.spelling;
 inline constexpr std::string_view reserved_lightbake_workflow = "lightbake";
 inline constexpr std::string_view builtin_workflows[]{preflight_workflow, validate_workflow, test_workflow,
                                                       package_workflow, build_workflow};
-
-enum class DefinitionEdition
-{
-    Format1,
-    Format2,
-};
-
-struct VariableSource
-{
-    SourceLocation span;
-    std::string file;
-};
-
-struct VariableReference
-{
-    std::string alias;
-    std::string name;
-    VariableSource source;
-};
-
-struct Interpolation
-{
-    size_t literal_offset;
-    VariableReference reference;
-};
-
-struct StringTemplate
-{
-    std::string literal;
-    std::vector<Interpolation> interpolations;
-};
 
 enum class ValueType
 {

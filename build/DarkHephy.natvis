@@ -403,4 +403,23 @@
       <Item Name="Receipt directory">receipt_root</Item>
     </Expand>
   </Type>
+  <Type Name="dh::syntax::DeclarationHead">
+    <DisplayString>{kind} at byte {source.byte}</DisplayString>
+    <Expand><Item Name="Source">source</Item></Expand>
+  </Type>
+  <Type Name="dh::syntax::VariableDeclaration">
+    <DisplayString Condition="exported">Export at byte {name.source.byte}</DisplayString>
+    <DisplayString>Variable at byte {name.source.byte}</DisplayString>
+    <Expand>
+      <Item Name="Name span">name.source</Item>
+      <Item Name="Initializer span">initializer.source</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::syntax::ImportDeclaration">
+    <DisplayString>Import at byte {path.source.byte}</DisplayString>
+    <Expand>
+      <Item Name="Path span">path.source</Item>
+      <Item Name="Alias span">alias.source</Item>
+    </Expand>
+  </Type>
 </AutoVisualizer>
