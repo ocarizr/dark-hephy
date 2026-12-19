@@ -67,6 +67,13 @@ EngineAdapter unreal_package_adapter(const fs::path &, HostTarget)
     return unreal_adapter;
 }
 
+engine::CompletedOperation unreal_detail::package_selected(
+    const fs::path &, HostTarget, const ResolvedBuild &, const ResolvedPackageOptions &, const fs::path &,
+    const fs::path &, std::optional<artifacts::VerifiedProduct> *, const UnrealProcessContext &)
+{
+    throw std::invalid_argument("Unreal selected packaging requires a qualified installation and mode");
+}
+
 void validate_unreal_package_output(const fs::path &, const fs::path &)
 {
 }
