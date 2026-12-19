@@ -216,11 +216,9 @@ constexpr SelectedPackageBuild qualified_builds[] = {
      cascade_startup_project},
 };
 
-constexpr SelectedPackageBuild source_package_build{
-    dh::QualifiedUnrealBuild::ue59_source,
-    "Epic source Unreal 5.9.0 CL 0 / Git 3eff67728f3af055923319b71972e86b39cc77bd",
-    {},
-    cascade_startup_project};
+const std::string source_package_label = dh::unreal_detail::source_package_label();
+const SelectedPackageBuild source_package_build{
+    dh::QualifiedUnrealBuild::ue59_source, source_package_label, {}, cascade_startup_project};
 
 bool supports_io_store(const SelectedPackageBuild &build)
 {
@@ -1515,8 +1513,8 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
         const auto qualified_engine = qualified_unreal_identity(build->build);
         verified->emplace(StrictPackageVerification::product(
             source, stage, std::move(identity), std::move(inventory.files), options,
-            qualified_engine.source_revision.empty() ? std::to_string(qualified_engine.changelist)
-                                                     : std::string(qualified_engine.source_revision),
+            qualified_engine.source_revision.hex.empty() ? std::to_string(qualified_engine.changelist)
+                                                         : std::string(qualified_engine.source_revision.hex),
             *inventory.mode, legacy_schema1 && !policy && !options.perforce_source && !engine_import,
             policy ? std::optional(std::move(policy->qualification)) : std::nullopt, engine_import,
             qualified_engine.changelist));

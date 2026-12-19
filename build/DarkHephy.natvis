@@ -200,6 +200,8 @@
     <DisplayString>{value} at {source}</DisplayString>
     <Expand><Item Name="Value">value</Item><Item Name="Source">source</Item></Expand>
   </Type>
+  <Type Name="dh::SceneId"><DisplayString>{name}</DisplayString></Type>
+  <Type Name="dh::source_control::GitRevisionView"><DisplayString>{hex}</DisplayString></Type>
   <Type Name="dh::SourceLocation">
     <DisplayString Condition="length != 0">Byte {byte}, {length} bytes ({token})</DisplayString>
     <DisplayString>Byte {byte}</DisplayString>

@@ -1,10 +1,12 @@
 #pragma once
 #include "artifact_options.hpp"
 #include "build.hpp"
-#include "content_policy.hpp"
-#include "environment.hpp"
+#include "content_policy_definition.hpp"
+#include "environment_identity.hpp"
 #include <cstddef>
 #include <cstdint>
+#include <darkhephy/models/operation.hpp>
+#include <darkhephy/models/source_location.hpp>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -15,44 +17,6 @@
 
 namespace dh
 {
-enum class Operation
-{
-    BuildEditor,
-    Build,
-    Validate,
-    Test,
-    Package,
-    Publish,
-    EditorBundle,
-    UgsUpdate,
-    Setup,
-    ConsumeSecret,
-};
-
-struct OperationSpec
-{
-    Operation operation;
-    std::string_view spelling;
-    bool allowed_in_pipeline;
-};
-
-inline constexpr OperationSpec build_editor_operation{Operation::BuildEditor, "build_editor", false};
-inline constexpr OperationSpec build_operation{Operation::Build, "build", true};
-inline constexpr OperationSpec validate_operation{Operation::Validate, "validate", true};
-inline constexpr OperationSpec test_operation{Operation::Test, "test", true};
-inline constexpr OperationSpec package_operation{Operation::Package, "package", true};
-inline constexpr OperationSpec editor_bundle_operation{Operation::EditorBundle, "editor_bundle", true};
-inline constexpr OperationSpec ugs_update_operation{Operation::UgsUpdate, "ugs_update", true};
-inline constexpr OperationSpec publish_operation{Operation::Publish, "publish", true};
-inline constexpr OperationSpec setup_operation{Operation::Setup, "setup", true};
-inline constexpr OperationSpec consume_secret_operation{Operation::ConsumeSecret, "consume_secret", true};
-inline constexpr std::string_view directory_provider = "directory";
-inline constexpr OperationSpec operations[]{
-    build_editor_operation,  build_operation,     validate_operation, test_operation,
-    package_operation,       publish_operation,   setup_operation,    consume_secret_operation,
-    editor_bundle_operation, ugs_update_operation};
-inline constexpr std::string_view engine_default_environment = "engine.default";
-
 inline constexpr std::string_view preflight_workflow = "preflight";
 inline constexpr std::string_view build_workflow = build_operation.spelling;
 inline constexpr std::string_view validate_workflow = validate_operation.spelling;
@@ -67,58 +31,6 @@ enum class DefinitionEdition
     Format1,
     Format2,
 };
-
-enum class SourceToken
-{
-    Unspecified,
-    Identifier,
-    String,
-    Reference,
-    VariableReference,
-    StringTemplate,
-    UnboundInput,
-    Boolean,
-    Integer,
-    Array,
-    Object,
-    End,
-    Other,
-};
-
-struct SourceLocation
-{
-    size_t byte = 0;
-    size_t length = 0;
-    SourceToken token = SourceToken::Unspecified;
-    bool operator==(const SourceLocation &) const = default;
-};
-
-inline std::string at_source(SourceLocation source, std::string_view message)
-{
-    if (source.byte != 0)
-    {
-        return "byte " + std::to_string(source.byte) + ": " + std::string(message);
-    }
-
-    return std::string(message);
-}
-
-template <typename T> struct Located
-{
-    T value;
-    SourceLocation source;
-    bool operator==(const Located &) const = default;
-};
-
-inline bool unbound(SourceLocation source)
-{
-    return source.token == SourceToken::UnboundInput;
-}
-
-template <typename T> bool bound(const std::optional<Located<T>> &field)
-{
-    return field && !unbound(field->source);
-}
 
 struct VariableSource
 {
@@ -235,20 +147,15 @@ struct Variable
 
 using VariableScope = std::map<std::string, Variable, std::less<>>;
 
-using SceneReference = Located<std::string>;
-
-enum class PackageArchive
-{
-    Zip,
-};
-
-struct ContentPolicyId
+struct SceneId
 {
     std::string name;
-    bool operator==(const ContentPolicyId &) const = default;
+    bool operator==(const SceneId &) const = default;
 };
 
-using ContentPolicyReference = Located<ContentPolicyId>;
+using SceneReference = Located<SceneId>;
+
+using ContentPolicyReference = Located<content::PolicyId>;
 
 struct PackageOptions
 {
@@ -320,7 +227,7 @@ struct Pipeline
 
     std::string_view selected_environment() const
     {
-        return environment ? std::string_view(environment->value.name) : engine_default_environment;
+        return environment ? std::string_view(environment->value.name) : environment::engine_default_recipe;
     }
 };
 

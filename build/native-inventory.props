@@ -23,6 +23,8 @@
     <NativeKind_language_test>DynamicLibrary</NativeKind_language_test>
     <NativeGuid_language_test>{670D0A84-F70C-4538-8279-7BE71EB83204}</NativeGuid_language_test>
     <NativeKind_models>Utility</NativeKind_models>
+    <NativeGuid_source_evidence>{E8A13695-A025-42FE-8C0B-5B986E9EEC49}</NativeGuid_source_evidence>
+    <NativeKind_source_evidence>Utility</NativeKind_source_evidence>
     <NativeGuid_models>{1A5D4061-0107-4A72-8407-8739419B5E57}</NativeGuid_models>
     <NativeKind_platform_contracts>Utility</NativeKind_platform_contracts>
     <NativeGuid_platform_contracts>{39DE689B-FE21-4E49-A869-23B493E5238E}</NativeGuid_platform_contracts>
@@ -55,6 +57,7 @@
     <NativeTarget Include="environment_test" Kind="$(NativeKind_environment_test)" Guid="$(NativeGuid_environment_test)" Host="windows-x64" Reason="MSTest or its Windows provisioning executable fixture" />
     <NativeTarget Include="language" Kind="$(NativeKind_language)" Guid="$(NativeGuid_language)" />
     <NativeTarget Include="language_test" Kind="$(NativeKind_language_test)" Guid="$(NativeGuid_language_test)" Host="windows-x64" Reason="MSTest or its Windows provisioning executable fixture" />
+    <NativeTarget Include="source_evidence" Kind="$(NativeKind_source_evidence)" Guid="$(NativeGuid_source_evidence)" />
     <NativeTarget Include="models" Kind="$(NativeKind_models)" Guid="$(NativeGuid_models)" />
     <NativeTarget Include="platform_contracts" Kind="$(NativeKind_platform_contracts)" Guid="$(NativeGuid_platform_contracts)" />
     <NativeTarget Include="provisioning" Kind="$(NativeKind_provisioning)" Guid="$(NativeGuid_provisioning)" />
@@ -120,14 +123,20 @@
     <NativeHeader Include="../src/artifact_options.hpp" Owner="artifacts" Public="true" />
     <NativeHeader Include="../src/artifacts.hpp" Owner="artifacts" Public="true" />
     <NativeHeader Include="../src/build.hpp" Owner="build_specification" Public="true" />
+    <NativeHeader Include="../src/content_policy_definition.hpp" Owner="content_policy" Public="true" />
     <NativeHeader Include="../src/content_policy.hpp" Owner="content_policy" Public="true" />
     <NativeHeader Include="../src/cli_publication.hpp" Owner="darkhephy" />
     <NativeHeader Include="../src/cli_secret.hpp" Owner="darkhephy" />
     <NativeHeader Include="../src/dependency_inspection.hpp" Owner="environment" Public="true" />
+    <NativeHeader Include="../src/environment_identity.hpp" Owner="environment" Public="true" />
     <NativeHeader Include="../src/environment.hpp" Owner="environment" Public="true" />
     <NativeHeader Include="../src/language.hpp" Owner="language" Public="true" />
     <NativeHeader Include="../src/host_target.hpp" Owner="models" Public="true" />
-    <NativeHeader Include="../src/model.hpp" Owner="models" Public="true" />
+    <NativeHeader Include="../src/definition.hpp" Owner="language" Public="true" />
+    <NativeHeader Include="../src/models/include/darkhephy/models/operation.hpp" Owner="models" Public="true" />
+    <NativeHeader Include="../src/models/include/darkhephy/models/source_location.hpp" Owner="models" Public="true" />
+    <NativeHeader Include="../src/source_evidence/include/darkhephy/source_evidence/git_revision.hpp" Owner="source_evidence" Public="true" />
+    <NativeHeader Include="../src/source_evidence/include/darkhephy/source_evidence/source_snapshot.hpp" Owner="source_evidence" Public="true" />
     <NativeHeader Include="../src/version.hpp" Owner="models" Public="true" />
     <NativeHeader Include="../src/paths.hpp" Owner="platform_contracts" Public="true" />
     <NativeHeader Include="../src/provisioning.hpp" Owner="provisioning" Public="true" />

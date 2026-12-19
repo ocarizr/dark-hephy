@@ -267,6 +267,13 @@ def verify_outputs(projection, outputs, host):
 
 
 def verify_headers(headers, host, compiler):
+    include_roots = sorted(
+        {
+            ROOT / "src" / owner / "include"
+            for owner, header, public in headers
+            if public == "true" and "/include/darkhephy/" in header
+        }
+    )
     with TemporaryDirectory(prefix="darkhephy-headers-") as directory:
         unit = Path(directory) / "header.cpp"
         for _, header, public in sorted(headers):
@@ -287,6 +294,7 @@ def verify_headers(headers, host, compiler):
                     "/W4",
                     "/WX",
                     "/Zs",
+                    *(f"/I{root}" for root in include_roots),
                     str(unit),
                 )
             else:
@@ -297,6 +305,7 @@ def verify_headers(headers, host, compiler):
                     "-Wextra",
                     "-Werror",
                     "-fsyntax-only",
+                    *(f"-I{root}" for root in include_roots),
                     str(unit),
                 )
 

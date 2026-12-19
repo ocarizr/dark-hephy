@@ -1,12 +1,21 @@
 #pragma once
 
-#include "artifacts.hpp"
+#include <algorithm>
 #include <cstdint>
+#include <darkhephy/source_evidence/git_revision.hpp>
+#include <darkhephy/source_evidence/source_snapshot.hpp>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
 #include <string_view>
+
+namespace dh::artifacts
+{
+class ZipExport;
+struct ArchiveVersion;
+} // namespace dh::artifacts
 
 namespace dh::source_control
 {
@@ -19,14 +28,6 @@ enum class UgsArchiveSyntax
 std::string configure_ugs_archive(std::string_view config, std::string_view project, std::string_view archive,
                                   UgsArchiveSyntax syntax = UgsArchiveSyntax::Legacy);
 
-enum class State
-{
-    Verified,
-    Modified,
-    Inconsistent,
-    Unavailable,
-};
-
 struct Revision
 {
     std::int64_t number;
@@ -37,43 +38,36 @@ struct Revision
 
 using Revisions = std::map<std::string, Revision, std::less<>>;
 
-struct Snapshot
+inline Snapshot qualify_snapshot(const Revisions &have, const Revisions &expected, std::int64_t change,
+                                 std::optional<std::int64_t> code_change, bool modified)
 {
-    State state = State::Unavailable;
-    std::optional<std::int64_t> change{};
-    std::optional<std::int64_t> code_change{};
-    std::string diagnostic{};
+    if (have.empty() || have != expected || change <= 0 ||
+        (code_change && (*code_change <= 0 || *code_change > change)) ||
+        std::ranges::any_of(have, [change](const auto &row) {
+            const auto &revision = row.second;
+            return revision.number <= 0 || revision.change <= 0 || revision.change > change;
+        }))
+    {
+        return {.state = State::Inconsistent,
+                .diagnostic = "Perforce have revisions do not match a complete submitted snapshot"};
+    }
 
-    std::optional<std::string> revision() const;
-    bool operator==(const Snapshot &) const = default;
-};
+    if (modified)
+    {
+        return {.state = State::Modified,
+                .change = change,
+                .code_change = code_change,
+                .diagnostic = "Perforce scope contains opened files or local differences"};
+    }
 
-struct EngineImport
-{
-    std::string revision;
-    std::int64_t change;
-    std::string attestation_sha256;
-    bool operator==(const EngineImport &) const = default;
-};
+    return {.state = State::Verified, .change = change, .code_change = code_change};
+}
 
-Snapshot qualify_snapshot(const Revisions &have, const Revisions &expected, std::int64_t change,
-                          std::optional<std::int64_t> code_change, bool modified);
-std::string_view state_name(State state);
 bool perforce_selected(const std::filesystem::path &path, bool git_detected,
                        bool permit_external_git = false);
 
-struct EditorSource
-{
-    std::int64_t stream_change;
-    std::int64_t code_change;
-    std::string branch;
-    Snapshot project;
-    EngineImport engine;
-    std::string build_inputs_sha256;
-    bool operator==(const EditorSource &) const = default;
-};
-
-EditorSource inspect_ugs_source(const std::filesystem::path &project, const std::filesystem::path &root);
+EditorSource inspect_ugs_source(const std::filesystem::path &project, const std::filesystem::path &root,
+                                GitRevisionView expected_engine);
 
 struct UgsApplicationSource
 {
@@ -85,6 +79,7 @@ struct UgsApplicationSource
 };
 
 UgsApplicationSource materialize_ugs_application(const std::filesystem::path &root,
+                                                 GitRevisionView expected_engine,
                                                  const std::filesystem::path &work = {},
                                                  const std::function<void()> &checkpoint = {});
 void validate_archive_publication_grant(std::string_view depot_path, const std::filesystem::path &output);
@@ -92,5 +87,6 @@ std::string publish_archive(std::string_view depot_path, const artifacts::ZipExp
                             const artifacts::ArchiveVersion &version, const std::filesystem::path &scratch,
                             const std::function<void()> &checkpoint = {});
 Snapshot inspect_perforce_project(const std::filesystem::path &project);
-std::optional<EngineImport> inspect_perforce_engine(const std::filesystem::path &root);
+std::optional<EngineImport> inspect_perforce_engine(const std::filesystem::path &root,
+                                                    GitRevisionView expected_engine);
 } // namespace dh::source_control

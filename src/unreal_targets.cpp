@@ -486,7 +486,7 @@ UnrealEngineLifecycle inspect_lifecycle(const fs::path &root, HostTarget host, c
             const auto git = fs::exists(fs::symlink_status(root / ".git"));
             if (source_control::perforce_selected(root, git, true))
             {
-                evidence.perforce_import = source_control::inspect_perforce_engine(root);
+                evidence.perforce_import = unreal_detail::inspect_p4_engine(root);
                 evidence.source_revision = evidence.perforce_import->revision;
             }
             else if (git)

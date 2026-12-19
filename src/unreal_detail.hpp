@@ -1,11 +1,17 @@
 #pragma once
 
 #include "unreal.hpp"
+#include <darkhephy/source_evidence/git_revision.hpp>
 #include <functional>
 #include <span>
 
 namespace dh::unreal_detail
 {
+source_control::GitRevisionView pinned_revision();
+std::optional<source_control::EngineImport> inspect_p4_engine(const std::filesystem::path &root);
+source_control::EditorSource inspect_ugs_source(const std::filesystem::path &project,
+                                                const std::filesystem::path &root);
+std::string source_package_label();
 std::string utf8(const std::filesystem::path &path);
 std::filesystem::path editor_path(const std::filesystem::path &root, HostTarget host);
 std::filesystem::path editor_command_path(const std::filesystem::path &root, HostTarget host);
