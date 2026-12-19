@@ -2,7 +2,7 @@
 #include "language_entry_projection.hpp"
 #include <stdexcept>
 
-namespace dh::syntax
+namespace dh::language
 {
 namespace
 {
@@ -485,4 +485,4 @@ void EntryProjection::secret(const EntryEvent &event)
         result.secret_inputs.emplace(name.value, Located<std::string>{std::move(text), value.source});
     }
 }
-} // namespace dh::syntax
+} // namespace dh::language

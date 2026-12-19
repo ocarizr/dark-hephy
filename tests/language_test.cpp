@@ -429,4 +429,120 @@ engine unreal { project = "Game.uproject" }
             [] { dh::parse(R"(format 1 engine unreal { project = "X" } pipeline qa {})"); });
     }
 };
+
+namespace
+{
+constexpr std::string_view studio = R"(format 2 engine studio { project = "Studio.project" } )";
+
+template <typename Action> void expect_diagnostic(Action action, std::string_view expected)
+{
+    try
+    {
+        action();
+    }
+    catch (const std::invalid_argument &issue)
+    {
+        Assert::IsTrue(std::string_view(issue.what()).find(expected) != std::string_view::npos);
+        return;
+    }
+
+    Assert::Fail(L"Expected a Language diagnostic");
+}
+} // namespace
+
+TEST_CLASS(LanguageSemanticsTests)
+{
+  public:
+    TEST_METHOD(BindsTypedInputsAndPipelineShadowing)
+    {
+        const auto definition =
+            dh::parse(std::string(studio) + R"(
+parameter role { type = role default = server }
+parameter label { type = string default = "server" }
+parameter recipe { type = environment default = @engine.default }
+pipeline release { environment = $recipe let role = game build { role = $role target = $label } }
+)",
+                      {}, {.explicit_values = {{"role", "editor"}, {"label", "StudioTarget"}}});
+        const auto &pipeline = definition.pipelines.at("release");
+        Assert::IsTrue(std::get<dh::build::BuildRole>(*definition.globals.at("role").value) ==
+                       dh::build::BuildRole::Editor);
+        Assert::IsTrue(pipeline.environment->value == dh::environment::RecipeId{"engine.default"});
+        Assert::IsTrue(pipeline.steps[0].build.role->value == dh::build::BuildRole::Game);
+        Assert::IsTrue(pipeline.steps[0].build.target->value == "StudioTarget");
+    }
+
+    TEST_METHOD(PreservesFirstTypeAndNameFailures)
+    {
+        expect_diagnostic(
+            [] {
+                dh::parse(std::string(studio) +
+                          R"(parameter mode { type = role default = "server" } broken)");
+            },
+            "expected role, got string");
+        expect_diagnostic([] { dh::parse(std::string(studio) + "let choice = @missing"); },
+                          "unknown resource reference '@missing'");
+        expect_diagnostic(
+            [] {
+                dh::parse(std::string(studio) + "parameter choice { type = role default = $missing }", {},
+                          {.explicit_values = {{"choice", "editor"}}});
+            },
+            "unknown variable 'missing'");
+    }
+
+    TEST_METHOD(ResolvesCanonicalImportsAndRejectsPathAndVisibilityErrors)
+    {
+        const ModuleFixture files;
+        files.write("entry.dh", "");
+        files.write("parts/shared.dh",
+                    R"(format 2 let hidden = "Stage" export let label = "Studio${hidden}")");
+        const auto entry = files.root / "entry.dh";
+        const auto prefix =
+            std::string(studio) + R"(import "parts/shared.dh" as one import "parts/./shared.dh" as two )";
+        const auto definition = dh::parse(prefix + R"(let both = "${one.label}/${two.label}")", entry);
+        Assert::AreEqual(size_t{1}, definition.modules.size());
+        Assert::IsTrue(std::get<std::string>(*definition.globals.at("both").value) ==
+                       "StudioStage/StudioStage");
+        expect_diagnostic([&] { dh::parse(prefix + "let leak = $two.hidden", entry); },
+                          "variable 'hidden' is private in module 'two'");
+        expect_diagnostic([&] { dh::parse(prefix + R"(import "parts/missing.dh" as missing)", entry); },
+                          "cannot open module '");
+        expect_diagnostic([&] { dh::parse(prefix + R"(import "parts/shared.dh" as two)", entry); },
+                          "duplicate module alias 'two'");
+        expect_diagnostic([&] { dh::parse(prefix + R"(import "/outside.dh" as outside)", entry); },
+                          "expected a relative .dh module path");
+    }
+
+    TEST_METHOD(RejectsAnAmbiguousResourceAndAcceptsAnExplicitType)
+    {
+        constexpr std::string_view resources = R"(format 2
+engine studio { project = "Studio.project" scenes = { shared = "/Studio/Stage" } }
+store shared { provider = directory path = "drops" }
+)";
+        expect_diagnostic([&] { dh::parse(std::string(resources) + "let choice = @shared"); },
+                          "ambiguous resource initializer '@shared' names scene, store");
+        const auto definition =
+            dh::parse(std::string(resources) + "parameter choice { type = scene default = @shared }");
+        Assert::IsTrue(std::get<dh::ResourceValue>(*definition.globals.at("choice").value).kind ==
+                       dh::ValueType::Scene);
+    }
+
+    TEST_METHOD(ChecksCyclesSecretsAndProfileStructure)
+    {
+        expect_diagnostic([] { dh::parse(std::string(studio) + R"(let a = "${b}" let b = $a)"); },
+                          "cyclic variable binding: a -> b -> a");
+        expect_diagnostic(
+            [] {
+                dh::parse(R"(format 2
+secret_store keys { provider = azure_key_vault }
+secret token { store = @keys }
+engine studio { project = "${token}" }
+)");
+            },
+            "cannot interpolate secret input 'token'");
+        expect_diagnostic([] { dh::parse_host_profile(R"({"schema":1,"schema":1})"); },
+                          "duplicate profile field: schema");
+        expect_diagnostic([] { dh::parse_host_profile(R"({"schema":1,"stores":{"qa":{"method":"post"}}})"); },
+                          "Invalid HTTP publication grant");
+    }
+};
 } // namespace tests

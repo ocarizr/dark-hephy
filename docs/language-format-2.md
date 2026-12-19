@@ -8,6 +8,10 @@ A definition starts with a mandatory `format 1` or `format 2` header after any i
 
 The format 2 field set and workflow behavior below are based on the shipped 0.3.0 parser, model and CLI binding. Format 2 changes the spelling of typed values while retaining workflow defaults and validation. Paths, version pins, asset IDs and exact engine target names remain strings. Closed enum members and registered provider IDs are bare identifiers. References to resources declared in the definition use `@`.
 
+## Implementation ownership
+
+Syntax reads the definition and module grammar and supplies AST nodes and source spans. Language projects those nodes into a definition as they arrive, preserving the first diagnostic when a declaration and later syntax both have errors. Language then resolves imports, validates defaults, applies external inputs, binds each lexical scope and resolves deferred field reads. Build-context reads that need planning remain typed in the bound definition. The operator profile reader validates the separate schema 1 grant document.
+
 ## Migrate from format 1
 
 Change the header to `format 2` and update the values according to their field type.
