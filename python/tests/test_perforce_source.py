@@ -11,6 +11,8 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+
+from qualification_prerequisites import require, require_path, require_request
 from perforce_engine_import import REVISION, SCHEMA, inventory
 
 
@@ -45,17 +47,27 @@ def test_import_rejects_case_aliases_and_symlinks():
         inventory(tree_row("Source/A.cpp", "120000"))
 
 
-@pytest.fixture
-def server(tmp_path):
-    vendor = os.environ.get("DARKHEPHY_TEST_P4_BIN")
-    if sys.platform != "win32" or not vendor:
-        pytest.skip(
-            "Set DARKHEPHY_TEST_P4_BIN to a verified Windows P4 CLI and P4 Server directory"
-        )
-
-    vendor = Path(vendor).resolve()
+def vendor_binaries():
+    require_request(
+        os.environ.get("DARKHEPHY_TEST_P4_BIN"), "Set DARKHEPHY_TEST_P4_BIN to opt in"
+    )
+    require(sys.platform == "win32", "The P4 fixture qualification requires Windows")
+    vendor = require_path(
+        "DARKHEPHY_TEST_P4_BIN",
+        "the verified P4 CLI and server directory",
+        directory=True,
+    )
     p4 = vendor / "p4.exe"
     p4d = vendor / "p4d.exe"
+    require(p4.is_file() and p4d.is_file(), f"Provide p4.exe and p4d.exe in {vendor}")
+
+    return p4, p4d
+
+
+@pytest.fixture
+def server(tmp_path):
+    p4, p4d = vendor_binaries()
+    require_path("DARKHEPHY_BINARY", "the built Dark Hephy binary")
     db = tmp_path / "db"
     db.mkdir()
     workspace = tmp_path / "workspace"

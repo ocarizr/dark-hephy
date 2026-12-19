@@ -9,9 +9,9 @@ import sys
 
 import pytest
 
-from test_cli import (
+from cli_environment_fixtures import environment_plan_worker as environment_plan_worker
+from cli_unreal_fixtures import (
     build_variant_fixture as build_variant_fixture,
-    environment_plan_worker as environment_plan_worker,
     install_python_fixture,
     runtime_build_fixture as runtime_build_fixture,
 )

@@ -33,6 +33,12 @@
     </ClCompile>
     <Link><SubSystem>Console</SubSystem></Link>
   </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(ProjectSubType)' == 'NativeUnitTestProject' and
+                                  ('$(MSBuildProjectName)' == 'artifacts_test' or
+                                   '$(MSBuildProjectName)' == 'provisioning_test' or
+                                   '$(MSBuildProjectName)' == 'workflow_test')">
+    <ClCompile><AdditionalIncludeDirectories>$(MSBuildProjectDirectory)\..;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
+  </ItemDefinitionGroup>
   <ItemGroup><Natvis Include="DarkHephy.natvis" /></ItemGroup>
   <ItemDefinitionGroup Condition="'$(ProjectSubType)' == 'NativeUnitTestProject'">
     <ClCompile><AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>

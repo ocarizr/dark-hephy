@@ -13,14 +13,12 @@ from xml.etree import ElementTree
 import pytest
 import yaml
 
-from test_unreal_native_qualification import (
-    UE59,
-    configured_path,
-    digest,
-    read_json,
-    verify_ue59_tools,
-)
-from test_unreal_package_cli import source_digests
+from qualification_prerequisites import require, require_path, require_request
+from unreal_launcher_builds import UE59
+from unreal_source_evidence import digest
+from unreal_native_fixtures import read_json
+from unreal_strict_evidence import verify_ue59_tools
+from qualification_publication_evidence import source_digests
 from unreal_package_evidence import REQUESTED, SECOND, SHARED, UNRELATED, write_json
 
 
@@ -39,6 +37,44 @@ def powershell():
         Path(os.environ["SystemRoot"])
         / "System32/WindowsPowerShell/v1.0/powershell.exe"
     )
+
+
+def horde_worker_command(inputs, work, environment, build_graph):
+    flavor, branch, number = inputs
+    graph_engine = require_path(
+        "DARKHEPHY_VAR05_GRAPH_ENGINE",
+        "the separate prepared BuildGraph engine",
+        directory=True,
+    )
+    graph = work / "Build/Graph/HarborQa.xml"
+    graph.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(CI / "horde/HarborQa.xml", graph)
+    template = read_json(CI / "horde/harbor-qa-template.json")
+    selection, *text = template["parameters"]
+    (choice,) = (
+        item["argumentIfEnabled"]
+        for item in selection["items"]
+        if item["argumentIfEnabled"].endswith("=" + flavor)
+    )
+    script, target = template["arguments"]
+    assert (work / script.removeprefix("-Script=")) == graph
+    environment["uebp_LOCAL_ROOT"] = str(work)
+    environment["uebp_LogFolder"] = str(work / "graph-log")
+    return [
+        graph_engine / "Engine/Binaries/ThirdParty/DotNet/10.0/win-x64/dotnet.exe",
+        graph_engine / "Engine/Binaries/DotNET/AutomationTool/AutomationTool.dll",
+        "BuildGraph",
+        "-NoCompile",
+        "-NoP4",
+        f"-Script={graph}",
+        target,
+        f"-Set:QaWorkspace={work}",
+        choice,
+        *(
+            parameter["argument"] + value
+            for parameter, value in zip(text, (branch, number), strict=True)
+        ),
+    ]
 
 
 def worker_command(entry, inputs, work, environment, *, build_graph=True):
@@ -88,38 +124,7 @@ def worker_command(entry, inputs, work, environment, *, build_graph=True):
         ]
 
     if entry == "horde":
-        graph_engine = configured_path(
-            "DARKHEPHY_VAR05_GRAPH_ENGINE", "the separate prepared BuildGraph engine"
-        )
-        graph = work / "Build/Graph/HarborQa.xml"
-        graph.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(CI / "horde/HarborQa.xml", graph)
-        template = read_json(CI / "horde/harbor-qa-template.json")
-        selection, *text = template["parameters"]
-        (choice,) = (
-            item["argumentIfEnabled"]
-            for item in selection["items"]
-            if item["argumentIfEnabled"].endswith("=" + flavor)
-        )
-        script, target = template["arguments"]
-        assert (work / script.removeprefix("-Script=")) == graph
-        environment["uebp_LOCAL_ROOT"] = str(work)
-        environment["uebp_LogFolder"] = str(work / "graph-log")
-        return [
-            graph_engine / "Engine/Binaries/ThirdParty/DotNet/10.0/win-x64/dotnet.exe",
-            graph_engine / "Engine/Binaries/DotNET/AutomationTool/AutomationTool.dll",
-            "BuildGraph",
-            "-NoCompile",
-            "-NoP4",
-            f"-Script={graph}",
-            target,
-            f"-Set:QaWorkspace={work}",
-            choice,
-            *(
-                parameter["argument"] + value
-                for parameter, value in zip(text, (branch, number), strict=True)
-            ),
-        ]
+        return horde_worker_command(inputs, work, environment, build_graph)
 
     if entry == "teamcity":
         source = (CI / "teamcity/settings.kts").read_text(encoding="utf-8")
@@ -314,12 +319,19 @@ def verify_result(work, engine, inputs, result):
     ],
 )
 def test_typed_harbor_qa_worker(entry, inputs):
-    work = configured_path(
-        "DARKHEPHY_VAR05_WORKSPACE", "the prepared disposable Harbor QA workspace"
+    require_request(
+        os.environ.get("DARKHEPHY_VAR05_WORKSPACE"),
+        "Set DARKHEPHY_VAR05_WORKSPACE to opt in to the live typed QA worker",
     )
-    engine = configured_path(
-        "DARKHEPHY_QUALIFY_UE59", "the retail UE 5.9.0 engine root"
+    work = require_path(
+        "DARKHEPHY_VAR05_WORKSPACE",
+        "the prepared disposable Harbor QA workspace",
+        directory=True,
     )
+    engine = require_path(
+        "DARKHEPHY_QUALIFY_UE59", "the retail UE 5.9.0 engine root", directory=True
+    )
+    require(os.name == "nt", "The typed QA worker qualification requires Windows")
     binary = work / "Build/Tools/darkhephy.exe"
     assert binary.is_file() and (work / "profile.json").is_file()
     assert not (work / "reports/typed-qa").exists()

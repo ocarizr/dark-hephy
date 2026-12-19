@@ -61,13 +61,16 @@ In Developer PowerShell for VS 2026:
 
 ```powershell
 msbuild DarkHephy.sln /m /p:Configuration=Release /p:Platform=x64 /p:RunCodeAnalysis=true
-vstest.console.exe out/windows-x64/Release/*_test.dll /Settings:build/tests.runsettings
+$suites = (Get-ChildItem out/windows-x64/Release/*_test.dll).FullName
+python python/tests/run_native_tests.py --runner (Get-Command vstest.console.exe).Source --report out/test-results/native.trx @suites
 python -m pip install --upgrade -r python/requirements-test.txt
 $env:DARKHEPHY_BINARY = "out/windows-x64/Release/darkhephy.exe"
 python -m pytest python
 ```
 
 The shared MSVC settings enable level-four warnings as errors, standards-conforming preprocessing, the standard C++ version macro and STL hardening across all libraries. Use the x64 native tools environment and add `/p:EnableASAN=true` to a separate Release build to run MSVC AddressSanitizer. The native Unix driver accepts `-p:Sanitize=true`. Visual Studio loads the shared Natvis definitions for pipeline definitions, tool paths, command options and parser position.
+
+See [qualification reporting](milestone-7-eng05-qualification.md) for opt-in controls and TRX outcomes.
 
 Each Windows domain test project produces a Microsoft Native Unit Test DLL discoverable in Visual Studio Test Explorer. The provisioning and CLI suites exercise preparation and child-process activation with controlled fixtures in isolated worker roots. Run it from a non-elevated account on local NTFS. Linux and macOS exercise their native binaries through the same pytest CLI suite. Keep Python tooling, dependencies and tests under the root python directory. CI upgrades pytest from PyPI on each run.
 

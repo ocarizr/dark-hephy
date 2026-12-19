@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.2
+
+### Changed
+
+- Organize the native and Python test suites around the behaviors they qualify. Qualification reports show skipped cases with reasons and fail explicitly requested cases whose prerequisites are missing.
+
 ## 0.6.1
 
 ### Changed

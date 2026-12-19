@@ -10,6 +10,20 @@ from zipfile import ZIP_STORED, ZipFile
 
 import pytest
 
+from qualification_prerequisites import require, require_path, require_request
+
+
+def artifact_test_runner():
+    require(
+        sys.platform == "win32",
+        "The ZIP interoperability qualification requires Windows",
+    )
+    vstest = require_path("DARKHEPHY_QUALIFY_VSTEST", "the native MSTest console")
+    binary = require_path("DARKHEPHY_BINARY", "the built Dark Hephy binary")
+    suite = binary.with_name("artifacts_test.dll")
+    require(suite.is_file(), f"Build the native MSTest suite at {suite}")
+    return vstest, suite
+
 
 @pytest.mark.parametrize(
     ("variable", "test"),
@@ -29,20 +43,18 @@ import pytest
 def test_ms_test_archive_interoperates_with_standard_zip_reader(
     tmp_path, variable, test
 ):
-    vstest = os.environ.get("DARKHEPHY_QUALIFY_VSTEST")
-    if sys.platform != "win32" or not vstest:
-        pytest.skip("Set DARKHEPHY_QUALIFY_VSTEST to the native MSTest console")
+    if variable != "DARKHEPHY_TEST_ZIP_OUTPUT":
+        require_request(
+            os.environ.get("DARKHEPHY_QUALIFY_ZIP64"),
+            "Set DARKHEPHY_QUALIFY_ZIP64 for the live ZIP64 cases",
+        )
+    else:
+        require_request(
+            os.environ.get("DARKHEPHY_QUALIFY_VSTEST"),
+            "Set DARKHEPHY_QUALIFY_VSTEST for ZIP interoperability",
+        )
 
-    if variable != "DARKHEPHY_TEST_ZIP_OUTPUT" and not os.environ.get(
-        "DARKHEPHY_QUALIFY_ZIP64"
-    ):
-        pytest.skip("Set DARKHEPHY_QUALIFY_ZIP64 for real ZIP64 file and count tests")
-
-    suite = (
-        Path(os.environ["DARKHEPHY_BINARY"])
-        .resolve(strict=True)
-        .with_name("artifacts_test.dll")
-    )
+    vstest, suite = artifact_test_runner()
     output = tmp_path / "exports"
     result = subprocess.run(
         [vstest, str(suite), f"/TestCaseFilter:Name={test}", "/Platform:x64"],
@@ -91,15 +103,11 @@ def test_ms_test_archive_interoperates_with_standard_zip_reader(
 
 
 def test_published_zip_and_receipt_readback(tmp_path):
-    vstest = os.environ.get("DARKHEPHY_QUALIFY_VSTEST")
-    if sys.platform != "win32" or not vstest:
-        pytest.skip("Set DARKHEPHY_QUALIFY_VSTEST to the native MSTest console")
-
-    suite = (
-        Path(os.environ["DARKHEPHY_BINARY"])
-        .resolve(strict=True)
-        .with_name("artifacts_test.dll")
+    require_request(
+        os.environ.get("DARKHEPHY_QUALIFY_VSTEST"),
+        "Set DARKHEPHY_QUALIFY_VSTEST for the native archive fixture",
     )
+    vstest, suite = artifact_test_runner()
     store = tmp_path / "store"
     result = subprocess.run(
         [
@@ -137,15 +145,11 @@ def test_published_zip_and_receipt_readback(tmp_path):
 
 
 def test_archive_publication_recovers_after_test_host_exit(tmp_path):
-    vstest = os.environ.get("DARKHEPHY_QUALIFY_VSTEST")
-    if sys.platform != "win32" or not vstest:
-        pytest.skip("Set DARKHEPHY_QUALIFY_VSTEST to the native MSTest console")
-
-    suite = (
-        Path(os.environ["DARKHEPHY_BINARY"])
-        .resolve(strict=True)
-        .with_name("artifacts_test.dll")
+    require_request(
+        os.environ.get("DARKHEPHY_QUALIFY_VSTEST"),
+        "Set DARKHEPHY_QUALIFY_VSTEST for the native archive fixture",
     )
+    vstest, suite = artifact_test_runner()
     stage = tmp_path / "stage"
     stage.mkdir()
     megabyte = 1024 * 1024
@@ -182,11 +186,12 @@ def test_archive_publication_recovers_after_test_host_exit(tmp_path):
 
 
 def test_ugs_editor_bundle_matches_its_receipt():
-    receipt_path = os.environ.get("DARKHEPHY_UGS_RECEIPT")
-    if not receipt_path:
-        pytest.skip("Set DARKHEPHY_UGS_RECEIPT to a production editor-bundle.json")
-
-    receipt_path = Path(receipt_path)
+    require_request(
+        os.environ.get("DARKHEPHY_UGS_RECEIPT"), "Set DARKHEPHY_UGS_RECEIPT to opt in"
+    )
+    receipt_path = require_path(
+        "DARKHEPHY_UGS_RECEIPT", "a production editor-bundle.json"
+    )
     receipt = json.loads(receipt_path.read_bytes())
     assert receipt["product"] == "editor_bundle" and receipt["format"] == "ugs"
     archive_info = receipt["archive"]
@@ -248,55 +253,55 @@ def test_ugs_editor_bundle_matches_its_receipt():
                 in name_set
             )
 
-        editor = json.loads(archive.read("Engine/Binaries/Win64/UnrealEditor.version"))
-        code = receipt["editor_code_changelist"]
-        assert editor["Changelist"] == editor["CompatibleChangelist"] == code
-        engine = json.loads(archive.read("Engine/Build/Build.version"))
-        assert engine["Changelist"] == engine["CompatibleChangelist"] == code
-        modules = set()
-        for item in receipt["files"]:
-            name = item["path"]
-            path = Path(name)
-            assert (
-                not path.is_absolute() and ".." not in path.parts and "\\" not in name
-            )
-            assert path.suffix.lower() not in {
-                ".pdb",
-                ".ipdb",
-                ".iobj",
-                ".map",
-                ".objpaths",
-                ".dbg",
-                ".sym",
-                ".obj",
-                ".ilk",
-            }
-            assert {part.casefold() for part in path.parts}.isdisjoint(
-                {"source", "saved", "deriveddatacache", "symbols", ".git"}
-            )
-            info = archive.getinfo(name)
-            assert info.file_size == item["bytes"]
-            with archive.open(info) as entry:
-                assert (
-                    hashlib.file_digest(entry, "sha256").hexdigest() == item["sha256"]
-                )
+        verify_ugs_receipt_members(archive, receipt, name_set)
 
-            if path.suffix.lower() == ".pem":
-                pem = archive.read(name)
-                assert b"-----BEGIN CERTIFICATE-----" in pem
-                assert b"PRIVATE KEY-----" not in pem
 
-            if name.endswith("/UnrealEditor.modules"):
-                manifest = json.loads(archive.read(name))
-                assert manifest["BuildId"] == editor["BuildId"]
-                for module, binary in manifest["Modules"].items():
-                    modules.add(module)
-                    assert name.rpartition("/")[0] + "/" + binary in name_set
+def verify_ugs_receipt_members(archive, receipt, name_set):
+    editor = json.loads(archive.read("Engine/Binaries/Win64/UnrealEditor.version"))
+    code = receipt["editor_code_changelist"]
+    assert editor["Changelist"] == editor["CompatibleChangelist"] == code
+    engine = json.loads(archive.read("Engine/Build/Build.version"))
+    assert engine["Changelist"] == engine["CompatibleChangelist"] == code
+    modules = set()
+    for item in receipt["files"]:
+        name = item["path"]
+        path = Path(name)
+        assert not path.is_absolute() and ".." not in path.parts and "\\" not in name
+        assert path.suffix.lower() not in {
+            ".pdb",
+            ".ipdb",
+            ".iobj",
+            ".map",
+            ".objpaths",
+            ".dbg",
+            ".sym",
+            ".obj",
+            ".ilk",
+        }
+        assert {part.casefold() for part in path.parts}.isdisjoint(
+            {"source", "saved", "deriveddatacache", "symbols", ".git"}
+        )
+        info = archive.getinfo(name)
+        assert info.file_size == item["bytes"]
+        with archive.open(info) as entry:
+            assert hashlib.file_digest(entry, "sha256").hexdigest() == item["sha256"]
 
-                classes_name = name.removesuffix(".modules") + ".uclasses"
-                if classes_name in name_set:
-                    classes = json.loads(archive.read(classes_name))
-                    assert classes["BuildId"] == manifest["BuildId"]
+        if path.suffix.lower() == ".pem":
+            pem = archive.read(name)
+            assert b"-----BEGIN CERTIFICATE-----" in pem
+            assert b"PRIVATE KEY-----" not in pem
 
-        expected = os.environ.get("DARKHEPHY_UGS_MODULES", "").split()
-        assert modules and modules.issuperset(expected)
+        if name.endswith("/UnrealEditor.modules"):
+            manifest = json.loads(archive.read(name))
+            assert manifest["BuildId"] == editor["BuildId"]
+            for module, binary in manifest["Modules"].items():
+                modules.add(module)
+                assert name.rpartition("/")[0] + "/" + binary in name_set
+
+            classes_name = name.removesuffix(".modules") + ".uclasses"
+            if classes_name in name_set:
+                classes = json.loads(archive.read(classes_name))
+                assert classes["BuildId"] == manifest["BuildId"]
+
+    expected = os.environ.get("DARKHEPHY_UGS_MODULES", "").split()
+    assert modules and modules.issuperset(expected)
