@@ -438,4 +438,71 @@ pipeline build_only { build }
         write(control / "key", receipt.location.key);
     }
 };
+TEST_CLASS(WorkflowPublicationTests)
+{
+  public:
+    TEST_METHOD(UgsBundleBindsTheWindowsDevelopmentEditorBuild)
+    {
+        const auto file = dh::parse(R"(format 2
+engine unreal { project = "HarborGame/HarborGame.uproject" }
+pipeline artists { build { role = editor configuration = development } editor_bundle { format = ugs } }
+)");
+        constexpr dh::Capability capabilities[]{dh::Capability::Compilation, dh::Capability::EditorBuild};
+        const dh::EngineAdapter adapter{"unreal", capabilities};
+        const dh::PlanningOptions options{.qualify_build =
+                                              [](const auto &spec, const auto &) {
+                                                  return spec.role == dh::build::BuildRole::Editor
+                                                             ? "HarborEditor"
+                                                             : "HarborGame";
+                                              },
+                                          .inspect_editor_source = [] { return dh::EditorSourceStamp{8, 6}; },
+                                          .policy = dh::cli::planning::policy};
+        const auto plan = dh::plan(file, "artists", std::span(&adapter, 1), dh::HostTarget::Windows, options);
+        const auto &bundle = plan.steps()[1].editor_bundle.value();
+        Assert::AreEqual(size_t{1}, bundle.build_step);
+        Assert::IsTrue(bundle.name == "HarborGame-Editor" && bundle.game_target == "HarborGame");
+        Assert::IsTrue(plan.steps().front().build->editor_code_changelist == 6);
+        dh::validate_bindings(file, dh::HostTarget::Windows, dh::cli::planning::policy);
+
+        auto wrong = file;
+        wrong.pipelines.at("artists").steps.front().build.role->value = dh::build::BuildRole::Game;
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { dh::validate_bindings(wrong, dh::HostTarget::Windows, dh::cli::planning::policy); });
+        wrong.pipelines.at("artists").steps.erase(wrong.pipelines.at("artists").steps.begin());
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { dh::validate_bindings(wrong, dh::HostTarget::Windows, dh::cli::planning::policy); });
+    }
+
+    TEST_METHOD(HttpPublicationBindsEachArchiveProducer)
+    {
+        const auto definition = dh::parse(R"(format 2
+engine studio { project = "Harbor.uproject" scenes = { harbor = "/Game/Maps/Harbor" } }
+store studio_api { provider = http endpoint = "https://studio.example/upload" method = put }
+pipeline drops {
+    package { name = "first" scenes = [@harbor] strict = true archive = zip }
+    publish { to = @studio_api archive = zip }
+    package { scenes = [@harbor] strict = true configuration = shipping archive = zip }
+    publish { to = @studio_api archive = zip }
+}
+)");
+        constexpr dh::Capability capabilities[]{
+            dh::Capability::Packaging, dh::Capability::PackageSceneSelection, dh::Capability::StrictPackage};
+        const dh::EngineAdapter adapter{"studio", capabilities};
+        const dh::PlanningOptions options{
+            .qualify_build = [](const auto &, const auto &) { return "Harbor"; },
+            .policy = dh::cli::planning::policy};
+        const auto plan =
+            dh::plan(definition, "drops", std::span(&adapter, 1), dh::HostTarget::Windows, options);
+        const auto &first = *plan.steps()[1].publish;
+        const auto &second = *plan.steps()[3].publish;
+        Assert::IsTrue(first.request.store == "studio_api" && second.request.store == "studio_api");
+        Assert::IsTrue(first.package_step == 1 && second.package_step == 3);
+        Assert::IsTrue(first.request.logical_name == "first");
+        Assert::IsTrue(first.request.planned_build.configuration ==
+                       dh::build::BuildConfiguration::Development);
+        Assert::IsTrue(second.request.planned_build.configuration == dh::build::BuildConfiguration::Shipping);
+        Assert::IsTrue(first.request.archive && second.request.archive);
+    }
+};
+
 } // namespace tests

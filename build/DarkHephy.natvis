@@ -16,14 +16,16 @@
       <Item Name="Build inputs SHA-256">build_inputs_sha256</Item>
     </Expand>
   </Type>
-  <Type Name="dh::PerforcePublication">
-    <DisplayString>{store}: {depot_path} from step {producer_step}</DisplayString>
+  <Type Name="dh::ArchiveBinding">
+    <DisplayString>{store}: {destination} from step {producer_step}</DisplayString>
     <Expand>
       <Item Name="Store">store</Item>
-      <Item Name="Depot path">depot_path</Item>
+      <Item Name="Depot path">destination</Item>
       <Item Name="Producer step">producer_step</Item>
-      <Item Name="UGS channel">channel</Item>
     </Expand>
+  </Type>
+  <Type Name="dh::EditorSourceStamp">
+    <DisplayString>Stream change {stream_change}, code change {code_change}</DisplayString>
   </Type>
   <Type Name="dh::ResolvedEditorBundle">
     <DisplayString>{name}.zip from build step {build_step}</DisplayString>

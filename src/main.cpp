@@ -956,6 +956,30 @@ void print_project_source(const source_control::Snapshot &snapshot, bool json)
     std::cout << '\n';
 }
 
+void print_package_publication(const ResolvedPlan &plan, const ResolvedStep &step,
+                               const Destinations &destinations)
+{
+    if (step.publish)
+    {
+        const auto &effect = *step.publish;
+        std::cout << " package step " << effect.package_step << " -> " << effect.request.store << " ("
+                  << (destinations.is_http(effect.request.store)
+                          ? "http"
+                          : path_utf8(destinations.directories.at(effect.request.store)))
+                  << ')';
+        if (const auto &archive = effect.request.archive)
+        {
+            std::cout << " ZIP ("
+                      << (archive->transfer == artifacts::DirectoryTransfer::Move ? "move" : "copy")
+                      << (archive->latest ? ", latest)" : ")");
+        }
+
+        print_build(*plan.steps()[effect.package_step - 1].build, false);
+        std::cout << " (" << effect.request.planned_build.engine << ' '
+                  << build::architecture_name(effect.request.planned_build.architecture) << ')';
+    }
+}
+
 void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, bool json,
                 const UnrealEngineLifecycle *engine = nullptr,
                 const source_control::Snapshot *source = nullptr)
@@ -1008,11 +1032,11 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
                 std::cout << " -> " << artifacts::ugs_zip_name(*step.ugs_update);
             }
 
-            if (step.perforce_publish)
+            if (step.archive_publish)
             {
-                const auto &effect = *step.perforce_publish;
+                const auto &effect = *step.archive_publish;
                 std::cout << " ZIP step " << effect.producer_step << " -> @" << effect.store << " ("
-                          << effect.depot_path << ')';
+                          << effect.destination << ')';
             }
 
             if (step.package.archive)
@@ -1021,25 +1045,7 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
                           << artifacts::zip_filename(step.package.name.value());
             }
 
-            if (step.publish)
-            {
-                const auto &effect = *step.publish;
-                std::cout << " package step " << effect.package_step << " -> " << effect.request.store << " ("
-                          << (effect.http ? "http"
-                                          : path_utf8(destinations.directories.at(effect.request.store)))
-                          << ')';
-                if (const auto &archive = effect.request.archive)
-                {
-                    std::cout << " ZIP ("
-                              << (archive->transfer == artifacts::DirectoryTransfer::Move ? "move" : "copy")
-                              << (archive->latest ? ", latest)" : ")");
-                }
-
-                print_build(*plan.steps()[effect.package_step - 1].build, false);
-                std::cout << " (" << effect.request.planned_build.engine << ' '
-                          << build::architecture_name(effect.request.planned_build.architecture) << ')';
-            }
-
+            print_package_publication(plan, step, destinations);
             std::cout << '\n';
             if (step.operation == Operation::Setup)
             {
@@ -1115,12 +1121,12 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
                       << '}';
         }
 
-        if (step.perforce_publish)
+        if (step.archive_publish)
         {
-            const auto &effect = *step.perforce_publish;
+            const auto &effect = *step.archive_publish;
             std::cout << ",\"publish\":{\"effect\":\"write\",\"provider\":\"perforce\",\"to\":"
                       << artifacts::json_string(effect.store)
-                      << ",\"path\":" << artifacts::json_string(effect.depot_path)
+                      << ",\"path\":" << artifacts::json_string(effect.destination)
                       << ",\"producer_step\":" << effect.producer_step << '}';
         }
 
@@ -1128,7 +1134,7 @@ void print_plan(const dh::ResolvedPlan &plan, const Destinations &destinations, 
         {
             const auto &effect = *step.publish;
             std::cout << ",\"publish\":{\"effect\":\"write\",\"provider\":"
-                      << (effect.http ? "\"http\"" : "\"directory\"")
+                      << (destinations.is_http(effect.request.store) ? "\"http\"" : "\"directory\"")
                       << ",\"to\":" << dh::artifacts::json_string(effect.request.store);
             if (const auto destination = destinations.directories.find(effect.request.store);
                 destination != destinations.directories.end())
@@ -2126,11 +2132,11 @@ int run_machine_setup(const Options &o, const Definition &file, const ResolvedPl
 }
 
 #ifdef _WIN32
-void record_perforce_publication(const PerforcePublication &effect, const artifacts::ZipExport &archive,
+void record_perforce_publication(const ArchiveBinding &effect, const artifacts::ZipExport &archive,
                                  const artifacts::ArchiveVersion &version, const fs::path &output)
 {
     const auto receipt =
-        source_control::publish_archive(effect.depot_path, archive, version, output, stop_if_cancelled);
+        source_control::publish_archive(effect.destination, archive, version, output, stop_if_cancelled);
     const auto pending = output / "receipt.pending";
     std::ofstream stream(pending, std::ios::binary);
     stream.exceptions(std::ios::badbit | std::ios::failbit);
@@ -2164,7 +2170,7 @@ int run_ugs_application(const Options &o, const ResolvedPlan &plan)
     const auto steps = plan.steps();
     if (steps.size() == 2)
     {
-        source_control::validate_archive_publication_grant(steps.back().perforce_publish->depot_path, output);
+        source_control::validate_archive_publication_grant(steps.back().archive_publish->destination, output);
     }
 
     require_machine_recovery_clear();
@@ -2193,7 +2199,7 @@ int run_ugs_application(const Options &o, const ResolvedPlan &plan)
     std::cout << "ugs_update -> " << archive.path << '\n';
     if (steps.size() == 2)
     {
-        record_perforce_publication(*steps.back().perforce_publish, archive, version,
+        record_perforce_publication(*steps.back().archive_publish, archive, version,
                                     output / (step_directory_prefix + std::to_string(2)));
     }
 
@@ -2251,8 +2257,7 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
     }
 
     const auto id = std::to_string(platform::WallClock::now().time_since_epoch().count());
-    const bool perforce_package = std::ranges::any_of(
-        plan.steps(), [](const auto &step) { return step.package.perforce_source.has_value(); });
+    const bool perforce_package = std::ranges::any_of(plan.steps(), requires_project_snapshot);
     const auto default_parent = perforce_package ? fs::temp_directory_path() : o.file.parent_path();
     const auto out =
         fs::absolute(o.out.empty() ? default_parent / state_directory / run_directory / id : o.out);
@@ -2304,9 +2309,9 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
     std::map<size_t, artifacts::ZipExport> publication_exports;
     for (const auto &step : plan.steps())
     {
-        if (step.perforce_publish)
+        if (step.archive_publish)
         {
-            source_control::validate_archive_publication_grant(step.perforce_publish->depot_path, out);
+            source_control::validate_archive_publication_grant(step.archive_publish->destination, out);
         }
 
         if (step.publish)
@@ -2316,7 +2321,7 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
                 throw std::logic_error("Publication requires an installed engine");
             }
 
-            if (step.publish->http)
+            if (destinations.is_http(step.publish->request.store))
             {
                 if (step.publish->credential && !destinations.defer_destination_access)
                 {
@@ -2451,7 +2456,7 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
 
             if (!bundle->source ||
                 unreal_detail::inspect_ugs_source(unreal_project(o, plan.engine()), require_engine_root(o)) !=
-                    *bundle->source)
+                    dh::editor_source(*bundle))
             {
                 throw std::runtime_error("UGS source changed after the editor build");
             }
@@ -2464,7 +2469,7 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
             receipt << artifacts::editor_bundle_receipt(verified, archive);
             receipt.close();
             if (std::ranges::any_of(plan.steps(), [&](const auto &consumer) {
-                    return consumer.perforce_publish && consumer.perforce_publish->producer_step == index;
+                    return consumer.archive_publish && consumer.archive_publish->producer_step == index;
                 }))
             {
                 editor_archives.emplace(
@@ -2476,9 +2481,9 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
             return 0;
         }
 
-        if (step.perforce_publish)
+        if (step.archive_publish)
         {
-            const auto &effect = *step.perforce_publish;
+            const auto &effect = *step.archive_publish;
             const auto &[archive, version] = editor_archives.at(effect.producer_step);
             record_perforce_publication(effect, archive, version, product);
             return 0;
@@ -2519,7 +2524,7 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
                 archive = &found->second;
             }
 
-            if (effect.http)
+            if (destinations.is_http(effect.request.store))
             {
                 const auto &http = file.stores.at(effect.request.store).http.value();
                 const auto &grant = destinations.http.at(effect.request.store);
@@ -2556,10 +2561,11 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
                     };
                 }
 #endif
-                artifacts::HttpProvider provider({http.options, from_utf8(grant.receipt_root),
-                                                  http_metadata(http.body, verified->manifest()),
-                                                  grant.idempotency},
-                                                 *archive, std::move(bearer));
+                artifacts::HttpProvider provider(
+                    {http.options, from_utf8(grant.receipt_root),
+                     http_metadata(http.body, verified->manifest(), unreal_package_naming),
+                     grant.idempotency},
+                    *archive, std::move(bearer));
                 const auto receipt =
                     artifacts::publish_verified(provider, effect.request, *verified, stop_if_cancelled);
                 std::cout << name << " -> " << from_utf8(receipt.location.reference).make_preferred()
@@ -2666,22 +2672,7 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
         }
 
         const auto &engine = installed.value();
-        if (step.package.source_revision || step.package.perforce_source)
-        {
-            const auto current = inspect_unreal_project_source(engine.project);
-            if (current.revision() != step.package.source_revision ||
-                current.perforce != step.package.perforce_source)
-            {
-                throw std::runtime_error("Project source changed after planning the package");
-            }
-
-            if (current.perforce && step.package.strict.value_or(false) &&
-                current.perforce->state != source_control::State::Verified)
-            {
-                throw std::runtime_error(current.perforce->diagnostic);
-            }
-        }
-
+        verify_package_source(engine.project, step.package);
         const auto requested = publication_products.find(index);
         std::optional<artifacts::VerifiedProduct> archive_product;
         auto *verified = requested != publication_products.end() ? &requested->second
@@ -2917,7 +2908,7 @@ int dispatch(const Options &o)
     constexpr auto host = dh::current_host_target();
     if (o.command == Command::Check || (o.command == Command::Doctor && !named_doctor))
     {
-        dh::validate_bindings(file, host);
+        dh::validate_bindings(file, host, planning::policy);
         if (o.command == Command::Check)
         {
             publication_destinations(o.file, file, operator_profile);
@@ -2987,7 +2978,8 @@ int dispatch(const Options &o)
     if (selected != file.pipelines.end() && !selected->second.steps.empty() &&
         selected->second.steps.front().ugs_update)
     {
-        const auto plan = dh::plan(file, o.name, std::span(&unreal_adapter, 1), host, {});
+        const auto plan =
+            dh::plan(file, o.name, std::span(&unreal_adapter, 1), host, {.policy = planning::policy});
         if (o.command == Command::Run)
         {
             return run_ugs_application(o, plan);
@@ -3145,21 +3137,10 @@ int dispatch(const Options &o)
     };
 
     const auto package_naming = [&](const ResolvedBuild &build, std::span<const ContextInterpolation> parts) {
-        PackageNamingEvidence evidence;
         const auto needs = [&](BuildContextVariable key) {
             return std::ranges::find(parts, key, &ContextInterpolation::key) != parts.end();
         };
-        evidence.perforce_source = project_source.perforce;
-        if (needs(BuildContextVariable::Revision) || source_report)
-        {
-            evidence.source_revision = project_source.revision();
-        }
-
-        if (source_report && source_report->state == source_control::State::Verified)
-        {
-            evidence.source_changelist = source_report->change;
-        }
-
+        auto evidence = package_source_naming(project_source, needs(BuildContextVariable::Revision));
         if (needs(BuildContextVariable::EngineVersion) && !engine_root(o).empty())
         {
             if (!engine)
@@ -3189,17 +3170,19 @@ int dispatch(const Options &o)
         return evidence;
     };
 
-    PlanningOptions planning{.inspect = inspect,
-                             .qualify_build = qualify,
-                             .find_machine_installation =
-                                 [&](auto component, const auto &required) {
-                                     const provisioning::MachineInstallPolicy no_policy;
-                                     const auto *profile = operator_profile.get();
-                                     return provisioning::preview_machine_install(
-                                         component, required, profile ? profile->machine_install : no_policy);
-                                 },
-                             .inspect_package_naming = package_naming,
-                             .inspect_editor_source = verified_editor_source};
+    PlanningOptions planning{
+        .inspect = inspect,
+        .qualify_build = qualify,
+        .find_machine_installation =
+            [&](auto component, const auto &required) {
+                const provisioning::MachineInstallPolicy no_policy;
+                const auto *profile = operator_profile.get();
+                return provisioning::preview_machine_install(component, required,
+                                                             profile ? profile->machine_install : no_policy);
+            },
+        .inspect_package_naming = package_naming,
+        .inspect_editor_source = [&] { return editor_source_stamp(verified_editor_source()); },
+        .policy = planning::policy};
     if (named_doctor)
     {
         planning.scope = PlanningScope::Workflow;

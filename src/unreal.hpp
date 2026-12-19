@@ -3,6 +3,7 @@
 #include "unreal_package.hpp"
 #include "unreal_targets.hpp"
 #include <darkhephy/platform_contracts/process.hpp>
+#include <darkhephy/source_evidence/source_snapshot.hpp>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -16,7 +17,76 @@ inline constexpr auto unreal_project_extension = ".uproject";
 inline constexpr Capability unreal_capabilities[]{Capability::EditorBuild, Capability::AssetValidation,
                                                   Capability::AutomationTests, Capability::Compilation,
                                                   Capability::Packaging};
-inline constexpr EngineAdapter unreal_adapter{unreal_provider, unreal_capabilities};
+inline constexpr PackageNamingRules unreal_package_naming{
+    "Unreal", [](const ResolvedBuild &build) {
+        return build.target && *build.target == "Unreal" + build::role_label(build.specification.role);
+    }};
+inline constexpr EngineAdapter unreal_adapter{unreal_provider, unreal_capabilities, unreal_package_naming};
+
+inline const source_control::EditorSource &editor_source(const ResolvedEditorBundle &bundle)
+{
+    return bundle.source.value().proof.value<source_control::EditorSource>();
+}
+
+inline EditorSourceStamp editor_source_stamp(const source_control::EditorSource &source)
+{
+    return {source.stream_change, source.code_change, SourceProof::capture(source)};
+}
+
+inline PackageNamingEvidence package_source_naming(const UnrealProjectSource &source, bool needs_revision)
+{
+    PackageNamingEvidence evidence;
+    if (needs_revision || source.perforce)
+    {
+        evidence.source_revision = source.revision();
+    }
+
+    if (source.perforce)
+    {
+        const auto &snapshot = *source.perforce;
+        evidence.source_diagnostic = snapshot.diagnostic;
+        evidence.source_proof = SourceProof::capture(snapshot);
+        if (snapshot.state == source_control::State::Verified)
+        {
+            evidence.source_changelist = snapshot.change;
+        }
+    }
+
+    return evidence;
+}
+
+inline bool requires_project_snapshot(const ResolvedStep &step)
+{
+    return static_cast<bool>(step.package.source_proof);
+}
+
+inline std::optional<source_control::Snapshot> package_snapshot(const ResolvedPackageOptions &package)
+{
+    if (package.source_proof)
+    {
+        return package.source_proof.value<source_control::Snapshot>();
+    }
+
+    return std::nullopt;
+}
+
+inline void verify_package_source(const std::filesystem::path &project, const ResolvedPackageOptions &package)
+{
+    if (package.source_revision || package.source_proof)
+    {
+        const auto current = inspect_unreal_project_source(project);
+        if (current.revision() != package.source_revision || current.perforce != package_snapshot(package))
+        {
+            throw std::runtime_error("Project source changed after planning the package");
+        }
+
+        if (current.perforce && package.strict.value_or(false) &&
+            current.perforce->state != source_control::State::Verified)
+        {
+            throw std::runtime_error(current.perforce->diagnostic);
+        }
+    }
+}
 
 using UnrealProcessContext = platform::ProcessContext;
 

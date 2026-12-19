@@ -97,6 +97,7 @@
     <NativeHeader Include="../src/platform_contracts/include/darkhephy/platform_contracts/files.hpp" Owner="platform_contracts" Public="true" />
     <NativeHeader Include="../src/platform_contracts/include/darkhephy/platform_contracts/paths.hpp" Owner="platform_contracts" Public="true" />
     <NativeHeader Include="../src/platform_contracts/include/darkhephy/platform_contracts/process.hpp" Owner="platform_contracts" Public="true" />
+    <NativeSource Include="../src/artifact_products.cpp" Owner="artifacts" />
     <NativeSource Include="../src/artifacts.cpp" Owner="artifacts" />
     <NativeSource Include="../tests/artifacts_test.cpp" Owner="artifacts_test" />
     <NativeSource Include="../tests/artifact_archive_delivery_test.cpp" Owner="artifacts_test" />
@@ -159,6 +160,13 @@
     <NativeSource Include="../tests/unreal_environment_test.cpp" Owner="unreal_test" />
     <NativeSource Include="../tests/unreal_targets_test.cpp" Owner="unreal_test" />
     <NativeSource Include="../tests/unreal_test.cpp" Owner="unreal_test" />
+    <NativeSource Include="../src/workflow_ordering.cpp" Owner="workflow" />
+    <NativeSource Include="../src/workflow_environment.cpp" Owner="workflow" />
+    <NativeSource Include="../src/workflow_capabilities.cpp" Owner="workflow" />
+    <NativeSource Include="../src/workflow_package.cpp" Owner="workflow" />
+    <NativeSource Include="../src/workflow_identity.cpp" Owner="workflow" />
+    <NativeSource Include="../src/workflow_eligibility.cpp" Owner="workflow" />
+    <NativeSource Include="../src/workflow_step.cpp" Owner="workflow" />
     <NativeSource Include="../src/workflow.cpp" Owner="workflow" />
     <NativeSource Include="../tests/workflow_test.cpp" Owner="workflow_test" />
     <NativeSource Include="../tests/workflow_publication_test.cpp" Owner="workflow_test" />
@@ -167,6 +175,7 @@
   </ItemGroup>
   <ItemGroup>
     <NativeHeader Include="../src/artifact_options.hpp" Owner="artifacts" Public="true" />
+    <NativeHeader Include="../src/artifact_products.hpp" Owner="artifacts" Public="true" />
     <NativeHeader Include="../src/artifacts.hpp" Owner="artifacts" Public="true" />
     <NativeHeader Include="../src/build.hpp" Owner="build_specification" Public="true" />
     <NativeHeader Include="../src/content_policy_definition.hpp" Owner="content_policy" Public="true" />
@@ -194,6 +203,7 @@
     <NativeHeader Include="../src/models/include/darkhephy/models/source_location.hpp" Owner="models" Public="true" />
     <NativeHeader Include="../src/source_evidence/include/darkhephy/source_evidence/git_revision.hpp" Owner="source_evidence" Public="true" />
     <NativeHeader Include="../src/source_evidence/include/darkhephy/source_evidence/source_snapshot.hpp" Owner="source_evidence" Public="true" />
+    <NativeHeader Include="../src/source_evidence/include/darkhephy/source_evidence/source_proof.hpp" Owner="source_evidence" Public="true" />
     <NativeHeader Include="../src/version.hpp" Owner="models" Public="true" />
     <NativeHeader Include="../src/paths.hpp" Owner="platform_contracts" Public="true" />
     <NativeHeader Include="../src/provisioning.hpp" Owner="provisioning" Public="true" />
@@ -206,6 +216,7 @@
     <NativeHeader Include="../src/unreal_package.hpp" Owner="unreal" Public="true" />
     <NativeHeader Include="../src/unreal_target_metadata.hpp" Owner="unreal" />
     <NativeHeader Include="../src/unreal_targets.hpp" Owner="unreal" Public="true" />
+    <NativeHeader Include="../src/workflow_detail.hpp" Owner="workflow" />
     <NativeHeader Include="../src/workflow.hpp" Owner="workflow" Public="true" />
   </ItemGroup>
   <ItemGroup>

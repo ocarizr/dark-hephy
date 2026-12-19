@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.7
+
+### Changed
+
+- Separate workflow planning from engine naming, publication transport, and source inspection while preserving plan output and receipt identities.
+
 ## 0.6.6
 
 ### Changed

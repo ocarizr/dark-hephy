@@ -241,7 +241,9 @@ pipeline qa {
 """,
     )
     options = ("--input", "flavor=shipping")
+    before_plan = set(tmp_path.rglob("*"))
     capture.cli("typed plan", "plan", "qa", "--json", *options)
+    assert set(tmp_path.rglob("*")) == before_plan
     capture.cli("typed package", "run", "qa", "--out", "packages", *options)
     capture.report("package result", "packages/step-1/package-result.json")
     capture.report("package arguments", "packages/step-1/archive/child.json")

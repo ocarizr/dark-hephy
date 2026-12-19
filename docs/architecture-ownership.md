@@ -48,6 +48,26 @@ Unreal, source setup, Perforce and the secret worker share an argument-vector la
 | Credential buffer clearing, impersonation and local-volume check | The secret and SMB helpers retain credential ownership through token acquisition, cleanup and grant checks. Child I/O and process supervision use the platform service. |
 | Unreal registry discovery, source and SDK qualification | Unreal retains the provider-specific keys, lookup order and build evidence. Generic path conversion and child execution use platform contracts. |
 
+## CORE-05 ownership
+
+[Workflow](../src/workflow.hpp) selects and orders steps, checks capability requirements, binds a strict
+package to its consumer, and derives names and identities. Its artifact dependency uses the
+[product contract](../src/artifact_products.hpp). Package naming uses the engine's descriptor
+for display labels and stock target rules. Source observations can travel as an immutable
+[source proof](../src/source_evidence/include/darkhephy/source_evidence/source_proof.hpp).
+Workflow uses the naming fields it needs and leaves the exact snapshot comparison to the adapter.
+
+The [CLI composition](../src/cli_publication.hpp) supplies archive eligibility, destination rules,
+and credential requirements. It retains authorization, target discovery, project and editor source
+inspection, and environment and preparation observations. Workflow applies those observations to
+the selected steps and reports readiness. Execution still revalidates provider observations before
+using them in receipts or running dependent work.
+
+The native planner contracts exercise synthetic descriptors without linking Unreal into the Workflow
+test DLL. The existing UGS and HTTP binding cases run through the production policy from the
+artifact integration DLL. ENG-04 uses the same reviewed captures, including command output, diagnostic
+locations and receipt shapes.
+
 ## Target matrix
 
 An arrow goes from the consumer to its direct dependency. Each row lists the allowed internal dependencies exhaustively, including link-only edges. An owner may export contracts separately from implementation with the same ownership. A dependency marked “contracts” grants only that surface. Self-dependencies within a library are implicit. Standard library and approved external dependencies are outside this internal matrix and subject to the platform and visibility rules below.

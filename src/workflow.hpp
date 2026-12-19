@@ -1,10 +1,10 @@
 #pragma once
-#include "artifacts.hpp"
+#include "artifact_products.hpp"
 #include "definition.hpp"
 #include "environment.hpp"
 #include "host_target.hpp"
 #include "provisioning_types.hpp"
-#include <darkhephy/source_evidence/source_snapshot.hpp>
+#include <darkhephy/source_evidence/source_proof.hpp>
 #include <functional>
 #include <span>
 
@@ -27,18 +27,25 @@ enum class Capability
 std::string_view capability_name(Capability capability);
 std::string_view host_target_name(HostTarget target);
 
+struct ResolvedBuild;
+
+struct PackageNamingRules
+{
+    std::string_view display_name{};
+    bool (*use_project_name)(const ResolvedBuild &) = nullptr;
+};
+
 struct EngineAdapter
 {
     std::string_view provider;
     std::span<const Capability> capabilities;
+    PackageNamingRules package_naming{};
 };
 
 const EngineAdapter &resolve_adapter(std::span<const EngineAdapter> adapters, std::string_view provider,
                                      SourceLocation source = {});
 // Converts custom declarations, preserving symbolic engine.default parents for adapter resolution.
 std::vector<environment::Recipe> environment_recipes(const Definition &file);
-
-void validate_bindings(const Definition &file, HostTarget host = current_host_target());
 
 struct ResolvedScene
 {
@@ -68,7 +75,7 @@ struct ResolvedPackageOptions
     std::optional<bool> strict;
     std::optional<std::string> name{};
     std::optional<std::string> source_revision{};
-    std::optional<source_control::Snapshot> perforce_source{};
+    SourceProof source_proof{};
     std::optional<PackageArchive> archive{};
     std::optional<ResolvedContentPolicy> content_policy{};
     std::optional<PackageContainer> container{};
@@ -92,13 +99,12 @@ struct SecretBinding
     bool operator==(const SecretBinding &) const = default;
 };
 
-struct PerforcePublication
+struct ArchiveBinding
 {
     std::string store;
-    std::string depot_path;
+    std::string destination;
     size_t producer_step;
-    std::optional<artifacts::UgsChannel> channel;
-    bool operator==(const PerforcePublication &) const = default;
+    bool operator==(const ArchiveBinding &) const = default;
 };
 
 struct PublishEffect
@@ -107,8 +113,15 @@ struct PublishEffect
     std::string path;
     size_t package_step; // One-based, as in the run evidence.
     std::optional<SecretBinding> credential{};
-    bool http = false;
     bool operator==(const PublishEffect &) const = default;
+};
+
+struct EditorSourceStamp
+{
+    std::int64_t stream_change;
+    std::int64_t code_change;
+    SourceProof proof{};
+    bool operator==(const EditorSourceStamp &) const = default;
 };
 
 struct ResolvedEditorBundle
@@ -116,7 +129,7 @@ struct ResolvedEditorBundle
     std::string name;
     size_t build_step;
     std::optional<std::string> game_target{};
-    std::optional<source_control::EditorSource> source{};
+    std::optional<EditorSourceStamp> source{};
     bool operator==(const ResolvedEditorBundle &) const = default;
 };
 
@@ -129,7 +142,7 @@ struct ResolvedStep
     std::optional<ResolvedBuild> build{};
     std::optional<SecretBinding> secret{};
     std::optional<ResolvedEditorBundle> editor_bundle{};
-    std::optional<PerforcePublication> perforce_publish{};
+    std::optional<ArchiveBinding> archive_publish{};
     std::optional<artifacts::UgsChannel> ugs_update{};
     bool operator==(const ResolvedStep &) const = default;
 };
@@ -208,7 +221,9 @@ struct PackageNamingEvidence
     std::optional<std::string> engine_version{};
     std::optional<std::string> source_revision{};
     std::optional<std::int64_t> source_changelist{};
-    std::optional<source_control::Snapshot> perforce_source{};
+    SourceProof source_proof{};
+    std::string source_diagnostic{};
+    std::string_view engine_display_name{};
 };
 
 std::optional<std::string> build_context_value(BuildContextVariable key, std::string_view project,
@@ -224,6 +239,39 @@ enum class PlanningScope
     Workflow,
 };
 
+struct StorePlanningFacts
+{
+    bool supported = true;
+    bool uses_archive_producer = false;
+    artifacts::ArchivePublication archive{};
+    std::string_view archive_requirement{};
+    const Located<std::string> *access_credential = nullptr;
+    const Located<std::string> *request_credential = nullptr;
+};
+
+struct EditorBundleSelection
+{
+    size_t build_step;
+    std::string name;
+    std::string_view missing_editor_target;
+    std::string_view missing_game_target;
+};
+
+build::BuildSpecification bind_build_request(const Step &step, HostTarget host);
+
+struct PlanningPolicy
+{
+    using Steps = std::span<const Step>;
+    StorePlanningFacts (*describe_store)(const StoreResource &) = nullptr;
+    EditorBundleSelection (*select_editor_bundle)(const Definition &, Steps, size_t, HostTarget) = nullptr;
+    void (*validate_independent_archive)(const Definition &, Steps, size_t, HostTarget) = nullptr;
+    ArchiveBinding (*bind_archive)(const Definition &, Steps, size_t, HostTarget,
+                                   const std::string &) = nullptr;
+};
+
+void validate_bindings(const Definition &file, HostTarget host = current_host_target(),
+                       const PlanningPolicy &policy = {});
+
 struct PlanningOptions
 {
     InspectEnvironment inspect{};
@@ -232,7 +280,8 @@ struct PlanningOptions
     PlanningScope scope = PlanningScope::Definition;
     FindMachineInstallation find_machine_installation{};
     InspectPackageNaming inspect_package_naming{};
-    std::function<source_control::EditorSource()> inspect_editor_source{};
+    std::function<EditorSourceStamp()> inspect_editor_source{};
+    PlanningPolicy policy{};
 };
 
 struct PlannedDependency
