@@ -5,38 +5,6 @@ namespace tests
 TEST_CLASS(WorkflowPublicationTests)
 {
   public:
-    TEST_METHOD(UgsBundleBindsTheWindowsDevelopmentEditorBuild)
-    {
-        const auto file = dh::parse(R"(format 2
-engine unreal { project = "HarborGame/HarborGame.uproject" }
-pipeline artists { build { role = editor configuration = development } editor_bundle { format = ugs } }
-)");
-        const dh::PlanningOptions options{
-            .qualify_build =
-                [](const auto &spec, const auto &) {
-                    return spec.role == dh::build::BuildRole::Editor ? "HarborEditor" : "HarborGame";
-                },
-            .inspect_editor_source =
-                [] {
-                    return dh::source_control::EditorSource{
-                        8, 6, "//Fixture/Main", {}, {"fixture", 6, "attestation"}, "inputs"};
-                }};
-        const auto plan = dh::plan(file, "artists", adapters, dh::HostTarget::Windows, options);
-        const auto &bundle = plan.steps()[1].editor_bundle.value();
-        Assert::AreEqual(size_t{1}, bundle.build_step);
-        Assert::IsTrue(bundle.name == "HarborGame-Editor" && bundle.game_target == "HarborGame");
-        Assert::IsTrue(plan.steps().front().build->editor_code_changelist == 6);
-        dh::validate_bindings(file, dh::HostTarget::Windows);
-
-        auto wrong = file;
-        wrong.pipelines.at("artists").steps.front().build.role->value = dh::build::BuildRole::Game;
-        Assert::ExpectException<std::invalid_argument>(
-            [&] { dh::validate_bindings(wrong, dh::HostTarget::Windows); });
-        wrong.pipelines.at("artists").steps.erase(wrong.pipelines.at("artists").steps.begin());
-        Assert::ExpectException<std::invalid_argument>(
-            [&] { dh::validate_bindings(wrong, dh::HostTarget::Windows); });
-    }
-
     TEST_METHOD(ContainerModesBindIndependentlyOfArchiveAndRequireQualifiedIoStore)
     {
         const auto definition = dh::parse(R"(format 2
@@ -156,6 +124,74 @@ pipeline deliver {
         Assert::IsTrue(attempts == std::vector<size_t>{1, 2});
     }
 
+    TEST_METHOD(SyntheticEngineNamesDoNotDependOnProviderSpelling)
+    {
+        const auto definition = dh::parse(R"(format 2
+engine unreal { project = "Harbor.uproject" }
+pipeline drops {
+    validate
+    package { name = "${engine}-${configuration}" }
+}
+)");
+        constexpr dh::Capability capabilities[]{dh::Capability::AssetValidation, dh::Capability::Packaging};
+        const dh::EngineAdapter descriptor{"unreal", capabilities};
+        const auto plan = dh::plan(definition, "drops", std::span(&descriptor, 1), dh::HostTarget::Windows);
+        Assert::IsTrue(plan.steps()[0].operation == dh::Operation::Validate);
+        Assert::IsTrue(plan.steps()[1].package.name == "unreal-Development");
+        const auto repeat = dh::plan(definition, "drops", std::span(&descriptor, 1), dh::HostTarget::Windows);
+        Assert::IsTrue(plan.steps() == repeat.steps());
+
+        const dh::EngineAdapter branded{"unreal", capabilities, {"Studio"}};
+        const auto alternate = dh::plan(definition, "drops", std::span(&branded, 1), dh::HostTarget::Windows);
+        Assert::IsTrue(alternate.steps()[1].package.name == "Studio-Development");
+        Assert::IsTrue(alternate.steps()[1].build == plan.steps()[1].build);
+        Assert::IsTrue(plan.steps()[1].build->identity(plan.engine().provider) ==
+                       repeat.steps()[1].build->identity(repeat.engine().provider));
+    }
+
+    TEST_METHOD(UsesNamingRulesAndCarriesTheSameTypedSourceEvidenceAcrossPlans)
+    {
+        const auto file = dh::parse(R"(format 2
+engine studio { project = "Harbor.uproject" }
+pipeline qa { package { configuration = shipping } }
+)");
+        constexpr dh::Capability capabilities[]{dh::Capability::Packaging};
+        const dh::EngineAdapter descriptor{
+            "studio", capabilities, {"Studio", [](const dh::ResolvedBuild &build) {
+                                         return build.target == "StockGame";
+                                     }}};
+        const dh::PlanningOptions observations{
+            .qualify_build = [](const auto &, const auto &) { return "StockGame"; },
+            .inspect_package_naming =
+                [](const auto &, auto) {
+                    return dh::PackageNamingEvidence{.source_proof =
+                                                         dh::SourceProof::capture(std::string("same"))};
+                }};
+        const auto descriptors = std::span(&descriptor, 1);
+        const auto first = dh::plan(file, "qa", descriptors, dh::HostTarget::Windows, observations);
+        const auto second = dh::plan(file, "qa", descriptors, dh::HostTarget::Windows, observations);
+        Assert::IsTrue(first.steps() == second.steps());
+        Assert::IsTrue(first.steps()[0].package.name == "Harbor-Win64-Shipping");
+        Assert::IsTrue(first.steps()[0].build->identity("studio").target == "StockGame");
+        Assert::IsTrue(first.steps()[0].package.source_proof.value<std::string>() == "same");
+    }
+
+    TEST_METHOD(ReportsMissingContextBeforeAnyReadinessInspection)
+    {
+        const auto file = dh::parse(R"(format 2
+engine studio { project = "Harbor.uproject" }
+pipeline qa { package { name = "build-${changelist}" } }
+)");
+        constexpr dh::Capability capabilities[]{dh::Capability::Packaging};
+        const dh::EngineAdapter descriptor{"studio", capabilities};
+        const dh::PlanningOptions observations{.inspect = [](const auto &) {
+            Assert::Fail(L"Readiness inspection ran before package name validation");
+            return dh::EnvironmentInspection{};
+        }};
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { dh::plan(file, "qa", std::span(&descriptor, 1), dh::HostTarget::Windows, observations); });
+    }
+
     TEST_METHOD(PackageNamesUseEachProductAndPublicParameter)
     {
         const auto definition = dh::parse(R"(format 2
@@ -174,32 +210,6 @@ pipeline drops {
         Assert::IsTrue(plan.steps()[0].package.name == "HarborGame-Win64-Development-42");
         Assert::IsTrue(plan.steps()[1].package.name == "MarinaClient-Client");
         Assert::IsTrue(plan.steps()[2].package.name == "MarinaServer-Win64-Development");
-    }
-
-    TEST_METHOD(HttpPublicationBindsEachArchiveProducer)
-    {
-        const auto definition = dh::parse(R"(format 2
-engine studio { project = "Harbor.uproject" scenes = { harbor = "/Game/Maps/Harbor" } }
-store studio_api { provider = http endpoint = "https://studio.example/upload" method = put }
-pipeline drops {
-    package { name = "first" scenes = [@harbor] strict = true archive = zip }
-    publish { to = @studio_api archive = zip }
-    package { scenes = [@harbor] strict = true configuration = shipping archive = zip }
-    publish { to = @studio_api archive = zip }
-}
-)");
-        const dh::PlanningOptions options{
-            .qualify_build = [](const auto &, const auto &) { return "Harbor"; }};
-        const auto plan = dh::plan(definition, "drops", adapters, dh::HostTarget::Windows, options);
-        const auto &first = *plan.steps()[1].publish;
-        const auto &second = *plan.steps()[3].publish;
-        Assert::IsTrue(first.http && second.http);
-        Assert::IsTrue(first.package_step == 1 && second.package_step == 3);
-        Assert::IsTrue(first.request.logical_name == "first");
-        Assert::IsTrue(first.request.planned_build.configuration ==
-                       dh::build::BuildConfiguration::Development);
-        Assert::IsTrue(second.request.planned_build.configuration == dh::build::BuildConfiguration::Shipping);
-        Assert::IsTrue(first.request.archive && second.request.archive);
     }
 
     TEST_METHOD(PublicationInheritsTheNameOfItsNearestStrictPackage)

@@ -127,9 +127,9 @@ std::string xml(std::string_view value)
 std::string graph(const ResolvedBuild &editor, const ResolvedEditorBundle &bundle, const fs::path &relative,
                   const fs::path &stage)
 {
-    auto branch = bundle.source->branch;
+    auto branch = editor_source(bundle).branch;
     std::ranges::replace(branch, '/', '+');
-    const auto change = std::to_string(bundle.source->code_change);
+    const auto change = std::to_string(editor_source(bundle).code_change);
     const auto project = xml(path_key(relative));
     std::string result = "<BuildGraph xmlns=\"http://www.epicgames.com/BuildGraph\">"
                          "<Agent Name=\"Windows producer\" Type=\"Win64\"><Node Name=\"Build UGS payload\">"
@@ -577,7 +577,7 @@ class EditorBundleVerification
                                              const fs::path &dotnet, const std::function<void()> &checkpoint)
     {
         const auto project_dir = relative.parent_path();
-        const auto &source = *bundle.source;
+        const auto &source = editor_source(bundle);
         collect_runtime(root, work, stage, project_dir, *editor.target, source.code_change, checkpoint);
         collect_runtime(root, work, stage, project_dir, *bundle.game_target, source.code_change, checkpoint);
         for (const auto tool : artist_tools)
@@ -697,13 +697,13 @@ std::pair<artifacts::ZipExport, artifacts::ArchiveVersion> resume_ugs_editor(
 {
     const auto root = fs::canonical(source_root);
     if (!bundle.source || !editor.target || !bundle.game_target ||
-        editor.editor_code_changelist != bundle.source->code_change ||
-        inspect_ugs_source(project, root) != *bundle.source)
+        editor.editor_code_changelist != editor_source(bundle).code_change ||
+        inspect_ugs_source(project, root) != editor_source(bundle))
     {
         throw std::runtime_error("UGS resume requires the verified planned Editor source");
     }
 
-    const auto &source = *bundle.source;
+    const auto &source = editor_source(bundle);
     const auto text = pinned_receipt(root, output, receipt, receipt_pin);
     const auto fields = metadata::json_fields(text);
     const auto build = metadata::json_fields(fields.at("identity"));
@@ -809,8 +809,8 @@ artifacts::VerifiedProduct build_ugs_editor(const fs::path &source_root, const f
 {
     const auto root = fs::canonical(source_root);
     if (!bundle.source || !editor.target || !bundle.game_target ||
-        editor.editor_code_changelist != bundle.source->code_change ||
-        inspect_ugs_source(project, root) != *bundle.source)
+        editor.editor_code_changelist != editor_source(bundle).code_change ||
+        inspect_ugs_source(project, root) != editor_source(bundle))
     {
         throw std::runtime_error("UGS build source changed after planning");
     }
@@ -843,7 +843,7 @@ artifacts::VerifiedProduct build_ugs_editor(const fs::path &source_root, const f
         }
     }
 
-    if (inspect_ugs_source(project, root) != *bundle.source)
+    if (inspect_ugs_source(project, root) != editor_source(bundle))
     {
         throw std::runtime_error("UGS source changed while materializing the build directory");
     }

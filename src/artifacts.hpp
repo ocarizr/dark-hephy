@@ -1,7 +1,6 @@
 #pragma once
 
-#include "artifact_options.hpp"
-#include "build.hpp"
+#include "artifact_products.hpp"
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -30,54 +29,6 @@ struct ProductFixture;
 
 inline constexpr std::string_view receipt_filename = "receipt.json";
 inline constexpr std::string_view payload_directory = "files";
-
-struct GamePackage
-{
-    build::BuildRole role;
-    bool operator==(const GamePackage &) const = default;
-};
-
-struct EditorBundle
-{
-    bool operator==(const EditorBundle &) const = default;
-};
-
-struct ToolBundle
-{
-    bool operator==(const ToolBundle &) const = default;
-};
-
-using ProductDescriptor = std::variant<GamePackage, EditorBundle, ToolBundle>;
-
-enum class SourceProvider
-{
-    Git,
-    Perforce,
-};
-
-std::string_view source_provider_name(SourceProvider provider);
-std::string_view product_name(const ProductDescriptor &product);
-
-struct Origin
-{
-    std::optional<std::string> project{};
-    std::optional<build::Identity> build{};
-    std::optional<std::string> engine_revision{};
-    std::optional<SourceProvider> source_provider{};
-    std::optional<std::string> source_revision{};
-    std::optional<std::int64_t> source_changelist{};
-    std::optional<std::int64_t> source_code_changelist{};
-    std::optional<std::int64_t> engine_import_changelist{};
-    std::optional<std::string> engine_import_sha256{};
-    std::optional<std::int64_t> engine_build_changelist{};
-    std::optional<std::int64_t> stream_changelist{};
-    std::optional<std::int64_t> editor_code_changelist{};
-    std::optional<std::string> editor_stream_sha256{};
-    std::optional<std::string> editor_inputs_sha256{};
-};
-
-std::string default_logical_name(const ProductDescriptor &product, const Origin &origin);
-void validate_logical_name(std::string_view name);
 
 struct FileEvidence
 {
@@ -215,16 +166,6 @@ EditorArchiveDecision archive_update(const ArchiveVersion &candidate,
 EditorArchiveDecision editor_archive_update(const VerifiedEditorArchive &candidate,
                                             const std::optional<VerifiedEditorArchive> &previous,
                                             const std::function<void()> &checkpoint = {});
-
-struct PublicationRequest
-{
-    std::string store;
-    ProductDescriptor product;
-    build::Identity planned_build;
-    std::optional<std::string> logical_name{};
-    std::optional<ArchivePublication> archive{};
-    bool operator==(const PublicationRequest &) const = default;
-};
 
 struct PublicationLocation
 {

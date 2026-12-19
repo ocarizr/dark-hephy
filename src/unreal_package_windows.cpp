@@ -1168,9 +1168,9 @@ EngineAdapter unreal_package_adapter(const fs::path &root, HostTarget target)
                 extended.back() = Capability::PackageContentPolicy;
                 return extended;
             }();
-            return {unreal_provider, supports_io_store(*build)
-                                         ? std::span<const Capability>(ue59_capabilities)
-                                         : capabilities};
+            return {unreal_provider,
+                    supports_io_store(*build) ? std::span<const Capability>(ue59_capabilities) : capabilities,
+                    unreal_package_naming};
         }
         catch (const std::runtime_error &)
         {
@@ -1234,7 +1234,7 @@ class StrictPackageVerification
             qualification.boot_scene = options.boot->asset_id;
         }
 
-        const auto &perforce = options.perforce_source;
+        const auto perforce = package_snapshot(options);
         if (perforce && perforce->state != source_control::State::Verified)
         {
             throw std::runtime_error("Verified package requires a clean, complete Perforce project snapshot");
@@ -1501,8 +1501,8 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
     write_report(ok ? (strict ? "verified" : "selection-checked") : "failed");
     if (ok && strict && verified)
     {
-        if (options.perforce_source &&
-            inspect_unreal_project_source(source).perforce != options.perforce_source)
+        if (const auto snapshot = package_snapshot(options);
+            snapshot && inspect_unreal_project_source(source).perforce != snapshot)
         {
             throw std::runtime_error("Perforce project source changed during package verification");
         }
@@ -1515,7 +1515,7 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
             source, stage, std::move(identity), std::move(inventory.files), options,
             qualified_engine.source_revision.hex.empty() ? std::to_string(qualified_engine.changelist)
                                                          : std::string(qualified_engine.source_revision.hex),
-            *inventory.mode, legacy_schema1 && !policy && !options.perforce_source && !engine_import,
+            *inventory.mode, legacy_schema1 && !policy && !options.source_proof && !engine_import,
             policy ? std::optional(std::move(policy->qualification)) : std::nullopt, engine_import,
             qualified_engine.changelist));
     }
