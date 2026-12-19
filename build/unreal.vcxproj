@@ -1,30 +1,7 @@
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
-  <PropertyGroup Label="Globals"><ProjectGuid>{670D0A84-F70C-4538-8279-7BE71EB83203}</ProjectGuid><NativeKind>StaticLibrary</NativeKind></PropertyGroup>
+  <Import Project="native-inventory.props" />
+  <PropertyGroup Label="Globals"><ProjectGuid>$(NativeGuid_unreal)</ProjectGuid><NativeKind>$(NativeKind_unreal)</NativeKind></PropertyGroup>
   <Import Project="native-common.props" />
-  <ItemGroup>
-    <ClInclude Include="../src/unreal.hpp" />
-    <ClInclude Include="../src/paths.hpp" />
-    <ClCompile Include="../src/unreal.cpp" />
-    <ClCompile Include="../src/unreal_source_setup.cpp" />
-    <ClInclude Include="../src/perforce_source.hpp" />
-    <ClCompile Include="../src/perforce_source.cpp" />
-    <ClCompile Include="../src/unreal_build.cpp" />
-    <ClCompile Include="../src/unreal_editor_bundle_windows.cpp" />
-    <ClInclude Include="../src/unreal_targets.hpp" />
-    <ClInclude Include="../src/unreal_target_metadata.hpp" />
-    <ClCompile Include="../src/unreal_targets.cpp" />
-    <ClCompile Include="../src/unreal_target_metadata.cpp" />
-    <ProjectReference Include="build_specification.vcxproj"><Project>{670D0A84-F70C-4538-8279-7BE71EB83215}</Project></ProjectReference>
-    <ClInclude Include="../src/unreal_environment.hpp" />
-    <ClCompile Include="../src/unreal_environment.cpp" />
-    <ClCompile Include="../src/unreal_environment_windows.cpp" />
-    <ProjectReference Include="environment.vcxproj"><Project>{670D0A84-F70C-4538-8279-7BE71EB83209}</Project></ProjectReference>
-    <ClInclude Include="../src/unreal_detail.hpp" />
-    <ClInclude Include="../src/unreal_package.hpp" />
-    <ClCompile Include="../src/unreal_package.cpp" />
-    <ClCompile Include="../src/unreal_package_windows.cpp" />
-    <ProjectReference Include="content_policy.vcxproj"><Project>{670D0A84-F70C-4538-8279-7BE71EB83217}</Project></ProjectReference>
-    <ProjectReference Include="artifacts.vcxproj"><Project>{670D0A84-F70C-4538-8279-7BE71EB83207}</Project></ProjectReference>
-  </ItemGroup>
+  <Import Project="native-visual-studio.props" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

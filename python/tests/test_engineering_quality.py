@@ -164,7 +164,11 @@ def test_new_nested_sources_expose_architecture_violations():
 
 def test_archive_membership_keeps_provider_out_of_unreal():
     files = {
-        "build/native.proj": '<Project><ItemGroup><UnrealSource Include="perforce_source" /></ItemGroup></Project>',
+        "build/native-inventory.props": (
+            '<Project><ItemGroup><NativeSource Include="../src/perforce_source.cpp" '
+            'Owner="unreal" /></ItemGroup></Project>'
+        ),
+        "build/unreal.vcxproj": "<Project />",
         "src/perforce_source.cpp": "",
     }
     assert [item.rule for item in architecture(files, architecture_policy())] == [
@@ -221,7 +225,12 @@ def test_expired_exception_fails_and_reviewed_exception_has_a_cap():
 
 def test_unix_link_and_msbuild_private_include_directory():
     files = {
-        "build/native.proj": '<Project><Domain Include="workflow"/></Project>',
+        "build/native-inventory.props": (
+            '<Project><ItemGroup><NativeEdge Include="workflow.vcxproj" '
+            'Owner="darkhephy"/></ItemGroup></Project>'
+        ),
+        "build/darkhephy.vcxproj": "<Project />",
+        "build/workflow.vcxproj": "<Project />",
         "src/workflow.cpp": "",
         "build/nested/models.vcxproj": (
             "<Project><ItemDefinitionGroup><ClCompile>"

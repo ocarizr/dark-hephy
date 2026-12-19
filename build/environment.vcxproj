@@ -1,11 +1,7 @@
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
-  <PropertyGroup Label="Globals"><ProjectGuid>{670D0A84-F70C-4538-8279-7BE71EB83209}</ProjectGuid><NativeKind>StaticLibrary</NativeKind></PropertyGroup>
+  <Import Project="native-inventory.props" />
+  <PropertyGroup Label="Globals"><ProjectGuid>$(NativeGuid_environment)</ProjectGuid><NativeKind>$(NativeKind_environment)</NativeKind></PropertyGroup>
   <Import Project="native-common.props" />
-  <ItemGroup>
-    <ClInclude Include="../src/environment.hpp" />
-    <ClCompile Include="../src/environment.cpp" />
-    <ClCompile Include="../src/dependency_inspection.cpp" />
-    <ClInclude Include="../src/dependency_inspection.hpp" />
-  </ItemGroup>
+  <Import Project="native-visual-studio.props" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>
