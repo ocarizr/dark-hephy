@@ -111,6 +111,21 @@
     <DisplayString>{*action}</DisplayString>
     <Expand><Item Name="Action">*action</Item><Item Name="Result">result</Item></Expand>
   </Type>
+  <Type Name="dh::environment::Readiness">
+    <DisplayString Condition="unresolved_recipe._Mypair._Myval2._Mysize != 0">Unresolved recipe</DisplayString>
+    <DisplayString Condition="requirements._Mypair._Myval2._Mylast == requirements._Mypair._Myval2._Myfirst">No requirements</DisplayString>
+    <DisplayString>{requirements._Mypair._Myval2._Mylast - requirements._Mypair._Myval2._Myfirst} requirements</DisplayString>
+    <Expand>
+      <Item Name="Requirements">requirements</Item>
+      <Item Name="Unresolved Recipe">unresolved_recipe</Item>
+      <Item Name="Recipe Version">recipe_version</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::provisioning::PreparationRecord">
+    <DisplayString Condition="action == nullptr">No action</DisplayString>
+    <DisplayString>{action->id.name} ({action->provider})</DisplayString>
+    <Expand HideRawView="true"><Item Name="Result">result</Item></Expand>
+  </Type>
   <Type Name="dh::EnvironmentInspection">
     <Expand><Item Name="Requirements">requirements</Item><Item Name="Unresolved Recipe">unresolved_recipe</Item></Expand>
   </Type>

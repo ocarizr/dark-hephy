@@ -128,6 +128,11 @@ std::optional<WindowsExecutable> windows_executable(const std::filesystem::path 
     return {};
 }
 
+std::string_view executable_suffix()
+{
+    return ".exe";
+}
+
 bool executable_file(const std::filesystem::path &path)
 {
     DWORD type{};

@@ -24,13 +24,7 @@ struct UnattendedInstaller
 
 using Payload = std::variant<StagedDirectory, ManagedArchive, UnattendedInstaller>;
 
-enum class MachineComponent
-{
-    Msvc,
-    WindowsSdk,
-    VcRuntime,
-    NetFxSdk
-};
+using environment::MachineComponent;
 
 enum class MachinePlatform
 {
@@ -174,3 +168,22 @@ constexpr bool executes_payload(Provider provider)
     return provider == Provider::UnattendedInstaller;
 }
 } // namespace dh::provisioning
+
+namespace dh
+{
+enum class DependencyDisposition
+{
+    Reused,
+    Preparable,
+    Blocked,
+    Denied,
+    Unknown,
+};
+
+struct PlannedDependency
+{
+    DependencyInspection dependency;
+    DependencyDisposition disposition;
+    std::string reason;
+};
+} // namespace dh

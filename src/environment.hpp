@@ -2,6 +2,8 @@
 
 #include "environment_identity.hpp"
 #include <compare>
+#include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <span>
@@ -137,4 +139,67 @@ using Resolution = std::variant<ResolvedEnvironment, VersionConflict, RecipeConf
 // supplied by a parent or include, so the inherited bounds still apply.
 // Requirements sort by kind and name, sources by recipe, declaration kind and bounds.
 Resolution resolve(std::span<const Recipe> catalog, std::span<const RecipeId> selected);
+
+enum class MachineComponent
+{
+    Msvc,
+    WindowsSdk,
+    VcRuntime,
+    NetFxSdk
+};
+
+const ResolvedEnvironment &require_resolved(const Resolution &resolution);
+bool uses_engine_environment(std::span<const Recipe> catalog, std::string_view selected);
+} // namespace dh::environment
+
+namespace dh
+{
+enum class DependencyScope
+{
+    Worker,
+    Machine,
+    Checkout
+};
+
+struct DependencyInspection
+{
+    environment::RequirementId id;
+    environment::Inspection inspection;
+    bool from_engine;
+    std::optional<environment::MachineComponent> machine_component{};
+    DependencyScope scope = DependencyScope::Worker;
+};
+} // namespace dh
+
+namespace dh::environment
+{
+struct EngineRequirementObservation
+{
+    Observation observed;
+    DependencyScope scope = DependencyScope::Worker;
+    std::optional<MachineComponent> machine_component{};
+};
+
+struct EngineRecipe
+{
+    Resolution requirements;
+    std::optional<unsigned> version{};
+};
+
+struct Readiness
+{
+    std::vector<DependencyInspection> requirements;
+    std::string unresolved_recipe;
+    std::optional<unsigned> recipe_version{};
+};
+
+// These observers produce facts without consulting operator policy or modifying the worker.
+using ResolveEngineRecipe = std::function<EngineRecipe(std::span<const Recipe>)>;
+using ObserveEngineRequirement = std::function<std::optional<EngineRequirementObservation>(
+    const RequirementId &, const VersionConstraint &)>;
+
+Readiness inspect_readiness(std::vector<Recipe> catalog, std::string_view selected,
+                            const std::filesystem::path &worker_root, bool preview,
+                            const ResolveEngineRecipe &resolve_engine = {},
+                            const ObserveEngineRequirement &observe_engine = {});
 } // namespace dh::environment

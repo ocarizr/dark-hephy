@@ -416,6 +416,19 @@ void materialize(const Action &action, const fs::path &workspace, const fs::path
 }
 } // namespace
 
+void detail::require_local_ntfs(const fs::path &root)
+{
+    const auto drive = root.root_path();
+    wchar_t format[16]{};
+    if (GetDriveTypeW(drive.c_str()) != DRIVE_FIXED ||
+        !GetVolumeInformationW(drive.c_str(), nullptr, 0, nullptr, nullptr, nullptr, format,
+                               static_cast<unsigned long>(std::size(format))) ||
+        std::wstring_view(format) != L"NTFS")
+    {
+        throw Error(Failure::Unavailable, "Use a local fixed NTFS dependency root");
+    }
+}
+
 void detail::check_cancellation(const Cancellation &stop)
 {
     if (stop && stop())

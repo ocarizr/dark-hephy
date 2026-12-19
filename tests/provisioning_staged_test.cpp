@@ -1,5 +1,6 @@
 #include "provisioning_worker_support.hpp"
 #include <array>
+#include <darkhephy/platform_contracts/process.hpp>
 #include <future>
 #include <thread>
 
@@ -57,6 +58,30 @@ prep::Grants pinned_archive(const fs::path &path)
 TEST_CLASS(StagedProvisioningTests)
 {
   public:
+    TEST_METHOD(ChildActivationRequiresFreshMatchingReadiness)
+    {
+        const Worker worker;
+        const dh::DependencyInspection ready{
+            sdk,
+            env::inspect(env::VersionConstraint::exact({1, 2, 3}),
+                         {env::ObservationState::present, env::Version{1, 2, 3}, "fixture"}),
+            false};
+        const std::array planned{dh::PlannedDependency{ready, dh::DependencyDisposition::Reused}};
+        const std::array verified{ready};
+        const auto root = [&] { return worker.target; };
+        dh::platform::ProcessContext child;
+        const auto parent = dh::platform::environment_value("DARKHEPHY_SDK_FIXTURE");
+        prep::activate_dependencies(planned, verified, {}, root, child);
+        Assert::IsTrue(child.environment.at("DARKHEPHY_SDK_FIXTURE") ==
+                       dh::dependency_installation(worker.target, sdk));
+        Assert::IsTrue(dh::platform::environment_value("DARKHEPHY_SDK_FIXTURE") == parent);
+
+        auto changed = verified;
+        changed.front().inspection.required = env::VersionConstraint::exact({2, 0});
+        Assert::ExpectException<std::runtime_error>(
+            [&] { prep::activate_dependencies(planned, changed, {}, root, child); });
+    }
+
     TEST_METHOD(RequiresExplicitInstallerGrantAndConfinesRealInstaller)
     {
         require_standard_installer_worker();

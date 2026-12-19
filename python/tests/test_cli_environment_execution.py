@@ -72,6 +72,37 @@ def test_run_setup_only_prepares_in_plan_order_and_reuses(
     assert all(row["inspection"] == "satisfied" for row in result["requirements"])
 
 
+@pytest.mark.parametrize("changed", ["changed_grant", "missing_grant", "payload"])
+def test_run_rechecks_read_only_preview(
+    tmp_path, run, environment_plan_worker, changed
+):
+    root, staged, profile, payload, grants = environment_plan_worker
+    grants()
+    payload(staged, "sdk", "console", "7")
+    payload(staged, "tool", "formatter", "1")
+    if sys.platform != "win32":
+        pytest.skip("Provisioning preview requires Windows x64")
+
+    preview = json.loads(run("plan", "prepare", "--json"))
+    assert len(preview["steps"][0]["setup"]["actions"]) == 2
+    assert not (root / "sdk/id-console").exists()
+    assert not (root / "tool/id-formatter").exists()
+
+    message = "does not authorize"
+    if changed == "changed_grant":
+        grants(console="8")
+    elif changed == "missing_grant":
+        profile.write_text('{"schema": 1}', encoding="utf-8")
+    else:
+        payload(staged, "sdk", "console", "8")
+        message = "A matching staged dependency is unavailable"
+
+    assert message in run("run", "prepare", "--out", "changed", code=3)
+    assert not (root / "sdk/id-console").exists()
+    assert not (root / "tool/id-formatter").exists()
+    assert not (tmp_path / "changed").exists()
+
+
 def test_run_denied_plan_does_not_prepare_any_dependency(
     tmp_path, run, environment_plan_worker
 ):

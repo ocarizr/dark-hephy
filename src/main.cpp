@@ -69,8 +69,6 @@ constexpr auto engine_root_environment = "DARKHEPHY_ENGINE_ROOT";
 constexpr auto run_directory = "runs";
 constexpr auto environment_report_filename = "environment.json";
 constexpr auto source_setup_directory = "source-setup";
-constexpr auto tool_variable_prefix = "DARKHEPHY_TOOL_";
-constexpr auto sdk_variable_prefix = "DARKHEPHY_SDK_";
 constexpr auto step_directory_prefix = "step-";
 #ifdef _WIN32
 constexpr auto ugs_resume_receipt = "DARKHEPHY_UGS_RESUME_RECEIPT";
@@ -1308,107 +1306,29 @@ InstalledUnreal locate_unreal(const Options &o, const dh::EngineResource &resour
     return {std::move(project), program_only ? dh::locate_program_tools(root, host) : dh::locate(root, host)};
 }
 
-const environment::ResolvedEnvironment &require_resolved(const environment::Resolution &resolution)
-{
-    if (const auto *resolved = std::get_if<environment::ResolvedEnvironment>(&resolution))
-    {
-        return *resolved;
-    }
-
-    if (const auto *conflict = std::get_if<environment::VersionConflict>(&resolution))
-    {
-        throw std::invalid_argument(
-            "Conflicting versions for " + std::string(environment::kind_name(conflict->id.kind)) + " '" +
-            conflict->id.name + "' in environments '" + conflict->first.recipe.name + "' (" +
-            environment::version_text(conflict->first.versions) + ") and '" + conflict->second.recipe.name +
-            "' (" + environment::version_text(conflict->second.versions) + ")");
-    }
-
-    if (const auto *recipe = std::get_if<environment::RecipeConflict>(&resolution))
-    {
-        std::string path;
-        for (const auto &entry : recipe->path)
-        {
-            if (!path.empty())
-            {
-                path += " -> ";
-            }
-
-            path += entry.name;
-        }
-
-        const auto issue = recipe->issue == environment::RecipeIssue::cycle
-                               ? "Environment inheritance cycle: "
-                           : recipe->issue == environment::RecipeIssue::missing ? "Unknown environment in: "
-                                                                                : "Duplicate environment: ";
-        throw std::invalid_argument(issue + path);
-    }
-
-    throw std::logic_error("Unexpected refinement in a workflow environment");
-}
-
 EnvironmentInspection inspect_workflow_environment(const Options &o, const Definition &file,
                                                    const WorkflowEnvironment &selected, bool preview,
                                                    bool source_setup = false,
                                                    const UnrealEngineLifecycle *source_engine = nullptr,
                                                    std::span<const EngineSetupAction> checkout_actions = {})
 {
-    auto catalog = environment_recipes(file);
-    const environment::RecipeId engine_default{std::string(environment::engine_default_recipe)};
-    const environment::RecipeId recipe{std::string(selected.recipe)};
-    catalog.push_back({engine_default, {}, {}, {}, {}});
-    auto resolution = environment::resolve(catalog, std::span(&recipe, 1));
-    require_resolved(resolution);
-    catalog.pop_back();
-
-    EnvironmentInspection evidence;
     auto dotnet_scope = UnrealDotnetScope::Host;
     fs::path engine;
-    if (!source_setup && !selected.capabilities.empty() && uses_engine_environment(catalog, selected.recipe))
+    environment::ResolveEngineRecipe resolve_engine;
+    if (!source_setup && !selected.capabilities.empty())
     {
-        try
-        {
+        resolve_engine = [&](std::span<const environment::Recipe> catalog) {
             engine = require_engine_root(o);
-            auto scoped = selected;
-            std::vector<Capability> capabilities(selected.capabilities.begin(), selected.capabilities.end());
-            const auto builds_checkout_target = std::ranges::any_of(checkout_actions, [](const auto &action) {
-                return action.name == unreal_requirements::unreal_editor ||
-                       action.name == unreal_requirements::unreal_shader_compile_worker;
-            });
-            if (builds_checkout_target)
-            {
-                capabilities.push_back(Capability::Compilation);
-                scoped.capabilities = capabilities;
-            }
-
-            const bool builds_checkout_editor = std::ranges::any_of(checkout_actions, [](const auto &action) {
-                return action.name == unreal_requirements::unreal_editor;
-            });
-            auto unreal =
-                resolve_unreal_environment(engine, scoped, catalog, source_engine, builds_checkout_editor);
-            dotnet_scope = unreal.dotnet_scope;
-            if (unreal.distribution == UnrealDistribution::Source)
-            {
-                evidence.recipe_version = unreal.recipe_version;
-            }
-
-            resolution = std::move(unreal.requirements);
-        }
-        catch (const std::exception &error)
-        {
-            if (!preview)
-            {
-                throw;
-            }
-
-            evidence.unresolved_recipe = error.what();
-        }
+            auto resolved =
+                resolve_unreal_environment(engine, selected, catalog, source_engine, checkout_actions);
+            dotnet_scope = resolved.dotnet_scope;
+            return environment::EngineRecipe{std::move(resolved.requirements),
+                                             resolved.distribution == UnrealDistribution::Source
+                                                 ? std::optional(resolved.recipe_version)
+                                                 : std::nullopt};
+        };
     }
 
-    const auto root = worker_dependency_root();
-    const auto source_probe_scope = o.managed_setup_only && provisioning::has_machine_install_authority()
-                                        ? UnrealSourceProbeScope::MachineHandoff
-                                        : UnrealSourceProbeScope::Worker;
     const bool isolated_ugs =
         std::ranges::any_of(selected.steps,
                             [](const auto &step) { return step.editor_bundle.has_value(); }) &&
@@ -1416,61 +1336,34 @@ EnvironmentInspection inspect_workflow_environment(const Options &o, const Defin
             return step.required_capabilities.empty() || step.editor_bundle ||
                    ugs_build(selected.steps, static_cast<size_t>(&step - selected.steps.data()) + 1);
         });
-    for (const auto &entry : require_resolved(resolution))
-    {
-        const auto &id = entry.first;
-        const auto &requirement = entry.second;
-        const auto from_engine = std::ranges::any_of(
-            requirement.sources, [&](const auto &source) { return source.recipe == engine_default; });
-        if (source_engine && from_engine && isolated_ugs && !unreal_source_machine_component(id))
+    const auto source_probe_scope = o.managed_setup_only && provisioning::has_machine_install_authority()
+                                        ? UnrealSourceProbeScope::MachineHandoff
+                                        : UnrealSourceProbeScope::Worker;
+    const auto observe = [&](const environment::RequirementId &id,
+                             const environment::VersionConstraint &versions)
+        -> std::optional<environment::EngineRequirementObservation> {
+        if (!source_engine)
+        {
+            return environment::EngineRequirementObservation{
+                observe_unreal_requirement(engine, id, versions, dotnet_scope)};
+        }
+
+        const auto component = unreal_source_machine_component(id);
+        if (isolated_ugs && !component)
         {
             // The UGS producer provisions checkout tools inside the isolated build copy.
-            continue;
+            return std::nullopt;
         }
 
-        const auto observe = [&] {
-            if (!from_engine)
-            {
-                return observe_custom_requirement(root, id);
-            }
-
-            if (source_engine)
-            {
-                return observe_unreal_source_requirement(*source_engine, id, requirement.versions,
-                                                         source_probe_scope);
-            }
-
-            return observe_unreal_requirement(engine, id, requirement.versions, dotnet_scope);
-        };
-        auto scope = DependencyScope::Worker;
-        std::optional<provisioning::MachineComponent> component;
-        if (from_engine && source_engine)
-        {
-            component = unreal_source_machine_component(id);
-            scope = component ? DependencyScope::Machine : DependencyScope::Checkout;
-        }
-
-        evidence.requirements.push_back(
-            {id, environment::inspect(requirement.versions, observe()), from_engine, component, scope});
-    }
-
-    return evidence;
-}
-
-provisioning::Preview find_preparation(const DependencyInspection &dependency,
-                                       OperatorProfile &operator_profile)
-{
-    if (dependency.from_engine || !dependency.inspection.required.minimum() ||
-        dependency.inspection.required.minimum() != dependency.inspection.required.maximum())
-    {
-        return provisioning::Unavailable{provisioning::Failure::Unavailable,
-                                         "No supported preparation for this requirement"};
-    }
-
-    const auto *profile = operator_profile.get();
-    const provisioning::Grants no_grants;
-    return provisioning::preview(dependency.id, dependency.inspection.required, worker_dependency_root(),
-                                 profile ? profile->preparation : no_grants);
+        return environment::EngineRequirementObservation{
+            observe_unreal_source_requirement(*source_engine, id, versions, source_probe_scope),
+            component ? DependencyScope::Machine : DependencyScope::Checkout, component};
+    };
+    auto evidence =
+        environment::inspect_readiness(environment_recipes(file), selected.recipe, worker_dependency_root(),
+                                       preview, resolve_engine, observe);
+    return {
+        std::move(evidence.requirements), std::move(evidence.unresolved_recipe), {}, evidence.recipe_version};
 }
 
 constexpr auto unsatisfied_dependencies = 3;
@@ -1570,17 +1463,33 @@ void stop_if_cancelled()
     }
 }
 
-struct PreparationRecord
-{
-    const provisioning::Action *action;
-    std::variant<provisioning::Outcome, provisioning::Unavailable> result;
-};
-
 struct EnvironmentRunReport
 {
-    std::vector<PreparationRecord> preparation;
+    std::vector<provisioning::PreparationRecord> preparation;
     EnvironmentInspection verification;
 };
+
+void prepare_workflow_dependencies(std::span<const provisioning::Action> actions,
+                                   const OperatorProfile &operator_profile, EnvironmentRunReport &report)
+{
+    provisioning::prepare_dependencies(
+        actions, worker_dependency_root,
+        [&] {
+            const auto current = operator_profile.current();
+            return current ? current->preparation : provisioning::Grants{};
+        },
+        report.preparation, cancellation_requested);
+}
+
+FindPreparation preparation_preview(OperatorProfile &operator_profile)
+{
+    return [&operator_profile](const DependencyInspection &dependency) {
+        return provisioning::preview_dependency(dependency, worker_dependency_root, [&] {
+            const auto *profile = operator_profile.get();
+            return profile ? profile->preparation : provisioning::Grants{};
+        });
+    };
+}
 
 std::string_view preparation_failure_name(provisioning::Failure failure)
 {
@@ -1675,99 +1584,11 @@ void write_environment_report(const fs::path &out, const EnvironmentPlan &plan,
     }
 }
 
-void prepare_environment(const EnvironmentPlan &plan, const OperatorProfile &profile,
-                         EnvironmentRunReport &report)
-{
-    for (const auto &action : plan.actions)
-    {
-        stop_if_cancelled();
-        try
-        {
-            // Reload operator policy for every action, independently of the plan.
-            const auto current = profile.current();
-            const provisioning::Grants no_grants;
-            const auto outcome =
-                provisioning::prepare(action, worker_dependency_root(),
-                                      current ? current->preparation : no_grants, cancellation_requested);
-            report.preparation.push_back({&action, outcome});
-        }
-        catch (const provisioning::Error &error)
-        {
-            report.preparation.push_back({&action, provisioning::Unavailable{error.failure, error.what()}});
-            throw;
-        }
-        catch (const std::exception &error)
-        {
-            report.preparation.push_back(
-                {&action, provisioning::Unavailable{provisioning::Failure::Unavailable, error.what()}});
-            throw;
-        }
-    }
-}
-
-std::string activation_name(const environment::RequirementId &id)
-{
-    auto name = id.name;
-    for (auto &c : name)
-    {
-        if (c >= 'a' && c <= 'z')
-        {
-            c = static_cast<char>(c - 'a' + 'A');
-        }
-    }
-
-    return (id.kind == environment::RequirementKind::tool ? tool_variable_prefix : sdk_variable_prefix) +
-           name;
-}
-
 void activate_environment(const EnvironmentPlan &plan, const EnvironmentInspection &verified,
                           UnrealProcessContext &process, bool checkout_pending = false)
 {
-    if (!verified.unresolved_recipe.empty())
-    {
-        throw std::runtime_error(verified.unresolved_recipe);
-    }
-
-    if (!std::ranges::equal(plan.requirements, verified.requirements,
-                            [](const PlannedDependency &old, const DependencyInspection &current) {
-                                return old.dependency.id == current.id &&
-                                       old.dependency.from_engine == current.from_engine &&
-                                       old.dependency.inspection.required == current.inspection.required;
-                            }))
-    {
-        throw std::runtime_error("The selected environment changed during the run");
-    }
-
-    const auto root = worker_dependency_root();
-    for (size_t index = 0; index < verified.requirements.size(); ++index)
-    {
-        const auto &dependency = verified.requirements[index];
-        const auto &id = dependency.id;
-        const auto &inspection = dependency.inspection;
-        if (checkout_pending && dependency.scope == DependencyScope::Checkout &&
-            plan.requirements[index].disposition == DependencyDisposition::Preparable &&
-            inspection.state == environment::InspectionState::missing)
-        {
-            continue;
-        }
-
-        if (inspection.state != environment::InspectionState::satisfied)
-        {
-            throw std::runtime_error("Could not verify " + std::string(environment::kind_name(id.kind)) +
-                                     " " + id.name + ": " + inspection.detected.detail);
-        }
-
-        if (!dependency.from_engine)
-        {
-            auto installation = dependency_installation(root, id);
-            if (id.kind == environment::RequirementKind::tool)
-            {
-                installation /= custom_tool_executable;
-            }
-
-            process.environment.emplace(activation_name(id), std::move(installation));
-        }
-    }
+    provisioning::activate_dependencies(plan.requirements, verified.requirements, verified.unresolved_recipe,
+                                        worker_dependency_root, process, checkout_pending);
 }
 
 EngineAdapter workflow_adapter(const Options &o, const Definition &file, HostTarget target)
@@ -1920,6 +1741,24 @@ void require_machine_recovery_clear()
     }
 }
 
+void print_machine_install(const provisioning::MachineInstallAction &action,
+                           const provisioning::MachineInstallResult &result)
+{
+    using artifacts::json_string;
+    std::cout << "{\"action\":\"install_machine_prerequisite\",\"recipe\":" << json_string(action.recipe)
+              << ",\"component\":"
+              << json_string(provisioning::component_name(action.install.scope.component))
+              << ",\"revision\":" << json_string(std::to_string(action.install.scope.revision))
+              << ",\"requested_version\":" << json_string(environment::version_text(action.install.version))
+              << ",\"sha256\":" << json_string(action.install.payload.sha256);
+    if (!action.install.layout_sha256.empty())
+    {
+        std::cout << ",\"layout_sha256\":" << json_string(action.install.layout_sha256);
+    }
+
+    print_machine_result(result);
+}
+
 EnvironmentInspection inspect_source_handoff(const Options &o, const Definition &file,
                                              const ResolvedPlan &plan, const UnrealEngineLifecycle &engine)
 {
@@ -1937,19 +1776,6 @@ EnvironmentInspection inspect_source_handoff(const Options &o, const Definition 
     }
 
     return inspection;
-}
-
-void verify_source_machine(const EnvironmentInspection &inspection)
-{
-    for (const auto &dependency : inspection.requirements)
-    {
-        if (dependency.scope == DependencyScope::Machine &&
-            dependency.inspection.state != environment::InspectionState::satisfied)
-        {
-            throw std::runtime_error("Could not verify " + dependency.id.name + ": " +
-                                     dependency.inspection.detected.detail);
-        }
-    }
 }
 
 int run_machine_setup(const Options &o, const Definition &file, const ResolvedPlan &plan,
@@ -1970,7 +1796,7 @@ int run_machine_setup(const Options &o, const Definition &file, const ResolvedPl
         require_machine_recovery_clear();
         if (environment.machine_installs.empty() && !environment_unready(environment))
         {
-            verify_source_machine(inspect());
+            provisioning::verify_machine_requirements(inspect().requirements);
             std::cout << "Managed machine prerequisites are already satisfied.\n";
             return 0;
         }
@@ -2002,31 +1828,9 @@ int run_machine_setup(const Options &o, const Definition &file, const ResolvedPl
             return false;
         }
 
-        // A blocked or newly missing prerequisite invalidates the original plan before any installer runs.
-        const auto fresh = inspect();
-        for (const auto &dependency : fresh.requirements)
-        {
-            using enum environment::InspectionState;
-            if (!dependency.machine_component || dependency.inspection.state == satisfied)
-            {
-                continue;
-            }
-
-            if (dependency.inspection.state != missing ||
-                std::ranges::none_of(environment.machine_installs, [&](const auto &action) {
-                    return action.install.scope.component == *dependency.machine_component;
-                }))
-            {
-                throw std::runtime_error("The machine prerequisite " + dependency.id.name +
-                                         " changed. Rerun doctor. " + dependency.inspection.detected.detail);
-            }
-        }
-
-        std::vector<const provisioning::MachineInstallRecipe *> completed_installers;
-        for (const auto &action : environment.machine_installs)
-        {
-            const auto component = action.install.scope.component;
-            const auto probe = [&](std::optional<environment::Version> exact) {
+        const provisioning::MachineHandoff handoff{
+            [&] { return inspect().requirements; },
+            [&](provisioning::MachineComponent component, std::optional<environment::Version> exact) {
                 const auto current = reinspect_unreal_source(*source, plan.host());
                 const auto inspected = inspect_source_handoff(o, file, plan, current);
                 const auto found = std::ranges::find_if(inspected.requirements, [&](const auto &dependency) {
@@ -2049,66 +1853,18 @@ int run_machine_setup(const Options &o, const Definition &file, const ResolvedPl
                 }
 
                 return found->inspection;
-            };
-            const bool already_launched =
-                std::ranges::any_of(completed_installers, [&](const auto *previous) {
-                    return action.install.shares_installer_with(*previous);
-                });
-            const auto result =
-                install(action, [&] { return profile.current_machine_install(); }, probe, already_launched);
-            using artifacts::json_string;
-            std::cout << "{\"action\":\"install_machine_prerequisite\",\"recipe\":"
-                      << json_string(action.recipe)
-                      << ",\"component\":" << json_string(provisioning::component_name(component))
-                      << ",\"revision\":" << json_string(std::to_string(action.install.scope.revision))
-                      << ",\"requested_version\":"
-                      << json_string(environment::version_text(action.install.version))
-                      << ",\"sha256\":" << json_string(action.install.payload.sha256);
-            if (!action.install.layout_sha256.empty())
-            {
-                std::cout << ",\"layout_sha256\":" << json_string(action.install.layout_sha256);
-            }
-
-            print_machine_result(result);
-            using enum provisioning::MachineInstallOutcome;
-            status = machine_exit(result.outcome);
-            if (status != 0)
-            {
-                return false;
-            }
-
-            if (result.outcome == Installed)
-            {
-                completed_installers.push_back(&action.install);
-            }
-        }
-
-        const auto current = inspect();
-        verify_source_machine(current);
-        for (const auto &planned : environment.requirements)
-        {
-            if (planned.dependency.machine_component &&
-                std::ranges::none_of(current.requirements, [&](const auto &dependency) {
-                    return dependency.machine_component == planned.dependency.machine_component &&
-                           dependency.inspection.required == planned.dependency.inspection.required;
-                }))
-            {
-                throw std::runtime_error("The source machine requirements changed. Rerun doctor");
-            }
-        }
-
-        return true;
+            },
+            [&] { return profile.current_machine_install(); },
+            [&](const provisioning::MachineInstallAction &action,
+                const provisioning::MachineInstallResult &result) {
+                print_machine_install(action, result);
+                status = machine_exit(result.outcome);
+            }};
+        return provisioning::prepare_machine_requirements(environment.requirements,
+                                                          environment.machine_installs, handoff, install);
     };
 
-    std::vector<provisioning::MachineComponent> components;
-    for (const auto &planned : environment.requirements)
-    {
-        if (planned.dependency.machine_component)
-        {
-            components.push_back(*planned.dependency.machine_component);
-        }
-    }
-
+    const auto components = provisioning::machine_scope(environment.requirements);
     if (const auto blocker =
             provisioning::run_machine_install_phase(components, work, cancellation_requested))
     {
@@ -2379,7 +2135,7 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
     stop_if_cancelled();
     if (source_engine && environment.recipe_version)
     {
-        verify_source_machine(inspect_source());
+        provisioning::verify_machine_requirements(inspect_source().requirements);
     }
 
     fs::create_directories(out.parent_path());
@@ -2724,10 +2480,10 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
             if (selected_plan.recipe_version)
             {
                 report.verification = inspect_source();
-                verify_source_machine(report.verification);
+                provisioning::verify_machine_requirements(report.verification.requirements);
             }
 
-            prepare_environment(selected_plan, operator_profile, report);
+            prepare_workflow_dependencies(selected_plan.actions, operator_profile, report);
             stop_if_cancelled();
             if (!selected_plan.recipe_version)
             {
@@ -3011,7 +2767,8 @@ int dispatch(const Options &o)
                                                          : pipeline->second.selected_environment();
     const bool inspect_source_recipe = supports_unreal_source_setup(host) && !engine_root(o).empty();
     const auto source_recipe_engine = [&]() -> const UnrealEngineLifecycle * {
-        if (!inspect_source_recipe || !uses_engine_environment(environment_recipes(file), recipe))
+        if (!inspect_source_recipe ||
+            !environment::uses_engine_environment(environment_recipes(file), recipe))
         {
             return nullptr;
         }
@@ -3189,9 +2946,7 @@ int dispatch(const Options &o)
     }
     else
     {
-        planning.find_preparation = [&](const DependencyInspection &dependency) {
-            return find_preparation(dependency, operator_profile);
-        };
+        planning.find_preparation = preparation_preview(operator_profile);
     }
 
     const auto plan = dh::plan(file, o.name, std::span(&adapter, 1), host, planning);

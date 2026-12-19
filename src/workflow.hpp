@@ -165,31 +165,6 @@ enum class EnvironmentPlanStatus
     Unknown,
 };
 
-enum class DependencyDisposition
-{
-    Reused,
-    Preparable,
-    Blocked,
-    Denied,
-    Unknown,
-};
-
-enum class DependencyScope
-{
-    Worker,
-    Machine,
-    Checkout
-};
-
-struct DependencyInspection
-{
-    environment::RequirementId id;
-    environment::Inspection inspection;
-    bool from_engine;
-    std::optional<provisioning::MachineComponent> machine_component{};
-    DependencyScope scope = DependencyScope::Worker;
-};
-
 struct EngineSetupAction
 {
     std::string name;
@@ -282,13 +257,6 @@ struct PlanningOptions
     InspectPackageNaming inspect_package_naming{};
     std::function<EditorSourceStamp()> inspect_editor_source{};
     PlanningPolicy policy{};
-};
-
-struct PlannedDependency
-{
-    DependencyInspection dependency;
-    DependencyDisposition disposition;
-    std::string reason;
 };
 
 struct EnvironmentPlan

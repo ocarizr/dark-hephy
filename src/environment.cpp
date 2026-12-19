@@ -333,4 +333,60 @@ Resolution resolve(std::span<const Recipe> catalog, std::span<const RecipeId> se
 
     return traversal.combine();
 }
+
+const ResolvedEnvironment &require_resolved(const Resolution &resolution)
+{
+    if (const auto *resolved = std::get_if<ResolvedEnvironment>(&resolution))
+    {
+        return *resolved;
+    }
+
+    if (const auto *conflict = std::get_if<VersionConflict>(&resolution))
+    {
+        throw std::invalid_argument(
+            "Conflicting versions for " + std::string(kind_name(conflict->id.kind)) + " '" +
+            conflict->id.name + "' in environments '" + conflict->first.recipe.name + "' (" +
+            version_text(conflict->first.versions) + ") and '" + conflict->second.recipe.name + "' (" +
+            version_text(conflict->second.versions) + ")");
+    }
+
+    if (const auto *recipe = std::get_if<RecipeConflict>(&resolution))
+    {
+        std::string path;
+        for (const auto &entry : recipe->path)
+        {
+            if (!path.empty())
+            {
+                path += " -> ";
+            }
+
+            path += entry.name;
+        }
+
+        const auto issue = recipe->issue == RecipeIssue::cycle     ? "Environment inheritance cycle: "
+                           : recipe->issue == RecipeIssue::missing ? "Unknown environment in: "
+                                                                   : "Duplicate environment: ";
+        throw std::invalid_argument(issue + path);
+    }
+
+    throw std::logic_error("Unexpected refinement in a workflow environment");
+}
+
+bool uses_engine_environment(std::span<const Recipe> catalog, std::string_view selected)
+{
+    for (size_t depth = 0; depth < catalog.size() && selected != engine_default_recipe; ++depth)
+    {
+        const auto found =
+            std::ranges::find_if(catalog, [&](const auto &recipe) { return recipe.id.name == selected; });
+        if (found == catalog.end() || !found->parent)
+        {
+            return false;
+        }
+
+        selected = found->parent->name;
+    }
+
+    return selected == engine_default_recipe;
+}
+
 } // namespace dh::environment

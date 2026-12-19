@@ -1,5 +1,6 @@
 #pragma once
 #include "provisioning_types.hpp"
+#include <darkhephy/platform_contracts/process.hpp>
 #include <functional>
 #include <span>
 #include <stdexcept>
@@ -83,4 +84,41 @@ std::optional<MachineInstallResult> machine_recovery_blocker();
 // The caller supplies current operator policy, independently of the proposed action.
 Outcome prepare(const Action &action, const std::filesystem::path &root, const Grants &grants,
                 const Cancellation &stop = {});
+
+struct PreparationRecord
+{
+    const Action *action; // Borrows the action from the input plan.
+    std::variant<Outcome, Unavailable> result;
+};
+
+using RootReader = std::function<std::filesystem::path()>;
+using GrantsReader = std::function<Grants()>;
+
+Preview preview_dependency(const DependencyInspection &dependency, const RootReader &root,
+                           const GrantsReader &read_grants);
+
+void prepare_dependencies(std::span<const Action> actions, const RootReader &root,
+                          const GrantsReader &read_grants, std::vector<PreparationRecord> &records,
+                          const Cancellation &cancelled = {});
+
+void activate_dependencies(std::span<const PlannedDependency> planned,
+                           std::span<const DependencyInspection> verified, std::string_view unresolved_recipe,
+                           const RootReader &read_root, platform::ProcessContext &process,
+                           bool checkout_pending = false);
+
+struct MachineHandoff
+{
+    std::function<std::vector<DependencyInspection>()> inspect;
+    std::function<environment::Inspection(MachineComponent, std::optional<environment::Version>)> probe;
+    MachinePolicyReader policy;
+    std::function<void(const MachineInstallAction &, const MachineInstallResult &)> report;
+};
+
+void verify_machine_requirements(std::span<const DependencyInspection> requirements);
+std::vector<MachineComponent> machine_scope(std::span<const PlannedDependency> requirements);
+
+// The host invokes this work under its machine lock. A false result leaves recovery incomplete.
+bool prepare_machine_requirements(std::span<const PlannedDependency> planned,
+                                  std::span<const MachineInstallAction> actions,
+                                  const MachineHandoff &handoff, const MachineInstall &install);
 } // namespace dh::provisioning

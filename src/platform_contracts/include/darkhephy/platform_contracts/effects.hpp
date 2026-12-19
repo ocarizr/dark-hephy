@@ -21,6 +21,7 @@ enum class WindowsExecutable
 std::optional<WindowsExecutable> windows_executable(const std::filesystem::path &path);
 // Applies the host-specific I/O spelling to an absolute, normalized path.
 std::filesystem::path native_path_for_io(const std::filesystem::path &path);
+std::string_view executable_suffix();
 bool executable_file(const std::filesystem::path &path);
 
 // A same-volume rename with the host's durable directory-entry semantics.

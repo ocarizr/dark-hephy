@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.8
+
+### Changed
+
+- Separate read-only environment readiness from authorized provisioning, machine continuation, and child activation.
+
 ## 0.6.7
 
 ### Changed

@@ -68,6 +68,20 @@ test DLL. The existing UGS and HTTP binding cases run through the production pol
 artifact integration DLL. ENG-04 uses the same reviewed captures, including command output, diagnostic
 locations and receipt shapes.
 
+## CORE-06 ownership
+
+[Environment](../src/environment.hpp) resolves the selected recipe and evaluates ordered worker and engine
+observations into typed readiness. The engine adapter supplies recipe and requirement observations. The
+CORE-05 plan interprets those facts alongside setup intent and the results of read-only preparation
+previews. The inspector does not load grants or dispatch setup.
+
+[Provisioning](../src/provisioning.hpp) owns preview, per-action grant reload, ordered preparation,
+and child-only activation after verification. The machine handoff rejects newly missing requirements
+before installation, shares successful launches for identical installer payloads, and requires a fresh
+verification spanning the planned machine requirements before recovery can complete. Windows owns
+the token checks, payload pinning, installer process and durable boot journal. Portable handoff rules
+consume observations and report typed installer outcomes back to CLI rendering.
+
 ## Target matrix
 
 An arrow goes from the consumer to its direct dependency. Each row lists the allowed internal dependencies exhaustively, including link-only edges. An owner may export contracts separately from implementation with the same ownership. A dependency marked “contracts” grants only that surface. Self-dependencies within a library are implicit. Standard library and approved external dependencies are outside this internal matrix and subject to the platform and visibility rules below.
