@@ -74,7 +74,7 @@ Entry EntryParser::parse()
                  explicit_values() ? SourceLocation{head->source.byte} : SourceLocation{offset + 1});
         }
 
-        auto &node = result.declarations.emplace_back(entry_kind(head->kind), head->source);
+        auto &node = result.declarations.emplace_back(EntryNode{entry_kind(head->kind), head->source});
         root = &node;
         notify(EntryStage::Keyword, &node);
         declaration(node);
@@ -182,7 +182,7 @@ const EntryField &EntryParser::field(std::span<const EntryField> catalog, std::s
 
 EntryNode &EntryParser::append(EntryNode &parent, Kind kind, SourceLocation source)
 {
-    return parent.children.emplace_back(kind, source);
+    return parent.children.emplace_back(EntryNode{kind, source});
 }
 
 void EntryParser::value(EntryNode &node, Form form, std::string_view expected, const EntryNode &parent)

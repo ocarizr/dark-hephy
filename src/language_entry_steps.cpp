@@ -49,8 +49,7 @@ void EntryProjection::pipeline(const EntryEvent &event)
     }
     else if (node.kind == Kind::Step)
     {
-        auto &step =
-            pipeline.steps.emplace_back(*node.operation, PackageOptions{}, std::nullopt, node.source);
+        auto &step = pipeline.steps.emplace_back(Step{*node.operation, {}, {}, node.source});
         if (step.operation == Operation::EditorBundle)
         {
             step.editor_bundle = EditorBundleOptions{EditorBundleFormat::Ugs};
