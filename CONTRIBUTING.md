@@ -14,6 +14,10 @@ Before 1.0, intermediate PRs, fixes and documentation changes increment patch. A
 
 Integrate changes into main only through a squash-merged PR. Each merged task produces one commit. Commits that introduce a validated version publish a release.
 
+## Milestone 7 engineering work
+
+Review the [engineering constitution](docs/engineering-constitution.md) and [domain ownership matrix](docs/architecture-ownership.md) before extracting or moving code. Use the [ordered roadmap and acceptance scorecard](docs/milestone-7-engineering.md) to identify the task owner and evidence required in the PR.
+
 ## Writing release notes
 
 Add a new section to the root [changelog](CHANGELOG.md) for every version bump. Use `## X.Y.Z` with the exact version from `src/version.hpp`. Keep earlier sections and put the newest version first. Use **Added**, **Changed**, **Fixed**, **Deprecated**, **Removed** and **Security** as level-three headings where applicable. Describe the effect for users or contributors. Label breaking changes and explain the migration steps.
