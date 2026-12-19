@@ -1,5 +1,6 @@
 #pragma once
 
+#include "content_policy.hpp"
 #include "workflow.hpp"
 #include <istream>
 #include <set>

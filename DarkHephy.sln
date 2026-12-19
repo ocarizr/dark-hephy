@@ -44,6 +44,8 @@ Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "models", "build\models.vcxp
 EndProject
 Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "platform_contracts", "build\platform_contracts.vcxproj", "{39DE689B-FE21-4E49-A869-23B493E5238E}"
 EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "source_evidence", "build\source_evidence.vcxproj", "{E8A13695-A025-42FE-8C0B-5B986E9EEC49}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -55,9 +57,13 @@ Global
 		{39DE689B-FE21-4E49-A869-23B493E5238E}.Release|x64.ActiveCfg = Release|x64
 		{39DE689B-FE21-4E49-A869-23B493E5238E}.Release|x64.Build.0 = Release|x64
 		{1A5D4061-0107-4A72-8407-8739419B5E57}.Debug|x64.ActiveCfg = Debug|x64
+		{E8A13695-A025-42FE-8C0B-5B986E9EEC49}.Debug|x64.ActiveCfg = Debug|x64
 		{1A5D4061-0107-4A72-8407-8739419B5E57}.Debug|x64.Build.0 = Debug|x64
+		{E8A13695-A025-42FE-8C0B-5B986E9EEC49}.Debug|x64.Build.0 = Debug|x64
 		{1A5D4061-0107-4A72-8407-8739419B5E57}.Release|x64.ActiveCfg = Release|x64
+		{E8A13695-A025-42FE-8C0B-5B986E9EEC49}.Release|x64.ActiveCfg = Release|x64
 		{1A5D4061-0107-4A72-8407-8739419B5E57}.Release|x64.Build.0 = Release|x64
+		{E8A13695-A025-42FE-8C0B-5B986E9EEC49}.Release|x64.Build.0 = Release|x64
 		{52205C77-4947-471D-B54E-90D3D4A34982}.Debug|x64.ActiveCfg = Debug|x64
 		{52205C77-4947-471D-B54E-90D3D4A34982}.Debug|x64.Build.0 = Debug|x64
 		{52205C77-4947-471D-B54E-90D3D4A34982}.Release|x64.ActiveCfg = Release|x64

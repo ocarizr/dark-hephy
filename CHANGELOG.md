@@ -2,6 +2,13 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.3
+
+### Changed
+
+- Separated shared source locations and operation facts from bound definition models.
+- Typed scene references and consolidated the qualified Unreal source revision used by environment recipes, Perforce verification and package reports.
+
 ## 0.6.2
 
 ### Changed

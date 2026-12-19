@@ -1,9 +1,10 @@
 #pragma once
 #include "artifacts.hpp"
+#include "definition.hpp"
+#include "environment.hpp"
 #include "host_target.hpp"
-#include "model.hpp"
-#include "perforce_source.hpp"
 #include "provisioning_types.hpp"
+#include <darkhephy/source_evidence/source_snapshot.hpp>
 #include <functional>
 #include <span>
 
@@ -23,7 +24,6 @@ enum class Capability
     PackageContentPolicy,
 };
 
-std::string_view operation_name(Operation operation);
 std::string_view capability_name(Capability capability);
 std::string_view host_target_name(HostTarget target);
 

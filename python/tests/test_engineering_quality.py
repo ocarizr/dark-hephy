@@ -245,6 +245,21 @@ def test_unix_link_and_msbuild_private_include_directory():
     }
 
 
+def test_shared_msbuild_properties_expose_only_public_include_roots():
+    files = {
+        "build/native-common.props": (
+            "<Project><ItemDefinitionGroup><ClCompile>"
+            "<AdditionalIncludeDirectories>../src/models/include;"
+            "../src/models/private;%(AdditionalIncludeDirectories)"
+            "</AdditionalIncludeDirectories></ClCompile></ItemDefinitionGroup></Project>"
+        )
+    }
+    findings = architecture(files, architecture_policy())
+    assert [(finding.rule, finding.subject) for finding in findings] == [
+        (Rule.VISIBILITY, "../src/models/private")
+    ]
+
+
 def test_exception_requires_review_metadata():
     key = Finding(Rule.FILE, "src/exception.cpp", 1, "file", 601).key
     entry = {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "workflow.hpp"
+#include <darkhephy/source_evidence/git_revision.hpp>
 #include <filesystem>
 
 namespace dh
@@ -28,7 +29,7 @@ struct UnrealBuildIdentity
     std::uint32_t changelist{};
     std::string_view build_id;
     std::optional<std::uint32_t> preview{};
-    std::string_view source_revision{};
+    source_control::GitRevisionView source_revision{};
     bool operator==(const UnrealBuildIdentity &) const = default;
 };
 
@@ -101,7 +102,7 @@ struct UnrealEnvironmentResolution
 UnrealEnvironmentResolution resolve_unreal_environment(
     const UnrealBuildIdentity &build, UnrealEnvironmentPlatform host, UnrealEnvironmentPlatform target,
     std::span<const Capability> capabilities, std::span<const environment::Recipe> custom = {},
-    std::string_view selected = engine_default_environment, bool builds_source_editor = false);
+    std::string_view selected = environment::engine_default_recipe, bool builds_source_editor = false);
 
 UnrealEnvironmentResolution resolve_unreal_environment(const std::filesystem::path &root,
                                                        const WorkflowEnvironment &workflow,

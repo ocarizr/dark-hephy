@@ -7,6 +7,13 @@
 
 namespace dh
 {
+enum class PackageArchive
+{
+    Zip,
+};
+
+inline constexpr std::string_view zip_archive_format = "zip";
+
 enum class PackageContainer
 {
     Pak,
@@ -150,6 +157,8 @@ inline bool valid_http_endpoint(std::string_view value, bool allow_loopback = fa
            value.substr(slash).find("//") == std::string_view::npos &&
            value.substr(slash).find("/./") == std::string_view::npos && !value.ends_with("/.");
 }
+
+inline constexpr std::string_view directory_provider = "directory";
 
 enum class DirectoryTransfer
 {

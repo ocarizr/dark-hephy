@@ -135,7 +135,7 @@ store qa { provider = directory path = $output })"};
             Assert::IsTrue(plan.engine().project == "HarborGame/HarborGame.uproject");
             Assert::IsTrue(plan.environment().recipe == "studio");
             const auto &studio = file.environments.at("studio");
-            Assert::IsTrue(studio.parent->value.name == dh::engine_default_environment);
+            Assert::IsTrue(studio.parent->value.name == "engine.default");
             Assert::IsTrue(
                 studio.requirements.at({dh::environment::RequirementKind::tool, "python"}).version.value ==
                 dh::environment::Version{3, 13, 2});

@@ -1348,7 +1348,7 @@ EnvironmentInspection inspect_workflow_environment(const Options &o, const Defin
                                                    std::span<const EngineSetupAction> checkout_actions = {})
 {
     auto catalog = environment_recipes(file);
-    const environment::RecipeId engine_default{std::string(engine_default_environment)};
+    const environment::RecipeId engine_default{std::string(environment::engine_default_recipe)};
     const environment::RecipeId recipe{std::string(selected.recipe)};
     catalog.push_back({engine_default, {}, {}, {}, {}});
     auto resolution = environment::resolve(catalog, std::span(&recipe, 1));
@@ -2495,8 +2495,8 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
             }
 
             if (!bundle->source ||
-                source_control::inspect_ugs_source(unreal_project(o, plan.engine()),
-                                                   require_engine_root(o)) != *bundle->source)
+                unreal_detail::inspect_ugs_source(unreal_project(o, plan.engine()), require_engine_root(o)) !=
+                    *bundle->source)
             {
                 throw std::runtime_error("UGS source changed after the editor build");
             }
@@ -3121,7 +3121,7 @@ int dispatch(const Options &o)
                                         pipeline != file.pipelines.end() && !pipeline->second.steps.empty() &&
                                         pipeline->second.steps.front().operation == Operation::Setup;
     // A preview can inspect target rules before the tools required to execute them exist.
-    const auto recipe = pipeline == file.pipelines.end() ? engine_default_environment
+    const auto recipe = pipeline == file.pipelines.end() ? environment::engine_default_recipe
                                                          : pipeline->second.selected_environment();
     const bool inspect_source_recipe = supports_unreal_source_setup(host) && !engine_root(o).empty();
     const auto source_recipe_engine = [&]() -> const UnrealEngineLifecycle * {
@@ -3142,7 +3142,7 @@ int dispatch(const Options &o)
         if (!editor_source)
         {
             editor_source =
-                source_control::inspect_ugs_source(unreal_project(o, file.engine), require_engine_root(o));
+                unreal_detail::inspect_ugs_source(unreal_project(o, file.engine), require_engine_root(o));
         }
 
         return *editor_source;
@@ -3181,7 +3181,7 @@ int dispatch(const Options &o)
 
         const bool qualified_build = has_qualified_build(selected.steps);
         const bool legacy =
-            !qualified_build && !selected.setup && selected.recipe == engine_default_environment;
+            !qualified_build && !selected.setup && selected.recipe == environment::engine_default_recipe;
         if (!engine_root(o).empty() && !selected.capabilities.empty())
         {
             const auto *source = source_recipe_engine();

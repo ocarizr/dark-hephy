@@ -1,4 +1,5 @@
 #include "unreal_environment.hpp"
+#include "unreal_detail.hpp"
 #include "unreal_targets.hpp"
 #include <algorithm>
 #include <stdexcept>
@@ -17,7 +18,7 @@ constexpr unsigned launcher_recipe_version = 2;
 constexpr unsigned source_recipe_version = 2;
 constexpr auto source = UnrealDistribution::Source;
 constexpr UnrealBuildIdentity ue590_source{source, {5, 9, 0}, 0,
-                                           "",     {},        "3eff67728f3af055923319b71972e86b39cc77bd"};
+                                           "",     {},        {"3eff67728f3af055923319b71972e86b39cc77bd"}};
 constexpr auto launcher = UnrealDistribution::EpicLauncher;
 constexpr auto win64 = UnrealEnvironmentPlatform::Win64;
 
@@ -118,7 +119,8 @@ std::string describe(const UnrealBuildIdentity &build)
 
     if (build.distribution == source)
     {
-        const auto revision = build.source_revision.empty() ? "missing or ambiguous" : build.source_revision;
+        const auto revision =
+            build.source_revision.hex.empty() ? "missing or ambiguous" : build.source_revision.hex;
         return label + " CL " + std::to_string(build.changelist) + " / Git revision " + std::string(revision);
     }
 
@@ -165,7 +167,7 @@ ToolScope tool_scope(std::span<const Capability> capabilities)
 Recipe default_recipe(const QualifiedBuild &build, ToolScope scope)
 {
     const bool needs_toolchain = scope == ToolScope::Build || scope == ToolScope::Package;
-    Recipe result{{std::string(engine_default_environment)}, {}, {}, {}, {}};
+    Recipe result{{std::string(environment::engine_default_recipe)}, {}, {}, {}, {}};
     if (scope != ToolScope::None)
     {
         const auto dotnet = needs_toolchain && build.dotnet_bundle
@@ -210,7 +212,7 @@ Recipe source_recipe(std::span<const Capability> capabilities, bool builds_sourc
     const auto has = [&](Capability capability) {
         return std::ranges::find(capabilities, capability) != capabilities.end();
     };
-    Recipe result{{std::string(engine_default_environment)}, {}, {}, {}, {}};
+    Recipe result{{std::string(environment::engine_default_recipe)}, {}, {}, {}, {}};
     if (builds)
     {
         result.requirements.insert(result.requirements.end(),
@@ -255,12 +257,38 @@ Recipe source_recipe(std::span<const Capability> capabilities, bool builds_sourc
 
 std::string source_recipe_guidance()
 {
-    return " Select the UE 5.9.0 CL 0 checkout at Git revision " + std::string(ue590_source.source_revision) +
+    return " Select the UE 5.9.0 CL 0 checkout at Git revision " +
+           std::string(ue590_source.source_revision.hex) +
            " with readable Build.version and verified Git HEAD or Perforce import evidence, or select a "
            "standalone "
            "custom environment for an externally prepared checkout.";
 }
 } // namespace
+
+source_control::GitRevisionView unreal_detail::pinned_revision()
+{
+    return ue590_source.source_revision;
+}
+
+std::optional<source_control::EngineImport> unreal_detail::inspect_p4_engine(
+    const std::filesystem::path &root)
+{
+    return source_control::inspect_perforce_engine(root, pinned_revision());
+}
+
+source_control::EditorSource unreal_detail::inspect_ugs_source(const std::filesystem::path &project,
+                                                               const std::filesystem::path &root)
+{
+    return source_control::inspect_ugs_source(project, root, pinned_revision());
+}
+
+std::string unreal_detail::source_package_label()
+{
+    const auto &version = ue590_source.version;
+    return "Epic source Unreal " + std::to_string(version.major) + "." + std::to_string(version.minor) + "." +
+           std::to_string(version.patch) + " CL " + std::to_string(ue590_source.changelist) + " / Git " +
+           std::string(ue590_source.source_revision.hex);
+}
 
 UnrealBuildIdentity qualified_unreal_identity(QualifiedUnrealBuild build)
 {
@@ -280,7 +308,7 @@ UnrealBuildIdentity qualified_unreal_identity(QualifiedUnrealBuild build)
 
 bool uses_engine_environment(std::span<const environment::Recipe> catalog, std::string_view selected)
 {
-    for (size_t depth = 0; depth < catalog.size() && selected != engine_default_environment; ++depth)
+    for (size_t depth = 0; depth < catalog.size() && selected != environment::engine_default_recipe; ++depth)
     {
         const auto found =
             std::ranges::find_if(catalog, [&](const auto &recipe) { return recipe.id.name == selected; });
@@ -292,7 +320,7 @@ bool uses_engine_environment(std::span<const environment::Recipe> catalog, std::
         selected = found->parent->name;
     }
 
-    return selected == engine_default_environment;
+    return selected == environment::engine_default_recipe;
 }
 
 #ifndef _WIN32
@@ -377,7 +405,7 @@ bool matches_unreal_source_recipe(const UnrealEngineLifecycle &engine)
 {
     return engine.distribution == UnrealBuildDistribution::SourceBuilt &&
            engine.source_version == ue590_source.version && engine.changelist == ue590_source.changelist &&
-           engine.source_revision == ue590_source.source_revision;
+           engine.source_revision == ue590_source.source_revision.hex;
 }
 
 std::optional<provisioning::MachineComponent> unreal_source_machine_component(
@@ -448,13 +476,14 @@ UnrealEnvironmentResolution resolve_unreal_environment(const std::filesystem::pa
                                         source_recipe_guidance());
         }
 
-        const UnrealBuildIdentity identity{
-            source,
-            *lifecycle->source_version,
-            *lifecycle->changelist,
-            "",
-            {},
-            lifecycle->source_revision ? std::string_view(*lifecycle->source_revision) : std::string_view{}};
+        const UnrealBuildIdentity identity{source,
+                                           *lifecycle->source_version,
+                                           *lifecycle->changelist,
+                                           "",
+                                           {},
+                                           {lifecycle->source_revision
+                                                ? std::string_view(*lifecycle->source_revision)
+                                                : std::string_view{}}};
         const bool builds_project_editor = std::ranges::any_of(workflow.steps, [](const auto &step) {
             return step.build && step.build->specification.role == build::BuildRole::Editor;
         });

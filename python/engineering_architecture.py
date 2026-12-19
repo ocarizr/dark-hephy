@@ -306,6 +306,7 @@ def native_symbols(path, root, surface):
                 name in PROVIDER_NAMES
                 or name in {"perforce", "source_control", "unreal", "ugs"}
                 and node.type == "namespace_identifier"
+                and (name, surface.owner) != ("source_control", "source_evidence")
             ):
                 yield Finding(
                     Rule.PROVIDER,
@@ -421,11 +422,13 @@ def escapes_visibility(target, project):
     if not parts or parts[0] != "src":
         return False
 
-    if len(parts) < 2 or project is None:
-        return True
+    if parts[2:3] == ("include",):
+        return False
 
     return (
-        parts[2:3] != ("include",) and project.owner.removeprefix("test:") != parts[1]
+        len(parts) < 2
+        or project is None
+        or project.owner.removeprefix("test:") != parts[1]
     )
 
 

@@ -55,7 +55,7 @@ constexpr std::string_view pipeline_kind = "pipeline";
 [[noreturn]] void fail_reference(const Definition &file, const SymbolKind &expected, std::string_view name,
                                  SourceLocation source, const auto &candidates)
 {
-    const bool engine_default = name == engine_default_environment;
+    const bool engine_default = name == environment::engine_default_recipe;
     const std::pair<std::string_view, bool> matches[]{
         {scene_kind.name, file.engine.scenes.contains(name)},
         {store_kind.name, file.stores.contains(name)},
@@ -91,7 +91,7 @@ constexpr std::string_view pipeline_kind = "pipeline";
         if (include_default)
         {
             message += separator;
-            message += engine_default_environment;
+            message += environment::engine_default_recipe;
             separator = ", @";
         }
 
@@ -110,11 +110,11 @@ std::string_view bind_pipeline_environment(const Definition &file, const Pipelin
 {
     if (pipeline.environment && unbound(pipeline.environment->source))
     {
-        return engine_default_environment;
+        return environment::engine_default_recipe;
     }
 
     const auto selected = pipeline.selected_environment();
-    if (selected != engine_default_environment && !file.environments.contains(selected))
+    if (selected != environment::engine_default_recipe && !file.environments.contains(selected))
     {
         const auto source = pipeline.environment->source;
         if (file.edition == DefinitionEdition::Format2)
@@ -134,7 +134,7 @@ std::vector<environment::Recipe> offline_environment_recipes(const Definition &f
     for (auto &recipe : catalog)
     {
         // Offline binding leaves the engine-supplied parent for the adapter to resolve.
-        if (recipe.parent && recipe.parent->name == engine_default_environment)
+        if (recipe.parent && recipe.parent->name == environment::engine_default_recipe)
         {
             recipe.parent.reset();
         }
@@ -269,15 +269,15 @@ std::vector<CapabilityRequirement> step_capabilities(const Step &step)
 ResolvedScene bind_scene(const Definition &file, const SceneReference &reference)
 {
     const auto &engine = file.engine;
-    const auto alias = engine.scenes.find(reference.value);
+    const auto alias = engine.scenes.find(reference.value.name);
     if (alias == engine.scenes.end())
     {
         if (file.edition == DefinitionEdition::Format2)
         {
-            fail_reference(file, scene_kind, reference.value, reference.source, engine.scenes);
+            fail_reference(file, scene_kind, reference.value.name, reference.source, engine.scenes);
         }
 
-        std::string message = "unknown scene: " + reference.value + "; available scenes:";
+        std::string message = "unknown scene: " + reference.value.name + "; available scenes:";
         std::string_view separator = " ";
         for (const auto &scene : engine.scenes)
         {
@@ -447,9 +447,10 @@ ResolvedPackageOptions bind_package(const Definition &file, const PackageOptions
                 continue;
             }
 
-            if (std::ranges::find(result.scenes, scene.value, &ResolvedScene::name) != result.scenes.end())
+            if (std::ranges::find(result.scenes, scene.value.name, &ResolvedScene::name) !=
+                result.scenes.end())
             {
-                throw std::invalid_argument(at_source(scene.source, "duplicate scene: " + scene.value));
+                throw std::invalid_argument(at_source(scene.source, "duplicate scene: " + scene.value.name));
             }
 
             result.scenes.push_back(bind_scene(file, scene));
@@ -616,17 +617,6 @@ std::vector<environment::Recipe> environment_recipes(const Definition &file)
     }
 
     return catalog;
-}
-
-std::string_view operation_name(Operation operation)
-{
-    const auto spec = std::ranges::find(operations, operation, &OperationSpec::operation);
-    if (spec == std::end(operations))
-    {
-        throw std::logic_error("Unknown operation");
-    }
-
-    return spec->spelling;
 }
 
 std::string_view capability_name(Capability capability)
@@ -969,7 +959,7 @@ void validate_bindings(const Definition &file, HostTarget host)
 {
     for (const auto &[name, store] : file.stores)
     {
-        if (store.provider.value != directory_provider && !store.http &&
+        if (store.provider.value != artifacts::directory_provider && !store.http &&
             store.provider.value != artifacts::perforce_provider)
         {
             throw std::invalid_argument(
@@ -1230,7 +1220,7 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
     const auto &adapter = resolve_adapter(adapters, file.engine.provider, file.engine.provider_source);
     const auto steps = workflow_steps(file, name);
     ResolvedPlan result(name, file.engine, host);
-    result.environment_plan.recipe = engine_default_environment;
+    result.environment_plan.recipe = environment::engine_default_recipe;
     if (options.scope == PlanningScope::Definition)
     {
         validate_bindings(file, host);
@@ -1244,7 +1234,7 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
     {
         const auto recipe = bind_pipeline_environment(file, pipeline->second);
         if (options.scope == PlanningScope::Workflow && file.edition == DefinitionEdition::Format2 &&
-            recipe != engine_default_environment)
+            recipe != environment::engine_default_recipe)
         {
             validate_environment_recipe(file, offline_environment_recipes(file), {std::string(recipe)});
         }
@@ -1442,7 +1432,8 @@ int execute_plan(const ResolvedPlan &plan, const std::function<int(const Resolve
         throw std::invalid_argument("Complete managed machine setup in a separate worker invocation");
     }
 
-    if (setup || qualified || environment.recipe_version || environment.recipe != engine_default_environment)
+    if (setup || qualified || environment.recipe_version ||
+        environment.recipe != environment::engine_default_recipe)
     {
         if (!verify || (environment.status != EnvironmentPlanStatus::Ready &&
                         environment.status != EnvironmentPlanStatus::Preparable))

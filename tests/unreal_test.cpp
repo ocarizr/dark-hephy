@@ -230,14 +230,15 @@ TEST_CLASS(UnrealTests)
         using namespace dh;
         const auto directory = from_utf8(output);
         const auto workspace = from_utf8(required_environment("DARKHEPHY_P4_ROOT"));
+        constexpr source_control::GitRevisionView revision{"3eff67728f3af055923319b71972e86b39cc77bd"};
         if (std::getenv("DARKHEPHY_TEST_UGS_BAD_PIN"))
         {
             Assert::ExpectException<std::runtime_error>(
-                [&] { source_control::materialize_ugs_application(workspace); });
+                [&] { source_control::materialize_ugs_application(workspace, revision); });
             return;
         }
 
-        const auto evidence = source_control::materialize_ugs_application(workspace, directory);
+        const auto evidence = source_control::materialize_ugs_application(workspace, revision, directory);
         std::ofstream report(directory / "source-evidence.txt", std::ios::binary);
         report.exceptions(std::ios::badbit | std::ios::failbit);
         report << evidence.change << '\n'

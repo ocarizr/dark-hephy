@@ -1,5 +1,5 @@
 #pragma once
-#include "model.hpp"
+#include "definition.hpp"
 #include "provisioning_types.hpp"
 #include <functional>
 #include <set>

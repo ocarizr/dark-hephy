@@ -159,7 +159,7 @@
     ]
   },
   "legacy_sources": {
-    "src/model.hpp": "models",
+    "src/definition.hpp": "language",
     "src/host_target.hpp": "models",
     "src/version.hpp": "models",
     "src/paths.hpp": "platform_contracts",
@@ -167,6 +167,7 @@
     "src/build.hpp": "build_specification",
     "src/environment.cpp": "environment",
     "src/environment.hpp": "environment",
+    "src/environment_identity.hpp": "environment",
     "src/dependency_inspection.cpp": "environment",
     "src/dependency_inspection.hpp": "environment",
     "src/provisioning.cpp": "provisioning",
@@ -179,6 +180,7 @@
     "src/provisioning_machine_windows.cpp": "provisioning",
     "src/content_policy.cpp": "content_policy",
     "src/content_policy.hpp": "content_policy",
+    "src/content_policy_definition.hpp": "content_policy",
     "src/artifacts.cpp": "artifacts",
     "src/artifacts.hpp": "artifacts",
     "src/artifact_options.hpp": "artifacts",
@@ -220,7 +222,7 @@
     "workflow": "workflow"
   },
   "legacy_public": [
-    "src/model.hpp",
+    "src/definition.hpp",
     "src/host_target.hpp",
     "src/version.hpp",
     "src/paths.hpp",
@@ -241,6 +243,9 @@
     "src/perforce_source.hpp"
   ],
   "legacy_contracts": [
+    "src/content_policy_definition.hpp",
+    "src/environment_identity.hpp",
+    "src/environment.hpp",
     "src/provisioning_types.hpp",
     "src/artifact_options.hpp"
   ],

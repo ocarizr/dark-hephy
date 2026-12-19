@@ -6,6 +6,7 @@
 #include <chrono>
 #include <fstream>
 #include <stdexcept>
+#include <type_traits>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 
@@ -234,6 +235,18 @@ TEST_CLASS(UnrealEnvironmentTests)
         Assert::IsTrue(std::get<ResolvedEnvironment>(combined.requirements).at(compiler).sources.size() == 1);
     }
 
+    TEST_METHOD(PinnedSourceIdentityKeepsItsQualifiedRevision)
+    {
+        const auto identity = dh::qualified_unreal_identity(dh::QualifiedUnrealBuild::ue59_source);
+        Assert::IsTrue(identity.distribution == UnrealDistribution::Source);
+        Assert::IsTrue(identity.version == dh::environment::Version{5, 9, 0});
+        Assert::AreEqual(0u, identity.changelist);
+        Assert::IsTrue(identity.source_revision.hex == "3eff67728f3af055923319b71972e86b39cc77bd");
+        static_assert(!std::is_convertible_v<std::string_view, decltype(identity.source_revision)>);
+        Assert::IsTrue(dh::unreal_detail::source_package_label() ==
+                       "Epic source Unreal 5.9.0 CL 0 / Git 3eff67728f3af055923319b71972e86b39cc77bd");
+    }
+
     TEST_METHOD(RejectsUnqualifiedIdentityAndHostOrTarget)
     {
         constexpr UnrealBuildIdentity mismatches[]{
@@ -246,6 +259,7 @@ TEST_CLASS(UnrealEnvironmentTests)
             {launcher, {5, 9, 0}, 60738873, "60738873", 2},
             {launcher, {5, 9, 0}, 61469031, "60738873"},
             {dh::UnrealDistribution::Source, {5, 9, 0}, 0, ""},
+            {dh::UnrealDistribution::Source, {5, 9, 0}, 0, "", {}, {"different"}},
         };
         for (const auto &build : mismatches)
         {
@@ -267,7 +281,7 @@ TEST_CLASS(UnrealEnvironmentTests)
     TEST_METHOD(SourceRecipeChecksServicedCompilerAndSdkRanges)
     {
         constexpr UnrealBuildIdentity source{
-            UnrealDistribution::Source, {5, 9, 0}, 0, "", {}, "3eff67728f3af055923319b71972e86b39cc77bd"};
+            UnrealDistribution::Source, {5, 9, 0}, 0, "", {}, {"3eff67728f3af055923319b71972e86b39cc77bd"}};
         constexpr Capability compile[]{Capability::Compilation};
         const auto resolution = dh::resolve_unreal_environment(source, win64, win64, compile);
         Assert::AreEqual(2u, resolution.recipe_version);

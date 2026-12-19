@@ -1,4 +1,5 @@
 #include "language.hpp"
+#include "environment.hpp"
 #include "paths.hpp"
 #include <algorithm>
 #include <cctype>
@@ -1145,7 +1146,7 @@ class Reader
 
         expect("=");
         auto reference = reference_value(description);
-        if (reference.value == engine_default_environment)
+        if (reference.value == environment::engine_default_recipe)
         {
             fail("expected an unqualified secret alias", reference.source);
         }
@@ -1181,7 +1182,7 @@ class Reader
                 }
 
                 expect("=");
-                result.environment = environment_reference();
+                result.environment = reference_field<environment::RecipeId>("an environment reference");
                 continue;
             }
 
@@ -1256,12 +1257,6 @@ class Reader
         return result;
     }
 
-    EnvironmentReference environment_reference()
-    {
-        auto name = reference_field("an environment reference");
-        return {{std::move(name.value)}, name.source};
-    }
-
     EnvironmentDeclaration environment_declaration(SourceLocation source)
     {
         EnvironmentDeclaration result{source, {}, {}};
@@ -1285,7 +1280,7 @@ class Reader
                 }
 
                 expect("=");
-                result.parent = environment_reference();
+                result.parent = reference_field<environment::RecipeId>("an environment reference");
                 continue;
             }
 
@@ -1659,7 +1654,7 @@ class Reader
     Located<PackageArchive> zip_format()
     {
         const auto literal = identifier_value("a bare archive format");
-        if (literal.value != "zip")
+        if (literal.value != zip_archive_format)
         {
             fail("unknown package archive format: " + literal.value, literal.source);
         }
@@ -1897,11 +1892,11 @@ class Reader
                 std::vector<SceneReference> scenes;
                 if (!remaining().starts_with("]"))
                 {
-                    scenes.push_back(reference_field("a scene reference"));
+                    scenes.push_back(reference_field<SceneId>("a scene reference"));
                     while (remaining().starts_with(","))
                     {
                         expect(",");
-                        scenes.push_back(reference_field("a scene reference"));
+                        scenes.push_back(reference_field<SceneId>("a scene reference"));
                     }
                 }
 
@@ -1912,7 +1907,7 @@ class Reader
                 break;
             }
             case BuildStepField::Boot:
-                step.package.boot = reference_field("a scene reference");
+                step.package.boot = reference_field<SceneId>("a scene reference");
                 break;
             case BuildStepField::Archive: {
                 step.package.archive = zip_format();
@@ -1939,12 +1934,10 @@ class Reader
                 step.package.container = Located<PackageContainer>{mode->second, literal.source};
                 break;
             }
-            case BuildStepField::ContentPolicy: {
-                auto reference = reference_field(content::policy_reference_type);
+            case BuildStepField::ContentPolicy:
                 step.package.content_policy =
-                    ContentPolicyReference{{std::move(reference.value)}, reference.source};
+                    reference_field<content::PolicyId>(content::policy_reference_type);
                 break;
-            }
             case BuildStepField::Strict: {
                 if (const auto source = field_read())
                 {
@@ -2397,14 +2390,15 @@ class Reader
         return {{}, span(start, SourceToken::StringTemplate)};
     }
 
-    Located<std::string> reference_field(std::string_view expected)
+    template <typename T = std::string> Located<T> reference_field(std::string_view expected)
     {
         if (const auto source = field_read())
         {
             return {{}, *source};
         }
 
-        return reference_value(expected);
+        auto reference = reference_value(expected);
+        return {T{std::move(reference.value)}, reference.source};
     }
 
     Located<std::string> reference_value(std::string_view expected)
@@ -2421,10 +2415,10 @@ class Reader
         }
 
         const auto token = bare_token().substr(1);
-        if (token != engine_default_environment && !valid_identifier(token))
+        if (token != environment::engine_default_recipe && !valid_identifier(token))
         {
             fail("invalid reference: expected @ followed by a name or " +
-                     std::string(engine_default_environment),
+                     std::string(environment::engine_default_recipe),
                  start);
         }
 
@@ -2646,7 +2640,7 @@ bool names_resource(const Definition &file, ValueType kind, std::string_view nam
     case ValueType::Store:
         return file.stores.contains(name);
     case ValueType::Environment:
-        return name == engine_default_environment || file.environments.contains(name);
+        return name == environment::engine_default_recipe || file.environments.contains(name);
     default:
         return false;
     }
@@ -3039,7 +3033,8 @@ class FieldBinder
             return;
         }
 
-        if constexpr (std::is_same_v<T, environment::RecipeId> || std::is_same_v<T, ContentPolicyId>)
+        if constexpr (std::is_same_v<T, environment::RecipeId> || std::is_same_v<T, content::PolicyId> ||
+                      std::is_same_v<T, SceneId>)
         {
             field.value = {std::get<ResourceValue>(value).name};
         }

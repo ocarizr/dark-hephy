@@ -7,13 +7,19 @@ Use the [engineering constitution](engineering-constitution.md) to review extrac
 | Evidence | Current gap and handoff |
 | --- | --- |
 | [Solution](../DarkHephy.sln), [CLI references](../build/darkhephy.vcxproj) and [Unix driver](../build/native.proj) | The CLI references production libraries directly. Windows defines membership and references in projects and property sheets. The Unix driver enumerates its own source and archive sets, groups Unreal discovery and Perforce source objects into the Unreal archive, and links from `main.cpp`. ENG-03 owns shared inventory and host deltas. |
-| [Language references](../build/language.vcxproj), [language header](../src/language.hpp) and [model header](../src/model.hpp) | Language and shared declarations expose environment, provisioning, build, content and artifact concepts through broad headers. CORE-01, CORE-03 and CORE-04 own typed declarations and the syntax/binding boundary. |
+| [Language references](../build/language.vcxproj), [language header](../src/language.hpp) and former model header (`src/model.hpp`) | Language and shared declarations expose environment, provisioning, build, content and artifact concepts through broad headers. CORE-01, CORE-03 and CORE-04 own typed declarations and the syntax/binding boundary. |
 | [Workflow references](../build/workflow.vcxproj), [workflow header](../src/workflow.hpp) and [Perforce header](../src/perforce_source.hpp) | Workflow links build specification, environment and artifacts, and directly includes Perforce. The Perforce header in turn imports artifacts. CORE-05 and ADP-03 own the removal of provider references from planning. |
 | [Unreal references](../build/unreal.vcxproj), [Unreal targets header](../src/unreal_targets.hpp) and [Unreal package header](../src/unreal_package.hpp) | Unreal uses build, environment, content and artifact services, and its headers reach into workflow and Perforce. APP-01 and ADP-04/05 own the port boundary and removal of reverse dependencies on workflow. |
 | [CLI implementation](../src/main.cpp), [secret helper](../src/cli_secret.hpp) and [Unreal process implementation](../src/unreal.cpp) | CLI owns command orchestration, platform calls and Unreal implementation access, including `unreal_detail.hpp`. Unreal owns Windows and POSIX process code. CORE-02 and APP-02/03/04 own the moves to platform, application and execution. |
 | [Artifacts implementation](../src/artifacts.cpp), [provisioning references](../build/provisioning.vcxproj) and [inspection implementation](../src/dependency_inspection.cpp) | Artifacts combines product and transport logic including WinHTTP. Provisioning links artifacts and environment. Inspection calls Windows APIs. CORE-02/06 and ADP-01/02 own separation of policy, platform effects and delivery. |
 
 A project reference documents a link relationship. Includes can expose additional dependencies, even where a project does not declare an edge. An archive grouping can hide coupling that would otherwise become visible as a cycle. Check all three views when reconciling the baseline.
+
+## CORE-01 ownership
+
+[Models](../src/models/include/darkhephy/models) exports source locations, located values, diagnostic formatting and operation spellings without project dependencies. Language owns the [bound definition](../src/definition.hpp) and its scene identifiers. Environment, content policy and artifact products own their recipe, policy and publication facts.
+
+[Source evidence](../src/source_evidence/include/darkhephy/source_evidence) exports the snapshot data consumed by workflow and the Git object name accepted by the Perforce adapter. Unreal owns the qualified source build identity. Its callers supply the expected revision to Perforce, and package reporting renders the same identity using its existing spelling.
 
 ## Target matrix
 

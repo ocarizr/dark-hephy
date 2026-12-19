@@ -4,8 +4,12 @@
 #include <fstream>
 #include <limits>
 #include <stdexcept>
+#include <type_traits>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
+
+static_assert(!std::is_convertible_v<dh::content::PolicyId, dh::SceneId>);
+static_assert(!std::is_convertible_v<dh::environment::RecipeId, dh::SceneId>);
 
 namespace tests
 {
@@ -152,7 +156,7 @@ store qa { provider = directory path = "out/\${build}" }
         Assert::IsTrue(pipeline.environment->source.token == dh::SourceToken::Reference);
         Assert::AreEqual(size_t{7}, pipeline.environment->source.length);
         Assert::AreEqual(source.find("@studio") + 1, pipeline.environment->source.byte);
-        Assert::IsTrue(file.environments.at("studio").parent->value.name == dh::engine_default_environment);
+        Assert::IsTrue(file.environments.at("studio").parent->value.name == "engine.default");
         Assert::IsTrue(steps[0].build.role->value == dh::build::BuildRole::Editor);
         Assert::IsTrue(steps[0].build.role->source.token == dh::SourceToken::Identifier);
         Assert::IsTrue(steps[0].build.configuration->value == dh::build::BuildConfiguration::Development);
@@ -160,9 +164,9 @@ store qa { provider = directory path = "out/\${build}" }
         Assert::IsTrue(steps[0].build.target->value == "HarborEditor");
         Assert::IsTrue(steps[0].build.target->source.token == dh::SourceToken::String);
         Assert::AreEqual(source.find('[') + 1, steps[1].package.scenes->source.byte);
-        Assert::IsTrue(steps[1].package.scenes->value.at(0).value == "night");
+        Assert::IsTrue(steps[1].package.scenes->value.at(0).value.name == "night");
         Assert::AreEqual(source.find("@night") + 1, steps[1].package.scenes->value.at(0).source.byte);
-        Assert::IsTrue(steps[1].package.boot->value == "harbor");
+        Assert::IsTrue(steps[1].package.boot->value.name == "harbor");
         Assert::IsTrue(steps[1].package.strict->value);
         Assert::IsTrue(steps[2].publish_to->value == "qa");
         Assert::IsTrue(file.stores.at("qa").provider.value == "directory");
@@ -228,8 +232,8 @@ let later = development
                        (std::numeric_limits<std::int64_t>::min)());
         Assert::IsTrue(package.build.configuration->value == dh::build::BuildConfiguration::Development);
         Assert::IsTrue(package.package.strict->value);
-        Assert::IsTrue(package.package.scenes->value.at(0).value == "qa");
-        Assert::IsTrue(package.package.boot->value == "qa");
+        Assert::IsTrue(package.package.scenes->value.at(0).value.name == "qa");
+        Assert::IsTrue(package.package.boot->value.name == "qa");
         Assert::IsTrue(pipeline.steps.at(1).publish_to->value == "qa");
         Assert::AreEqual(source.find("$destination") + 1, pipeline.steps.at(1).publish_to->source.byte);
     }
@@ -376,12 +380,12 @@ engine unreal { project = "Game.uproject" }
         const auto &pipeline = file.pipelines.at("qa");
         const auto &studio = file.environments.at("studio");
         Assert::IsTrue(pipeline.selected_environment() == "studio");
-        Assert::IsTrue(dh::Pipeline{}.selected_environment() == dh::engine_default_environment);
+        Assert::IsTrue(dh::Pipeline{}.selected_environment() == "engine.default");
         Assert::AreEqual(source.find("\"studio\"") + 1, pipeline.environment->source.byte);
         Assert::IsTrue(pipeline.steps.at(0).operation == dh::Operation::Setup);
         Assert::AreEqual(source.find("setup") + 1, pipeline.steps.at(0).source.byte);
         Assert::AreEqual(source.find("studio {") + 1, studio.source.byte);
-        Assert::IsTrue(studio.parent->value.name == dh::engine_default_environment);
+        Assert::IsTrue(studio.parent->value.name == "engine.default");
         Assert::AreEqual(source.find("\"engine.default\"") + 1, studio.parent->source.byte);
         const auto &tool = studio.requirements.at({dh::environment::RequirementKind::tool, "kit"});
         const auto &sdk = studio.requirements.at({dh::environment::RequirementKind::sdk, "kit"});

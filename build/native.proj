@@ -14,6 +14,9 @@
   </PropertyGroup>
 
   <Import Project="native-inventory.props" />
+  <PropertyGroup>
+    <Options>$(Options) -I&quot;$(MSBuildProjectDirectory)/../src/models/include&quot; -I&quot;$(MSBuildProjectDirectory)/../src/source_evidence/include&quot;</Options>
+  </PropertyGroup>
   <Import Project="native-objects.props" />
   <Import Project="native-link.targets" />
 

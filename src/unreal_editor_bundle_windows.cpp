@@ -698,7 +698,7 @@ std::pair<artifacts::ZipExport, artifacts::ArchiveVersion> resume_ugs_editor(
     const auto root = fs::canonical(source_root);
     if (!bundle.source || !editor.target || !bundle.game_target ||
         editor.editor_code_changelist != bundle.source->code_change ||
-        source_control::inspect_ugs_source(project, root) != *bundle.source)
+        inspect_ugs_source(project, root) != *bundle.source)
     {
         throw std::runtime_error("UGS resume requires the verified planned Editor source");
     }
@@ -786,7 +786,7 @@ std::pair<artifacts::ZipExport, artifacts::ArchiveVersion> resume_ugs_editor(
         receipt.parent_path() / artifacts::zip_export_directory / from_utf8(filename), manifest,
         {receipt_number(zip, "bytes"), std::string(required_string(zip, "sha256"))}, checkpoint);
     if (archive.content.sha256 != required_string(fields, "content_sha256") ||
-        source_control::inspect_ugs_source(project, root) != source)
+        inspect_ugs_source(project, root) != source)
     {
         throw std::invalid_argument("UGS Editor archive provenance changed during resume");
     }
@@ -810,7 +810,7 @@ artifacts::VerifiedProduct build_ugs_editor(const fs::path &source_root, const f
     const auto root = fs::canonical(source_root);
     if (!bundle.source || !editor.target || !bundle.game_target ||
         editor.editor_code_changelist != bundle.source->code_change ||
-        source_control::inspect_ugs_source(project, root) != *bundle.source)
+        inspect_ugs_source(project, root) != *bundle.source)
     {
         throw std::runtime_error("UGS build source changed after planning");
     }
@@ -843,7 +843,7 @@ artifacts::VerifiedProduct build_ugs_editor(const fs::path &source_root, const f
         }
     }
 
-    if (source_control::inspect_ugs_source(project, root) != *bundle.source)
+    if (inspect_ugs_source(project, root) != *bundle.source)
     {
         throw std::runtime_error("UGS source changed while materializing the build directory");
     }
@@ -1044,7 +1044,7 @@ std::pair<artifacts::ZipExport, artifacts::ArchiveVersion> resume_ugs_applicatio
 {
     const auto text = pinned_receipt(fs::canonical(root), output, receipt, receipt_pin);
     const auto fields = metadata::json_fields(text);
-    const auto source = source_control::materialize_ugs_application(root, {}, checkpoint);
+    const auto source = source_control::materialize_ugs_application(root, pinned_revision(), {}, checkpoint);
     const auto retained_cl = receipt_number(fields, "ugs_source_changelist");
     const auto archive_channel = required_string(fields, "channel_sha256");
     const auto live = artifacts::ugs_zip_name(artifacts::UgsChannel::Live);
@@ -1079,7 +1079,7 @@ std::pair<artifacts::ZipExport, artifacts::ArchiveVersion> resume_ugs_applicatio
         receipt.parent_path() / artifacts::zip_export_directory / from_utf8(existing), product.manifest(),
         {receipt_number(fields, "archive_bytes"), std::string(required_string(fields, "archive_sha256"))},
         checkpoint);
-    if (source_control::materialize_ugs_application(root, {}, checkpoint) != source ||
+    if (source_control::materialize_ugs_application(root, pinned_revision(), {}, checkpoint) != source ||
         !fs::create_directory(output))
     {
         throw std::runtime_error("UGS application source changed or resume output is already in use");
@@ -1099,7 +1099,7 @@ std::pair<artifacts::ZipExport, artifacts::ArchiveVersion> build_ugs_application
 {
     const auto work = output / "w";
     fs::create_directory(output);
-    auto source = source_control::materialize_ugs_application(root, work, checkpoint);
+    auto source = source_control::materialize_ugs_application(root, pinned_revision(), work, checkpoint);
 
     auto scoped = process;
     for (const auto *name : {"P4PASSWD", "P4TICKETS", "P4TRUST", "DARKHEPHY_P4_PUBLISH_TICKETS",
