@@ -28,6 +28,7 @@ The engine resource supplies the project, resolves the installed editor and impl
 | Reviewing build and package support | [Build targets and configurations qualification](build-qualification.md) | Exact engine, role, configuration and observed outcome |
 | Building Dark Hephy itself | [Native development](native-development.md) | Visual Studio, MSBuild and native release artifacts |
 | Reviewing Milestone 6 qualification | [Milestone 6 acceptance](milestone-6-acceptance.md) | Versions, evidence, limits and the 0.6.0 verdict |
+| Refactoring for 0.7.0 | [Milestone 7 engineering roadmap](milestone-7-engineering.md) | Constitution, domain ownership, ordered tasks and acceptance gates |
 | Reviewing scope or accepting a release | [Delivery and acceptance](acceptance.md) | Milestones, scenario coverage, usability and regression gates |
 
 ## Product boundary
