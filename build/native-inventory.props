@@ -1,5 +1,11 @@
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup>
+    <NativeKind_platform_services>StaticLibrary</NativeKind_platform_services>
+    <NativeGuid_platform_services>{9A36EC1D-CA70-43E0-A3B3-FD5E8F6A28B2}</NativeGuid_platform_services>
+    <NativeKind_platform_fixture>Application</NativeKind_platform_fixture>
+    <NativeGuid_platform_fixture>{50CB936B-5032-4F3D-AB1F-04AD3385EA11}</NativeGuid_platform_fixture>
+    <NativeKind_platform_services_test>DynamicLibrary</NativeKind_platform_services_test>
+    <NativeGuid_platform_services_test>{11481C02-3EA1-45D5-B0CB-4C6CBCD44632}</NativeGuid_platform_services_test>
     <NativeKind_artifacts>StaticLibrary</NativeKind_artifacts>
     <NativeGuid_artifacts>{670D0A84-F70C-4538-8279-7BE71EB83207}</NativeGuid_artifacts>
     <NativeKind_artifacts_test>DynamicLibrary</NativeKind_artifacts_test>
@@ -46,6 +52,9 @@
     <NativeGuid_workflow_test>{670D0A84-F70C-4538-8279-7BE71EB83205}</NativeGuid_workflow_test>
   </PropertyGroup>
   <ItemGroup>
+    <NativeTarget Include="platform_services" Kind="$(NativeKind_platform_services)" Guid="$(NativeGuid_platform_services)" />
+    <NativeTarget Include="platform_fixture" Kind="$(NativeKind_platform_fixture)" Guid="$(NativeGuid_platform_fixture)" />
+    <NativeTarget Include="platform_services_test" Kind="$(NativeKind_platform_services_test)" Guid="$(NativeGuid_platform_services_test)" Host="windows-x64" Reason="Visual Studio native unit tests" />
     <NativeTarget Include="artifacts" Kind="$(NativeKind_artifacts)" Guid="$(NativeGuid_artifacts)" />
     <NativeTarget Include="artifacts_test" Kind="$(NativeKind_artifacts_test)" Guid="$(NativeGuid_artifacts_test)" Host="windows-x64" Reason="MSTest or its Windows provisioning executable fixture" />
     <NativeTarget Include="build_specification" Kind="$(NativeKind_build_specification)" Guid="$(NativeGuid_build_specification)" />
@@ -70,6 +79,18 @@
     <NativeTarget Include="workflow_test" Kind="$(NativeKind_workflow_test)" Guid="$(NativeGuid_workflow_test)" Host="windows-x64" Reason="MSTest or its Windows provisioning executable fixture" />
   </ItemGroup>
   <ItemGroup>
+    <NativeSource Include="../src/platform_services/common.cpp" Owner="platform_services" />
+    <NativeSource Include="../src/platform_services/effects_windows.cpp" Owner="platform_services" Host="windows-x64" Reason="Uses windows host APIs" />
+    <NativeSource Include="../src/platform_services/process_windows.cpp" Owner="platform_services" Host="windows-x64" Reason="Uses windows host APIs" />
+    <NativeSource Include="../src/platform_services/effects_posix.cpp" Owner="platform_services" Host="posix" Reason="Uses posix host APIs" />
+    <NativeSource Include="../src/platform_services/process_posix.cpp" Owner="platform_services" Host="posix" Reason="Uses posix host APIs" />
+    <NativeSource Include="../tests/platform_fixture.cpp" Owner="platform_fixture" />
+    <NativeSource Include="../tests/platform_services_test.cpp" Owner="platform_services_test" />
+    <NativeHeader Include="../src/platform_services/windows_handle.hpp" Owner="platform_services" Host="windows-x64" Reason="Win32 handle ownership" />
+    <NativeHeader Include="../src/platform_contracts/include/darkhephy/platform_contracts/effects.hpp" Owner="platform_contracts" Public="true" />
+    <NativeHeader Include="../src/platform_contracts/include/darkhephy/platform_contracts/files.hpp" Owner="platform_contracts" Public="true" />
+    <NativeHeader Include="../src/platform_contracts/include/darkhephy/platform_contracts/paths.hpp" Owner="platform_contracts" Public="true" />
+    <NativeHeader Include="../src/platform_contracts/include/darkhephy/platform_contracts/process.hpp" Owner="platform_contracts" Public="true" />
     <NativeSource Include="../src/artifacts.cpp" Owner="artifacts" />
     <NativeSource Include="../tests/artifacts_test.cpp" Owner="artifacts_test" />
     <NativeSource Include="../tests/artifact_archive_delivery_test.cpp" Owner="artifacts_test" />
@@ -152,6 +173,21 @@
     <NativeHeader Include="../src/workflow.hpp" Owner="workflow" Public="true" />
   </ItemGroup>
   <ItemGroup>
+    <NativeEdge Include="platform_contracts.vcxproj" Owner="artifacts" Project="$(NativeGuid_platform_contracts)" />
+    <NativeEdge Include="platform_contracts.vcxproj" Owner="unreal" Project="$(NativeGuid_platform_contracts)" />
+    <NativeEdge Include="platform_contracts.vcxproj" Owner="environment" Project="$(NativeGuid_platform_contracts)" />
+    <NativeEdge Include="platform_contracts.vcxproj" Owner="provisioning" Project="$(NativeGuid_platform_contracts)" />
+    <NativeEdge Include="platform_contracts.vcxproj" Owner="platform_services" Project="$(NativeGuid_platform_contracts)" />
+    <NativeEdge Include="platform_services.vcxproj" Owner="darkhephy" Project="$(NativeGuid_platform_services)" />
+    <NativeEdge Include="platform_services.vcxproj" Owner="platform_fixture" Project="$(NativeGuid_platform_services)" />
+    <NativeEdge Include="platform_services.vcxproj" Owner="platform_services_test" Project="$(NativeGuid_platform_services)" />
+    <NativeEdge Include="platform_services.vcxproj" Owner="artifacts_test" Project="$(NativeGuid_platform_services)" />
+    <NativeEdge Include="platform_services.vcxproj" Owner="environment_test" Project="$(NativeGuid_platform_services)" />
+    <NativeEdge Include="platform_services.vcxproj" Owner="language_test" Project="$(NativeGuid_platform_services)" />
+    <NativeEdge Include="platform_services.vcxproj" Owner="provisioning_test" Project="$(NativeGuid_platform_services)" />
+    <NativeEdge Include="platform_services.vcxproj" Owner="provisioning_worker_fixture" Project="$(NativeGuid_platform_services)" />
+    <NativeEdge Include="platform_services.vcxproj" Owner="unreal_test" Project="$(NativeGuid_platform_services)" />
+    <NativeEdge Include="platform_services.vcxproj" Owner="workflow_test" Project="$(NativeGuid_platform_services)" />
     <NativeEdge Include="build_specification.vcxproj" Owner="artifacts" Project="$(NativeGuid_build_specification)" />
     <NativeEdge Include="artifacts.vcxproj" Owner="artifacts_test" Project="$(NativeGuid_artifacts)" />
     <NativeEdge Include="language.vcxproj" Owner="artifacts_test" Project="$(NativeGuid_language)" />

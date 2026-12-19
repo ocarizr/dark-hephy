@@ -54,7 +54,7 @@ PROVIDER_NAMES = set(
 """.split()
 )
 SHARED_PROJECTIONS = {
-    "@(NativeSource->WithMetadataValue('Owner', '$(MSBuildProjectName)'))",
+    "@(WindowsSource->WithMetadataValue('Owner', '$(MSBuildProjectName)'))",
     "@(NativeHeader->WithMetadataValue('Owner', '$(MSBuildProjectName)'))",
     "@(NativeEdge->WithMetadataValue('Owner', '$(MSBuildProjectName)'))",
 }
@@ -65,6 +65,12 @@ XML_SUFFIXES = {".vcxproj", ".proj", ".props", ".targets"}
 class Surface:
     owner: str
     visibility: str
+
+
+NATIVE_IMPLEMENTATIONS = {
+    Surface(PLATFORM, PRIVATE),
+    Surface("test:" + PLATFORM, PRIVATE),
+}
 
 
 @dataclass(frozen=True)
@@ -187,6 +193,10 @@ def include_path(path, name, surfaces):
 
 
 def include_access(path, line, target_path, surface, target, policy):
+    mixed_root = path in {"src/main.cpp", "src/cli_secret.hpp"}
+    if mixed_root and target.owner == "platform_contracts":
+        surface = Surface("application", surface.visibility)
+
     if not allowed(surface, target, policy):
         yield Finding(
             Rule.INCLUDE,
@@ -249,7 +259,7 @@ def includes(path, root, surface, surfaces, policy):
                 detail="include through its exported path",
             )
 
-        if platform_include(name) and surface != Surface(PLATFORM, PRIVATE):
+        if platform_include(name) and surface not in NATIVE_IMPLEMENTATIONS:
             yield Finding(
                 Rule.OS,
                 path,
@@ -291,9 +301,7 @@ def native_symbols(path, root, surface):
 
         for name in set(re.findall(r"\b\w+\b", text)):
             line = node.start_point.row + 1
-            if name in NATIVE_SYMBOLS and (
-                surface.owner != PLATFORM or surface.visibility != PRIVATE
-            ):
+            if name in NATIVE_SYMBOLS and surface not in NATIVE_IMPLEMENTATIONS:
                 yield Finding(
                     Rule.OS,
                     path,
@@ -329,13 +337,11 @@ def xml_items(source):
 
 def reference_targets(path, references, projects, policy):
     surface = projects.get(path)
+    directory = posixpath.dirname(path)
     for line, item in references:
         for reference in item.split(";"):
-            target_path = posixpath.normpath(
-                posixpath.join(
-                    posixpath.dirname(path), reference.strip().replace("\\", "/")
-                )
-            )
+            entry = reference.strip().replace(chr(92), "/")
+            target_path = posixpath.normpath(posixpath.join(directory, entry))
             target = projects.get(target_path)
             if not surface or not target:
                 yield Finding(
@@ -347,7 +353,12 @@ def reference_targets(path, references, projects, policy):
                 )
                 continue
 
-            if not allowed(surface, target, policy):
+            root_link = path == "build/darkhephy.vcxproj" or surface.owner.startswith(
+                "test:"
+            )
+            if not allowed(surface, target, policy) and not (
+                root_link and target.owner == PLATFORM
+            ):
                 yield Finding(
                     Rule.REFERENCE,
                     path,

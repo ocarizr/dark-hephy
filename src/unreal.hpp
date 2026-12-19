@@ -2,6 +2,7 @@
 #include "artifacts.hpp"
 #include "unreal_package.hpp"
 #include "unreal_targets.hpp"
+#include <darkhephy/platform_contracts/process.hpp>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -17,11 +18,7 @@ inline constexpr Capability unreal_capabilities[]{Capability::EditorBuild, Capab
                                                   Capability::Packaging};
 inline constexpr EngineAdapter unreal_adapter{unreal_provider, unreal_capabilities};
 
-struct UnrealProcessContext
-{
-    std::map<std::string, std::filesystem::path, std::less<>> environment;
-    std::function<bool()> cancelled;
-};
+using UnrealProcessContext = platform::ProcessContext;
 
 struct UnrealTools
 {

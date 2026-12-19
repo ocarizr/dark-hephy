@@ -4,6 +4,7 @@
 #include <array>
 #include <chrono>
 #include <cstring>
+#include <darkhephy/platform_contracts/effects.hpp>
 #include <limits>
 #include <optional>
 #include <set>
@@ -143,23 +144,12 @@ enum class PathKind
 #ifdef _WIN32
 // Long-path spelling is applied only after path validation. It also gives rename the
 // same trailing-dot and device-name semantics as the file operations.
-fs::path win32_path(const fs::path &path)
-{
-    auto native = fs::path(path).make_preferred().native();
-    if (native.starts_with(L"\\\\"))
-    {
-        return L"\\\\?\\UNC\\" + native.substr(2);
-    }
-
-    return L"\\\\?\\" + native;
-}
-
 #endif
 
 PathKind inspect_path(const fs::path &path)
 {
 #ifdef _WIN32
-    const auto attributes = GetFileAttributesW(win32_path(path).c_str());
+    const auto attributes = GetFileAttributesW(platform::native_path_for_io(path).c_str());
     if (attributes == INVALID_FILE_ATTRIBUTES)
     {
         const auto error = GetLastError();
@@ -284,7 +274,7 @@ class DirectoryPins
 
     void pin(const fs::path &directory)
     {
-        const auto handle = CreateFileW(win32_path(directory).c_str(), FILE_READ_ATTRIBUTES,
+        const auto handle = CreateFileW(platform::native_path_for_io(directory).c_str(), FILE_READ_ATTRIBUTES,
                                         FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
                                         FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
         if (handle == INVALID_HANDLE_VALUE)
@@ -328,8 +318,8 @@ class File
 {
   public:
     File(const fs::path &path, DWORD access, DWORD sharing, DWORD disposition)
-        : handle(CreateFileW(win32_path(path).c_str(), access, sharing, nullptr, disposition,
-                             FILE_FLAG_OPEN_REPARSE_POINT, nullptr))
+        : handle(CreateFileW(platform::native_path_for_io(path).c_str(), access, sharing, nullptr,
+                             disposition, FILE_FLAG_OPEN_REPARSE_POINT, nullptr))
     {
         if (handle == INVALID_HANDLE_VALUE)
         {
@@ -1051,7 +1041,7 @@ class PrivateZip
 
     void commit(const fs::path &destination)
     {
-        const auto target = win32_path(destination).native();
+        const auto target = platform::native_path_for_io(destination).native();
         const auto bytes = target.size() * sizeof(wchar_t);
         std::vector<unsigned char> storage(sizeof(FILE_RENAME_INFO) + bytes);
         auto *rename = reinterpret_cast<FILE_RENAME_INFO *>(storage.data());
@@ -1248,7 +1238,7 @@ class StoreLock
     StoreLock(const fs::path &path, const std::function<void()> &checkpoint)
         : file(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_ALWAYS)
     {
-        const auto deadline = std::chrono::steady_clock::now() + lock_timeout;
+        const auto deadline = platform::MonotonicClock::now() + lock_timeout;
         while (!try_lock(file))
         {
             if (checkpoint)
@@ -1256,7 +1246,7 @@ class StoreLock
                 checkpoint();
             }
 
-            if (std::chrono::steady_clock::now() >= deadline)
+            if (platform::MonotonicClock::now() >= deadline)
             {
                 throw std::runtime_error("Timed out waiting for the artifact store lock");
             }
@@ -1273,9 +1263,10 @@ class StoreLock
 
 void rename_exclusive(const fs::path &from, const fs::path &to)
 {
-    if (!MoveFileExW(win32_path(from).c_str(), win32_path(to).c_str(), MOVEFILE_WRITE_THROUGH))
+    if (const auto error =
+            platform::move_file(platform::native_path_for_io(from), platform::native_path_for_io(to), false))
     {
-        windows_error("Exclusive atomic artifact rename failed", to);
+        throw fs::filesystem_error("Exclusive atomic artifact rename failed", to, error);
     }
 }
 
@@ -1352,12 +1343,14 @@ void probe_rename(const fs::path &workspace)
     const auto to = workspace / "b";
     fs::create_directory(from);
     fs::create_directory(to);
-    if (MoveFileExW(win32_path(from).c_str(), win32_path(to).c_str(), MOVEFILE_WRITE_THROUGH))
+    const auto collision =
+        platform::move_file(platform::native_path_for_io(from), platform::native_path_for_io(to), false);
+    if (!collision)
     {
         throw std::runtime_error("Destination overwrote an existing directory during the commit probe");
     }
 
-    const auto error = GetLastError();
+    const auto error = static_cast<unsigned long>(collision.value());
     if ((error != ERROR_ALREADY_EXISTS && error != ERROR_FILE_EXISTS && error != ERROR_ACCESS_DENIED) ||
         !fs::remove(to))
     {
@@ -1402,10 +1395,10 @@ std::string read_document(const fs::path &path, size_t limit)
 
 void rename_replace(const fs::path &from, const fs::path &to)
 {
-    if (!MoveFileExW(win32_path(from).c_str(), win32_path(to).c_str(),
-                     MOVEFILE_WRITE_THROUGH | MOVEFILE_REPLACE_EXISTING))
+    if (const auto error =
+            platform::move_file(platform::native_path_for_io(from), platform::native_path_for_io(to), true))
     {
-        windows_error("Atomic latest update failed", to);
+        throw fs::filesystem_error("Atomic latest update failed", to, error);
     }
 }
 
@@ -2813,14 +2806,14 @@ HttpOutcome send_http(const HttpPublication &settings, const File &source, const
         }
     }
 
-    const auto deadline = std::chrono::steady_clock::now() + http_attempt_timeout;
+    const auto deadline = platform::MonotonicClock::now() + http_attempt_timeout;
     const auto check = [&] {
         if (checkpoint)
         {
             checkpoint();
         }
 
-        if (std::chrono::steady_clock::now() >= deadline)
+        if (platform::MonotonicClock::now() >= deadline)
         {
             throw std::runtime_error("HTTP publication timed out; remote outcome is unconfirmed");
         }

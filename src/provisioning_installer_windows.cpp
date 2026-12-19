@@ -1,3 +1,4 @@
+#include <darkhephy/platform_contracts/effects.hpp>
 #ifdef _WIN32
 #include "paths.hpp"
 #include "provisioning_detail.hpp"
@@ -179,7 +180,7 @@ Handle installer_job()
 
 void wait_for_installer(HANDLE process, HANDLE job, const Cancellation &stop)
 {
-    const auto deadline = std::chrono::steady_clock::now() + installer_timeout;
+    const auto deadline = platform::MonotonicClock::now() + installer_timeout;
     for (;;)
     {
         const auto wait = WaitForSingleObject(process, poll_milliseconds);
@@ -194,7 +195,7 @@ void wait_for_installer(HANDLE process, HANDLE job, const Cancellation &stop)
         }
 
         const bool cancelled = stop && stop();
-        if (cancelled || std::chrono::steady_clock::now() >= deadline)
+        if (cancelled || platform::MonotonicClock::now() >= deadline)
         {
             if (!TerminateJobObject(job, failed_installer) ||
                 WaitForSingleObject(process, 10'000) != WAIT_OBJECT_0)

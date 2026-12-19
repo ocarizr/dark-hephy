@@ -21,6 +21,20 @@ A project reference documents a link relationship. Includes can expose additiona
 
 [Source evidence](../src/source_evidence/include/darkhephy/source_evidence) exports the snapshot data consumed by workflow and the Git object name accepted by the Perforce adapter. Unreal owns the qualified source build identity. Its callers supply the expected revision to Perforce, and package reporting renders the same identity using its existing spelling.
 
+## CORE-02 ownership
+
+The [portable contracts](../src/platform_contracts/include/darkhephy/platform_contracts) cover scoped process execution, environment observation and child overrides, path encoding, executable inspection, clocks, cancellation, file I/O, lock ownership and replacement. The [host library](../src/platform_services) implements those contracts. The current CLI executable and native test entry points link the host library. The combined CLI and application translation unit still invokes portable effects for its application work until APP-02 through APP-04 split it.
+
+Unreal, source setup, Perforce and the secret worker share an argument-vector launcher. Windows supplies an explicit inherited-handle list for redirected streams and creates the child inside a kill-on-close job. POSIX starts a separate process group, polls using a monotonic clock, signals the group on cancellation or timeout, and reaps its direct child. The host's orphan reaper owns grandchildren once their parent exits. The Windows batch command tail, private response pipe, optional protected input stream and implicit log-relative working directory preserve their caller-specific semantics. POSIX retains its inherited directory by default.
+
+| Residual effect | Owner and reason |
+| --- | --- |
+| Token selection, alternate-user launch, managed installer job and boot state | Provisioning retains the token/ACL and narrowly built environment, verified payload pin, authority callback, diagnostic truncation, and restart evidence as one trust boundary. It uses platform argument quoting, clocks, executable inspection and atomic commit. |
+| No-follow directory pinning, hard-link and alternate-stream validation, protected deletion | Provisioning and directory publication retain the handle-backed identity validations used by their staging and commit protocols. Their atomic rename uses the host service. |
+| Range locking, replacement probes, WinHTTP and SMB authentication | Directory and HTTP publication retain their transport-specific exclusion probes, receipts, interruption recovery, request handling and impersonation. The Perforce publisher uses the platform exclusive-open lock and keeps its own revalidation and retry decisions. |
+| Credential buffer clearing, impersonation and local-volume check | The secret and SMB helpers retain credential ownership through token acquisition, cleanup and grant checks. Child I/O and process supervision use the platform service. |
+| Unreal registry discovery, source and SDK qualification | Unreal retains the provider-specific keys, lookup order and build evidence. Generic path conversion and child execution use platform contracts. |
+
 ## Target matrix
 
 An arrow goes from the consumer to its direct dependency. Each row lists the allowed internal dependencies exhaustively, including link-only edges. An owner may export contracts separately from implementation with the same ownership. A dependency marked “contracts” grants only that surface. Self-dependencies within a library are implicit. Standard library and approved external dependencies are outside this internal matrix and subject to the platform and visibility rules below.

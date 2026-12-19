@@ -77,7 +77,7 @@ def validate_declaration(kind: str, identity: str, owner: str, host: str, reason
     if not NAME_PATTERN.fullmatch(owner):
         raise ValueError(f"invalid target owner: {owner}")
 
-    if host and (host not in HOSTS or not reason.strip()):
+    if host and (host not in HOSTS | {"posix"} or not reason.strip()):
         raise ValueError(f"{identity}: host deltas need a supported host and reason")
 
     if kind == "edge" and not re.fullmatch(r"[a-z][a-z0-9_]*\.vcxproj", identity):
@@ -91,14 +91,15 @@ def validate_declaration(kind: str, identity: str, owner: str, host: str, reason
 
 
 def project(declarations: list[Declaration], host: str) -> Projection:
+    applicable = {"", host} if host == "windows-x64" else {"", host, "posix"}
     owners = {
         item.owner
         for item in declarations
-        if item.kind == "target" and item.host in {"", host}
+        if item.kind == "target" and item.host in applicable
     }
     result: Projection = {key: [] for key in ITEM_KEYS.values()}
     for item in declarations:
-        if item.host in {"", host} and item.owner in owners:
+        if item.host in applicable and item.owner in owners:
             result[item.kind].append(item.row)
 
     return result

@@ -120,8 +120,18 @@
     <DisplayString>{target}</DisplayString>
     <Expand><Item Name="Receipt">receipt</Item><Item Name="Project Binaries">binaries</Item><Item Name="Engine Executable">engine_launch</Item></Expand>
   </Type>
-  <Type Name="dh::UnrealProcessContext">
-    <Expand><Item Name="Child Environment">environment</Item></Expand>
+  <Type Name="dh::platform::ProcessRequest">
+    <DisplayString>{output} (timeout {timeout})</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Output mode">output</Item>
+      <Item Name="Timeout">timeout</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::platform::ProcessContext">
+    <DisplayString>Child process context</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Environment override count">environment._Mypair._Myval2._Myval2._Mysize</Item>
+    </Expand>
   </Type>
   <Type Name="dh::PlannedDependency">
     <DisplayString>{dependency.id} ({disposition})</DisplayString>

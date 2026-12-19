@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.4
+
+### Changed
+
+- Share host process, environment and storage operations across the CLI and adapters. Cancelling a running tool stops its child process group, including descendants that outlive the original tool process.
+
 ## 0.6.3
 
 ### Changed

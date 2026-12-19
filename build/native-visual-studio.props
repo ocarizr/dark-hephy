@@ -1,7 +1,8 @@
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <Import Project="native-objects.props" />
   <ItemGroup>
-    <ClCompile Include="@(NativeSource->WithMetadataValue('Owner', '$(MSBuildProjectName)'))" />
+    <WindowsSource Include="@(NativeSource->WithMetadataValue('Host', ''));@(NativeSource->WithMetadataValue('Host', 'windows-x64'))" />
+    <ClCompile Include="@(WindowsSource->WithMetadataValue('Owner', '$(MSBuildProjectName)'))" />
     <ClCompile Update="@(ClCompile)">
       <ObjectFileName>$(IntDir)%(ObjectStem).obj</ObjectFileName>
     </ClCompile>

@@ -15,7 +15,7 @@
 
   <Import Project="native-inventory.props" />
   <PropertyGroup>
-    <Options>$(Options) -I&quot;$(MSBuildProjectDirectory)/../src/models/include&quot; -I&quot;$(MSBuildProjectDirectory)/../src/source_evidence/include&quot;</Options>
+    <Options>$(Options) -I&quot;$(MSBuildProjectDirectory)/../src/models/include&quot; -I&quot;$(MSBuildProjectDirectory)/../src/source_evidence/include&quot; -I&quot;$(MSBuildProjectDirectory)/../src/platform_contracts/include&quot;</Options>
   </PropertyGroup>
   <Import Project="native-objects.props" />
   <Import Project="native-link.targets" />
@@ -23,7 +23,7 @@
   <ItemGroup>
     <BuildTarget Include="@(NativeTarget->WithMetadataValue('Host', ''))" />
     <BuildTarget Include="@(NativeTarget->WithMetadataValue('Host', '$(Host)'))" Condition="'$(Host)' != ''" />
-    <HostSource Include="@(NativeSource->WithMetadataValue('Host', ''));@(NativeSource->WithMetadataValue('Host', '$(Host)'))" Condition="'$(Host)' != ''" />
+    <HostSource Include="@(NativeSource->WithMetadataValue('Host', ''));@(NativeSource->WithMetadataValue('Host', '$(Host)'));@(NativeSource->WithMetadataValue('Host', 'posix'))" Condition="'$(Host)' != ''" />
     <HostHeader Include="@(NativeHeader->WithMetadataValue('Host', ''));@(NativeHeader->WithMetadataValue('Host', '$(Host)'))" Condition="'$(Host)' != ''" />
     <HostEdge Include="@(NativeEdge->WithMetadataValue('Host', ''));@(NativeEdge->WithMetadataValue('Host', '$(Host)'))" Condition="'$(Host)' != ''" />
   </ItemGroup>
@@ -70,7 +70,12 @@
   <Target Name="Build" DependsOnTargets="CreateArchives">
     <ItemGroup>
       <EntrySource Include="@(BuildSource->WithMetadataValue('Owner', 'darkhephy'))" />
+      <PlatformFixtureSource Include="@(BuildSource->WithMetadataValue('Owner', 'platform_fixture'))" />
     </ItemGroup>
     <Exec Command="&quot;$(Compiler)&quot; $(Options) @(EntrySource->'&quot;$(ObjectDir)/%(ObjectStem).o&quot;', ' ') @(LinkArchive->'&quot;$(ArchiveDir)/lib%(Identity).a&quot;', ' ') -o &quot;$(OutputDir)/darkhephy&quot;" />
+    <OrderArchives Targets="@(BuildTarget)" Edges="@(BuildEdge)" Entry="platform_fixture">
+      <Output TaskParameter="Archives" ItemName="PlatformFixtureArchive" />
+    </OrderArchives>
+    <Exec Command="&quot;$(Compiler)&quot; $(Options) @(PlatformFixtureSource->'&quot;$(ObjectDir)/%(ObjectStem).o&quot;', ' ') @(PlatformFixtureArchive->'&quot;$(ArchiveDir)/lib%(Identity).a&quot;', ' ') -o &quot;$(OutputDir)/platform_fixture&quot;" />
   </Target>
 </Project>
