@@ -69,6 +69,11 @@
   <ItemGroup>
     <NativeSource Include="../src/artifacts.cpp" Owner="artifacts" />
     <NativeSource Include="../tests/artifacts_test.cpp" Owner="artifacts_test" />
+    <NativeSource Include="../tests/artifact_archive_delivery_test.cpp" Owner="artifacts_test" />
+    <NativeSource Include="../tests/artifact_directory_test.cpp" Owner="artifacts_test" />
+    <NativeSource Include="../tests/artifact_product_test.cpp" Owner="artifacts_test" />
+    <NativeSource Include="../tests/artifact_zip_test.cpp" Owner="artifacts_test" />
+    <NativeHeader Include="../tests/artifact_fixture.hpp" Owner="artifacts_test" />
     <NativeSource Include="../src/build.cpp" Owner="build_specification" />
     <NativeSource Include="../tests/build_test.cpp" Owner="build_test" />
     <NativeSource Include="../src/content_policy.cpp" Owner="content_policy" />
@@ -86,6 +91,10 @@
     <NativeSource Include="../src/provisioning_windows.cpp" Owner="provisioning" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
     <NativeSource Include="../tests/provisioning_fixture.cpp" Owner="provisioning_fixture" />
     <NativeSource Include="../tests/provisioning_test.cpp" Owner="provisioning_test" />
+    <NativeSource Include="../tests/provisioning_managed_test.cpp" Owner="provisioning_test" />
+    <NativeSource Include="../tests/provisioning_staged_test.cpp" Owner="provisioning_test" />
+    <NativeHeader Include="../tests/provisioning_worker_support.hpp" Owner="provisioning_test" />
+    <NativeHeader Include="../tests/provisioning_managed_support.hpp" Owner="provisioning_test" />
     <NativeSource Include="../tests/provisioning_worker_fixture.cpp" Owner="provisioning_worker_fixture" />
     <NativeSource Include="../src/perforce_source.cpp" Owner="unreal" />
     <NativeSource Include="../src/unreal.cpp" Owner="unreal" />
@@ -103,6 +112,9 @@
     <NativeSource Include="../tests/unreal_test.cpp" Owner="unreal_test" />
     <NativeSource Include="../src/workflow.cpp" Owner="workflow" />
     <NativeSource Include="../tests/workflow_test.cpp" Owner="workflow_test" />
+    <NativeSource Include="../tests/workflow_publication_test.cpp" Owner="workflow_test" />
+    <NativeSource Include="../tests/workflow_environment_test.cpp" Owner="workflow_test" />
+    <NativeHeader Include="../tests/workflow_contract_fixture.hpp" Owner="workflow_test" />
   </ItemGroup>
   <ItemGroup>
     <NativeHeader Include="../src/artifact_options.hpp" Owner="artifacts" Public="true" />

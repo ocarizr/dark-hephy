@@ -36,7 +36,7 @@ Use a provisioned Epic Launcher UE 5.8.4, CL 58902052 with editor BuildId 551168
 $env:DARKHEPHY_BINARY = '<Release darkhephy.exe>'
 $env:DARKHEPHY_QUALIFICATION_OUT = '<existing short disposable directory>'
 $env:DARKHEPHY_QUALIFY_HARBOR_LAUNCHER = '<Launcher engine root>'
-python -m pytest python/tests/test_unreal_native_qualification.py -k launcher -s -rs
+python -m pytest python/tests/test_unreal_launcher.py -k launcher -s -rs
 ```
 
 Pytest prints the fresh evidence directory. It retains the commands, exit codes, native build reports, target receipts, AutomationTool logs, package inventories, and Unreal automation report. The qualification builds Game and Editor Development, generates the maps, runs the two automation tests and checks strict selected-scene legacy Pak packages. Development and DebugGame include boot verification. Shipping verifies inventory and the staged executable digest. The Launcher controls check that Client and Server builds, Editor packaging, and Shipping boot stop before setup or execution.
@@ -63,9 +63,9 @@ The Launcher rejected the four unsupported requests before setup. Each source-en
 
 ### BLD-03B named targets and Program
 
-Run the deterministic CLI fixture cases with `python -m pytest python/tests/test_cli.py -k "qualification_targets or named_program or program_build or named_packages"`. They exercise exact selection, including the ambiguous native rules, and validate stand-in UBT commands and Program receipts for project-local and engine-local outputs. They also exercise blocked Program distributions and reject a named package whose receipt names a different target. These fixtures do not compile Unreal binaries.
+Run the deterministic CLI fixture cases with `python -m pytest python/tests/test_cli_target_discovery.py python/tests/test_cli_unreal_build.py python/tests/test_cli_unreal_packages.py -k "qualification_targets or named_program or program_build or named_packages"`. They exercise exact selection, including the ambiguous native rules, and validate stand-in UBT commands and Program receipts for project-local and engine-local outputs. They also exercise blocked Program distributions and reject a named package whose receipt names a different target. These fixtures do not compile Unreal binaries.
 
-Use the same Win64 Launcher prerequisites above and run `python -m pytest python/tests/test_unreal_native_qualification.py -k named_harbor_target_on_launcher -s -rs` to build and strictly stage `HarborAlternate` Development from the ambiguous fixture. The probe checks the UBT target receipt, the UAT target argument, the strict staged executable digest and a separate ordinary package archive.
+Use the same Win64 Launcher prerequisites above and run `python -m pytest python/tests/test_unreal_launcher.py -k named_harbor_target_on_launcher -s -rs` to build and strictly stage `HarborAlternate` Development from the ambiguous fixture. The probe checks the UBT target receipt, the UAT target argument, the strict staged executable digest and a separate ordinary package archive.
 
 ## BLD-08 ordinary Shipping on Launcher final
 
@@ -75,7 +75,7 @@ Use UE 5.9.0 final CL and BuildId 61469031 on a provisioned Windows x64 worker w
 $env:DARKHEPHY_BINARY = (Resolve-Path out/windows-x64/Release/darkhephy.exe).Path
 $env:DARKHEPHY_QUALIFY_UE59 = 'D:/EpicGames/UE/UE_5.9/UE_5.9'
 $env:DARKHEPHY_QUALIFICATION_OUT = 'C:/BuildScratch'
-python -m pytest python/tests/test_unreal_native_qualification.py -k harbor_shipping_on_launcher_final -s -rs
+python -m pytest python/tests/test_unreal_launcher.py -k harbor_shipping_on_launcher_final -s -rs
 ~~~
 
 The probe builds HarborGameEditor, generates fixture maps and runs UAT through a named ordinary Shipping package. It checks the selected installation, exact target receipt and matching staged and archived executable digests. [Milestone 3 matrix](build-qualification.md)
@@ -88,8 +88,8 @@ Use the same retail UE 5.9.0 final installation and toolchain as in the BLD-08 e
 $env:DARKHEPHY_BINARY = (Resolve-Path out/windows-x64/Release/darkhephy.exe).Path
 $env:DARKHEPHY_QUALIFY_UE59 = 'D:/EpicGames/UE/UE_5.9/UE_5.9'
 $env:DARKHEPHY_QUALIFICATION_OUT = 'D:/ue01'
-python -m pytest python/tests/test_unreal_package_cli.py -k 'environment_through_cli and 5.9.0' -s -rs
-python -m pytest python/tests/test_unreal_native_qualification.py -k 'ue59_final' -s -rs
+python -m pytest python/tests/test_unreal_environment_cli.py -k 'environment_through_cli and 5.9.0' -s -rs
+python -m pytest python/tests/test_unreal_strict_qualification.py -k 'ue59_final' -s -rs
 ~~~
 
 The format 2 workflow builds HarborGameEditor and generates the maps with the exact Launcher editor. Each strict package selects the requested map and runs from an isolated copy. Development and DebugGame start that world first with no map override while the source project defaults to the second map. For Shipping, the harness sets the source default to the selected map and requests inventory without boot. The two pipelines publish each verified stage twice to one explicitly granted directory store. The harness checks the schema 2 keys, identities, file sizes and SHA-256 digests against the archived copies. The unrelated map control must fail before publication and preserve the store's files and digests.
@@ -103,7 +103,7 @@ Keep `engine.json`, `ue01-result.json`, the CLI and tool invocation and exit rec
 Run the existing Harbor fixture with the Launcher CL 61469031 installation and the prepared source checkout at `3eff67728f3af055923319b71972e86b39cc77bd`, CL 0. Set `DARKHEPHY_QUALIFY_UE59_LAUNCHER_CONTAINERS` and `DARKHEPHY_QUALIFY_UE59_SOURCE_CONTAINERS` to those roots. Set `DARKHEPHY_BINARY` to the Release CLI and `DARKHEPHY_QUALIFICATION_OUT` to an existing disposable scratch directory. The source run requires the engine build intermediates that UBT needs to compile HarborGame and its editor.
 
 ```powershell
-python -m pytest python/tests/test_unreal_native_qualification.py -k selected_container_inventory
+python -m pytest python/tests/test_unreal_container_qualification.py -k selected_container_inventory
 ```
 
 Each engine runs an explicit Pak override and a project-default IoStore package. The test inspects the verified ZIP and local directory receipt, then injects an unrelated map and checks that strict verification stops export and publication.
@@ -118,7 +118,7 @@ Use a short local scratch path outside the engine and original sample. Run pytes
 $env:DARKHEPHY_BINARY = (Resolve-Path out/windows-x64/Release/darkhephy.exe).Path
 $env:DARKHEPHY_QUALIFICATION_OUT = '<existing short disposable directory>'
 $env:DARKHEPHY_QUALIFY_HARBOR_SOURCE = '<source engine root>'
-python -m pytest python/tests/test_unreal_native_qualification.py -k source_engine -s -rs
+python -m pytest python/tests/test_unreal_source_build.py -k source_engine -s -rs
 ```
 
 The same selection builds the separate `HarborTool` Program fixture. To reproduce one Harbor case, add its target to the `-k` expression. Each target gets an independent pipeline and keeps its own exit status, elapsed seconds and build evidence.
@@ -128,7 +128,7 @@ Use a separately obtained, compatible Lyra sample with its source and plugins pr
 ```powershell
 $env:DARKHEPHY_QUALIFY_LYRA_PROJECT = '<external Lyra .uproject>'
 $env:DARKHEPHY_QUALIFY_LYRA_ENGINE = $env:DARKHEPHY_QUALIFY_HARBOR_SOURCE
-python -m pytest python/tests/test_unreal_native_qualification.py -k external_lyra -s -rs
+python -m pytest python/tests/test_unreal_lyra.py -k external_lyra -s -rs
 ```
 
 The tests print their evidence directories. Preserve the small command logs, build reports, manifests and receipts before removing the disposable project copies. Keep the engine's reusable build products in place.
@@ -183,7 +183,7 @@ From the Dark Hephy repository, use a native Release build and an existing short
 $env:DARKHEPHY_BINARY = (Resolve-Path out/windows-x64/Release/darkhephy.exe).Path
 $env:DARKHEPHY_QUALIFY_SOURCE_PACKAGE = 'D:/Projects/UnrealEngine'
 $env:DARKHEPHY_QUALIFICATION_OUT = 'D:/dh-ue02'
-python -m pytest python/tests/test_unreal_native_qualification.py -k 'harbor_packages_on_source_engine or source_package_receipt' -s -rs
+python -m pytest python/tests/test_unreal_source_package.py -k 'harbor_packages_on_source_engine or source_package_receipt' -s -rs
 ~~~
 
 The probe makes a fresh native HarborGame copy, builds its Editor, and generates the fixture maps with the selected editor commandlet. Both format 2 packages use the standalone `provisioned` environment and explicitly select the source engine. Named doctor and plan must admit each exact role and target before either package runs. Each ordinary Win64 Development run verifies BuildCookRun's build, cook, stage and archive completion, checks the project and engine identity in the UAT command and target receipt, and measures the x64 executable independently under the role-specific stage and archive. The receipt controls reject changed roles, names, configurations, architectures, platforms, project or launch paths and engine versions.
@@ -198,7 +198,7 @@ Use a standard Win64 worker and a short empty scratch root outside the source ch
 $env:DARKHEPHY_BINARY = (Resolve-Path out/windows-x64/Release/darkhephy.exe).Path
 $env:DARKHEPHY_QUALIFY_SOURCE_LIFECYCLE = 'D:/Projects/UnrealEngine'
 $env:DARKHEPHY_QUALIFICATION_OUT = 'D:/dh-prov05'
-python -m pytest python/tests/test_unreal_native_qualification.py -k harbor_packages_on_source_engine -s -rs
+python -m pytest python/tests/test_unreal_source_package.py -k harbor_packages_on_source_engine -s -rs
 ~~~
 
 Retain the definition and source revision, doctor and plan reports, both phases' exit records, environment reports, the Editor build result and receipt, and each package's UAT log, target receipt and launch manifest. Check the compiler and Windows SDK that UBT reports and compare the stage and archive launch binaries. Delete only the disposable project and stage and archive payloads after collecting evidence. The prepared-host runs qualify reuse. The simulated cold and failure fixtures exercise policy and action sequencing. A new vendor install and post-install UBT selection on a cold worker require separate evidence.

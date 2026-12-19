@@ -245,15 +245,27 @@
     "src/artifact_options.hpp"
   ],
   "test_subjects": {
+    "artifact_archive_delivery_test": "artifacts",
+    "artifact_directory_test": "artifacts",
+    "artifact_product_test": "artifacts",
+    "artifact_zip_test": "artifacts",
+    "artifact_fixture": "artifacts",
     "artifacts_test": "artifacts",
     "build_test": "build_specification",
     "content_policy_test": "content_policy",
     "environment_test": "environment",
     "language_test": "language",
     "provisioning_fixture": "provisioning",
+    "provisioning_managed_test": "provisioning",
+    "provisioning_staged_test": "provisioning",
+    "provisioning_worker_support": "provisioning",
+    "provisioning_managed_support": "provisioning",
     "provisioning_test": "provisioning",
     "provisioning_worker_fixture": "provisioning",
     "unreal_test": "unreal",
+    "workflow_publication_test": "workflow",
+    "workflow_environment_test": "workflow",
+    "workflow_contract_fixture": "workflow",
     "workflow_test": "workflow"
   }
 }

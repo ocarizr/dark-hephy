@@ -5,19 +5,30 @@ from pathlib import Path
 import subprocess
 
 import pytest
+from qualification_prerequisites import require, require_path, require_request
 from perforce_engine_import import REVISION, SCHEMA
-from test_perforce_source import server
-
-
-pytestmark = pytest.mark.skipif(
-    os.name != "nt" or not os.environ.get("DARKHEPHY_BINARY"),
-    reason="requires the Windows native executable",
-)
+from test_perforce_source import server as server
 
 
 @pytest.fixture
 def binary():
-    return Path(os.environ["DARKHEPHY_BINARY"]).resolve(strict=True)
+    if os.name != "nt" or not os.environ.get("DARKHEPHY_BINARY"):
+        pytest.skip("Requires the Windows native executable")
+
+    return require_path("DARKHEPHY_BINARY", "the built Dark Hephy binary")
+
+
+@pytest.fixture
+def publication_worker(request):
+    require_request(
+        os.environ.get("DARKHEPHY_TEST_P4_BIN"), "Set DARKHEPHY_TEST_P4_BIN to opt in"
+    )
+    require(os.name == "nt", "The Perforce publication qualification requires Windows")
+    runner = require_path("DARKHEPHY_TEST_VSTEST", "the native MSTest console")
+    executable = require_path("DARKHEPHY_BINARY", "the built Dark Hephy binary")
+    suite = executable.with_name("unreal_test.dll")
+    require(suite.is_file(), f"Build the native MSTest suite at {suite}")
+    return runner, suite, request.getfixturevalue("server")
 
 
 def check(binary, tmp_path, text):
@@ -77,12 +88,8 @@ def test_perforce_publication_rejects_ambiguous_effects(binary, tmp_path, defini
 @pytest.mark.parametrize(
     "relative", ["Editor.zip", "App/Release.zip", "App/UnstableRelease.zip"]
 )
-def test_native_perforce_publication(server, tmp_path, relative):
-    runner = os.environ.get("DARKHEPHY_TEST_VSTEST")
-    if not runner:
-        pytest.skip("Set DARKHEPHY_TEST_VSTEST to the native MSTest console")
-
-    workspace, env, p4, executable = server
+def test_native_perforce_publication(publication_worker, tmp_path, relative):
+    runner, suite, (workspace, env, p4, executable) = publication_worker
     publisher = "fixture-publisher"
     client = "fixture-publisher-work"
     user_root = tmp_path / "publisher"
@@ -168,11 +175,7 @@ def test_native_perforce_publication(server, tmp_path, relative):
         native = subprocess.run(
             [
                 runner,
-                str(
-                    Path(os.environ["DARKHEPHY_BINARY"])
-                    .resolve()
-                    .with_name("unreal_test.dll")
-                ),
+                str(suite),
                 "/Tests:PerforceArchivePublicationCommitsAndReusesRealServerRevisions",
                 "/Logger:Console;Verbosity=detailed",
             ],
@@ -247,12 +250,8 @@ def test_native_perforce_publication(server, tmp_path, relative):
         env["P4TICKETS"] = original_ticket_file
 
 
-def test_ugs_studio_source_and_unrelated_changes(server, tmp_path):
-    runner = os.environ.get("DARKHEPHY_TEST_VSTEST")
-    if not runner:
-        pytest.skip("Set DARKHEPHY_TEST_VSTEST to the native MSTest console")
-
-    workspace, env, p4, executable = server
+def test_ugs_studio_source_and_unrelated_changes(publication_worker, tmp_path):
+    runner, suite, (workspace, env, p4, executable) = publication_worker
 
     def add(relative, contents):
         path = workspace / relative

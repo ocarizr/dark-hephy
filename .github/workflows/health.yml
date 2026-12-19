@@ -86,16 +86,22 @@ jobs:
           MACOSX_DEPLOYMENT_TARGET: '14.0'
         shell: bash
         run: dotnet msbuild build/native.proj -p:Configuration=Release
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Run native C++ MSTest suites
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $locator = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
           $runner = & $locator -latest -version '[18.0,19.0)' -find 'Common7/IDE/Extensions/TestPlatform/vstest.console.exe'
-          & $runner 'out/windows-x64/Release/*_test.dll' /Settings:build/tests.runsettings /Logger:trx
-      - uses: actions/setup-python@v5
+          $suites = (Get-ChildItem 'out/windows-x64/Release/*_test.dll').FullName
+          python python/tests/run_native_tests.py --runner $runner --report out/test-results/native.trx @suites
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'Windows'
         with:
-          python-version: '3.12'
+          name: native-mstest-results
+          path: out/test-results/native*.trx
       - name: Install current pytest
         shell: pwsh
         run: python -m pip install --upgrade -r python/requirements-test.txt
@@ -126,7 +132,7 @@ jobs:
           $env:DARKHEPHY_BINARY = "$dir/darkhephy$ext"
           if ($IsWindows) {
             # Check the denied administrator path before exercising standard-worker workflows.
-            python -m pytest python/tests/test_cli.py -k managed_source_install_policy
+            python -m pytest python/tests/test_cli_managed_source_install.py
             if ($LASTEXITCODE -ne 0) {
               exit $LASTEXITCODE
             }

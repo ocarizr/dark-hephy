@@ -24,6 +24,35 @@ struct ProductFixture
 
 namespace tests
 {
+namespace
+{
+dh::artifacts::ZipExport export_perforce_fixture(const std::filesystem::path &directory,
+                                                 const std::filesystem::path &filename, std::string_view text)
+{
+    using namespace dh;
+    namespace fs = std::filesystem;
+    const auto payload = directory / "payload";
+    fs::create_directories(payload);
+    std::ofstream file(payload / "application.dll", std::ios::binary);
+    file << text;
+    file.close();
+    const artifacts::Manifest manifest{artifacts::ToolBundle{},
+                                       {},
+                                       {{"application.dll", artifacts::measure(payload / "application.dll")}},
+                                       {},
+                                       path_utf8(filename.stem())};
+    const auto product = artifacts::testing::ProductFixture::verified(manifest, payload);
+    return artifacts::export_zip(product, directory / "exports");
+}
+
+const char *required_environment(const char *name)
+{
+    const auto *value = std::getenv(name);
+    Assert::IsTrue(value && *value, dh::from_utf8(std::string("Blocked: Set ") + name).c_str());
+    return value;
+}
+} // namespace
+
 TEST_CLASS(UnrealTests)
 {
   public:
@@ -77,9 +106,10 @@ TEST_CLASS(UnrealTests)
     TEST_METHOD(PerforceArchivePublicationCommitsAndReusesRealServerRevisions)
     {
         const auto *test_root = std::getenv("DARKHEPHY_TEST_P4_PUBLICATION_ROOT");
-        if (!test_root)
+        if (!test_root || !*test_root)
         {
-            return;
+            Assert::Fail(L"[DarkHephy qualification skipped] Set DARKHEPHY_TEST_P4_PUBLICATION_ROOT through "
+                         L"the Perforce qualification.");
         }
 
         using namespace dh;
@@ -92,26 +122,11 @@ TEST_CLASS(UnrealTests)
             root /= fail_submit ? "failed-attempt" : "tampered";
         }
 
-        const std::string depot = std::getenv("DARKHEPHY_P4_PUBLISH_PATH");
+        const std::string depot = required_environment("DARKHEPHY_P4_PUBLISH_PATH");
+        const auto publisher_root = from_utf8(required_environment("DARKHEPHY_P4_PUBLISH_ROOT"));
         const auto filename = from_utf8(depot.substr(depot.rfind('/') + 1));
-        const auto package = [&](const fs::path &directory, std::string_view text) {
-            const auto payload = directory / "payload";
-            fs::create_directories(payload);
-            std::ofstream file(payload / "application.dll", std::ios::binary);
-            file << text;
-            file.close();
-            const artifacts::Manifest manifest{
-                artifacts::ToolBundle{},
-                {},
-                {{"application.dll", artifacts::measure(payload / "application.dll")}},
-                {},
-                path_utf8(filename.stem())};
-            const auto product = artifacts::testing::ProductFixture::verified(manifest, payload);
-            return artifacts::export_zip(product, directory / "exports");
-        };
-
-        const auto first =
-            package(root / "first", fail_submit ? "retained interrupted build" : "first studio build");
+        const auto first = export_perforce_fixture(
+            root / "first", filename, fail_submit ? "retained interrupted build" : "first studio build");
         const artifacts::ArchiveVersion initial{
             10, filename == "Editor.zip" ? std::optional<std::int64_t>(12) : std::nullopt,
             artifacts::sha256(depot), artifacts::sha256("first inputs")};
@@ -138,8 +153,9 @@ TEST_CLASS(UnrealTests)
             Assert::Fail(L"A valid-looking description must not authorize different depot bytes");
         }
 
-        const auto next = package(root / "next", "second studio build");
-        const auto conflict = package(root / "rebuild", "same inputs, different reproducible-build bytes");
+        const auto next = export_perforce_fixture(root / "next", filename, "second studio build");
+        const auto conflict = export_perforce_fixture(root / "rebuild", filename,
+                                                      "same inputs, different reproducible-build bytes");
         auto newer = initial;
         newer.code_change = 11;
         newer.inputs_sha256 = artifacts::sha256("next inputs");
@@ -154,7 +170,6 @@ TEST_CLASS(UnrealTests)
             const auto recovered = root / "failed-attempt/first/exports" / filename;
             const auto expected_first = fs::exists(recovered) ? artifacts::measure(recovered) : first.archive;
             Assert::IsTrue(posted.find(expected_first.sha256) != posted.npos);
-            const auto publisher_root = from_utf8(std::getenv("DARKHEPHY_P4_PUBLISH_ROOT"));
             const auto lock =
                 CreateFileW((publisher_root / ".darkhephy-publisher.lock").c_str(), GENERIC_READ, 0, nullptr,
                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -206,14 +221,15 @@ TEST_CLASS(UnrealTests)
     TEST_METHOD(PerforceUgsApplicationSourceUsesOnlyReviewedStudioInputs)
     {
         const auto *output = std::getenv("DARKHEPHY_TEST_UGS_SOURCE_OUTPUT");
-        if (!output)
+        if (!output || !*output)
         {
-            return;
+            Assert::Fail(L"[DarkHephy qualification skipped] Set DARKHEPHY_TEST_UGS_SOURCE_OUTPUT through "
+                         L"the UGS source qualification.");
         }
 
         using namespace dh;
         const auto directory = from_utf8(output);
-        const auto workspace = from_utf8(std::getenv("DARKHEPHY_P4_ROOT"));
+        const auto workspace = from_utf8(required_environment("DARKHEPHY_P4_ROOT"));
         if (std::getenv("DARKHEPHY_TEST_UGS_BAD_PIN"))
         {
             Assert::ExpectException<std::runtime_error>(

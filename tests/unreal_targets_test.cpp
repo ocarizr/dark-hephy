@@ -511,9 +511,10 @@ public class HarborServerTarget : TargetRules
         const auto root = _wgetenv(L"DARKHEPHY_QUALIFY_TARGETS_ROOT");
         if (!root || !*root)
         {
-            Logger::WriteMessage(
-                L"Set DARKHEPHY_QUALIFY_TARGETS_ROOT to exercise the seven current Launcher installs");
-            return;
+            Assert::IsNull(_wgetenv(L"DARKHEPHY_QUALIFY_TARGETS"),
+                           L"Blocked: Set DARKHEPHY_QUALIFY_TARGETS_ROOT for the seven Launcher installs.");
+            Assert::Fail(L"[DarkHephy qualification skipped] Set DARKHEPHY_QUALIFY_TARGETS_ROOT for the "
+                         L"seven Launcher installs.");
         }
 
         using Build = dh::QualifiedUnrealBuild;
@@ -550,6 +551,8 @@ public class Harbor : ModuleRules
         for (const auto &[folder, build] : installs)
         {
             const auto install = fs::path(root) / folder / folder;
+            Assert::IsTrue(fs::is_regular_file(install / "Engine/Build/Build.version"),
+                           (L"Blocked: missing Launcher installation at " + install.wstring()).c_str());
             const auto qualified = dh::qualified_unreal_identity(build);
             Assert::IsTrue(dh::identify_unreal_environment(install) == qualified, install.c_str());
             const auto native_targets = dh::discover_unreal_targets(install, native.root / project, windows);

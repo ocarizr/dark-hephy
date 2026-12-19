@@ -173,7 +173,7 @@ The standard source phase stops while recovery is outstanding, even if files app
 
 ### Controlled qualification
 
-The native `ProvisioningTests` suite uses a harmless installer executable. It launches a child, exits before the child, and has the child write headers and version metadata to a disposable test directory. The independent dependency probe reads those files. The standard-worker tests cover job completion, bounded diagnostics, literal arguments, a denied grant, changed arguments and payload, reuse, success without the component, nonzero and restart exit codes, and cancellation of the remaining child tree. The CLI contract exercises read-only plan and doctor, an insufficient worker token, a machine-only invocation with an already satisfied environment, and downstream nonexecution. No actual MSVC or Windows SDK installer is part of this fixture.
+The native provisioning suites uses a harmless installer executable. It launches a child, exits before the child, and has the child write headers and version metadata to a disposable test directory. The independent dependency probe reads those files. The standard-worker tests cover job completion, bounded diagnostics, literal arguments, a denied grant, changed arguments and payload, reuse, success without the component, nonzero and restart exit codes, and cancellation of the remaining child tree. The CLI contract exercises read-only plan and doctor, an insufficient worker token, a machine-only invocation with an already satisfied environment, and downstream nonexecution. No actual MSVC or Windows SDK installer is part of this fixture.
 
 PROV-06 adds standard-token tests with independent Windows processes using a test-named mutex and disposable installer files. They exercise contention, cancellation during a lock wait, verified reuse, partial retries, and job child termination after abrupt worker exit. The recovery tests exercise the Windows boot-identity query and simulate a changed boot identifier, including the refusal to proceed after a resume. The CLI contract covers stopping before engine work. The protected machine registry write path, cross-session contention and a real reboot are disposable-worker qualification cases for PROV-07.
 
@@ -183,7 +183,7 @@ To reproduce the standard-worker check from Developer PowerShell, run the native
 $env:DARKHEPHY_UNTRUSTED_FIXTURE = 'must-not-inherit'
 vstest.console.exe out/windows-x64/Release/provisioning_test.dll /Settings:build/tests.runsettings
 $env:DARKHEPHY_BINARY = 'out/windows-x64/Release/darkhephy.exe'
-python -m pytest python/tests/test_cli.py -k managed_source_install_policy
+python -m pytest python/tests/test_cli_managed_source_install.py
 ~~~
 
 PROV-08 exercises NetFx selection, missing and shadowed registrations, incomplete SDK files, the exact payload and grant checks, and post-install verification and reuse with controlled fixtures. The managed Developer Pack invocation, a cold combined install, and the standard-identity Editor and package builds are PROV-09 qualification cases.

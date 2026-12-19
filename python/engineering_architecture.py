@@ -171,6 +171,9 @@ def include_path(path, name, surfaces):
     if local in surfaces:
         return local
 
+    if path.startswith("tests/") and name.startswith("src/") and name in surfaces:
+        return name
+
     parts = PurePosixPath(name).parts
     if len(parts) >= 3 and parts[0] == "darkhephy":
         candidate = f"src/{parts[1]}/include/{name}"
