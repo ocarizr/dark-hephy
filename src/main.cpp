@@ -2524,8 +2524,8 @@ struct UnrealWorkflowObservations
     std::string_view recipe = pipeline == file.pipelines.end() ? environment::engine_default_recipe
                                                                : pipeline->second.selected_environment();
     bool inspect_source_recipe = supports_unreal_source_setup(host) && !engine_root(o).empty();
-    std::optional<source_control::EditorSource> editor_source;
-    QualifyBuildTarget discovery;
+    std::optional<source_control::EditorSource> editor_source{};
+    QualifyBuildTarget discovery{};
 
     const UnrealEngineLifecycle *source_recipe_engine()
     {
