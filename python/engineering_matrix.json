@@ -1,0 +1,259 @@
+{
+  "dependencies": {
+    "models": [],
+    "platform_contracts": [
+      "models"
+    ],
+    "platform_services": [
+      "platform_contracts",
+      "models"
+    ],
+    "build_specification": [
+      "models"
+    ],
+    "environment": [
+      "models",
+      "build_specification",
+      "platform_contracts"
+    ],
+    "provisioning": [
+      "models",
+      "environment",
+      "platform_contracts",
+      "artifacts"
+    ],
+    "content_policy": [
+      "models"
+    ],
+    "artifacts": [
+      "models",
+      "build_specification",
+      "content_policy",
+      "source_evidence",
+      "platform_contracts"
+    ],
+    "source_evidence": [
+      "models"
+    ],
+    "engine_contracts": [
+      "models",
+      "build_specification",
+      "environment:contract",
+      "content_policy:contract",
+      "artifacts:contract",
+      "source_evidence"
+    ],
+    "syntax": [
+      "models"
+    ],
+    "language": [
+      "syntax",
+      "models",
+      "build_specification",
+      "environment:contract",
+      "provisioning:contract",
+      "content_policy:contract",
+      "artifacts:contract",
+      "source_evidence",
+      "engine_contracts",
+      "platform_contracts"
+    ],
+    "workflow": [
+      "language",
+      "models",
+      "build_specification",
+      "environment:contract",
+      "provisioning:contract",
+      "content_policy:contract",
+      "artifacts:contract",
+      "source_evidence",
+      "engine_contracts"
+    ],
+    "execution": [
+      "workflow",
+      "models",
+      "engine_contracts",
+      "environment:contract",
+      "provisioning:contract",
+      "artifacts:contract",
+      "platform_contracts"
+    ],
+    "application": [
+      "models",
+      "language",
+      "workflow",
+      "execution",
+      "build_specification",
+      "environment",
+      "provisioning",
+      "content_policy",
+      "artifacts",
+      "source_evidence",
+      "engine_contracts",
+      "platform_contracts"
+    ],
+    "cli": [
+      "application",
+      "models"
+    ],
+    "unreal": [
+      "engine_contracts",
+      "models",
+      "build_specification",
+      "environment:contract",
+      "content_policy",
+      "artifacts",
+      "source_evidence",
+      "platform_contracts"
+    ],
+    "git": [
+      "source_evidence",
+      "models",
+      "platform_contracts"
+    ],
+    "perforce": [
+      "source_evidence",
+      "models",
+      "artifacts:contract",
+      "platform_contracts"
+    ],
+    "ugs": [
+      "engine_contracts",
+      "models",
+      "build_specification",
+      "artifacts",
+      "source_evidence",
+      "platform_contracts"
+    ],
+    "directory": [
+      "artifacts:contract",
+      "models",
+      "platform_contracts"
+    ],
+    "http": [
+      "artifacts:contract",
+      "models",
+      "platform_contracts"
+    ],
+    "synthetic_engine": [
+      "engine_contracts",
+      "models",
+      "build_specification",
+      "environment:contract",
+      "artifacts:contract"
+    ],
+    "composition": [
+      "cli",
+      "application",
+      "provisioning",
+      "artifacts",
+      "engine_contracts",
+      "source_evidence",
+      "platform_services",
+      "unreal",
+      "git",
+      "perforce",
+      "ugs",
+      "directory",
+      "http"
+    ]
+  },
+  "legacy_sources": {
+    "src/model.hpp": "models",
+    "src/host_target.hpp": "models",
+    "src/version.hpp": "models",
+    "src/paths.hpp": "platform_contracts",
+    "src/build.cpp": "build_specification",
+    "src/build.hpp": "build_specification",
+    "src/environment.cpp": "environment",
+    "src/environment.hpp": "environment",
+    "src/dependency_inspection.cpp": "environment",
+    "src/dependency_inspection.hpp": "environment",
+    "src/provisioning.cpp": "provisioning",
+    "src/provisioning.hpp": "provisioning",
+    "src/provisioning_types.hpp": "provisioning",
+    "src/provisioning_detail.hpp": "provisioning",
+    "src/provisioning_windows.cpp": "provisioning",
+    "src/provisioning_archive_windows.cpp": "provisioning",
+    "src/provisioning_installer_windows.cpp": "provisioning",
+    "src/provisioning_machine_windows.cpp": "provisioning",
+    "src/content_policy.cpp": "content_policy",
+    "src/content_policy.hpp": "content_policy",
+    "src/artifacts.cpp": "artifacts",
+    "src/artifacts.hpp": "artifacts",
+    "src/artifact_options.hpp": "artifacts",
+    "src/language.cpp": "language",
+    "src/language.hpp": "language",
+    "src/workflow.cpp": "workflow",
+    "src/workflow.hpp": "workflow",
+    "src/main.cpp": "cli",
+    "src/cli_publication.hpp": "cli",
+    "src/cli_secret.hpp": "cli",
+    "src/unreal.cpp": "unreal",
+    "src/unreal.hpp": "unreal",
+    "src/unreal_build.cpp": "unreal",
+    "src/unreal_detail.hpp": "unreal",
+    "src/unreal_environment.cpp": "unreal",
+    "src/unreal_environment.hpp": "unreal",
+    "src/unreal_environment_windows.cpp": "unreal",
+    "src/unreal_package.cpp": "unreal",
+    "src/unreal_package.hpp": "unreal",
+    "src/unreal_package_windows.cpp": "unreal",
+    "src/unreal_source_setup.cpp": "unreal",
+    "src/unreal_target_metadata.cpp": "unreal",
+    "src/unreal_target_metadata.hpp": "unreal",
+    "src/unreal_targets.cpp": "unreal",
+    "src/unreal_targets.hpp": "unreal",
+    "src/perforce_source.cpp": "perforce",
+    "src/perforce_source.hpp": "perforce",
+    "src/unreal_editor_bundle_windows.cpp": "ugs"
+  },
+  "legacy_projects": {
+    "darkhephy": "cli",
+    "artifacts": "artifacts",
+    "build_specification": "build_specification",
+    "content_policy": "content_policy",
+    "environment": "environment",
+    "language": "language",
+    "provisioning": "provisioning",
+    "unreal": "unreal",
+    "workflow": "workflow"
+  },
+  "legacy_public": [
+    "src/model.hpp",
+    "src/host_target.hpp",
+    "src/version.hpp",
+    "src/paths.hpp",
+    "src/build.hpp",
+    "src/environment.hpp",
+    "src/dependency_inspection.hpp",
+    "src/provisioning.hpp",
+    "src/provisioning_types.hpp",
+    "src/content_policy.hpp",
+    "src/artifacts.hpp",
+    "src/artifact_options.hpp",
+    "src/language.hpp",
+    "src/workflow.hpp",
+    "src/unreal.hpp",
+    "src/unreal_environment.hpp",
+    "src/unreal_package.hpp",
+    "src/unreal_targets.hpp",
+    "src/perforce_source.hpp"
+  ],
+  "legacy_contracts": [
+    "src/provisioning_types.hpp",
+    "src/artifact_options.hpp"
+  ],
+  "test_subjects": {
+    "artifacts_test": "artifacts",
+    "build_test": "build_specification",
+    "content_policy_test": "content_policy",
+    "environment_test": "environment",
+    "language_test": "language",
+    "provisioning_fixture": "provisioning",
+    "provisioning_test": "provisioning",
+    "provisioning_worker_fixture": "provisioning",
+    "unreal_test": "unreal",
+    "workflow_test": "workflow"
+  }
+}

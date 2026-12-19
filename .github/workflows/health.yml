@@ -17,6 +17,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.check.outputs.version }}
+      base: ${{ steps.check.outputs.base }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,6 +43,7 @@ jobs:
             fi
           fi
 
+          echo "base=$base" >>"$GITHUB_OUTPUT"
           version=$(python3 python/release_version.py "$base" "$GITHUB_SHA")
           if [[ -n "$version" ]]; then
             python3 python/changelog.py check --base "$base"
@@ -124,11 +126,13 @@ jobs:
           if-no-files-found: error
 
   quality:
+    needs: version
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 2
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
@@ -137,6 +141,19 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install --upgrade -r python/requirements-test.txt
       - run: sudo apt-get update && sudo apt-get install -y clang-tidy-18
+      - name: Engineering quality and debt
+        env:
+          BASE: ${{ needs.version.outputs.base }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          python -m pytest --version
+          python -m pytest python/tests/test_engineering_quality.py
+          flags=()
+          if [[ -n "$VERSION" && ! "$VERSION" =~ ^0\.[0-6]\. ]]; then
+            flags+=(--release)
+          fi
+
+          python python/check_engineering.py --base "$BASE" --revision "$GITHUB_SHA" "${flags[@]}"
       - name: Formatting and static analysis
         run: |
           python python/check_format.py
