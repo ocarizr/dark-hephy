@@ -114,7 +114,8 @@ def capture(tmp_path, monkeypatch):
 
 
 def write(path, text):
-    path.write_text(text, encoding="utf-8")
+    # Preserve the reference input bytes so diagnostics keep their exact offsets.
+    path.write_text(text, encoding="utf-8", newline="\r\n")
 
 
 def test_language_and_cli(capture, tmp_path, monkeypatch):
