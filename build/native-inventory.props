@@ -134,6 +134,8 @@
     <NativeSource Include="../src/language_types.cpp" Owner="language" />
     <NativeSource Include="../src/language.cpp" Owner="language" />
     <NativeSource Include="../tests/language_test.cpp" Owner="language_test" />
+    <NativeSource Include="../src/provisioning_handoff.cpp" Owner="provisioning" />
+    <NativeSource Include="../src/provisioning_setup.cpp" Owner="provisioning" />
     <NativeSource Include="../src/provisioning.cpp" Owner="provisioning" />
     <NativeSource Include="../src/provisioning_archive_windows.cpp" Owner="provisioning" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
     <NativeSource Include="../src/provisioning_installer_windows.cpp" Owner="provisioning" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />

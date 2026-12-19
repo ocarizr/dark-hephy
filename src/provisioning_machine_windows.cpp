@@ -974,7 +974,7 @@ void detail::verify_machine_install_inputs(const MachineInstallAction &action,
     const auto &file = action.install.payload.file;
     const auto measured = artifacts::measure(file, [&] { check_cancellation(stop); });
     if (measured.sha256 != action.install.payload.sha256 || file.extension() != L".exe" ||
-        !windows_executable(file))
+        !platform::windows_executable(file))
     {
         throw Error(Failure::Integrity, "The approved installer payload changed or is not a compatible .exe");
     }
@@ -1038,44 +1038,13 @@ detail::MachineRecovery detail::decode_machine_recovery(std::span<const unsigned
     return {state, boot, data[6], components, legacy ? 0 : data.back()};
 }
 
-std::optional<MachineInstallResult> detail::machine_recovery_gate(const MachineRecovery &record,
-                                                                  const MachineBoot &current,
-                                                                  bool machine_phase)
+std::optional<Unavailable> detail::machine_install_host_blocker()
 {
-    using enum MachineInstallOutcome;
-    using enum MachineRecoveryState;
-    const bool interrupted = record.state == Installing;
-    const bool restart = record.state == Restart;
-    const bool crossed_boot =
-        current.full &&
-        (record.boot_sequence != 0 ? current.sequence > record.boot_sequence : current.id != record.boot);
-    const auto code = restart ? std::optional{record.restart_code} : std::nullopt;
-    if (restart && !crossed_boot)
+    USHORT process{}, native{};
+    if (!IsWow64Process2(GetCurrentProcess(), &process, &native) || process != IMAGE_FILE_MACHINE_UNKNOWN ||
+        native != IMAGE_FILE_MACHINE_AMD64)
     {
-        return MachineInstallResult{
-            RestartRequired, code, "Restart Windows on this worker, then rerun --managed-setup-only", {}, {},
-            record.state};
-    }
-
-    if (interrupted && !crossed_boot)
-    {
-        return MachineInstallResult{
-            machine_phase ? RestartRequired : Failed,
-            {},
-            machine_phase
-                ? "The previous installer was interrupted. Restart Windows, then rerun --managed-setup-only"
-                : "Installation is active or was interrupted. Wait for the managed phase or have an "
-                  "administrator rerun --managed-setup-only to determine if a restart is needed",
-            {},
-            {},
-            record.state};
-    }
-
-    if (!machine_phase)
-    {
-        return MachineInstallResult{
-            Failed, code, "Run --managed-setup-only on this worker to re-probe and finish recovery",
-            {},     {},   record.state};
+        return Unavailable{Failure::Unavailable, "Managed machine installation requires native Windows x64"};
     }
 
     return {};

@@ -171,6 +171,8 @@
     "src/dependency_inspection.cpp": "environment",
     "src/dependency_inspection.hpp": "environment",
     "src/provisioning.cpp": "provisioning",
+    "src/provisioning_handoff.cpp": "provisioning",
+    "src/provisioning_setup.cpp": "provisioning",
     "src/provisioning.hpp": "provisioning",
     "src/provisioning_types.hpp": "provisioning",
     "src/provisioning_detail.hpp": "provisioning",

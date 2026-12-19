@@ -306,23 +306,6 @@ UnrealBuildIdentity qualified_unreal_identity(QualifiedUnrealBuild build)
     return found->identity;
 }
 
-bool uses_engine_environment(std::span<const environment::Recipe> catalog, std::string_view selected)
-{
-    for (size_t depth = 0; depth < catalog.size() && selected != environment::engine_default_recipe; ++depth)
-    {
-        const auto found =
-            std::ranges::find_if(catalog, [&](const auto &recipe) { return recipe.id.name == selected; });
-        if (found == catalog.end() || !found->parent)
-        {
-            return false;
-        }
-
-        selected = found->parent->name;
-    }
-
-    return selected == environment::engine_default_recipe;
-}
-
 #ifndef _WIN32
 UnrealEnvironmentPlatform current_unreal_environment_platform()
 {
@@ -408,11 +391,11 @@ bool matches_unreal_source_recipe(const UnrealEngineLifecycle &engine)
            engine.source_revision == ue590_source.source_revision.hex;
 }
 
-std::optional<provisioning::MachineComponent> unreal_source_machine_component(
+std::optional<environment::MachineComponent> unreal_source_machine_component(
     const environment::RequirementId &id)
 {
+    using environment::MachineComponent;
     using environment::RequirementId;
-    using provisioning::MachineComponent;
     if (id == RequirementId{RequirementKind::tool, msvc})
     {
         return MachineComponent::Msvc;
@@ -494,4 +477,29 @@ UnrealEnvironmentResolution resolve_unreal_environment(const std::filesystem::pa
     return resolve_unreal_environment(identify_unreal_environment(root), host, target, workflow.capabilities,
                                       custom, workflow.recipe);
 }
+
+UnrealEnvironmentResolution resolve_unreal_environment(const std::filesystem::path &root,
+                                                       const WorkflowEnvironment &workflow,
+                                                       std::span<const environment::Recipe> catalog,
+                                                       const UnrealEngineLifecycle *lifecycle,
+                                                       std::span<const EngineSetupAction> checkout_actions)
+{
+    auto scoped = workflow;
+    std::vector<Capability> capabilities(workflow.capabilities.begin(), workflow.capabilities.end());
+    const auto builds_checkout_target = std::ranges::any_of(checkout_actions, [](const auto &action) {
+        return action.name == unreal_requirements::unreal_editor ||
+               action.name == unreal_requirements::unreal_shader_compile_worker;
+    });
+    if (builds_checkout_target)
+    {
+        capabilities.push_back(Capability::Compilation);
+        scoped.capabilities = capabilities;
+    }
+
+    const bool builds_checkout_editor = std::ranges::any_of(checkout_actions, [](const auto &action) {
+        return action.name == unreal_requirements::unreal_editor;
+    });
+    return resolve_unreal_environment(root, scoped, catalog, lifecycle, builds_checkout_editor);
+}
+
 } // namespace dh

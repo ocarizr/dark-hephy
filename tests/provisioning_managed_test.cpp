@@ -7,6 +7,48 @@ namespace tests
 TEST_CLASS(ManagedProvisioningTests)
 {
   public:
+    TEST_METHOD(MachineHandoffRejectsUnplannedPrerequisitesAndStopsOnRestart)
+    {
+        using enum prep::MachineInstallOutcome;
+        const env::RequirementId compiler{env::RequirementKind::tool, "msvc"};
+        const dh::DependencyInspection missing{
+            compiler, env::inspect({}, {env::ObservationState::missing, {}, "fixture"}), true,
+            prep::MachineComponent::Msvc, dh::DependencyScope::Machine};
+        const std::array planned{dh::PlannedDependency{missing, dh::DependencyDisposition::Preparable}};
+        prep::MachineInstallAction action{};
+        action.install.scope.component = prep::MachineComponent::Msvc;
+        const std::array actions{action, action};
+        std::vector<dh::DependencyInspection> facts{missing};
+        size_t probes = 0;
+        size_t launches = 0;
+        std::vector<prep::MachineInstallOutcome> outcomes;
+        const prep::MachineHandoff handoff{
+            [&] {
+                ++probes;
+                return facts;
+            },
+            {},
+            {},
+            [&](const auto &, const auto &result) { outcomes.push_back(result.outcome); }};
+        const prep::MachineInstall install = [&](const auto &, const auto &, const auto &, bool) {
+            ++launches;
+            return prep::MachineInstallResult{RestartRequired, 3010};
+        };
+
+        auto windows_sdk = missing;
+        windows_sdk.id.name = "windows_sdk";
+        windows_sdk.machine_component = prep::MachineComponent::WindowsSdk;
+        facts.push_back(windows_sdk);
+        Assert::ExpectException<std::runtime_error>(
+            [&] { prep::prepare_machine_requirements(planned, actions, handoff, install); });
+        Assert::IsTrue(launches == 0 && outcomes.empty());
+
+        facts.pop_back();
+        Assert::IsFalse(prep::prepare_machine_requirements(planned, actions, handoff, install));
+        Assert::IsTrue(launches == 1 && probes == 2);
+        Assert::IsTrue(outcomes == std::vector{RestartRequired});
+    }
+
     TEST_METHOD(ManagedProcessWaitsForChildAndIndependentlyVerifiesItsResult)
     {
         using enum prep::MachineInstallOutcome;

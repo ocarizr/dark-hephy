@@ -61,6 +61,11 @@ std::filesystem::path native_path_for_io(const std::filesystem::path &path)
     return path;
 }
 
+std::string_view executable_suffix()
+{
+    return "";
+}
+
 bool executable_file(const std::filesystem::path &path)
 {
     using std::filesystem::perms;

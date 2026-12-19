@@ -3,11 +3,9 @@
 #include "paths.hpp"
 #include "provisioning_detail.hpp"
 #include <algorithm>
+#include <darkhephy/platform_contracts/effects.hpp>
 #include <iterator>
 #include <type_traits>
-#ifdef _WIN32
-#include <windows.h>
-#endif
 
 namespace dh::provisioning
 {
@@ -34,20 +32,6 @@ fs::path resolve_path(const fs::path &root, const fs::path &relative)
     return artifacts::resolve_destination(root, root, std::string(generic.begin(), generic.end()));
 }
 
-#ifdef _WIN32
-void require_local_ntfs(const fs::path &root)
-{
-    const auto drive = root.root_path();
-    wchar_t format[16]{};
-    if (GetDriveTypeW(drive.c_str()) != DRIVE_FIXED ||
-        !GetVolumeInformationW(drive.c_str(), nullptr, 0, nullptr, nullptr, nullptr, format,
-                               static_cast<DWORD>(std::size(format))) ||
-        std::wstring_view(format) != L"NTFS")
-    {
-        throw Error(Failure::Unavailable, "Use a local fixed NTFS dependency root");
-    }
-}
-
 fs::path payload_file(const fs::path &file)
 {
     artifacts::validate_path_component(path_utf8(file.filename()));
@@ -55,7 +39,72 @@ fs::path payload_file(const fs::path &file)
     const auto parent = resolve_path(root, root);
     return parent / file.filename();
 }
+
+Action resolve_staged(const environment::RequirementId &id, environment::Version version,
+                      const StagedDirectory &payload, const fs::path &relative, const fs::path &destination,
+                      [[maybe_unused]] const Cancellation &stop)
+{
+    if (!payload.source_root.is_absolute())
+    {
+        throw Error(Failure::Unavailable, "The staged dependency sourceRoot must be absolute");
+    }
+
+    auto source = resolve_path(payload.source_root, relative);
+    if (artifacts::contains_path(source, destination) || artifacts::contains_path(destination, source))
+    {
+        throw Error(Failure::Unavailable, "The staged dependency and destination overlap");
+    }
+
+    std::string identity;
+#ifdef _WIN32
+    if (detail::exists(source))
+    {
+        identity = artifacts::sha256(detail::inventory(source, false, stop));
+    }
 #endif
+    const auto observed = observe_custom_installation(source, id.kind);
+    if (observed.state != environment::ObservationState::present || observed.version != version)
+    {
+        auto reason = "A matching staged dependency is unavailable. " + observed.detail;
+        if (observed.version)
+        {
+            reason += " (staged version " + environment::version_text(*observed.version) + ")";
+        }
+
+        throw Error(Failure::Unavailable, std::move(reason));
+    }
+
+    return {id, version, std::move(source), destination, Provider::StagedDirectory, std::move(identity)};
+}
+
+std::string machine_recipe_issue(const MachineInstallRecipe &recipe, const MachineInstallScope &expected,
+                                 const environment::VersionConstraint &required)
+{
+    const auto component = expected.component;
+    constexpr auto vc_runtime_major = 14u;
+    if (component == MachineComponent::NetFxSdk &&
+        (recipe.version != netfx_developer_pack_version ||
+         recipe.payload.sha256 != netfx_developer_pack_sha256 ||
+         !std::ranges::equal(recipe.arguments, netfx_developer_pack_arguments)))
+    {
+        return "Use the approved Microsoft .NET Framework 4.8 Developer Pack pin "
+               "and unattended arguments for netfx_sdk";
+    }
+
+    const bool compatible_version =
+        required.accepts(recipe.version) &&
+        (component != MachineComponent::VcRuntime || recipe.version.major == vc_runtime_major);
+    if (recipe.scope != expected || !compatible_version)
+    {
+        return "Use a compatible Win64 managed install recipe at revision " +
+               std::to_string(managed_install_revision) + " for " + std::string(component_name(component)) +
+               " with required version " +
+               (component == MachineComponent::VcRuntime ? std::string("14.x")
+                                                         : environment::version_text(required));
+    }
+
+    return {};
+}
 } // namespace
 
 bool detail::exists(const fs::path &path)
@@ -79,52 +128,14 @@ Action detail::resolve(const environment::RequirementId &id, environment::Versio
 
     const auto relative = dependency_installation({}, id);
     auto destination = resolve_path(root, relative);
-#ifdef _WIN32
-    require_local_ntfs(destination);
-#endif
+    detail::require_local_ntfs(destination);
 
     return std::visit(
         [&](const auto &payload) -> Action {
             using Source = std::decay_t<decltype(payload)>;
             if constexpr (std::is_same_v<Source, StagedDirectory>)
             {
-                if (!payload.source_root.is_absolute())
-                {
-                    throw Error(Failure::Unavailable, "The staged dependency sourceRoot must be absolute");
-                }
-
-                auto source = resolve_path(payload.source_root, relative);
-                if (artifacts::contains_path(source, destination) ||
-                    artifacts::contains_path(destination, source))
-                {
-                    throw Error(Failure::Unavailable, "The staged dependency and destination overlap");
-                }
-
-                std::string identity;
-#ifdef _WIN32
-                if (detail::exists(source))
-                {
-                    identity = artifacts::sha256(inventory(source, false, stop));
-                }
-#endif
-                const auto observed = observe_custom_installation(source, id.kind);
-                if (observed.state != environment::ObservationState::present || observed.version != version)
-                {
-                    auto reason = "A matching staged dependency is unavailable. " + observed.detail;
-                    if (observed.version)
-                    {
-                        reason += " (staged version " + environment::version_text(*observed.version) + ")";
-                    }
-
-                    throw Error(Failure::Unavailable, std::move(reason));
-                }
-
-                return {id,
-                        version,
-                        std::move(source),
-                        destination,
-                        Provider::StagedDirectory,
-                        std::move(identity)};
+                return resolve_staged(id, version, payload, relative, destination, stop);
             }
             else
             {
@@ -155,7 +166,8 @@ Action detail::resolve(const environment::RequirementId &id, environment::Versio
                 }
                 else
                 {
-                    if (source.extension() != L".exe" || windows_executable(source) != WindowsExecutable::X64)
+                    if (source.extension() != L".exe" ||
+                        platform::windows_executable(source) != platform::WindowsExecutable::X64)
                     {
                         throw Error(Failure::Unavailable,
                                     "Use a native Windows x64 .exe installer: " + path_utf8(source));
@@ -210,16 +222,12 @@ MachineInstallPreview detail::select_machine_install(MachineComponent component,
                                                      const environment::VersionConstraint &required,
                                                      const MachineInstallPolicy &policy)
 {
-#if defined(_WIN32) && defined(_M_X64)
-    USHORT process{}, native{};
-    if (!IsWow64Process2(GetCurrentProcess(), &process, &native) || process != IMAGE_FILE_MACHINE_UNKNOWN ||
-        native != IMAGE_FILE_MACHINE_AMD64)
+    if (auto blocker = machine_install_host_blocker())
     {
-        return Unavailable{Failure::Unavailable, "Managed machine installation requires native Windows x64"};
+        return std::move(*blocker);
     }
 
     constexpr auto platform = MachinePlatform::Win64;
-    constexpr auto vc_runtime_major = 14u;
     const MachineInstallScope expected{managed_install_revision, platform, component};
     Unavailable unavailable{Failure::Unavailable, "Add an operator managedInstall recipe for " +
                                                       std::string(component_name(component))};
@@ -233,27 +241,9 @@ MachineInstallPreview detail::select_machine_install(MachineComponent component,
             continue;
         }
 
-        if (component == MachineComponent::NetFxSdk &&
-            (recipe.version != netfx_developer_pack_version ||
-             recipe.payload.sha256 != netfx_developer_pack_sha256 ||
-             !std::ranges::equal(recipe.arguments, netfx_developer_pack_arguments)))
+        if (auto issue = machine_recipe_issue(recipe, expected, required); !issue.empty())
         {
-            unavailable.reason = "Use the approved Microsoft .NET Framework 4.8 Developer Pack pin "
-                                 "and unattended arguments for netfx_sdk";
-            continue;
-        }
-
-        const bool compatible_version =
-            required.accepts(recipe.version) &&
-            (component != MachineComponent::VcRuntime || recipe.version.major == vc_runtime_major);
-        if (recipe.scope != expected || !compatible_version)
-        {
-            unavailable.reason =
-                "Use a compatible Win64 managed install recipe at revision " +
-                std::to_string(managed_install_revision) + " for " + std::string(component_name(component)) +
-                " with required version " +
-                (component == MachineComponent::VcRuntime ? std::string("14.x")
-                                                          : environment::version_text(required));
+            unavailable.reason = std::move(issue);
             continue;
         }
 
@@ -296,7 +286,7 @@ MachineInstallPreview detail::select_machine_install(MachineComponent component,
     try
     {
         auto source = payload_file(recipe.payload.file);
-        require_local_ntfs(source);
+        detail::require_local_ntfs(source);
         auto install = recipe;
         install.payload.file = std::move(source);
         return MachineInstallAction{name, std::move(install), required};
@@ -307,12 +297,6 @@ MachineInstallPreview detail::select_machine_install(MachineComponent component,
                                                      ". Supply a readable absolute payload path. " +
                                                      error.what()};
     }
-#else
-    static_cast<void>(component);
-    static_cast<void>(required);
-    static_cast<void>(policy);
-    return Unavailable{Failure::Unavailable, "Managed machine installation requires Windows x64"};
-#endif
 }
 
 MachineInstallPreview preview_machine_install(MachineComponent component,
@@ -320,7 +304,6 @@ MachineInstallPreview preview_machine_install(MachineComponent component,
                                               const MachineInstallPolicy &policy)
 {
     auto selected = detail::select_machine_install(component, required, policy);
-#if defined(_WIN32) && defined(_M_X64)
     if (const auto *action = std::get_if<MachineInstallAction>(&selected))
     {
         const auto &source = action->install.payload.file;
@@ -333,7 +316,7 @@ MachineInstallPreview preview_machine_install(MachineComponent component,
                                        action->recipe};
             }
 
-            if (source.extension() != L".exe" || !windows_executable(source))
+            if (source.extension() != L".exe" || !platform::windows_executable(source))
             {
                 return Unavailable{Failure::Unavailable,
                                    "Use a Win64-compatible .exe payload for " + action->recipe};
@@ -353,12 +336,16 @@ MachineInstallPreview preview_machine_install(MachineComponent component,
                                                          action->recipe + ". " + error.what()};
         }
     }
-#endif
 
     return selected;
 }
 
 #if !defined(_WIN32) || !defined(_M_X64)
+std::optional<Unavailable> detail::machine_install_host_blocker()
+{
+    return Unavailable{Failure::Unavailable, "Managed machine installation requires Windows x64"};
+}
+
 bool has_machine_install_authority()
 {
     return false;
@@ -384,6 +371,15 @@ std::optional<MachineInstallResult> machine_recovery_blocker()
 #endif
 
 #ifndef _WIN32
+void detail::require_local_ntfs(const fs::path &)
+{
+}
+
+std::string detail::machine_layout_identity(const fs::path &, const Cancellation &)
+{
+    throw Error(Failure::Unavailable, "Managed machine installation requires Windows x64");
+}
+
 Outcome prepare(const Action &, const fs::path &, const Grants &, const Cancellation &)
 {
     throw Error(Failure::Unavailable, "Preparing dependencies requires Windows x64");

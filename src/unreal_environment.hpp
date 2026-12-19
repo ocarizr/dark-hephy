@@ -72,11 +72,10 @@ UnrealBuildIdentity identify_unreal_environment(const std::filesystem::path &roo
 struct UnrealEngineLifecycle;
 
 bool matches_unreal_source_recipe(const UnrealEngineLifecycle &engine);
-std::optional<provisioning::MachineComponent> unreal_source_machine_component(
+std::optional<environment::MachineComponent> unreal_source_machine_component(
     const environment::RequirementId &id);
 
 // Checks ancestry without resolving requirement constraints.
-bool uses_engine_environment(std::span<const environment::Recipe> catalog, std::string_view selected);
 
 enum class UnrealDotnetScope
 {
@@ -109,6 +108,12 @@ UnrealEnvironmentResolution resolve_unreal_environment(const std::filesystem::pa
                                                        std::span<const environment::Recipe> custom,
                                                        const UnrealEngineLifecycle *lifecycle = nullptr,
                                                        bool builds_checkout_editor = false);
+
+UnrealEnvironmentResolution resolve_unreal_environment(const std::filesystem::path &root,
+                                                       const WorkflowEnvironment &workflow,
+                                                       std::span<const environment::Recipe> catalog,
+                                                       const UnrealEngineLifecycle *source,
+                                                       std::span<const EngineSetupAction> checkout_actions);
 
 enum class UnrealSourceProbeScope
 {

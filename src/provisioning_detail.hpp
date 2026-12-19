@@ -10,6 +10,9 @@ inline constexpr auto cancellation_reason = "Dependency preparation was cancelle
 Action resolve(const environment::RequirementId &id, environment::Version version,
                const std::filesystem::path &root, const Grants &grants, const Cancellation &stop = {});
 bool exists(const std::filesystem::path &path);
+void require_local_ntfs(const std::filesystem::path &root);
+std::optional<Unavailable> machine_install_host_blocker();
+std::string machine_layout_identity(const std::filesystem::path &directory, const Cancellation &stop = {});
 MachineInstallPreview select_machine_install(MachineComponent component,
                                              const environment::VersionConstraint &required,
                                              const MachineInstallPolicy &policy);
@@ -23,14 +26,12 @@ MachineInstallResult execute_machine_install(const MachineInstallAction &action,
 void check_cancellation(const Cancellation &stop);
 std::string inventory(const std::filesystem::path &directory, bool installed, const Cancellation &stop = {},
                       bool flush = false);
-std::string machine_layout_identity(const std::filesystem::path &directory, const Cancellation &stop = {});
 void scan_archive(const std::filesystem::path &archive, const std::filesystem::path &destination = {},
                   const Cancellation &stop = {});
 void run_installer(const std::filesystem::path &file, const std::filesystem::path &io,
                    const std::filesystem::path &installation, const Cancellation &stop);
 #endif
 
-#if defined(_WIN32) && defined(_M_X64)
 using MachineBootId = std::array<unsigned, 4>;
 using MachineRecoveryData = std::array<unsigned long, 9>;
 
@@ -56,6 +57,8 @@ MachineRecovery decode_machine_recovery(std::span<const unsigned long> data);
 
 std::optional<MachineInstallResult> machine_recovery_gate(const MachineRecovery &record,
                                                           const MachineBoot &current, bool machine_phase);
+
+#if defined(_WIN32) && defined(_M_X64)
 void with_machine_install_lock(const wchar_t *name, bool protected_lock, const Cancellation &stop,
                                const std::function<void()> &work);
 
