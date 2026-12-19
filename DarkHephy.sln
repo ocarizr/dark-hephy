@@ -8,11 +8,15 @@ Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "language", "build\language.
 EndProject
 Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "workflow", "build\workflow.vcxproj", "{670D0A84-F70C-4538-8279-7BE71EB83202}"
 EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "application", "build\application.vcxproj", "{BFD49AD5-6B72-449E-B222-DA0465139DFD}"
+EndProject
 Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "unreal", "build\unreal.vcxproj", "{670D0A84-F70C-4538-8279-7BE71EB83203}"
 EndProject
 Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "language_test", "build\language_test.vcxproj", "{670D0A84-F70C-4538-8279-7BE71EB83204}"
 EndProject
 Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "workflow_test", "build\workflow_test.vcxproj", "{670D0A84-F70C-4538-8279-7BE71EB83205}"
+EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "application_test", "build\application_test.vcxproj", "{78E4F7C6-E2B0-4910-8165-7D638A9CD2AA}"
 EndProject
 Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "unreal_test", "build\unreal_test.vcxproj", "{670D0A84-F70C-4538-8279-7BE71EB83206}"
 EndProject
@@ -115,9 +119,13 @@ Global
 		{670D0A84-F70C-4538-8279-7BE71EB83201}.Release|x64.ActiveCfg = Release|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83201}.Release|x64.Build.0 = Release|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83202}.Debug|x64.ActiveCfg = Debug|x64
+		{BFD49AD5-6B72-449E-B222-DA0465139DFD}.Debug|x64.ActiveCfg = Debug|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83202}.Debug|x64.Build.0 = Debug|x64
+		{BFD49AD5-6B72-449E-B222-DA0465139DFD}.Debug|x64.Build.0 = Debug|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83202}.Release|x64.ActiveCfg = Release|x64
+		{BFD49AD5-6B72-449E-B222-DA0465139DFD}.Release|x64.ActiveCfg = Release|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83202}.Release|x64.Build.0 = Release|x64
+		{BFD49AD5-6B72-449E-B222-DA0465139DFD}.Release|x64.Build.0 = Release|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83203}.Debug|x64.ActiveCfg = Debug|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83203}.Debug|x64.Build.0 = Debug|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83203}.Release|x64.ActiveCfg = Release|x64
@@ -127,9 +135,13 @@ Global
 		{670D0A84-F70C-4538-8279-7BE71EB83204}.Release|x64.ActiveCfg = Release|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83204}.Release|x64.Build.0 = Release|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83205}.Debug|x64.ActiveCfg = Debug|x64
+		{78E4F7C6-E2B0-4910-8165-7D638A9CD2AA}.Debug|x64.ActiveCfg = Debug|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83205}.Debug|x64.Build.0 = Debug|x64
+		{78E4F7C6-E2B0-4910-8165-7D638A9CD2AA}.Debug|x64.Build.0 = Debug|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83205}.Release|x64.ActiveCfg = Release|x64
+		{78E4F7C6-E2B0-4910-8165-7D638A9CD2AA}.Release|x64.ActiveCfg = Release|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83205}.Release|x64.Build.0 = Release|x64
+		{78E4F7C6-E2B0-4910-8165-7D638A9CD2AA}.Release|x64.Build.0 = Release|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83206}.Debug|x64.ActiveCfg = Debug|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83206}.Debug|x64.Build.0 = Debug|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83206}.Release|x64.ActiveCfg = Release|x64

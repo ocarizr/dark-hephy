@@ -37,6 +37,7 @@
   <ItemDefinitionGroup Condition="'$(ProjectSubType)' == 'NativeUnitTestProject' and
                                   ('$(MSBuildProjectName)' == 'artifacts_test' or
                                    '$(MSBuildProjectName)' == 'provisioning_test' or
+                                   '$(MSBuildProjectName)' == 'application_test' or
                                    '$(MSBuildProjectName)' == 'workflow_test' or '$(MSBuildProjectName)' == 'unreal_test')">
     <ClCompile><AdditionalIncludeDirectories>$(MSBuildProjectDirectory)\..;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
   </ItemDefinitionGroup>

@@ -66,3 +66,9 @@ struct EditorSource
     bool operator==(const EditorSource &) const = default;
 };
 } // namespace dh::source_control
+
+namespace dh
+{
+using SourceSnapshot = source_control::Snapshot;
+using SourceSnapshotState = source_control::State;
+} // namespace dh
