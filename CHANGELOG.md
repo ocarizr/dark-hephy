@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.1
+
+### Changed
+
+- Build the same native domains from a shared MSBuild inventory on Windows, Linux and macOS. Health checks verify evaluated membership and dependencies, inspect built static archives and compile public headers independently.
+
 ## 0.6.0
 
 Milestone 6 qualifies Unreal Engine 5.9.0 workflows for Windows x64 build workers, QA package delivery, and precompiled Editor delivery through UnrealGameSync. See the [acceptance matrix](https://github.com/ocarizr/dark-hephy/blob/main/docs/milestone-6-acceptance.md) for versions, exercised environments, and evidence.

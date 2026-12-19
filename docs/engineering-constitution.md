@@ -6,7 +6,7 @@ Milestone 7 targets 0.7.0. These decisions govern the refactor from the [0.6.0 a
 
 Use domain-driven design and ports and adapters inside one native CLI process. Give each independently owned domain or production adapter a C++20 static library in [DarkHephy.sln](../DarkHephy.sln) and an owning native MSTest project. Use header-only targets where a contract has no implementation. Keep closely related responsibilities in focused implementation files in the same library. Extract a library when it has its own policy or independently testable boundary. Keep control flow explicit and use the domain's vocabulary at its public boundary.
 
-The Visual Studio solution with MSVC v145 is authoritative for Windows. Keep MSBuild on every supported host, using the native Clang toolchain through [build/native.proj](../build/native.proj) for Linux and macOS. ENG-03 will establish shared source, target and dependency inventory, with explicit platform-specific source sets and parity checks. Use MSBuild directly and keep CMake outside the build. CLI host support and live engine qualification remain separate claims.
+The Visual Studio solution with MSVC v145 is authoritative for Windows. Keep MSBuild on every supported host, using the native Clang toolchain through [build/native.proj](../build/native.proj) for Linux and macOS. Both entry points consume the shared MSBuild inventory, with explicit platform-specific source sets and parity checks. Use MSBuild directly and keep CMake outside the build. CLI host support and live engine qualification remain separate claims.
 
 ## 2. Put policy behind typed contracts
 

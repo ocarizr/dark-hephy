@@ -1,4 +1,4 @@
-<Project DefaultTargets="Build">
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup>
     <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
     <Compiler Condition="'$(Compiler)' == ''">clang++</Compiler>
@@ -7,21 +7,67 @@
     <Host Condition="$([MSBuild]::IsOSPlatform('Linux'))">linux</Host>
     <Host Condition="$([MSBuild]::IsOSPlatform('OSX'))">macos</Host>
     <OutputDir>$(MSBuildProjectDirectory)/../out/$(Host)/$(Configuration)</OutputDir>
+    <ArchiveDir>$(OutputDir)/archives</ArchiveDir>
+    <ObjectDir>$(OutputDir)/objects</ObjectDir>
     <Flags Condition="'$(Sanitize)' == 'true'">$(Flags) -fsanitize=address -fno-omit-frame-pointer</Flags>
     <Options>-std=c++20 -Wall -Wextra -Werror $(Flags)</Options>
   </PropertyGroup>
+
+  <Import Project="native-inventory.props" />
+  <Import Project="native-objects.props" />
+  <Import Project="native-link.targets" />
+
   <ItemGroup>
-    <Domain Include="language;workflow;unreal;unreal_environment;unreal_package;provisioning;artifacts;dependency_inspection;environment;build;content_policy" />
-    <!-- Target discovery calls back into the adapter for tool paths. Archive them together. -->
-    <UnrealSource Include="unreal_build;unreal_targets;unreal_target_metadata;unreal_source_setup;perforce_source" />
-    <Source Include="@(Domain);@(UnrealSource)" />
+    <BuildTarget Include="@(NativeTarget->WithMetadataValue('Host', ''))" />
+    <BuildTarget Include="@(NativeTarget->WithMetadataValue('Host', '$(Host)'))" Condition="'$(Host)' != ''" />
+    <HostSource Include="@(NativeSource->WithMetadataValue('Host', ''));@(NativeSource->WithMetadataValue('Host', '$(Host)'))" Condition="'$(Host)' != ''" />
+    <HostHeader Include="@(NativeHeader->WithMetadataValue('Host', ''));@(NativeHeader->WithMetadataValue('Host', '$(Host)'))" Condition="'$(Host)' != ''" />
+    <HostEdge Include="@(NativeEdge->WithMetadataValue('Host', ''));@(NativeEdge->WithMetadataValue('Host', '$(Host)'))" Condition="'$(Host)' != ''" />
   </ItemGroup>
-  <Target Name="Build">
-    <Error Condition="'$(Host)' == '' or '$(Flags)' == ''" Text="Use Debug or Release on Linux/macOS, or DarkHephy.sln on Windows." />
-    <MakeDir Directories="$(OutputDir)" />
-    <Exec Command="&quot;$(Compiler)&quot; $(Options) -c ../src/%(Source.Identity).cpp -o &quot;$(OutputDir)/%(Source.Identity).o&quot;" />
-    <Exec Command="ar rcs &quot;$(OutputDir)/lib%(Domain.Identity).a&quot; &quot;$(OutputDir)/%(Domain.Identity).o&quot;" />
-    <Exec Command="ar rcs &quot;$(OutputDir)/libunreal.a&quot; @(UnrealSource->'&quot;$(OutputDir)/%(Identity).o&quot;', ' ')" />
-    <Exec Command="&quot;$(Compiler)&quot; $(Options) ../src/main.cpp @(Domain->'&quot;$(OutputDir)/lib%(Identity).a&quot;', ' ') -o &quot;$(OutputDir)/darkhephy&quot;" />
+
+  <Target Name="Plan">
+    <Error Condition="'$(Host)' == '' or ('$(Configuration)' != 'Debug' and '$(Configuration)' != 'Release')" Text="Use Debug or Release on Linux/macOS, or DarkHephy.sln on Windows." />
+    <ItemGroup>
+      <InactiveTarget Include="@(NativeTarget)" Exclude="@(BuildTarget)" />
+      <InactiveTarget Update="@(InactiveTarget)">
+        <Owner>%(Identity)</Owner>
+      </InactiveTarget>
+      <BuildSource Include="@(HostSource)" />
+      <BuildSource Remove="@(InactiveTarget)" MatchOnMetadata="Owner" />
+      <BuildHeader Include="@(HostHeader)" />
+      <BuildHeader Remove="@(InactiveTarget)" MatchOnMetadata="Owner" />
+      <BuildEdge Include="@(HostEdge)" />
+      <BuildEdge Remove="@(InactiveTarget)" MatchOnMetadata="Owner" />
+      <Archive Include="@(BuildTarget->WithMetadataValue('Kind', 'StaticLibrary'))" />
+    </ItemGroup>
+    <OrderArchives Targets="@(BuildTarget)" Edges="@(BuildEdge)" Entry="darkhephy">
+      <Output TaskParameter="Archives" ItemName="LinkArchive" />
+    </OrderArchives>
+  </Target>
+
+  <Target Name="Compile" DependsOnTargets="Plan">
+    <RemoveDir Directories="$(ObjectDir);$(ArchiveDir)" />
+    <MakeDir Directories="$(ObjectDir);$(ArchiveDir)" />
+    <Exec Command="&quot;$(Compiler)&quot; $(Options) -c &quot;%(BuildSource.Identity)&quot; -o &quot;$(ObjectDir)/%(BuildSource.ObjectStem).o&quot;" />
+  </Target>
+
+  <Target Name="CreateArchives" DependsOnTargets="Compile" Outputs="%(Archive.Identity)">
+    <PropertyGroup>
+      <ArchiveOwner>%(Archive.Identity)</ArchiveOwner>
+    </PropertyGroup>
+    <ItemGroup>
+      <ArchiveSource Include="@(BuildSource->WithMetadataValue('Owner', '$(ArchiveOwner)'))" />
+    </ItemGroup>
+    <Exec Command="ar rcs &quot;$(ArchiveDir)/lib%(Archive.Identity).a&quot; @(ArchiveSource->'&quot;$(ObjectDir)/%(ObjectStem).o&quot;', ' ')" />
+    <ItemGroup>
+      <ArchiveSource Remove="@(ArchiveSource)" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="Build" DependsOnTargets="CreateArchives">
+    <ItemGroup>
+      <EntrySource Include="@(BuildSource->WithMetadataValue('Owner', 'darkhephy'))" />
+    </ItemGroup>
+    <Exec Command="&quot;$(Compiler)&quot; $(Options) @(EntrySource->'&quot;$(ObjectDir)/%(ObjectStem).o&quot;', ' ') @(LinkArchive->'&quot;$(ArchiveDir)/lib%(Identity).a&quot;', ' ') -o &quot;$(OutputDir)/darkhephy&quot;" />
   </Target>
 </Project>

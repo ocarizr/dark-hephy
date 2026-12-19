@@ -1,0 +1,172 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <NativeKind_artifacts>StaticLibrary</NativeKind_artifacts>
+    <NativeGuid_artifacts>{670D0A84-F70C-4538-8279-7BE71EB83207}</NativeGuid_artifacts>
+    <NativeKind_artifacts_test>DynamicLibrary</NativeKind_artifacts_test>
+    <NativeGuid_artifacts_test>{670D0A84-F70C-4538-8279-7BE71EB83208}</NativeGuid_artifacts_test>
+    <NativeKind_build_specification>StaticLibrary</NativeKind_build_specification>
+    <NativeGuid_build_specification>{670D0A84-F70C-4538-8279-7BE71EB83215}</NativeGuid_build_specification>
+    <NativeKind_build_test>DynamicLibrary</NativeKind_build_test>
+    <NativeGuid_build_test>{670D0A84-F70C-4538-8279-7BE71EB83216}</NativeGuid_build_test>
+    <NativeKind_content_policy>StaticLibrary</NativeKind_content_policy>
+    <NativeGuid_content_policy>{670D0A84-F70C-4538-8279-7BE71EB83217}</NativeGuid_content_policy>
+    <NativeKind_content_policy_test>DynamicLibrary</NativeKind_content_policy_test>
+    <NativeGuid_content_policy_test>{670D0A84-F70C-4538-8279-7BE71EB83218}</NativeGuid_content_policy_test>
+    <NativeKind_darkhephy>Application</NativeKind_darkhephy>
+    <NativeGuid_darkhephy>{52205C77-4947-471D-B54E-90D3D4A34982}</NativeGuid_darkhephy>
+    <NativeKind_environment>StaticLibrary</NativeKind_environment>
+    <NativeGuid_environment>{670D0A84-F70C-4538-8279-7BE71EB83209}</NativeGuid_environment>
+    <NativeKind_environment_test>DynamicLibrary</NativeKind_environment_test>
+    <NativeGuid_environment_test>{670D0A84-F70C-4538-8279-7BE71EB83210}</NativeGuid_environment_test>
+    <NativeKind_language>StaticLibrary</NativeKind_language>
+    <NativeGuid_language>{670D0A84-F70C-4538-8279-7BE71EB83201}</NativeGuid_language>
+    <NativeKind_language_test>DynamicLibrary</NativeKind_language_test>
+    <NativeGuid_language_test>{670D0A84-F70C-4538-8279-7BE71EB83204}</NativeGuid_language_test>
+    <NativeKind_models>Utility</NativeKind_models>
+    <NativeGuid_models>{1A5D4061-0107-4A72-8407-8739419B5E57}</NativeGuid_models>
+    <NativeKind_platform_contracts>Utility</NativeKind_platform_contracts>
+    <NativeGuid_platform_contracts>{39DE689B-FE21-4E49-A869-23B493E5238E}</NativeGuid_platform_contracts>
+    <NativeKind_provisioning>StaticLibrary</NativeKind_provisioning>
+    <NativeGuid_provisioning>{670D0A84-F70C-4538-8279-7BE71EB83211}</NativeGuid_provisioning>
+    <NativeKind_provisioning_fixture>Application</NativeKind_provisioning_fixture>
+    <NativeGuid_provisioning_fixture>{670D0A84-F70C-4538-8279-7BE71EB83213}</NativeGuid_provisioning_fixture>
+    <NativeKind_provisioning_test>DynamicLibrary</NativeKind_provisioning_test>
+    <NativeGuid_provisioning_test>{670D0A84-F70C-4538-8279-7BE71EB83212}</NativeGuid_provisioning_test>
+    <NativeKind_provisioning_worker_fixture>Application</NativeKind_provisioning_worker_fixture>
+    <NativeGuid_provisioning_worker_fixture>{670D0A84-F70C-4538-8279-7BE71EB83214}</NativeGuid_provisioning_worker_fixture>
+    <NativeKind_unreal>StaticLibrary</NativeKind_unreal>
+    <NativeGuid_unreal>{670D0A84-F70C-4538-8279-7BE71EB83203}</NativeGuid_unreal>
+    <NativeKind_unreal_test>DynamicLibrary</NativeKind_unreal_test>
+    <NativeGuid_unreal_test>{670D0A84-F70C-4538-8279-7BE71EB83206}</NativeGuid_unreal_test>
+    <NativeKind_workflow>StaticLibrary</NativeKind_workflow>
+    <NativeGuid_workflow>{670D0A84-F70C-4538-8279-7BE71EB83202}</NativeGuid_workflow>
+    <NativeKind_workflow_test>DynamicLibrary</NativeKind_workflow_test>
+    <NativeGuid_workflow_test>{670D0A84-F70C-4538-8279-7BE71EB83205}</NativeGuid_workflow_test>
+  </PropertyGroup>
+  <ItemGroup>
+    <NativeTarget Include="artifacts" Kind="$(NativeKind_artifacts)" Guid="$(NativeGuid_artifacts)" />
+    <NativeTarget Include="artifacts_test" Kind="$(NativeKind_artifacts_test)" Guid="$(NativeGuid_artifacts_test)" Host="windows-x64" Reason="MSTest or its Windows provisioning executable fixture" />
+    <NativeTarget Include="build_specification" Kind="$(NativeKind_build_specification)" Guid="$(NativeGuid_build_specification)" />
+    <NativeTarget Include="build_test" Kind="$(NativeKind_build_test)" Guid="$(NativeGuid_build_test)" Host="windows-x64" Reason="MSTest or its Windows provisioning executable fixture" />
+    <NativeTarget Include="content_policy" Kind="$(NativeKind_content_policy)" Guid="$(NativeGuid_content_policy)" />
+    <NativeTarget Include="content_policy_test" Kind="$(NativeKind_content_policy_test)" Guid="$(NativeGuid_content_policy_test)" Host="windows-x64" Reason="MSTest or its Windows provisioning executable fixture" />
+    <NativeTarget Include="darkhephy" Kind="$(NativeKind_darkhephy)" Guid="$(NativeGuid_darkhephy)" />
+    <NativeTarget Include="environment" Kind="$(NativeKind_environment)" Guid="$(NativeGuid_environment)" />
+    <NativeTarget Include="environment_test" Kind="$(NativeKind_environment_test)" Guid="$(NativeGuid_environment_test)" Host="windows-x64" Reason="MSTest or its Windows provisioning executable fixture" />
+    <NativeTarget Include="language" Kind="$(NativeKind_language)" Guid="$(NativeGuid_language)" />
+    <NativeTarget Include="language_test" Kind="$(NativeKind_language_test)" Guid="$(NativeGuid_language_test)" Host="windows-x64" Reason="MSTest or its Windows provisioning executable fixture" />
+    <NativeTarget Include="models" Kind="$(NativeKind_models)" Guid="$(NativeGuid_models)" />
+    <NativeTarget Include="platform_contracts" Kind="$(NativeKind_platform_contracts)" Guid="$(NativeGuid_platform_contracts)" />
+    <NativeTarget Include="provisioning" Kind="$(NativeKind_provisioning)" Guid="$(NativeGuid_provisioning)" />
+    <NativeTarget Include="provisioning_fixture" Kind="$(NativeKind_provisioning_fixture)" Guid="$(NativeGuid_provisioning_fixture)" Host="windows-x64" Reason="MSTest or its Windows provisioning executable fixture" />
+    <NativeTarget Include="provisioning_test" Kind="$(NativeKind_provisioning_test)" Guid="$(NativeGuid_provisioning_test)" Host="windows-x64" Reason="MSTest or its Windows provisioning executable fixture" />
+    <NativeTarget Include="provisioning_worker_fixture" Kind="$(NativeKind_provisioning_worker_fixture)" Guid="$(NativeGuid_provisioning_worker_fixture)" Host="windows-x64" Reason="MSTest or its Windows provisioning executable fixture" />
+    <NativeTarget Include="unreal" Kind="$(NativeKind_unreal)" Guid="$(NativeGuid_unreal)" />
+    <NativeTarget Include="unreal_test" Kind="$(NativeKind_unreal_test)" Guid="$(NativeGuid_unreal_test)" Host="windows-x64" Reason="MSTest or its Windows provisioning executable fixture" />
+    <NativeTarget Include="workflow" Kind="$(NativeKind_workflow)" Guid="$(NativeGuid_workflow)" />
+    <NativeTarget Include="workflow_test" Kind="$(NativeKind_workflow_test)" Guid="$(NativeGuid_workflow_test)" Host="windows-x64" Reason="MSTest or its Windows provisioning executable fixture" />
+  </ItemGroup>
+  <ItemGroup>
+    <NativeSource Include="../src/artifacts.cpp" Owner="artifacts" />
+    <NativeSource Include="../tests/artifacts_test.cpp" Owner="artifacts_test" />
+    <NativeSource Include="../src/build.cpp" Owner="build_specification" />
+    <NativeSource Include="../tests/build_test.cpp" Owner="build_test" />
+    <NativeSource Include="../src/content_policy.cpp" Owner="content_policy" />
+    <NativeSource Include="../tests/content_policy_test.cpp" Owner="content_policy_test" />
+    <NativeSource Include="../src/main.cpp" Owner="darkhephy" />
+    <NativeSource Include="../src/dependency_inspection.cpp" Owner="environment" />
+    <NativeSource Include="../src/environment.cpp" Owner="environment" />
+    <NativeSource Include="../tests/environment_test.cpp" Owner="environment_test" />
+    <NativeSource Include="../src/language.cpp" Owner="language" />
+    <NativeSource Include="../tests/language_test.cpp" Owner="language_test" />
+    <NativeSource Include="../src/provisioning.cpp" Owner="provisioning" />
+    <NativeSource Include="../src/provisioning_archive_windows.cpp" Owner="provisioning" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
+    <NativeSource Include="../src/provisioning_installer_windows.cpp" Owner="provisioning" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
+    <NativeSource Include="../src/provisioning_machine_windows.cpp" Owner="provisioning" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
+    <NativeSource Include="../src/provisioning_windows.cpp" Owner="provisioning" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
+    <NativeSource Include="../tests/provisioning_fixture.cpp" Owner="provisioning_fixture" />
+    <NativeSource Include="../tests/provisioning_test.cpp" Owner="provisioning_test" />
+    <NativeSource Include="../tests/provisioning_worker_fixture.cpp" Owner="provisioning_worker_fixture" />
+    <NativeSource Include="../src/perforce_source.cpp" Owner="unreal" />
+    <NativeSource Include="../src/unreal.cpp" Owner="unreal" />
+    <NativeSource Include="../src/unreal_build.cpp" Owner="unreal" />
+    <NativeSource Include="../src/unreal_editor_bundle_windows.cpp" Owner="unreal" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
+    <NativeSource Include="../src/unreal_environment.cpp" Owner="unreal" />
+    <NativeSource Include="../src/unreal_environment_windows.cpp" Owner="unreal" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
+    <NativeSource Include="../src/unreal_package.cpp" Owner="unreal" />
+    <NativeSource Include="../src/unreal_package_windows.cpp" Owner="unreal" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
+    <NativeSource Include="../src/unreal_source_setup.cpp" Owner="unreal" />
+    <NativeSource Include="../src/unreal_target_metadata.cpp" Owner="unreal" />
+    <NativeSource Include="../src/unreal_targets.cpp" Owner="unreal" />
+    <NativeSource Include="../tests/unreal_environment_test.cpp" Owner="unreal_test" />
+    <NativeSource Include="../tests/unreal_targets_test.cpp" Owner="unreal_test" />
+    <NativeSource Include="../tests/unreal_test.cpp" Owner="unreal_test" />
+    <NativeSource Include="../src/workflow.cpp" Owner="workflow" />
+    <NativeSource Include="../tests/workflow_test.cpp" Owner="workflow_test" />
+  </ItemGroup>
+  <ItemGroup>
+    <NativeHeader Include="../src/artifact_options.hpp" Owner="artifacts" Public="true" />
+    <NativeHeader Include="../src/artifacts.hpp" Owner="artifacts" Public="true" />
+    <NativeHeader Include="../src/build.hpp" Owner="build_specification" Public="true" />
+    <NativeHeader Include="../src/content_policy.hpp" Owner="content_policy" Public="true" />
+    <NativeHeader Include="../src/cli_publication.hpp" Owner="darkhephy" />
+    <NativeHeader Include="../src/cli_secret.hpp" Owner="darkhephy" />
+    <NativeHeader Include="../src/dependency_inspection.hpp" Owner="environment" Public="true" />
+    <NativeHeader Include="../src/environment.hpp" Owner="environment" Public="true" />
+    <NativeHeader Include="../src/language.hpp" Owner="language" Public="true" />
+    <NativeHeader Include="../src/host_target.hpp" Owner="models" Public="true" />
+    <NativeHeader Include="../src/model.hpp" Owner="models" Public="true" />
+    <NativeHeader Include="../src/version.hpp" Owner="models" Public="true" />
+    <NativeHeader Include="../src/paths.hpp" Owner="platform_contracts" Public="true" />
+    <NativeHeader Include="../src/provisioning.hpp" Owner="provisioning" Public="true" />
+    <NativeHeader Include="../src/provisioning_detail.hpp" Owner="provisioning" />
+    <NativeHeader Include="../src/provisioning_types.hpp" Owner="provisioning" Public="true" />
+    <NativeHeader Include="../src/perforce_source.hpp" Owner="unreal" Public="true" />
+    <NativeHeader Include="../src/unreal.hpp" Owner="unreal" Public="true" />
+    <NativeHeader Include="../src/unreal_detail.hpp" Owner="unreal" />
+    <NativeHeader Include="../src/unreal_environment.hpp" Owner="unreal" Public="true" />
+    <NativeHeader Include="../src/unreal_package.hpp" Owner="unreal" Public="true" />
+    <NativeHeader Include="../src/unreal_target_metadata.hpp" Owner="unreal" />
+    <NativeHeader Include="../src/unreal_targets.hpp" Owner="unreal" Public="true" />
+    <NativeHeader Include="../src/workflow.hpp" Owner="workflow" Public="true" />
+  </ItemGroup>
+  <ItemGroup>
+    <NativeEdge Include="build_specification.vcxproj" Owner="artifacts" Project="$(NativeGuid_build_specification)" />
+    <NativeEdge Include="artifacts.vcxproj" Owner="artifacts_test" Project="$(NativeGuid_artifacts)" />
+    <NativeEdge Include="language.vcxproj" Owner="artifacts_test" Project="$(NativeGuid_language)" />
+    <NativeEdge Include="unreal.vcxproj" Owner="artifacts_test" Project="$(NativeGuid_unreal)" />
+    <NativeEdge Include="workflow.vcxproj" Owner="artifacts_test" Project="$(NativeGuid_workflow)" />
+    <NativeEdge Include="build_specification.vcxproj" Owner="build_test" Project="$(NativeGuid_build_specification)" />
+    <NativeEdge Include="content_policy.vcxproj" Owner="content_policy_test" Project="$(NativeGuid_content_policy)" />
+    <NativeEdge Include="artifacts.vcxproj" Owner="darkhephy" Project="$(NativeGuid_artifacts)" />
+    <NativeEdge Include="content_policy.vcxproj" Owner="darkhephy" Project="$(NativeGuid_content_policy)" />
+    <NativeEdge Include="language.vcxproj" Owner="darkhephy" Project="$(NativeGuid_language)" />
+    <NativeEdge Include="provisioning.vcxproj" Owner="darkhephy" Project="$(NativeGuid_provisioning)" />
+    <NativeEdge Include="unreal.vcxproj" Owner="darkhephy" Project="$(NativeGuid_unreal)" />
+    <NativeEdge Include="workflow.vcxproj" Owner="darkhephy" Project="$(NativeGuid_workflow)" />
+    <NativeEdge Include="environment.vcxproj" Owner="environment_test" Project="$(NativeGuid_environment)" />
+    <NativeEdge Include="build_specification.vcxproj" Owner="language" Project="$(NativeGuid_build_specification)" />
+    <NativeEdge Include="content_policy.vcxproj" Owner="language" Project="$(NativeGuid_content_policy)" />
+    <NativeEdge Include="environment.vcxproj" Owner="language" Project="$(NativeGuid_environment)" />
+    <NativeEdge Include="language.vcxproj" Owner="language_test" Project="$(NativeGuid_language)" />
+    <NativeEdge Include="artifacts.vcxproj" Owner="provisioning" Project="$(NativeGuid_artifacts)" />
+    <NativeEdge Include="environment.vcxproj" Owner="provisioning" Project="$(NativeGuid_environment)" />
+    <NativeEdge Include="provisioning.vcxproj" Owner="provisioning_test" Project="$(NativeGuid_provisioning)" />
+    <NativeEdge Include="provisioning_fixture.vcxproj" Owner="provisioning_test" Project="$(NativeGuid_provisioning_fixture)" LinkLibraryDependencies="false" />
+    <NativeEdge Include="provisioning_worker_fixture.vcxproj" Owner="provisioning_test" Project="$(NativeGuid_provisioning_worker_fixture)" LinkLibraryDependencies="false" />
+    <NativeEdge Include="provisioning.vcxproj" Owner="provisioning_worker_fixture" Project="$(NativeGuid_provisioning)" />
+    <NativeEdge Include="artifacts.vcxproj" Owner="unreal" Project="$(NativeGuid_artifacts)" />
+    <NativeEdge Include="build_specification.vcxproj" Owner="unreal" Project="$(NativeGuid_build_specification)" />
+    <NativeEdge Include="content_policy.vcxproj" Owner="unreal" Project="$(NativeGuid_content_policy)" />
+    <NativeEdge Include="environment.vcxproj" Owner="unreal" Project="$(NativeGuid_environment)" />
+    <NativeEdge Include="artifacts.vcxproj" Owner="unreal_test" Project="$(NativeGuid_artifacts)" />
+    <NativeEdge Include="language.vcxproj" Owner="unreal_test" Project="$(NativeGuid_language)" />
+    <NativeEdge Include="unreal.vcxproj" Owner="unreal_test" Project="$(NativeGuid_unreal)" />
+    <NativeEdge Include="workflow.vcxproj" Owner="unreal_test" Project="$(NativeGuid_workflow)" />
+    <NativeEdge Include="artifacts.vcxproj" Owner="workflow" Project="$(NativeGuid_artifacts)" />
+    <NativeEdge Include="build_specification.vcxproj" Owner="workflow" Project="$(NativeGuid_build_specification)" />
+    <NativeEdge Include="environment.vcxproj" Owner="workflow" Project="$(NativeGuid_environment)" />
+    <NativeEdge Include="language.vcxproj" Owner="workflow_test" Project="$(NativeGuid_language)" />
+    <NativeEdge Include="workflow.vcxproj" Owner="workflow_test" Project="$(NativeGuid_workflow)" />
+  </ItemGroup>
+</Project>

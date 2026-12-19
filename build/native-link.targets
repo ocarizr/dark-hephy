@@ -1,0 +1,52 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <UsingTask TaskName="OrderArchives" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Targets ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <Edges ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <Entry ParameterType="System.String" Required="true" />
+      <Archives ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.Collections.Generic" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Linq" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var byName = Targets.ToDictionary(target => target.ItemSpec);
+        var dependencies = Edges.ToLookup(edge => edge.GetMetadata("Owner"),
+                                          edge => Path.GetFileNameWithoutExtension(edge.ItemSpec));
+        var pending = new HashSet<string>();
+        var visited = new HashSet<string>();
+        var order = new List<ITaskItem>();
+
+        void Visit(string name)
+        {
+            if (visited.Contains(name))
+            {
+                return;
+            }
+
+            if (!byName.TryGetValue(name, out var target) || !pending.Add(name))
+            {
+                throw new InvalidOperationException($"Missing or cyclic native dependency: {name}");
+            }
+
+            foreach (var dependency in dependencies[name])
+            {
+                Visit(dependency);
+            }
+
+            pending.Remove(name);
+            visited.Add(name);
+            if (target.GetMetadata("Kind") == "StaticLibrary")
+            {
+                order.Add(target);
+            }
+        }
+
+        Visit(Entry);
+        order.Reverse();
+        Archives = order.ToArray();
+      ]]></Code>
+    </Task>
+  </UsingTask>
+</Project>

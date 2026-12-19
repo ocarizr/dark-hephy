@@ -1,0 +1,17 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="native-objects.props" />
+  <ItemGroup>
+    <ClCompile Include="@(NativeSource->WithMetadataValue('Owner', '$(MSBuildProjectName)'))" />
+    <ClCompile Update="@(ClCompile)">
+      <ObjectFileName>$(IntDir)%(ObjectStem).obj</ObjectFileName>
+    </ClCompile>
+    <ClInclude Include="@(NativeHeader->WithMetadataValue('Owner', '$(MSBuildProjectName)'))" />
+    <ProjectReference Include="@(NativeEdge->WithMetadataValue('Owner', '$(MSBuildProjectName)'))" />
+  </ItemGroup>
+  <ItemDefinitionGroup Condition="'$(NativeKind)' == 'StaticLibrary'">
+    <!-- LIB recreates the archive from the current inputs even when a source was removed. -->
+    <Lib>
+      <MinimalRebuildFromTracking>false</MinimalRebuildFromTracking>
+    </Lib>
+  </ItemDefinitionGroup>
+</Project>

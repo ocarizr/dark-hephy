@@ -81,15 +81,16 @@ The checker resolves local and canonical internal includes, catches unowned or u
 internal declarations, rejects relative escapes, private crossings and public-to-private
 includes, and checks direct edges against the matrix. It reports edges participating in
 cross-domain include cycles and physical or cross-domain project-reference cycles.
-It reads literal reference declarations in tracked MSBuild XML, including nested projects, and
-reports cross-owner source membership and the current Unix Unreal archive grouping. Native
+It reads literal reference declarations in tracked MSBuild XML, including nested projects,
+and checks ownership and direct dependencies in the shared inventory against the same policy.
+Native
 headers, OS identifiers and concrete-provider identifiers are checked against explicit
 inventories. Conditional includes are checked without choosing a host.
 
 Review compiled include visibility, transitive reliance, new SDK or provider identifiers,
 actual composition wiring, generated references, external headers, and MSBuild conditions,
 imports, evaluated link commands and archive parity. The syntax check has no compiler's name
-resolution or evaluated build graph. ENG-03 owns build inventory and host parity. The checker
+resolution or evaluated build graph. The native matrix checks the evaluated build inventory and physical archives on each supported host. The checker
 does not establish Natvis behavior, characterize the CLI, or run live qualification.
 
 ## Debt review

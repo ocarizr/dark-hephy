@@ -9,6 +9,7 @@ import re
 from xml.parsers import expat
 from xml.etree import ElementTree
 
+from native_inventory import INVENTORY
 from engineering_metrics import CPP_SUFFIXES, CPP, cpp_source, tree_root, walk
 from engineering_policy import Finding, Rule
 
@@ -52,6 +53,11 @@ PROVIDER_NAMES = set(
     PosixPlatform
 """.split()
 )
+SHARED_PROJECTIONS = {
+    "@(NativeSource->WithMetadataValue('Owner', '$(MSBuildProjectName)'))",
+    "@(NativeHeader->WithMetadataValue('Owner', '$(MSBuildProjectName)'))",
+    "@(NativeEdge->WithMetadataValue('Owner', '$(MSBuildProjectName)'))",
+}
 XML_SUFFIXES = {".vcxproj", ".proj", ".props", ".targets"}
 
 
@@ -378,49 +384,33 @@ def project_membership(path, items, projects, sources):
                         target,
                         detail=f"{project.owner} contains {owner.owner} source",
                     )
-        elif path == "build/native.proj" and kind == "UnrealSource":
-            for entry in include.split(";"):
-                target = f"src/{entry}.cpp"
-                owner = sources.get(target)
-                if not owner or owner.owner != "unreal":
-                    yield Finding(
-                        Rule.ARCHIVE,
-                        path,
-                        line,
-                        target,
-                        detail="libunreal contains non-Unreal source",
-                    )
 
 
-def unix_archive_links(path, items, sources, policy):
-    """Describe the current native.proj CLI-to-domain archive template."""
+def inventory_project_items(items):
+    kinds = {
+        "NativeSource": "ClCompile",
+        "NativeHeader": "ClInclude",
+        "NativeEdge": "ProjectReference",
+    }
     for kind, attributes, line in items:
-        if kind != "Domain":
+        if kind in kinds:
+            owner = attributes.get("Owner", "")
+            yield f"build/{owner}.vcxproj", (kinds[kind], attributes, line)
+
+
+def build_project_items(path, items):
+    if path == INVENTORY:
+        yield from inventory_project_items(items)
+        return
+
+    for kind, attributes, line in items:
+        if (
+            path == "build/native-visual-studio.props"
+            and attributes.get("Include") in SHARED_PROJECTIONS
+        ):
             continue
 
-        for name in attributes.get("Include", "").split(";"):
-            target_path = f"src/{name}.cpp"
-            target = sources.get(target_path)
-            if target is None:
-                yield Finding(
-                    Rule.UNRESOLVED,
-                    path,
-                    line,
-                    target_path,
-                    detail="Unix archive needs a literal owned source",
-                )
-                continue
-
-            if not allowed(
-                Surface("cli", PRIVATE), Surface(target.owner, PUBLIC), policy
-            ):
-                yield Finding(
-                    Rule.REFERENCE,
-                    path,
-                    line,
-                    target_path,
-                    detail=f"Unix main links {target.owner} archive",
-                )
+        yield path, (kind, attributes, line)
 
 
 def escapes_visibility(target, project):
@@ -549,6 +539,7 @@ def architecture(files, policy):
         collect(includes(path, root, surface, sources, policy), findings, include_edges)
         findings.extend(native_symbols(path, root, surface))
 
+    declarations = defaultdict(list)
     for path, source in files.items():
         if PurePosixPath(path).suffix not in XML_SUFFIXES:
             continue
@@ -558,6 +549,12 @@ def architecture(files, policy):
         except expat.ExpatError as error:
             raise ValueError(f"{path}: invalid MSBuild XML: {error}") from error
 
+        for owner, item in build_project_items(path, items):
+            declarations[owner].append(item)
+
+        findings.extend(project_visibility(path, source, projects.get(path)))
+
+    for path, items in declarations.items():
         references = [
             (line, attributes.get("Include", ""))
             for kind, attributes, line in items
@@ -573,9 +570,6 @@ def architecture(files, policy):
             for edge in resolved
         )
         findings.extend(project_membership(path, items, projects, sources))
-        findings.extend(project_visibility(path, source, projects.get(path)))
-        if path == "build/native.proj":
-            findings.extend(unix_archive_links(path, items, sources, policy))
 
     findings.extend(cycle_findings(include_edges, Rule.INCLUDE_CYCLE))
     project_cycles = list(cycle_findings(project_edges, Rule.PROJECT_CYCLE))

@@ -23,6 +23,36 @@ dotnet msbuild build/native.proj -p:Configuration=Release
 
 The Unix driver invokes `clang++` on its host (Apple Clang on macOS) and accepts `-p:Compiler=/path/to/clang++`. It builds one static archive per domain. Developers can drive these native jobs from Windows through a provisioned Linux or Mac builder. The Windows solution currently builds the Windows executable. No project-generation phase is required. [Microsoft C++ toolchain support](https://learn.microsoft.com/en-us/cpp/build/clang-support-msbuild) · [Apple command-line tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/)
 
+## Shared MSBuild inventory
+
+Edit [native-inventory.props](../build/native-inventory.props) when adding or moving a native
+source, header, project or dependency. Each source and header has one owner. Keep the paths
+relative to the build directory. The health check scans src and tests recursively for missing
+and duplicate entries. Add a Visual Studio project shell and register it in the solution when
+adding a Windows target. Mark exported headers with the Public metadata.
+
+Windows uses MSVC project references and Clang uses the same direct edges to order the
+archives at link time. Each compiled production target produces one static archive. The
+current Unreal target keeps its mutually dependent Unreal and Perforce implementation and
+its Windows UGS implementation together. The Milestone 7 ownership tasks retire those
+remaining couplings. Models and platform contracts are header-only projects. The Windows
+implementations and MSTest and provisioning fixtures declare their host and reason in the
+inventory. Header and implementation ownership can be reviewed against the engineering matrix.
+
+Run the following after the Release build from the same host. On Windows use the x64 VS
+Developer PowerShell so the verifier can invoke MSVC and its librarian. For a Debug build add
+the corresponding --configuration option. When overriding the Unix compiler, pass the same
+path to --compiler.
+
+```sh
+python python/build_parity.py --report out/native-parity.json
+python -m pytest python/tests/test_build_parity.py python/tests/test_engineering_quality.py
+```
+
+PR and main health compare the actual MSBuild evaluation with the expected inventory for each
+host, inspect archive member lists and syntax-check each exported header in its own translation
+unit. Reports retain target, header, source, dependency and archive evidence from each runner.
+
 ## Development checks
 
 Start a behavior change with a failing test in the domain that owns it. Use the CLI contract test when the behavior crosses domains. Make the smallest implementation pass, refactor, then run the native MSTest suites and the pytest CLI contracts again. The parser binds operation spellings, the workflow library resolves ordered steps against an adapter's declared capabilities, the Unreal adapter owns tool discovery, native invocations and evidence, the artifact store owns verified publication, and the Provisioning library owns preparation of operator-authorized custom dependencies. The CLI composes those libraries and passes the resolved plan to execution.
