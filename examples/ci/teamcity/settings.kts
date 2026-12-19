@@ -25,6 +25,7 @@ project {
                 scriptContent = "darkhephy run studio_validate --out reports/run"
             }
         }
+        publishArtifacts = PublishMode.ALWAYS
         artifactRules = "reports/** => validation"
     }
     buildType {
@@ -46,10 +47,11 @@ project {
         }
         steps {
             script {
-                name = "Package and publish Harbor Game"
+                name = "Qualify Harbor Game content and publish a verified QA ZIP"
                 scriptContent = "powershell.exe -NoProfile -NonInteractive -File ./typed-qa/Invoke-HarborQa.ps1"
             }
         }
+        publishArtifacts = PublishMode.ALWAYS
         artifactRules = "reports/typed-qa/*.json => harbor-qa\nreports/typed-qa/*.log => harbor-qa"
     }
 }

@@ -1,5 +1,7 @@
 # Publish UnrealGameSync products to Perforce
 
+Use the [CI producer and publisher handoff](ci.md#separate-source-and-artist-delivery-jobs) to preserve verified evidence between job identities. The [Milestone 6 acceptance matrix](milestone-6-acceptance.md) records independent archive readback, a stock UGS install, and separate Editor and application version changes.
+
 The [Editor publication pipeline](../examples/ci/p4-qualification/PublishEditor.dh) adds publication to the existing Windows Development Editor bundle. The ZIP filename must match the bundle name. The publisher starts its description with `[CL <editor code CL>]` so UGS can correlate the ZIP with compatible source. The project's verified source changelist and the resulting Perforce submit changelist remain separate.
 
 The [UGS application pipeline](../examples/ci/p4-qualification/UgsUpdates.dh) has its own source qualification and build. It needs no game project. The store path is the launcher depot base. Select `live` for `Release.zip` or `preview` for `UnstableRelease.zip`. Use separate publisher rights for the matching live and preview archives. An existing publisher and client can be reused for other reviewed ZIPs when the operator grants and Perforce mapping permit the selected exact path. The same pipeline can export a verified ZIP without publishing by omitting the publish step.

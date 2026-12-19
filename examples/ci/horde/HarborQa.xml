@@ -10,6 +10,7 @@
           Description="Operator-selected synced workspace when separate from the graph engine" />
   <EnvVar Name="SystemRoot" />
   <Agent Name="Harbor QA Agent" Type="DarkHephyWin">
+    <!-- The agent finalizer retains reports/typed-qa top-level evidence after success or failure. -->
     <Node Name="DarkHephyHarborQa">
       <Spawn Exe="$(SystemRoot)/System32/WindowsPowerShell/v1.0/powershell.exe"
              WorkingDir="$(QaWorkspace)"
