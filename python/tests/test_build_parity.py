@@ -5,8 +5,13 @@ import sys
 
 import pytest
 
-from build_parity import check_archives, check_coverage, check_projection, object_name
-
+from build_parity import (
+    archive_members,
+    check_archives,
+    check_coverage,
+    check_projection,
+    object_name,
+)
 from native_inventory import Declaration, ROOT, discover, project
 
 WINDOWS = "windows-x64"
@@ -52,6 +57,15 @@ def test_archive_members_use_full_relative_paths():
     assert check_archives(archives, {"libexample.a": members + ["stale.o"]})
     assert check_archives(archives, {"libexample.a": members[:1]})
     assert check_archives(archives, {"libforeign.a": members})
+
+
+@pytest.mark.parametrize("index", ["__.SYMDEF", "__.SYMDEF SORTED"])
+def test_macos_archive_ignores_only_symbol_index(monkeypatch, tmp_path, index):
+    path = tmp_path / "libexample.a"
+    members = [index, "src!example.cpp.o", "stale.o", "__.SYMDEF-extra"]
+    monkeypatch.setattr("build_parity.run", lambda *args: "\n".join(members))
+    assert archive_members(path, "macos") == members[1:]
+    assert archive_members(path, LINUX) == members
 
 
 def test_recursive_discovery_includes_nested_sources(tmp_path):
@@ -117,6 +131,7 @@ def test_native_rebuild_drops_removed_member(tmp_path):
   </ItemGroup>
 </Project>
 """
+    host = "macos" if sys.platform == "darwin" else LINUX
     expected = [object_name(source, ".o") for source in SOURCES]
     for declarations, members in (
         (inventory, expected),
@@ -136,12 +151,9 @@ def test_native_rebuild_drops_removed_member(tmp_path):
         )
         assert result.returncode == 0, result.stdout + result.stderr
         archive = output / "archives" / "libexample.a"
-        assert (
-            subprocess.check_output(["ar", "t", archive], text=True).splitlines()
-            == members
-        )
+        assert archive_members(archive, host) == members
         support = output / "archives" / "libsupport.a"
-        assert subprocess.check_output(
-            ["ar", "t", support], text=True
-        ).splitlines() == [object_name("../src/support.cpp", ".o")]
+        assert archive_members(support, host) == [
+            object_name("../src/support.cpp", ".o")
+        ]
         subprocess.run([output / "darkhephy"], check=True)

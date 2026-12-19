@@ -22,6 +22,7 @@ from native_inventory import (
 )
 
 WINDOWS = "windows-x64"
+MACOS_ARCHIVE_INDEXES = frozenset({"__.SYMDEF", "__.SYMDEF SORTED"})
 HOST_BY_PLATFORM = {"win32": WINDOWS, "linux": "linux", "darwin": "macos"}
 SOLUTION_PROJECT = re.compile(
     r'^Project\("[^"]+"\) = "[^"]+", "(build\\[^"]+\.vcxproj)", "([^"]+)"', re.M
@@ -228,11 +229,10 @@ def check_link_order(linked: list[str], edges: list[tuple]) -> list[str]:
 
 def archive_members(path: Path, host: str) -> list[str]:
     command = ("lib.exe", "/nologo", "/list") if host == WINDOWS else ("ar", "t")
-    return [
-        Path(line.strip()).name
-        for line in run(*command, str(path)).splitlines()
-        if line.strip()
-    ]
+    # Apple ar lists the archive's linker index alongside its object members.
+    indexes = MACOS_ARCHIVE_INDEXES if host == "macos" else ()
+    members = (line.strip() for line in run(*command, str(path)).splitlines())
+    return [Path(member).name for member in members if member and member not in indexes]
 
 
 def verify_outputs(projection, outputs, host):
