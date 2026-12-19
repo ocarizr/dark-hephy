@@ -387,8 +387,9 @@ std::vector<std::string> build_arguments(const UnrealTools &tools, const Resolve
             "-unattended",          "-nop4",       ubt_args};
 }
 
-int compile(const UnrealTools &tools, const ResolvedStep &step, HostTarget host, const fs::path &project,
-            const fs::path &output, const UnrealProcessContext &process)
+engine::CompletedOperation compile(const UnrealTools &tools, const engine::BoundOperation &step,
+                                   HostTarget host, const fs::path &project, const fs::path &output,
+                                   const UnrealProcessContext &process)
 {
     if (!step.build || (step.operation == Operation::Build && !step.build->target))
     {
@@ -440,11 +441,13 @@ int compile(const UnrealTools &tools, const ResolvedStep &step, HostTarget host,
     }
 
     write_report(output, tools, source, build, report);
-    if (build.target && report.outcome == BuildOutcome::EvidenceUnavailable)
+
+    engine::CompletedOperation completed{*report.exit_code, {}, report.error};
+    if (report.evidence)
     {
-        throw std::runtime_error(report.error);
+        completed.product = engine::BuildEvidence{report.evidence->receipt};
     }
 
-    return *report.exit_code;
+    return completed;
 }
 } // namespace dh::unreal_detail

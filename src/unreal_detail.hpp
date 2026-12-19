@@ -22,11 +22,19 @@ std::string_view build_platform_name(HostTarget host);
 std::vector<std::string> build_arguments(const UnrealTools &tools, const ResolvedBuild &build,
                                          HostTarget host, const std::filesystem::path &project,
                                          const std::filesystem::path &manifest);
-int compile(const UnrealTools &tools, const ResolvedStep &step, HostTarget host,
-            const std::filesystem::path &project, const std::filesystem::path &output,
-            const UnrealProcessContext &process);
+engine::CompletedOperation compile(const UnrealTools &tools, const engine::BoundOperation &step,
+                                   HostTarget host, const std::filesystem::path &project,
+                                   const std::filesystem::path &output, const UnrealProcessContext &process);
 std::vector<std::filesystem::path> bundled_dotnet_hosts(const std::filesystem::path &root, HostTarget host);
 using platform::ProcessOutput;
+
+void check_package_variant(const build::BuildSpecification &spec, const ResolvedPackageOptions &options);
+engine::CompletedOperation run_package_variant(const UnrealTools &tools, const ResolvedBuild &variant,
+                                               const ResolvedPackageOptions &options, HostTarget host,
+                                               const std::filesystem::path &project,
+                                               const std::filesystem::path &output,
+                                               const UnrealProcessContext &process);
+engine::CompletedOperation legacy_package_result(int exit_code, const engine::LowerRequest &request);
 
 int launch(const std::filesystem::path &exe, const std::vector<std::string> &args,
            const UnrealProcessContext &context, const std::filesystem::path &log = {},
@@ -38,6 +46,14 @@ std::vector<std::string> package_variant_arguments(const ResolvedBuild &build, H
                                                    const std::filesystem::path &project,
                                                    const std::filesystem::path &stage,
                                                    const std::filesystem::path &archive = {});
+engine::CompletedOperation package_selected(const std::filesystem::path &engine_root, HostTarget target,
+                                            const ResolvedBuild &variant,
+                                            const ResolvedPackageOptions &options,
+                                            const std::filesystem::path &source,
+                                            const std::filesystem::path &output,
+                                            std::optional<artifacts::VerifiedProduct> *verified,
+                                            const UnrealProcessContext &context);
+
 #ifdef _WIN32
 bool ugs_editor_payload_path(const std::filesystem::path &path, const std::filesystem::path &project_dir);
 
@@ -65,10 +81,5 @@ struct NetFxRegistry
 environment::Observation inspect_netfx_sdk(const std::filesystem::path &auto_sdk,
                                            const NetFxRegistry &registry);
 
-int package_selected(const std::filesystem::path &engine_root, HostTarget target,
-                     const ResolvedBuild &variant, const ResolvedPackageOptions &options,
-                     const std::filesystem::path &source, const std::filesystem::path &output,
-                     std::optional<artifacts::VerifiedProduct> *verified,
-                     const UnrealProcessContext &context);
 #endif
 } // namespace dh::unreal_detail

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "environment_identity.hpp"
 #include <compare>
+#include <darkhephy/environment/contracts/observation.hpp>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -36,26 +36,12 @@ std::string version_text(Version version);
 std::string version_text(const VersionConstraint &constraint);
 std::string_view kind_name(RequirementKind kind);
 
-enum class ObservationState
-{
-    present,
-    missing,
-    undetectable
-};
-
 enum class InspectionState
 {
     satisfied,
     missing,
     incompatible,
     undetectable
-};
-
-struct Observation
-{
-    ObservationState state;
-    std::optional<Version> version;
-    std::string detail;
 };
 
 struct Inspection

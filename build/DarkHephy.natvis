@@ -458,4 +458,29 @@
       <Item Name="Children">children</Item>
     </Expand>
   </Type>
+  <Type Name="dh::engine::ProbeResult">
+    <DisplayString>{adapter.provider} ({identity.installation})</DisplayString>
+    <Expand>
+      <Item Name="Capabilities">adapter.capabilities</Item>
+      <Item Name="Blockers">blockers</Item>
+      <Item Name="Requirements">requirements</Item>
+      <Item Name="Build variants">variants</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::engine::LoweredOperation">
+    <DisplayString>{status}, expects {expected}</DisplayString>
+    <Expand>
+      <Item Name="Work">work</Item>
+      <Item Name="Effects">effects</Item>
+      <Item Name="Writable locations">writable</Item>
+      <Item Name="Diagnostic">diagnostic</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::engine::Collection">
+    <DisplayString>{status}</DisplayString>
+    <Expand>
+      <Item Name="Product">product</Item>
+      <Item Name="Diagnostic">diagnostic</Item>
+    </Expand>
+  </Type>
 </AutoVisualizer>

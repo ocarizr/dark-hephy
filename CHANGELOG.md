@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.9
+
+### Changed
+
+- Separate engine description, probing, operation lowering, and evidence collection. Route Unreal operations through typed contracts while preserving existing plans, invocations, and receipts.
+
 ## 0.6.8
 
 ### Changed

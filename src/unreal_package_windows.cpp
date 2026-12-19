@@ -1264,10 +1264,12 @@ class StrictPackageVerification
     }
 };
 
-int package_selected(const fs::path &engine_root, HostTarget target, const ResolvedBuild &variant,
-                     const ResolvedPackageOptions &options, const fs::path &source, const fs::path &output,
-                     std::optional<dh::artifacts::VerifiedProduct> *verified,
-                     const UnrealProcessContext &process)
+engine::CompletedOperation package_selected(const fs::path &engine_root, HostTarget target,
+                                            const ResolvedBuild &variant,
+                                            const ResolvedPackageOptions &options, const fs::path &source,
+                                            const fs::path &output,
+                                            std::optional<dh::artifacts::VerifiedProduct> *verified,
+                                            const UnrealProcessContext &process)
 {
     std::optional<dh::source_control::EngineImport> engine_import;
     const auto *build = selected_package_build(engine_root, target, &engine_import);
@@ -1339,11 +1341,7 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
         {
             dh::require_unreal_game_map(scene.asset_id);
 
-            if (!maps.empty())
-            {
-                maps += '+';
-            }
-
+            maps += maps.empty() ? "" : "+";
             maps += scene.asset_id;
         }
 
@@ -1393,7 +1391,7 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
         errors.emplace_back(e.what());
         evaluate_policy();
         write_report("failed");
-        return 1;
+        return {1, {}, e.what()};
     }
 
     const auto project_name = utf8(source.stem());
@@ -1520,7 +1518,7 @@ int package_selected(const fs::path &engine_root, HostTarget target, const Resol
             qualified_engine.changelist));
     }
 
-    return ok ? 0 : 1;
+    return {0, engine::package_evidence(ok, stage, strict)};
 }
 } // namespace dh::unreal_detail
 #endif

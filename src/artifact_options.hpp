@@ -1,26 +1,10 @@
 #pragma once
 #include <algorithm>
 #include <charconv>
+#include <darkhephy/artifacts/contracts/package_options.hpp>
 #include <map>
 #include <string>
 #include <string_view>
-
-namespace dh
-{
-enum class PackageArchive
-{
-    Zip,
-};
-
-inline constexpr std::string_view zip_archive_format = "zip";
-
-enum class PackageContainer
-{
-    Pak,
-    IoStore,
-    ProjectDefault,
-};
-} // namespace dh
 
 namespace dh::artifacts
 {

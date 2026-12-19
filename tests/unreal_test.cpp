@@ -586,7 +586,7 @@ TEST_CLASS(UnrealTests)
 
     TEST_METHOD(RejectsSelectionBeforeUsingAnyEngineTools)
     {
-        dh::ResolvedStep step{dh::Operation::Package, {dh::Capability::Packaging}};
+        dh::engine::BoundOperation step{dh::Operation::Package};
         step.package.scenes.push_back({"harbor", "/Game/Harbor", {}});
         Assert::ExpectException<std::invalid_argument>(
             [&] { dh::execute({}, step, dh::current_host_target(), {}, {}); });

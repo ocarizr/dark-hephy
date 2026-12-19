@@ -276,9 +276,24 @@ fs::path named_package_receipt(const UnrealTools &tools, const ResolvedBuild &va
     return receipt;
 }
 
-int package_variant(const UnrealTools &tools, const ResolvedBuild &variant,
-                    const ResolvedPackageOptions &options, HostTarget host, const fs::path &project,
-                    const fs::path &output, const UnrealProcessContext &process)
+std::vector<std::string> package_invocation_arguments(const UnrealTools &tools, const ResolvedBuild &variant,
+                                                      HostTarget host, const fs::path &project,
+                                                      const fs::path &output)
+{
+    auto args = unreal_detail::package_variant_arguments(
+        variant, host, project, output / package_stage_directory, output / package_archive_directory);
+    const auto saved = output / uat_saved_directory;
+    const auto logs = output / uat_logs_directory;
+    args.insert(args.begin(), {utf8(tools.automation), "-WaitForUATMutex",
+                               "uebp_LOCAL_ROOT=" + utf8(tools.root), "uebp_EngineSavedFolder=" + utf8(saved),
+                               "uebp_LogFolder=" + utf8(logs), "uebp_FinalLogFolder=" + utf8(logs)});
+    return args;
+}
+
+engine::CompletedOperation package_variant(const UnrealTools &tools, const ResolvedBuild &variant,
+                                           const ResolvedPackageOptions &options, HostTarget host,
+                                           const fs::path &project, const fs::path &output,
+                                           const UnrealProcessContext &process)
 {
     using artifacts::json_string;
     const bool stock_target =
@@ -286,12 +301,9 @@ int package_variant(const UnrealTools &tools, const ResolvedBuild &variant,
         discover_unreal_targets(tools.root, project, host).project_kind == UnrealProjectKind::ContentOnly;
     const auto stage = output / package_stage_directory;
     const auto archive = output / package_archive_directory;
-    auto args = unreal_detail::package_variant_arguments(variant, host, project, stage, archive);
     const auto saved = output / uat_saved_directory;
     const auto logs = output / uat_logs_directory;
-    args.insert(args.begin(), {utf8(tools.automation), "-WaitForUATMutex",
-                               "uebp_LOCAL_ROOT=" + utf8(tools.root), "uebp_EngineSavedFolder=" + utf8(saved),
-                               "uebp_LogFolder=" + utf8(logs), "uebp_FinalLogFolder=" + utf8(logs)});
+    const auto args = package_invocation_arguments(tools, variant, host, project, output);
     validate_unreal_package_output(project, output);
     if (!fs::create_directory(output))
     {
@@ -388,7 +400,7 @@ int package_variant(const UnrealTools &tools, const ResolvedBuild &variant,
     }
 
     report();
-    return complete ? 0 : 1;
+    return {*exit_code, engine::package_evidence(complete, archive, false), evidence_error};
 }
 } // namespace
 
@@ -508,109 +520,25 @@ std::vector<std::string> package_arguments(const std::string &project, const std
                                                     from_utf8(archive));
 }
 
-int execute(const UnrealTools &tools, const ResolvedStep &step, HostTarget target, const fs::path &project,
-            const fs::path &output, std::optional<artifacts::VerifiedProduct> *verified,
-            const UnrealProcessContext &process)
+void unreal_detail::check_package_variant(const build::BuildSpecification &spec,
+                                          const ResolvedPackageOptions &options)
 {
-    if (verified)
-    {
-        verified->reset();
-    }
+    validate_package_variant(spec, options);
+}
 
-    if (step.operation == Operation::Package)
-    {
-        const ResolvedBuild legacy{build::resolve(build::BuildOperation::Package, {}, target)};
-        const auto &variant = step.build ? *step.build : legacy;
-        if (!variant.target && variant.specification != legacy.specification)
-        {
-            throw std::invalid_argument("Unreal package variant needs a qualified target");
-        }
+engine::CompletedOperation unreal_detail::run_package_variant(
+    const UnrealTools &tools, const ResolvedBuild &variant, const ResolvedPackageOptions &options,
+    HostTarget host, const fs::path &project, const fs::path &output, const UnrealProcessContext &process)
+{
+    return package_variant(tools, variant, options, host, project, output, process);
+}
 
-        if (step.package.name)
-        {
-            artifacts::validate_logical_name(*step.package.name);
-        }
-
-        if (step.package.content_policy)
-        {
-            require_content_policy_scenes(*step.package.content_policy, !step.package.scenes.empty());
-        }
-
-        validate_package_variant(variant.specification, step.package);
-        if (!step.package.scenes.empty() || step.package.boot || step.package.strict.value_or(false))
-        {
-#ifdef _WIN32
-            return unreal_detail::package_selected(tools.root, target, variant, step.package, project, output,
-                                                   verified, process);
-#else
-            throw std::invalid_argument(
-                "Unreal selected packaging requires a qualified installation and mode");
-#endif
-        }
-
-        if (variant.target)
-        {
-            return package_variant(tools, variant, step.package, target, project, output, process);
-        }
-    }
-
-    const auto operation = step.operation;
-    if (operation == Operation::Validate)
-    {
-        return launch(tools.editor,
-                      {utf8(project), "-run=DataValidation", "-unattended", "-nop4", "-NullRHI", "-stdout"},
-                      process);
-    }
-
-    if (operation == Operation::BuildEditor || operation == Operation::Build)
-    {
-        return unreal_detail::compile(tools, step, target, project, output, process);
-    }
-
-    if (operation == Operation::Test)
-    {
-        fs::create_directory(output);
-        auto log = output / "automation.log";
-        int status = launch(tools.editor,
-                            {utf8(project), "-ExecCmds=Automation RunFilter Smoke; Quit",
-                             "-ReportExportPath=" + utf8(output), "-abslog=" + utf8(log), "-unattended",
-                             "-nop4", "-NullRHI", "-nosplash"},
-                            process);
-        if (status != 0 || !fs::is_regular_file(output / "index.json"))
-        {
-            return 1;
-        }
-
-        std::ifstream evidence(log);
-        constexpr std::string_view marker = "LogAutomationCommandLine: Display: Running ";
-        std::string line;
-        while (std::getline(evidence, line))
-        {
-            auto start = line.find(marker);
-            if (start != std::string::npos)
-            {
-                unsigned count = 0;
-                auto result =
-                    std::from_chars(line.data() + start + marker.size(), line.data() + line.size(), count);
-                if (result.ec == std::errc{} && count > 0 &&
-                    std::string_view(result.ptr).starts_with(" Automation Tests"))
-                {
-                    return 0;
-                }
-            }
-        }
-
-        return 1;
-    }
-
-    if (operation != Operation::Package)
-    {
-        throw std::logic_error("Unknown Unreal operation");
-    }
-
-    auto args = package_arguments(utf8(project), utf8(output), target);
-    args.insert(args.begin(), utf8(tools.automation));
-    const auto exit_code = launch(tools.dotnet, args, process);
+engine::CompletedOperation unreal_detail::legacy_package_result(int exit_code,
+                                                                const engine::LowerRequest &request)
+{
+    const auto &output = request.output;
+    const auto target = request.host;
+    const auto &step = request.bound;
     const bool succeeded = exit_code == 0 && has_package_files(output);
     if (step.package.name && fs::is_directory(output))
     {
@@ -631,6 +559,12 @@ int execute(const UnrealTools &tools, const ResolvedStep &step, HostTarget targe
         file.close();
     }
 
-    return succeeded ? 0 : 1;
+    engine::CompletedOperation completed{exit_code};
+    if (succeeded)
+    {
+        completed.product = engine::PackageEvidence{output, false};
+    }
+
+    return completed;
 }
 } // namespace dh

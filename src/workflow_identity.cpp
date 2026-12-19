@@ -6,16 +6,6 @@
 
 namespace dh
 {
-build::Identity ResolvedBuild::identity(std::string_view engine) const
-{
-    return {std::string(engine),
-            specification.role,
-            specification.configuration,
-            specification.platform,
-            build::native_architecture(specification.platform),
-            target};
-}
-
 ResolvedPlan::ResolvedPlan(std::string_view workflow, const EngineResource &engine, HostTarget host)
     : workflow_name(workflow), engine_resource(engine), build_host(host)
 {
