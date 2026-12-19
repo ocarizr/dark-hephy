@@ -226,7 +226,13 @@
   </Type>
   <Type Name="dh::UnrealTools"><DisplayString>UE editor {editor}</DisplayString><Expand><Item Name="Editor">editor</Item><Item Name="Automation Tool">automation</Item><Item Name="Runtime">dotnet</Item></Expand></Type>
   <Type Name="dh::cli::Options"><DisplayString>{command} {name}</DisplayString><Expand><Item Name="Workflow">name</Item><Item Name="Definition">file</Item><Item Name="Project">project</Item><Item Name="Engine">engine</Item><Item Name="Output">out</Item><Item Name="JSON">json</Item></Expand></Type>
-  <Type Name="dh::syntax::Reader"><DisplayString>Definition reader at byte {offset}</DisplayString><Expand><Item Name="Source">input</Item><Item Name="Offset">offset</Item><Item Name="Edition">edition</Item></Expand></Type>
+  <Type Name="dh::syntax::Lexer">
+    <DisplayString>{edition} cursor at byte {offset + 1}</DisplayString>
+    <Expand>
+      <Item Name="Edition">edition</Item>
+      <Item Name="Byte">offset + 1</Item>
+    </Expand>
+  </Type>
   <Type Name="dh::EngineResource">
     <DisplayString>{provider} {project}</DisplayString>
     <Expand><Item Name="Provider">provider</Item><Item Name="Project">project</Item><Item Name="Scenes">scenes</Item></Expand>
@@ -401,6 +407,38 @@
       <Item Name="Digest response header">options.digest_header</Item>
       <Item Name="Size response header">options.size_header</Item>
       <Item Name="Receipt directory">receipt_root</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::syntax::DeclarationHead">
+    <DisplayString>{kind} at byte {source.byte}</DisplayString>
+    <Expand><Item Name="Source">source</Item></Expand>
+  </Type>
+  <Type Name="dh::syntax::VariableDeclaration">
+    <DisplayString Condition="exported">Export at byte {name.source.byte}</DisplayString>
+    <DisplayString>Variable at byte {name.source.byte}</DisplayString>
+    <Expand>
+      <Item Name="Name span">name.source</Item>
+      <Item Name="Initializer span">initializer.source</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::syntax::ImportDeclaration">
+    <DisplayString>Import at byte {path.source.byte}</DisplayString>
+    <Expand>
+      <Item Name="Path span">path.source</Item>
+      <Item Name="Alias span">alias.source</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::syntax::Entry">
+    <DisplayString>Definition syntax ({edition})</DisplayString>
+    <Expand><Item Name="Declarations">declarations</Item></Expand>
+  </Type>
+  <Type Name="dh::syntax::EntryNode">
+    <DisplayString Condition="extent.length != 0">{kind} at byte {source.byte} ({extent.length} bytes)</DisplayString>
+    <DisplayString>{kind} at byte {source.byte}</DisplayString>
+    <Expand>
+      <Item Name="Source">source</Item>
+      <Item Name="Extent" Condition="extent.length != 0">extent</Item>
+      <Item Name="Children">children</Item>
     </Expand>
   </Type>
 </AutoVisualizer>

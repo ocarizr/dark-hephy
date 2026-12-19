@@ -24,6 +24,10 @@
     <NativeGuid_environment>{670D0A84-F70C-4538-8279-7BE71EB83209}</NativeGuid_environment>
     <NativeKind_environment_test>DynamicLibrary</NativeKind_environment_test>
     <NativeGuid_environment_test>{670D0A84-F70C-4538-8279-7BE71EB83210}</NativeGuid_environment_test>
+    <NativeKind_syntax>StaticLibrary</NativeKind_syntax>
+    <NativeGuid_syntax>{32B1FCBD-52E0-4F65-9B15-FEF1E076EA41}</NativeGuid_syntax>
+    <NativeKind_syntax_test>DynamicLibrary</NativeKind_syntax_test>
+    <NativeGuid_syntax_test>{E9CEC152-0E36-4010-9CBF-B3A7667EB6CC}</NativeGuid_syntax_test>
     <NativeKind_language>StaticLibrary</NativeKind_language>
     <NativeGuid_language>{670D0A84-F70C-4538-8279-7BE71EB83201}</NativeGuid_language>
     <NativeKind_language_test>DynamicLibrary</NativeKind_language_test>
@@ -64,6 +68,8 @@
     <NativeTarget Include="darkhephy" Kind="$(NativeKind_darkhephy)" Guid="$(NativeGuid_darkhephy)" />
     <NativeTarget Include="environment" Kind="$(NativeKind_environment)" Guid="$(NativeGuid_environment)" />
     <NativeTarget Include="environment_test" Kind="$(NativeKind_environment_test)" Guid="$(NativeGuid_environment_test)" Host="windows-x64" Reason="MSTest or its Windows provisioning executable fixture" />
+    <NativeTarget Include="syntax" Kind="$(NativeKind_syntax)" Guid="$(NativeGuid_syntax)" />
+    <NativeTarget Include="syntax_test" Kind="$(NativeKind_syntax_test)" Guid="$(NativeGuid_syntax_test)" Host="windows-x64" Reason="Visual Studio native unit tests" />
     <NativeTarget Include="language" Kind="$(NativeKind_language)" Guid="$(NativeGuid_language)" />
     <NativeTarget Include="language_test" Kind="$(NativeKind_language_test)" Guid="$(NativeGuid_language_test)" Host="windows-x64" Reason="MSTest or its Windows provisioning executable fixture" />
     <NativeTarget Include="source_evidence" Kind="$(NativeKind_source_evidence)" Guid="$(NativeGuid_source_evidence)" />
@@ -106,6 +112,17 @@
     <NativeSource Include="../src/dependency_inspection.cpp" Owner="environment" />
     <NativeSource Include="../src/environment.cpp" Owner="environment" />
     <NativeSource Include="../tests/environment_test.cpp" Owner="environment_test" />
+    <NativeSource Include="../tests/syntax_test.cpp" Owner="syntax_test" />
+    <NativeSource Include="../src/syntax/entry.cpp" Owner="syntax" />
+    <NativeSource Include="../src/syntax/entry_resources.cpp" Owner="syntax" />
+    <NativeSource Include="../src/syntax/entry_steps.cpp" Owner="syntax" />
+    <NativeSource Include="../src/syntax/entry_values.cpp" Owner="syntax" />
+    <NativeSource Include="../src/language_entry.cpp" Owner="language" />
+    <NativeSource Include="../src/language_entry_resources.cpp" Owner="language" />
+    <NativeSource Include="../src/language_entry_steps.cpp" Owner="language" />
+    <NativeSource Include="../src/syntax/grammar.cpp" Owner="syntax" />
+    <NativeSource Include="../src/syntax/lexer.cpp" Owner="syntax" />
+    <NativeSource Include="../src/syntax/source_text.cpp" Owner="syntax" />
     <NativeSource Include="../src/language.cpp" Owner="language" />
     <NativeSource Include="../tests/language_test.cpp" Owner="language_test" />
     <NativeSource Include="../src/provisioning.cpp" Owner="provisioning" />
@@ -151,6 +168,14 @@
     <NativeHeader Include="../src/dependency_inspection.hpp" Owner="environment" Public="true" />
     <NativeHeader Include="../src/environment_identity.hpp" Owner="environment" Public="true" />
     <NativeHeader Include="../src/environment.hpp" Owner="environment" Public="true" />
+    <NativeHeader Include="../src/syntax/include/darkhephy/syntax/ast.hpp" Owner="syntax" Public="true" />
+    <NativeHeader Include="../src/syntax/include/darkhephy/syntax/entry.hpp" Owner="syntax" Public="true" />
+    <NativeHeader Include="../src/syntax/entry_parser.hpp" Owner="syntax" />
+    <NativeHeader Include="../src/language_entry.hpp" Owner="language" />
+    <NativeHeader Include="../src/language_entry_projection.hpp" Owner="language" />
+    <NativeHeader Include="../src/syntax/include/darkhephy/syntax/grammar.hpp" Owner="syntax" Public="true" />
+    <NativeHeader Include="../src/syntax/include/darkhephy/syntax/lexer.hpp" Owner="syntax" Public="true" />
+    <NativeHeader Include="../src/models/include/darkhephy/models/utf8.hpp" Owner="models" Public="true" />
     <NativeHeader Include="../src/language.hpp" Owner="language" Public="true" />
     <NativeHeader Include="../src/host_target.hpp" Owner="models" Public="true" />
     <NativeHeader Include="../src/definition.hpp" Owner="language" Public="true" />
@@ -202,6 +227,9 @@
     <NativeEdge Include="unreal.vcxproj" Owner="darkhephy" Project="$(NativeGuid_unreal)" />
     <NativeEdge Include="workflow.vcxproj" Owner="darkhephy" Project="$(NativeGuid_workflow)" />
     <NativeEdge Include="environment.vcxproj" Owner="environment_test" Project="$(NativeGuid_environment)" />
+    <NativeEdge Include="models.vcxproj" Owner="syntax" Project="$(NativeGuid_models)" />
+    <NativeEdge Include="syntax.vcxproj" Owner="language" Project="$(NativeGuid_syntax)" />
+    <NativeEdge Include="syntax.vcxproj" Owner="syntax_test" Project="$(NativeGuid_syntax)" />
     <NativeEdge Include="build_specification.vcxproj" Owner="language" Project="$(NativeGuid_build_specification)" />
     <NativeEdge Include="content_policy.vcxproj" Owner="language" Project="$(NativeGuid_content_policy)" />
     <NativeEdge Include="environment.vcxproj" Owner="language" Project="$(NativeGuid_environment)" />

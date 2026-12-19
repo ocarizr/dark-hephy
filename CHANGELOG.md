@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.5
+
+### Changed
+
+- Parse both definition formats and module syntax in the Syntax library. The definition reader consumes the parsed syntax and preserves existing diagnostics.
+
 ## 0.6.4
 
 ### Changed

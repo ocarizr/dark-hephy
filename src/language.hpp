@@ -7,8 +7,6 @@
 
 namespace dh
 {
-inline constexpr std::string_view definition_format_version = "1";
-
 struct SecretGrant
 {
     std::string definition;
