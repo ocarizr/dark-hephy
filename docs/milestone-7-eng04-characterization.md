@@ -74,13 +74,13 @@ To repeat, set `DARKHEPHY_BINARY` and a new absolute `DARKHEPHY_PERFORMANCE_OUT`
 
 ### Native solution build
 
-In each archive run `msbuild DarkHephy.sln /t:Rebuild /m /nr:false /p:Configuration=Release /p:Platform=x64 /v:minimal`. Immediately repeat with `/t:Build` and no source edits. The incremental row measures up-to-date MSBuild evaluation and checks. Repeat the pair three times, alternating revisions. Use a wall clock around the MSBuild process and sample the MSBuild parent peak working set at 50 ms intervals. Parallel compiler and MSBuild worker memory is outside the reported figure.
+In each archive run `msbuild DarkHephy.sln /t:Rebuild /m /nr:false /p:Configuration=Release /p:Platform=x64 /v:minimal`. Immediately repeat with `/t:Build` and no source edits. The incremental row measures the first build after a clean rebuild with no source edits. Repeat the pair three times, alternating revisions. Use a wall clock around the MSBuild process and sample the MSBuild parent peak working set at 50 ms intervals. Parallel compiler and MSBuild worker memory is outside the reported figure.
 
 | Build condition | 0.6.0 seconds | 0.6.1 seconds | Wall change | 0.6.0 MiB | 0.6.1 MiB |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Clean rebuild | 45.57 | 47.31 | +3.8% | 83.40 | 87.05 |
-| Incremental no-op | 1.35 | 1.83 | +35.7% | 82.12 | 86.05 |
+| Incremental, no source edits | 1.35 | 1.83 | +35.7% | 82.12 | 86.05 |
 
 The [sanitized raw measurement rows](milestone-7-eng04-performance.csv) retain durations and bytes for DIST-02. Local binaries, test logs, and build outputs are under ignored `out/eng04`.
 
-The cold check delta is about 1.6 ms. The warm direction reverses and the cold sample ranges overlap. Launch and 1 ms polling granularity make the single cold median inconclusive. The incremental build delta is about 0.48 s and all three candidate samples exceed all three reference samples. It occurs during up-to-date solution evaluation, with a smaller effect in the clean build. The comparison includes ENG-03's evaluated shared inventory. Individual evaluation costs remain unmeasured. Both observations are for maintainer review at DIST-02. Timing stays opt-in and informational.
+The cold check delta is about 1.6 ms. The warm direction reverses and the cold sample ranges overlap. Launch and 1 ms polling granularity make the single cold median inconclusive. The incremental build delta is about 0.48 s and all three candidate samples exceed all three reference samples. Each 0.6.1 incremental log records eight librarian invocations and ten linker invocations, with no compiler invocations. The 0.6.0 logs record zero for all three. MSBuild reports that the regenerated libraries are newer than their consuming binaries. The trigger for repeated library generation remains open for build-owner review. Both observations are for maintainer review at DIST-02. Timing stays opt-in and informational.
