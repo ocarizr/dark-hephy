@@ -326,6 +326,7 @@
     "artifact_archive_delivery_test": "artifacts",
     "artifact_directory_test": "artifacts",
     "artifact_product_test": "artifacts",
+    "artifact_publication_policy_test": "artifacts",
     "artifact_zip_test": "artifacts",
     "artifact_fixture": "artifacts",
     "artifacts_test": "artifacts",

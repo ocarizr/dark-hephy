@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.14
+
+### Changed
+
+- Separate artifact verification, ZIP generation, and publication receipt policy from delivery effects. Keep existing publication formats and replay behavior.
+
 ## 0.6.13
 
 ### Changed
