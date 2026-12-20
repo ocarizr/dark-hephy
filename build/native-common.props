@@ -21,7 +21,7 @@
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
-      <AdditionalIncludeDirectories>$(MSBuildProjectDirectory)\..\src\artifacts\include;$(MSBuildProjectDirectory)\..\src\build_specification\include;$(MSBuildProjectDirectory)\..\src\content_policy\include;$(MSBuildProjectDirectory)\..\src\environment\include;$(MSBuildProjectDirectory)\..\src\engine_contracts\include;$(MSBuildProjectDirectory)\..\src\syntax\include;$(MSBuildProjectDirectory)\..\src\models\include;$(MSBuildProjectDirectory)\..\src\source_evidence\include;$(MSBuildProjectDirectory)\..\src\platform_contracts\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(MSBuildProjectDirectory)\..\src\artifacts\include;$(MSBuildProjectDirectory)\..\src\build_specification\include;$(MSBuildProjectDirectory)\..\src\content_policy\include;$(MSBuildProjectDirectory)\..\src\environment\include;$(MSBuildProjectDirectory)\..\src\execution\include;$(MSBuildProjectDirectory)\..\src\engine_contracts\include;$(MSBuildProjectDirectory)\..\src\syntax\include;$(MSBuildProjectDirectory)\..\src\models\include;$(MSBuildProjectDirectory)\..\src\source_evidence\include;$(MSBuildProjectDirectory)\..\src\platform_contracts\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <WarningLevel>Level4</WarningLevel>
       <TreatWarningAsError>true</TreatWarningAsError>
@@ -34,10 +34,10 @@
     </ClCompile>
     <Link><SubSystem>Console</SubSystem></Link>
   </ItemDefinitionGroup>
-  <ItemDefinitionGroup Condition="'$(ProjectSubType)' == 'NativeUnitTestProject' and
-                                  ('$(MSBuildProjectName)' == 'artifacts_test' or
+  <ItemDefinitionGroup Condition="('$(MSBuildProjectName)' == 'darkhephy' or '$(MSBuildProjectName)' == 'execution' or
+                                   '$(MSBuildProjectName)' == 'artifacts_test' or
                                    '$(MSBuildProjectName)' == 'provisioning_test' or
-                                   '$(MSBuildProjectName)' == 'application_test' or
+                                   '$(MSBuildProjectName)' == 'application_test' or '$(MSBuildProjectName)' == 'execution_test' or
                                    '$(MSBuildProjectName)' == 'workflow_test' or '$(MSBuildProjectName)' == 'unreal_test')">
     <ClCompile><AdditionalIncludeDirectories>$(MSBuildProjectDirectory)\..;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
   </ItemDefinitionGroup>

@@ -588,12 +588,13 @@ TEST_CLASS(UnrealTests)
     {
         dh::engine::BoundOperation step{dh::Operation::Package};
         step.package.scenes.push_back({"harbor", "/Game/Harbor", {}});
-        Assert::ExpectException<std::invalid_argument>(
-            [&] { dh::execute({}, step, dh::current_host_target(), {}, {}); });
+        const dh::UnrealOperationPorts port;
+        const auto host = dh::current_host_target();
+        const auto lower = [&](const auto &probe) { return port.lower({probe, step, host, {}, {}}).status; };
+        Assert::IsTrue(lower(port.probe({{}, host, true})) == dh::engine::Status::Unsupported);
         step.package.scenes.clear();
         step.package.strict = true;
-        Assert::ExpectException<std::invalid_argument>(
-            [&] { dh::execute({}, step, dh::current_host_target(), {}, {}); });
+        Assert::IsTrue(lower(port.probe({{}, host, true})) == dh::engine::Status::Unsupported);
     }
 };
 } // namespace tests

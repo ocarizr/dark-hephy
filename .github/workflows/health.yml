@@ -183,7 +183,7 @@ jobs:
           python python/check_format.py
           mapfile -d '' -t sources < <(find src -type f \( -name '*.cpp' -o -name '*.cc' -o -name '*.cxx' \) -print0 | sort -z)
           # Use the same public include roots as the native build.
-          includes=(-Isrc/artifacts/include -Isrc/build_specification/include -Isrc/content_policy/include -Isrc/environment/include -Isrc/engine_contracts/include -Isrc/models/include -Isrc/source_evidence/include -Isrc/platform_contracts/include -Isrc/syntax/include)
+          includes=(-iquote . -Isrc/execution/include -Isrc/artifacts/include -Isrc/build_specification/include -Isrc/content_policy/include -Isrc/environment/include -Isrc/engine_contracts/include -Isrc/models/include -Isrc/source_evidence/include -Isrc/platform_contracts/include -Isrc/syntax/include)
           for file in "${sources[@]}"; do
             clang-tidy-18 "$file" -- -std=c++20 "${includes[@]}"
           done

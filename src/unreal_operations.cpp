@@ -289,12 +289,10 @@ engine::Collection UnrealOperationPorts::collect(engine::EvidenceKind expected,
     return engine::collect_evidence(expected, completed);
 }
 
-namespace
-{
-engine::CompletedOperation run_lowered(const UnrealTools &tools, const engine::LowerRequest &request,
-                                       const engine::Work &work,
-                                       std::optional<artifacts::VerifiedProduct> *verified,
-                                       const UnrealProcessContext &process)
+engine::CompletedOperation UnrealOperationPorts::run(const engine::LowerRequest &request,
+                                                     const engine::Work &work,
+                                                     std::optional<artifacts::VerifiedProduct> *verified,
+                                                     const UnrealProcessContext &process) const
 {
     using namespace engine;
     const auto &step = request.bound;
@@ -334,46 +332,5 @@ engine::CompletedOperation run_lowered(const UnrealTools &tools, const engine::L
 
     return unreal_detail::package_selected(tools.root, request.host, variant, step.package, project, output,
                                            verified, process);
-}
-} // namespace
-
-int execute(const UnrealTools &tools, const engine::BoundOperation &step, HostTarget target,
-            const fs::path &project, const fs::path &output,
-            std::optional<artifacts::VerifiedProduct> *verified, const UnrealProcessContext &process)
-{
-    if (verified)
-    {
-        verified->reset();
-    }
-
-    const UnrealOperationPorts ports(tools);
-    const bool selected =
-        !step.package.scenes.empty() || step.package.boot || step.package.strict.value_or(false);
-    const auto observed = ports.probe({tools.root, target, selected});
-    const engine::LowerRequest request{observed, step, target, project, output};
-    const auto lowered = ports.lower(request);
-    if (lowered.status != engine::Status::Ready)
-    {
-        throw std::invalid_argument(lowered.diagnostic.empty() ? "Unreal operation is unavailable"
-                                                               : lowered.diagnostic);
-    }
-
-    const auto completed = run_lowered(tools, request, lowered.work.front(), verified, process);
-    const auto result = ports.collect(lowered.expected, completed);
-    if (result.status == engine::Status::Ready)
-    {
-        return 0;
-    }
-
-    if (lowered.expected == engine::EvidenceKind::Build &&
-        result.status == engine::Status::EvidenceUnavailable)
-    {
-        throw std::runtime_error(result.diagnostic);
-    }
-
-    return step.operation == Operation::Build || step.operation == Operation::BuildEditor ||
-                   step.operation == Operation::Validate
-               ? completed.exit_code
-               : 1;
 }
 } // namespace dh

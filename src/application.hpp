@@ -1,6 +1,7 @@
 #pragma once
 #include "language.hpp"
 #include "workflow.hpp"
+#include <darkhephy/execution/execution.hpp>
 #include <darkhephy/source_evidence/source_snapshot.hpp>
 #include <variant>
 
@@ -158,4 +159,5 @@ DoctorReport doctor(const WorkflowRequest &request, const WorkflowPorts &ports);
 WorkflowReport plan(const WorkflowRequest &request, const WorkflowPorts &ports);
 Outcome run(const WorkflowRequest &request, bool managed_setup_only, const WorkflowPorts &ports,
             const ExecutionPort &execution);
+execution::Result execute_workflow(const ResolvedPlan &plan, const execution::Effects &effects);
 } // namespace dh::application

@@ -158,6 +158,9 @@
       "http"
     ]
   },
+  "test_dependencies": {
+    "test:workflow": ["execution"]
+  },
   "legacy_sources": {
     "src/definition.hpp": "language",
     "src/host_target.hpp": "models",
@@ -287,6 +290,7 @@
   ],
   "test_subjects": {
     "application_test": "application",
+    "execution_test": "execution",
     "artifact_archive_delivery_test": "artifacts",
     "artifact_directory_test": "artifacts",
     "artifact_product_test": "artifacts",

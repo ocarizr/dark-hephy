@@ -133,6 +133,19 @@ def test_allowed_architecture():
     assert architecture(files, architecture_policy()) == []
 
 
+def test_workflow_test_can_exercise_execution_without_a_reverse_production_edge():
+    files = {
+        "src/execution/include/darkhephy/execution/execution.hpp": "struct Result {};",
+        "tests/workflow_contract_fixture.hpp": "#include <darkhephy/execution/execution.hpp>\n",
+        "src/workflow.cpp": '#include "src/execution/include/darkhephy/execution/execution.hpp"\n',
+    }
+
+    findings = architecture(files, architecture_policy())
+    assert [(item.rule, item.path) for item in findings] == [
+        (Rule.INCLUDE, "src/workflow.cpp")
+    ]
+
+
 def test_new_nested_sources_expose_architecture_violations():
     files = {
         "src/models/include/darkhephy/models/fact.hpp": (
