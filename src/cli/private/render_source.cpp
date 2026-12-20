@@ -181,4 +181,28 @@ void print_project_source(std::ostream &out, const SourceSnapshot &snapshot, boo
 
     out << '\n';
 }
+
+void print_project_source(std::ostream &out, const GitWorkspace &workspace, bool json)
+{
+    const auto state = cleanliness_name(workspace.cleanliness);
+    if (json)
+    {
+        out << ",\"project_source\":{\"provider\":\"git\",\"cleanliness\":" << json_string(state);
+        if (workspace.revision)
+        {
+            out << ",\"revision\":" << json_string(*workspace.revision);
+        }
+
+        out << '}';
+        return;
+    }
+
+    out << "Git project source " << state;
+    if (workspace.revision)
+    {
+        out << " at " << *workspace.revision;
+    }
+
+    out << '\n';
+}
 } // namespace dh::cli

@@ -135,7 +135,7 @@ class Child
 std::vector<std::string> environment_strings(const ProcessContext &context)
 {
     std::vector<std::string> result;
-    for (auto entry = environ; *entry; ++entry)
+    for (auto entry = environ; context.inherit_environment && *entry; ++entry)
     {
         const std::string_view assignment(*entry);
         if (!context.environment.contains(assignment.substr(0, assignment.find('='))))

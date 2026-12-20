@@ -345,13 +345,19 @@ int render_doctor(std::ostream &out, const DoctorPresentation &doctor, bool json
             print_project_source(out, *project->report.source, false);
         }
 
+        if (project->report.git_workspace)
+        {
+            print_project_source(out, *project->report.git_workspace, false);
+        }
+
         return exit_code(project->report.outcome);
     }
 
     const auto &workflow = std::get<WorkflowPresentation>(doctor);
     doctor_workflow(
         out, workflow.report.plan, workflow.publication, json, workflow.engine ? &*workflow.engine : nullptr,
-        workflow.report.source ? &*workflow.report.source : nullptr, workflow.managed_install_authority);
+        workflow.report.source ? &*workflow.report.source : nullptr, workflow.managed_install_authority,
+        workflow.report.git_workspace ? &*workflow.report.git_workspace : nullptr);
     return exit_code(workflow.report.outcome);
 }
 
@@ -380,7 +386,8 @@ int dispatch(const Options &o, const Commands &app, std::ostream &out, std::ostr
         const auto report = app.plan(workflow);
         print_plan(out, report.report.plan, report.publication, o.json,
                    report.engine ? &*report.engine : nullptr,
-                   report.report.source ? &*report.report.source : nullptr, report.managed_install_authority);
+                   report.report.source ? &*report.report.source : nullptr, report.managed_install_authority,
+                   report.report.git_workspace ? &*report.report.git_workspace : nullptr);
         return exit_code(report.report.outcome);
     }
     case Command::Run:

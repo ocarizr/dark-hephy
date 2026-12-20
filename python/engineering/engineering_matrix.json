@@ -165,7 +165,10 @@
     "test:workflow": ["execution"],
     "test:artifacts": ["application"],
     "test:directory": ["test:artifacts", "artifacts", "application", "unreal", "language", "workflow", "platform_services"],
-    "test:http": ["test:artifacts", "artifacts", "platform_services"]
+    "test:http": ["test:artifacts", "artifacts", "platform_services"],
+    "test:git": ["platform_services"],
+    "test:perforce": ["platform_services"],
+    "test:unreal": ["perforce"]
   },
   "legacy_sources": {
     "src/language/public/darkhephy/language/definition.hpp": "language",
@@ -271,7 +274,6 @@
     "src/unreal/private/unreal_targets.cpp": "unreal",
     "src/unreal/public/darkhephy/unreal/unreal_targets.hpp": "unreal",
     "src/unreal/private/perforce_source.cpp": "perforce",
-    "src/unreal/public/darkhephy/unreal/perforce_source.hpp": "perforce",
     "src/unreal/private/unreal_editor_bundle_windows.cpp": "ugs"
   },
   "legacy_projects": {
@@ -310,8 +312,7 @@
     "src/unreal/public/darkhephy/unreal/unreal.hpp",
     "src/unreal/public/darkhephy/unreal/unreal_environment.hpp",
     "src/unreal/public/darkhephy/unreal/unreal_package.hpp",
-    "src/unreal/public/darkhephy/unreal/unreal_targets.hpp",
-    "src/unreal/public/darkhephy/unreal/perforce_source.hpp"
+    "src/unreal/public/darkhephy/unreal/unreal_targets.hpp"
   ],
   "legacy_contracts": [
     "src/content_policy/public/darkhephy/content_policy/content_policy_definition.hpp",
@@ -325,6 +326,8 @@
     "src/artifacts/public/darkhephy/artifacts/verified_archive.hpp"
   ],
   "test_subjects": {
+    "git_test": "git",
+    "perforce_test": "perforce",
     "application_test": "application",
     "cli_test": "cli",
     "execution_test": "execution",

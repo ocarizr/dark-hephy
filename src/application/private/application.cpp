@@ -47,7 +47,7 @@ WorkflowReport resolve_workflow(const Definition &file, std::string_view name, W
     }
 
     WorkflowReport report{dh::plan(file, name, std::span(&observed.adapter, 1), ports.host, observed.options),
-                          std::move(observed.source), Outcome::Complete};
+                          std::move(observed.source), Outcome::Complete, std::move(observed.git_workspace)};
     if (environment_unready(report.plan.environment()) || source_required(report))
     {
         report.outcome = Outcome::Blocked;

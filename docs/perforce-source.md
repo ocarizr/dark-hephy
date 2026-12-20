@@ -32,3 +32,14 @@ Approve reader access, licensing, capacity and recovery before staging or transf
 The pinned `Engine/Source/Developer/DerivedDataCache/` tree contains build inputs. Review its explicit paths for the Perforce ignore override. If an earlier import omitted this module, submit only the missing pinned files as first revisions. Generate the complete combined attestation with the supplemental `--change`, the original manifest via `--previous-attestation` and its independently pinned SHA-256 via `--previous-attestation-sha256`. The combined manifest records each file's submitted changelist and retains the original byte checks. Sync and verify the combined snapshot in a clean client. UGS verifies tracked Engine files against the pinned SHA-256 inventory, checks the entire stream for opened or added files, and checks edits and deletions against the have list for files outside Engine.
 
 The attestation covers the imported source tree. Provisioning GitDependencies, generated engine products and their trust evidence requires a separately qualified worker preparation path. Use a clean source sync for this inspection.
+
+
+## ADP-03 requalification for DIST-02
+
+On the qualified standard Windows worker, repeat source plan and doctor with the pinned import
+and an older clean project sync. Exercise the mixed, modified and unavailable cases, followed by
+the authorized Editor build, verified UGS archive publication and pinned readback or replay.
+Verify project, stream and Editor code changelists against the plan and receipts. Repeat the UGS
+application update and replay if the release qualifies that path. Record the worker, tools,
+source identities, receipt evidence, grant scope and the disposition of each case under ENG-05.
+Use private storage for server and depot evidence. Local fixtures do not establish these live results.

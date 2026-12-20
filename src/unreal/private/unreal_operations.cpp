@@ -22,19 +22,21 @@ EngineAdapter UnrealOperationPorts::describe() const
 engine::ProbeResult UnrealOperationPorts::probe(const engine::ProbeRequest &request) const
 {
     engine::ProbeResult result;
-    result.adapter =
-        request.inspect_package_variants ? unreal_package_adapter(request.root, request.host) : describe();
+    result.adapter = request.inspect_package_variants
+                         ? unreal_package_adapter(request.root, request.host, tools.engine_source)
+                         : describe();
     if (request.root.empty())
     {
         return result;
     }
 
-    const auto installed = inspect_unreal_engine(request.root, request.host);
+    const auto installed = inspect_unreal_engine(request.root, request.host, tools.engine_source);
     result.identity = {installed.root, installed.version, installed.editor_build_id,
                        installed.source_revision};
     if (!request.project.empty())
     {
-        const auto discovery = discover_unreal_targets(request.root, request.project, request.host);
+        const auto discovery = discover_unreal_targets(request.root, request.project, request.host, false,
+                                                       nullptr, tools.engine_source);
         for (const auto &variant : discovery.capabilities)
         {
             using enum UnrealTargetEligibility;
@@ -330,7 +332,7 @@ engine::CompletedOperation UnrealOperationPorts::run(const engine::LowerRequest 
                                                   process);
     }
 
-    return unreal_detail::package_selected(tools.root, request.host, variant, step.package, project, output,
+    return unreal_detail::package_selected(tools, request.host, variant, step.package, project, output,
                                            verified, process);
 }
 } // namespace dh

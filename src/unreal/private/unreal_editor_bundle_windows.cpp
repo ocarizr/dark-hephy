@@ -4,8 +4,8 @@
 #include "unreal_target_metadata.hpp"
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cstdlib>
+#include <darkhephy/models/path_text.hpp>
 #include <fstream>
 #include <iterator>
 #include <set>
@@ -21,13 +21,8 @@ namespace metadata = unreal_target_metadata;
 constexpr std::string_view artist_tools[]{
     "ShaderCompileWorker", "UnrealLightmass",   "InterchangeWorker",      "UnrealPak",
     "UnrealInsights",      "CrashReportClient", "CrashReportClientEditor"};
+constexpr auto missing_string = "Missing string in UGS target or module metadata: ";
 constexpr auto marker_path = "Engine/Build/PrecompiledBinaries.txt";
-
-std::string path_key(const fs::path &path)
-{
-    const auto value = path.generic_u8string();
-    return {value.begin(), value.end()};
-}
 
 std::string lower(std::string value)
 {
@@ -65,15 +60,12 @@ void write_text(const fs::path &path, std::string_view data)
 
 std::uint64_t receipt_number(const metadata::Fields &fields, std::string_view key)
 {
-    const auto value = fields.at(key);
-    std::uint64_t result{};
-    const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), result);
-    if (end != value.data() + value.size() || error != std::errc{})
-    {
-        throw std::invalid_argument("Invalid number in the pinned UGS receipt");
-    }
+    return json::unsigned_field(fields, key, "Invalid number in the pinned UGS receipt");
+}
 
-    return result;
+std::string_view required_string(const metadata::Fields &fields, std::string_view key)
+{
+    return json::require_string_field(fields, key, missing_string);
 }
 
 std::string pinned_receipt(const fs::path &root, const fs::path &output, const fs::path &receipt,
@@ -95,50 +87,21 @@ std::string pinned_receipt(const fs::path &root, const fs::path &output, const f
     return text;
 }
 
-std::string xml(std::string_view value)
-{
-    std::string result;
-    for (const char letter : value)
-    {
-        switch (letter)
-        {
-        case '&':
-            result += "&amp;";
-            break;
-        case '<':
-            result += "&lt;";
-            break;
-        case '"':
-            result += "&quot;";
-            break;
-        default:
-            if (letter == '$' || letter == ';' || static_cast<unsigned char>(letter) < 32)
-            {
-                throw std::invalid_argument("Path or branch cannot be represented in the UGS build graph");
-            }
-
-            result += letter;
-        }
-    }
-
-    return result;
-}
-
 std::string graph(const ResolvedBuild &editor, const ResolvedEditorBundle &bundle, const fs::path &relative,
                   const fs::path &stage)
 {
     auto branch = editor_source(bundle).branch;
     std::ranges::replace(branch, '/', '+');
     const auto change = std::to_string(editor_source(bundle).code_change);
-    const auto project = xml(path_key(relative));
+    const auto project = build_graph_attribute(generic_path_utf8(relative));
     std::string result = "<BuildGraph xmlns=\"http://www.epicgames.com/BuildGraph\">"
                          "<Agent Name=\"Windows producer\" Type=\"Win64\"><Node Name=\"Build UGS payload\">"
                          "<SetVersion Change=\"" +
-                         change + "\" CompatibleChange=\"" + change + "\" Branch=\"" + xml(branch) +
-                         "\" Licensee=\"true\" Promoted=\"false\"/>";
+                         change + "\" CompatibleChange=\"" + change + "\" Branch=\"" +
+                         build_graph_attribute(branch) + "\" Licensee=\"true\" Promoted=\"false\"/>";
     const auto compile = [&](std::string_view target, bool project_target) {
         result +=
-            "<Compile Target=\"" + xml(target) +
+            "<Compile Target=\"" + build_graph_attribute(target) +
             "\" Platform=\"Win64\" Configuration=\"Development\""
             " Tag=\"#Products\" AllowXGE=\"false\" Arguments=\"-NoUBA -NoUBTMakefiles -SetResourceVersions\"";
         if (project_target)
@@ -172,7 +135,7 @@ std::string graph(const ResolvedBuild &editor, const ResolvedEditorBundle &bundl
               "*.dSYM/...\""
               " With=\"#Payload\"/>"
               "<Copy Files=\"#Payload;#Targets\" From=\"$(RootDir)\" To=\"" +
-              xml(path_key(stage)) + "\"/></Node></Agent></BuildGraph>\n";
+              build_graph_attribute(generic_path_utf8(stage)) + "\"/></Node></Agent></BuildGraph>\n";
     return result;
 }
 
@@ -180,7 +143,7 @@ std::string graph(const ResolvedBuild &editor, const ResolvedEditorBundle &bundl
 
 bool ugs_editor_payload_path(const fs::path &path, const fs::path &project_dir)
 {
-    const auto relative = lower(path_key(path));
+    const auto relative = lower(generic_path_utf8(path));
     const auto extension = lower(utf8(path.extension()));
     constexpr std::string_view allowed[]{".exe",
                                          ".dll",
@@ -273,7 +236,7 @@ bool ugs_editor_payload_path(const fs::path &path, const fs::path &project_dir)
         return path == project_dir / "Intermediate/TargetInfo.json";
     }
 
-    const auto project = project_dir.empty() ? std::string{} : lower(path_key(project_dir)) + "/";
+    const auto project = project_dir.empty() ? std::string{} : lower(generic_path_utf8(project_dir)) + "/";
     return relative == lower(marker_path) || relative == "engine/build/build.version" || standalone_shader ||
            relative.starts_with("engine/binaries/") || relative.starts_with("engine/plugins/") ||
            relative.starts_with("engine/content/") || relative.starts_with("engine/extras/redist/") ||
@@ -283,17 +246,6 @@ bool ugs_editor_payload_path(const fs::path &path, const fs::path &project_dir)
 
 namespace
 {
-std::string_view required_string(const metadata::Fields &fields, std::string_view key)
-{
-    const auto value = metadata::json_string(fields, key);
-    if (!value || value->empty())
-    {
-        throw std::runtime_error("Missing string in UGS target or module metadata: " + std::string(key));
-    }
-
-    return *value;
-}
-
 void check_version(const metadata::Fields &version, std::int64_t code)
 {
     const auto change = std::to_string(code);
@@ -357,7 +309,7 @@ void require_binary(const fs::path &stage, const fs::path &relative)
     check_path(stage, path);
     if (!fs::is_regular_file(path) || !fs::file_size(path))
     {
-        throw std::runtime_error("Missing required UGS build product: " + path_key(relative));
+        throw std::runtime_error("Missing required UGS build product: " + generic_path_utf8(relative));
     }
 }
 
@@ -495,7 +447,7 @@ void collect_runtime(const fs::path &root, const fs::path &work, const fs::path 
         }
 
         // Perforce delivers the project descriptor and the tracked Python version helpers.
-        const auto path = lower(path_key(relative));
+        const auto path = lower(generic_path_utf8(relative));
         if (extension == ".uproject" || path == "engine/source/thirdparty/python3/pythonversions.txt" ||
             path == "engine/source/thirdparty/python3/pythonversions.bat" ||
             path == "engine/source/thirdparty/python3/python_versions.sh")
@@ -568,6 +520,28 @@ void prepare_ugs_dependencies(const fs::path &root, const fs::path &work, const 
 
 } // namespace
 
+static artifacts::Origin editor_origin(const fs::path &relative, build::Identity identity,
+                                       const source_control::EditorSource &source,
+                                       std::optional<std::string> revision,
+                                       std::optional<std::int64_t> change, std::optional<std::int64_t> code,
+                                       std::int64_t stream)
+{
+    return {.project = utf8(relative.stem()),
+            .build = std::move(identity),
+            .engine_revision = source.engine.revision,
+            .source_provider = artifacts::SourceProvider::Perforce,
+            .source_revision = std::move(revision),
+            .source_changelist = change,
+            .source_code_changelist = code,
+            .engine_import_changelist = source.engine.change,
+            .engine_import_sha256 = source.engine.attestation_sha256,
+            .engine_build_changelist = source.code_change,
+            .stream_changelist = stream,
+            .editor_code_changelist = source.code_change,
+            .editor_stream_sha256 = artifacts::sha256(source.branch),
+            .editor_inputs_sha256 = source.build_inputs_sha256};
+}
+
 class EditorBundleVerification
 {
   public:
@@ -638,7 +612,7 @@ class EditorBundleVerification
                 throw std::runtime_error("UGS staging contains a private, symbolic or unsupported product");
             }
 
-            if (lower(path_key(path)) != "engine/build/build.version" && fs::exists(root / path))
+            if (lower(generic_path_utf8(path)) != "engine/build/build.version" && fs::exists(root / path))
             {
                 throw std::runtime_error("UGS archive would overwrite a synced workspace file");
             }
@@ -648,7 +622,7 @@ class EditorBundleVerification
                 inspect_modules(entry.path(), id, modules);
             }
 
-            files.emplace(path_key(path), artifacts::measure(entry.path(), checkpoint));
+            files.emplace(generic_path_utf8(path), artifacts::measure(entry.path(), checkpoint));
         }
 
         const auto descriptor_text = metadata::read(work / relative);
@@ -669,20 +643,9 @@ class EditorBundleVerification
         auto identity = editor.identity(unreal_provider);
         identity.engine_build = "5.9.0-" + std::to_string(source.code_change);
         artifacts::Manifest manifest{artifacts::EditorBundle{},
-                                     {.project = utf8(relative.stem()),
-                                      .build = std::move(identity),
-                                      .engine_revision = source.engine.revision,
-                                      .source_provider = artifacts::SourceProvider::Perforce,
-                                      .source_revision = source.project.revision(),
-                                      .source_changelist = source.project.change,
-                                      .source_code_changelist = source.project.code_change,
-                                      .engine_import_changelist = source.engine.change,
-                                      .engine_import_sha256 = source.engine.attestation_sha256,
-                                      .engine_build_changelist = source.code_change,
-                                      .stream_changelist = source.stream_change,
-                                      .editor_code_changelist = source.code_change,
-                                      .editor_stream_sha256 = artifacts::sha256(source.branch),
-                                      .editor_inputs_sha256 = source.build_inputs_sha256},
+                                     editor_origin(relative, std::move(identity), source,
+                                                   source.project.revision(), source.project.change,
+                                                   source.project.code_change, source.stream_change),
                                      std::move(files),
                                      {},
                                      bundle.name};
@@ -690,58 +653,58 @@ class EditorBundleVerification
     }
 };
 
-std::pair<artifacts::ZipExport, artifacts::ArchiveVersion> resume_ugs_editor(
-    const fs::path &source_root, const fs::path &project, const ResolvedBuild &editor,
-    const ResolvedEditorBundle &bundle, const fs::path &output, const fs::path &receipt,
-    std::string_view receipt_pin, const std::function<void()> &checkpoint)
+bool matches_editor_project(const metadata::Fields &fields, const source_control::EditorSource &source,
+                            std::string_view name, std::uint64_t project_cl, std::uint64_t stream_cl)
 {
-    const auto root = fs::canonical(source_root);
-    if (!bundle.source || !editor.target || !bundle.game_target ||
-        editor.editor_code_changelist != editor_source(bundle).code_change ||
-        inspect_ugs_source(project, root) != editor_source(bundle))
-    {
-        throw std::runtime_error("UGS resume requires the verified planned Editor source");
-    }
+    return receipt_number(fields, "schema") == 1 &&
+           json::match_string_fields(fields,
+                                     {{"product", "editor_bundle"},
+                                      {"format", "ugs"},
+                                      {"name", name},
+                                      {"source_provider", "perforce"},
+                                      {"source_revision", std::to_string(project_cl)}},
+                                     missing_string) &&
+           project_cl > 0 && project_cl <= stream_cl && source.project.change &&
+           project_cl <= static_cast<std::uint64_t>(*source.project.change) &&
+           stream_cl <= static_cast<std::uint64_t>(source.stream_change) &&
+           stream_cl >= static_cast<std::uint64_t>(source.code_change) &&
+           receipt_number(fields, "editor_code_changelist") ==
+               static_cast<std::uint64_t>(source.code_change) &&
+           receipt_number(fields, "engine_build_changelist") ==
+               static_cast<std::uint64_t>(source.code_change);
+}
 
-    const auto &source = editor_source(bundle);
-    const auto text = pinned_receipt(root, output, receipt, receipt_pin);
-    const auto fields = metadata::json_fields(text);
-    const auto build = metadata::json_fields(fields.at("identity"));
-    const auto zip = metadata::json_fields(fields.at("archive"));
-    const auto filename = artifacts::zip_filename(bundle.name);
-    const auto relative = fs::canonical(project).lexically_relative(root);
-    const auto project_dir = relative.parent_path();
-    const auto stream_hash = artifacts::sha256(source.branch);
-    auto build_identity = editor.identity(unreal_provider);
-    build_identity.engine_build = "5.9.0-" + std::to_string(source.code_change);
-    const auto stream_cl = receipt_number(fields, "stream_changelist");
-    const auto project_cl = receipt_number(fields, "source_changelist");
-    if (receipt_number(fields, "schema") != 1 || required_string(fields, "product") != "editor_bundle" ||
-        required_string(fields, "format") != "ugs" || required_string(fields, "name") != bundle.name ||
-        required_string(fields, "source_provider") != "perforce" ||
-        required_string(fields, "source_revision") != std::to_string(project_cl) || project_cl == 0 ||
-        project_cl > stream_cl || !source.project.change ||
-        project_cl > static_cast<std::uint64_t>(*source.project.change) ||
-        stream_cl > static_cast<std::uint64_t>(source.stream_change) ||
-        stream_cl < static_cast<std::uint64_t>(source.code_change) ||
-        receipt_number(fields, "editor_code_changelist") != static_cast<std::uint64_t>(source.code_change) ||
-        receipt_number(fields, "engine_build_changelist") != static_cast<std::uint64_t>(source.code_change) ||
-        receipt_number(fields, "engine_import_changelist") !=
-            static_cast<std::uint64_t>(source.engine.change) ||
-        required_string(fields, "engine_revision") != source.engine.revision ||
-        required_string(fields, "engine_import_sha256") != source.engine.attestation_sha256 ||
-        required_string(fields, "editor_stream_sha256") != stream_hash ||
-        required_string(fields, "editor_inputs_sha256") != source.build_inputs_sha256 ||
-        required_string(build, "target") != *editor.target ||
-        required_string(build, "engine_build") != *build_identity.engine_build ||
-        required_string(build, "engine") != unreal_provider || required_string(build, "role") != "editor" ||
-        required_string(build, "configuration") != "development" ||
-        required_string(build, "platform") != "windows" || required_string(build, "architecture") != "x64" ||
-        required_string(zip, "name") != filename)
-    {
-        throw std::invalid_argument("Retained UGS Editor receipt conflicts with the verified inputs");
-    }
+bool matches_editor_import(const metadata::Fields &fields, const source_control::EditorSource &source,
+                           std::string_view stream_hash)
+{
+    return receipt_number(fields, "engine_import_changelist") ==
+               static_cast<std::uint64_t>(source.engine.change) &&
+           json::match_string_fields(fields,
+                                     {{"engine_revision", source.engine.revision},
+                                      {"engine_import_sha256", source.engine.attestation_sha256},
+                                      {"editor_stream_sha256", stream_hash},
+                                      {"editor_inputs_sha256", source.build_inputs_sha256}},
+                                     missing_string);
+}
 
+bool matches_editor_variant(const metadata::Fields &build, std::string_view target,
+                            std::string_view engine_build, std::string_view provider)
+{
+    return json::match_string_fields(build,
+                                     {{"target", target},
+                                      {"engine_build", engine_build},
+                                      {"engine", provider},
+                                      {"role", "editor"},
+                                      {"configuration", "development"},
+                                      {"platform", "windows"},
+                                      {"architecture", "x64"}},
+                                     missing_string);
+}
+
+static artifacts::FileInventory retained_editor_files(const metadata::Fields &fields, const fs::path &root,
+                                                      const fs::path &project_dir,
+                                                      const std::function<void()> &checkpoint)
+{
     artifacts::FileInventory files;
     for (const auto &row : metadata::json_objects(fields.at("files")))
     {
@@ -760,33 +723,63 @@ std::pair<artifacts::ZipExport, artifacts::ArchiveVersion> resume_ugs_editor(
     }
 
     if (!files.contains(marker_path) || !files.contains("Engine/Build/Build.version") ||
-        !files.contains(path_key(project_dir / "Intermediate/TargetInfo.json")))
+        !files.contains(generic_path_utf8(project_dir / "Intermediate/TargetInfo.json")))
     {
         throw std::invalid_argument("Retained UGS archive lacks the selected project's version metadata");
     }
 
-    const artifacts::Manifest manifest{artifacts::EditorBundle{},
-                                       {.project = utf8(relative.stem()),
-                                        .build = std::move(build_identity),
-                                        .engine_revision = source.engine.revision,
-                                        .source_provider = artifacts::SourceProvider::Perforce,
-                                        .source_revision = std::to_string(project_cl),
-                                        .source_changelist = static_cast<std::int64_t>(project_cl),
-                                        .engine_import_changelist = source.engine.change,
-                                        .engine_import_sha256 = source.engine.attestation_sha256,
-                                        .engine_build_changelist = source.code_change,
-                                        .stream_changelist = static_cast<std::int64_t>(stream_cl),
-                                        .editor_code_changelist = source.code_change,
-                                        .editor_stream_sha256 = stream_hash,
-                                        .editor_inputs_sha256 = source.build_inputs_sha256},
-                                       std::move(files),
-                                       {},
-                                       bundle.name};
+    return files;
+}
+
+std::pair<artifacts::ZipExport, artifacts::ArchiveVersion> resume_ugs_editor(
+    const fs::path &source_root, const fs::path &project, const ResolvedBuild &editor,
+    const ResolvedEditorBundle &bundle, const fs::path &output, const fs::path &receipt,
+    std::string_view receipt_pin, const std::function<void()> &checkpoint,
+    source_control::InspectEditor inspect)
+{
+    const auto root = fs::canonical(source_root);
+    if (!bundle.source || !editor.target || !bundle.game_target ||
+        editor.editor_code_changelist != editor_source(bundle).code_change ||
+        inspect_ugs_source(project, root, inspect) != editor_source(bundle))
+    {
+        throw std::runtime_error("UGS resume requires the verified planned Editor source");
+    }
+
+    const auto &source = editor_source(bundle);
+    const auto text = pinned_receipt(root, output, receipt, receipt_pin);
+    const auto fields = metadata::json_fields(text);
+    const auto build = metadata::json_fields(fields.at("identity"));
+    const auto zip = metadata::json_fields(fields.at("archive"));
+    const auto filename = artifacts::zip_filename(bundle.name);
+    const auto relative = fs::canonical(project).lexically_relative(root);
+    const auto project_dir = relative.parent_path();
+    const auto stream_hash = artifacts::sha256(source.branch);
+    auto build_identity = editor.identity(unreal_provider);
+    build_identity.engine_build = "5.9.0-" + std::to_string(source.code_change);
+    const auto stream_cl = receipt_number(fields, "stream_changelist");
+    const auto project_cl = receipt_number(fields, "source_changelist");
+    if (!matches_editor_project(fields, source, bundle.name, project_cl, stream_cl) ||
+        !matches_editor_import(fields, source, stream_hash) ||
+        !matches_editor_variant(build, *build_identity.target, *build_identity.engine_build,
+                                unreal_provider) ||
+        required_string(zip, "name") != filename)
+    {
+        throw std::invalid_argument("Retained UGS Editor receipt conflicts with the verified inputs");
+    }
+
+    auto files = retained_editor_files(fields, root, project_dir, checkpoint);
+    const artifacts::Manifest manifest{
+        artifacts::EditorBundle{},
+        editor_origin(relative, std::move(build_identity), source, std::to_string(project_cl),
+                      static_cast<std::int64_t>(project_cl), {}, static_cast<std::int64_t>(stream_cl)),
+        std::move(files),
+        {},
+        bundle.name};
     const auto archive = artifacts::verify_zip_export(
         receipt.parent_path() / artifacts::zip_export_directory / from_utf8(filename), manifest,
         {receipt_number(zip, "bytes"), std::string(required_string(zip, "sha256"))}, checkpoint);
     if (archive.content.sha256 != required_string(fields, "content_sha256") ||
-        inspect_ugs_source(project, root) != source)
+        inspect_ugs_source(project, root, inspect) != source)
     {
         throw std::invalid_argument("UGS Editor archive provenance changed during resume");
     }
@@ -805,12 +798,13 @@ std::pair<artifacts::ZipExport, artifacts::ArchiveVersion> resume_ugs_editor(
 artifacts::VerifiedProduct build_ugs_editor(const fs::path &source_root, const fs::path &project,
                                             const ResolvedBuild &editor, const ResolvedEditorBundle &bundle,
                                             const fs::path &output, const UnrealProcessContext &process,
-                                            const std::function<void()> &checkpoint)
+                                            const std::function<void()> &checkpoint,
+                                            source_control::InspectEditor inspect)
 {
     const auto root = fs::canonical(source_root);
     if (!bundle.source || !editor.target || !bundle.game_target ||
         editor.editor_code_changelist != editor_source(bundle).code_change ||
-        inspect_ugs_source(project, root) != editor_source(bundle))
+        inspect_ugs_source(project, root, inspect) != editor_source(bundle))
     {
         throw std::runtime_error("UGS build source changed after planning");
     }
@@ -843,7 +837,7 @@ artifacts::VerifiedProduct build_ugs_editor(const fs::path &source_root, const f
         }
     }
 
-    if (inspect_ugs_source(project, root) != editor_source(bundle))
+    if (inspect_ugs_source(project, root, inspect) != editor_source(bundle))
     {
         throw std::runtime_error("UGS source changed while materializing the build directory");
     }
@@ -892,12 +886,12 @@ constexpr std::string_view app_programs = "Engine/Source/Programs/UnrealGameSync
 
 bool runtime_path(const fs::path &path)
 {
-    const auto file = lower(path_key(path.filename()));
-    const auto ext = lower(path_key(path.extension()));
+    const auto file = lower(generic_path_utf8(path.filename()));
+    const auto ext = lower(generic_path_utf8(path.extension()));
     constexpr std::array forbidden{"cache", "caches", "obj", "source", ".git", ".vs", "secrets"};
     for (const auto &part : path)
     {
-        const auto key = lower(path_key(part));
+        const auto key = lower(generic_path_utf8(part));
         if (std::ranges::find(forbidden, key) != forbidden.end())
         {
             return false;
@@ -1009,13 +1003,13 @@ class UgsApplicationVerification
             {
                 if (destination.empty())
                 {
-                    files.emplace(path_key(relative), artifacts::measure(entry.path(), checkpoint));
+                    files.emplace(generic_path_utf8(relative), artifacts::measure(entry.path(), checkpoint));
                 }
                 else
                 {
                     const auto target = destination / relative;
                     fs::create_directories(target.parent_path());
-                    files.emplace(path_key(relative),
+                    files.emplace(generic_path_utf8(relative),
                                   artifacts::copy_verified_file(entry.path(), target, checkpoint));
                 }
             }
@@ -1040,11 +1034,12 @@ class UgsApplicationVerification
 
 std::pair<artifacts::ZipExport, artifacts::ArchiveVersion> resume_ugs_application(
     const fs::path &root, artifacts::UgsChannel channel, const fs::path &output, const fs::path &receipt,
-    std::string_view receipt_pin, const std::function<void()> &checkpoint)
+    std::string_view receipt_pin, const std::function<void()> &checkpoint,
+    source_control::MaterializeUgsApplication materialize)
 {
     const auto text = pinned_receipt(fs::canonical(root), output, receipt, receipt_pin);
     const auto fields = metadata::json_fields(text);
-    const auto source = source_control::materialize_ugs_application(root, pinned_revision(), {}, checkpoint);
+    const auto source = materialize({root, pinned_revision(), {}, checkpoint});
     const auto retained_cl = receipt_number(fields, "ugs_source_changelist");
     const auto archive_channel = required_string(fields, "channel_sha256");
     const auto live = artifacts::ugs_zip_name(artifacts::UgsChannel::Live);
@@ -1079,8 +1074,7 @@ std::pair<artifacts::ZipExport, artifacts::ArchiveVersion> resume_ugs_applicatio
         receipt.parent_path() / artifacts::zip_export_directory / from_utf8(existing), product.manifest(),
         {receipt_number(fields, "archive_bytes"), std::string(required_string(fields, "archive_sha256"))},
         checkpoint);
-    if (source_control::materialize_ugs_application(root, pinned_revision(), {}, checkpoint) != source ||
-        !fs::create_directory(output))
+    if (materialize({root, pinned_revision(), {}, checkpoint}) != source || !fs::create_directory(output))
     {
         throw std::runtime_error("UGS application source changed or resume output is already in use");
     }
@@ -1095,11 +1089,12 @@ std::pair<artifacts::ZipExport, artifacts::ArchiveVersion> resume_ugs_applicatio
 
 std::pair<artifacts::ZipExport, artifacts::ArchiveVersion> build_ugs_application(
     const fs::path &root, artifacts::UgsChannel channel, const fs::path &output,
-    const UnrealProcessContext &process, const std::function<void()> &checkpoint)
+    const UnrealProcessContext &process, const std::function<void()> &checkpoint,
+    source_control::MaterializeUgsApplication materialize)
 {
     const auto work = output / "w";
     fs::create_directory(output);
-    auto source = source_control::materialize_ugs_application(root, pinned_revision(), work, checkpoint);
+    auto source = materialize({root, pinned_revision(), work, checkpoint});
 
     auto scoped = process;
     for (const auto *name : {"P4PASSWD", "P4TICKETS", "P4TRUST", "DARKHEPHY_P4_PUBLISH_TICKETS",
@@ -1154,10 +1149,11 @@ std::pair<artifacts::ZipExport, artifacts::ArchiveVersion> build_ugs_application
     const auto product = UgsApplicationVerification::stage(published, stage, utf8(filename.stem()), source,
                                                            version, checkpoint);
     const auto archive = artifacts::export_zip(product, output / artifacts::zip_export_directory, checkpoint);
-    const artifacts::ArchiveVersion provenance{source.change,
-                                               {},
-                                               artifacts::sha256(source.channel_sha256 + path_key(filename)),
-                                               source.inputs_sha256};
+    const artifacts::ArchiveVersion provenance{
+        source.change,
+        {},
+        artifacts::sha256(source.channel_sha256 + generic_path_utf8(filename)),
+        source.inputs_sha256};
     std::ofstream receipt(output / "ugs-update.json", std::ios::binary);
     receipt.exceptions(std::ios::badbit | std::ios::failbit);
     receipt << "{\"schema\":1,\"ugs_source_changelist\":" << source.change

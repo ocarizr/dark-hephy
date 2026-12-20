@@ -2,6 +2,7 @@
 #include "darkhephy/language/language.hpp"
 #include "darkhephy/workflow/workflow.hpp"
 #include <darkhephy/execution/execution.hpp>
+#include <darkhephy/source_evidence/source_query.hpp>
 #include <darkhephy/source_evidence/source_snapshot.hpp>
 #include <variant>
 
@@ -111,6 +112,7 @@ struct WorkflowPlanning
     EngineAdapter adapter;
     PlanningOptions options;
     std::optional<SourceSnapshot> source;
+    std::optional<GitWorkspace> git_workspace{};
 };
 
 struct ProjectReport
@@ -118,6 +120,7 @@ struct ProjectReport
     fs::path project;
     std::optional<SourceSnapshot> source;
     Outcome outcome;
+    std::optional<GitWorkspace> git_workspace{};
 };
 
 struct WorkflowPorts
@@ -149,6 +152,7 @@ struct WorkflowReport
     ResolvedPlan plan;
     std::optional<SourceSnapshot> source;
     Outcome outcome;
+    std::optional<GitWorkspace> git_workspace{};
 };
 
 using DoctorReport = std::variant<ProjectReport, WorkflowReport>;

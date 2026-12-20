@@ -80,12 +80,36 @@ Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "http", "build\http.vcxproj"
 EndProject
 Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "http_test", "build\http_test.vcxproj", "{2424E13E-C254-4C22-8949-66E28F3B542C}"
 EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "git", "build\git.vcxproj", "{A06F0A09-AA21-4B99-A06F-75EC33C1B817}"
+EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "perforce", "build\perforce.vcxproj", "{F79339B8-DA14-4706-AF18-7B07B7657923}"
+EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "git_test", "build\git_test.vcxproj", "{E06AA398-C475-438D-9E51-18C4C37DA73E}"
+EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "perforce_test", "build\perforce_test.vcxproj", "{53D26F62-58B1-414E-B0CF-4C577BF620A1}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
 		Release|x64 = Release|x64
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{53D26F62-58B1-414E-B0CF-4C577BF620A1}.Debug|x64.ActiveCfg = Debug|x64
+		{53D26F62-58B1-414E-B0CF-4C577BF620A1}.Debug|x64.Build.0 = Debug|x64
+		{53D26F62-58B1-414E-B0CF-4C577BF620A1}.Release|x64.ActiveCfg = Release|x64
+		{53D26F62-58B1-414E-B0CF-4C577BF620A1}.Release|x64.Build.0 = Release|x64
+		{E06AA398-C475-438D-9E51-18C4C37DA73E}.Debug|x64.ActiveCfg = Debug|x64
+		{E06AA398-C475-438D-9E51-18C4C37DA73E}.Debug|x64.Build.0 = Debug|x64
+		{E06AA398-C475-438D-9E51-18C4C37DA73E}.Release|x64.ActiveCfg = Release|x64
+		{E06AA398-C475-438D-9E51-18C4C37DA73E}.Release|x64.Build.0 = Release|x64
+		{F79339B8-DA14-4706-AF18-7B07B7657923}.Debug|x64.ActiveCfg = Debug|x64
+		{F79339B8-DA14-4706-AF18-7B07B7657923}.Debug|x64.Build.0 = Debug|x64
+		{F79339B8-DA14-4706-AF18-7B07B7657923}.Release|x64.ActiveCfg = Release|x64
+		{F79339B8-DA14-4706-AF18-7B07B7657923}.Release|x64.Build.0 = Release|x64
+		{A06F0A09-AA21-4B99-A06F-75EC33C1B817}.Debug|x64.ActiveCfg = Debug|x64
+		{A06F0A09-AA21-4B99-A06F-75EC33C1B817}.Debug|x64.Build.0 = Debug|x64
+		{A06F0A09-AA21-4B99-A06F-75EC33C1B817}.Release|x64.ActiveCfg = Release|x64
+		{A06F0A09-AA21-4B99-A06F-75EC33C1B817}.Release|x64.Build.0 = Release|x64
 		{2424E13E-C254-4C22-8949-66E28F3B542C}.Debug|x64.ActiveCfg = Debug|x64
 		{2424E13E-C254-4C22-8949-66E28F3B542C}.Debug|x64.Build.0 = Debug|x64
 		{2424E13E-C254-4C22-8949-66E28F3B542C}.Release|x64.ActiveCfg = Release|x64

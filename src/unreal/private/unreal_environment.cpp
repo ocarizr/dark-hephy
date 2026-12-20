@@ -270,16 +270,11 @@ source_control::GitRevisionView unreal_detail::pinned_revision()
     return ue590_source.source_revision;
 }
 
-std::optional<source_control::EngineImport> unreal_detail::inspect_p4_engine(
-    const std::filesystem::path &root)
-{
-    return source_control::inspect_perforce_engine(root, pinned_revision());
-}
-
 source_control::EditorSource unreal_detail::inspect_ugs_source(const std::filesystem::path &project,
-                                                               const std::filesystem::path &root)
+                                                               const std::filesystem::path &root,
+                                                               source_control::InspectEditor inspect)
 {
-    return source_control::inspect_ugs_source(project, root, pinned_revision());
+    return inspect({project, root, pinned_revision()});
 }
 
 std::string unreal_detail::source_package_label()

@@ -8,7 +8,7 @@ Use the [engineering constitution](engineering-constitution.md) to review extrac
 | --- | --- |
 | [Solution](../DarkHephy.sln), [CLI references](../build/darkhephy.vcxproj) and [Unix driver](../build/native.proj) | The CLI references production libraries directly. Windows defines membership and references in projects and property sheets. The Unix driver enumerates its own source and archive sets, groups Unreal discovery and Perforce source objects into the Unreal archive, and links from `main.cpp`. ENG-03 owns shared inventory and host deltas. |
 | [Language references](../build/language.vcxproj), [language header](../src/language/public/darkhephy/language/language.hpp) and former model header (`src/model.hpp`) | Language and shared declarations expose environment, provisioning, build, content and artifact concepts through broad headers. CORE-01, CORE-03 and CORE-04 own typed declarations and the syntax/binding boundary. |
-| [Workflow references](../build/workflow.vcxproj), [workflow header](../src/workflow/public/darkhephy/workflow/workflow.hpp) and [Perforce header](../src/unreal/public/darkhephy/unreal/perforce_source.hpp) | Workflow links build specification, environment and artifacts, and directly includes Perforce. The Perforce header in turn imports artifacts. CORE-05 and ADP-03 own the removal of provider references from planning. |
+| [Workflow references](../build/workflow.vcxproj), [workflow header](../src/workflow/public/darkhephy/workflow/workflow.hpp) and former Unreal Perforce header | Workflow links build specification, environment and artifacts, and directly includes Perforce. The Perforce header in turn imports artifacts. CORE-05 and ADP-03 own the removal of provider references from planning. |
 | [Unreal references](../build/unreal.vcxproj), [Unreal targets header](../src/unreal/public/darkhephy/unreal/unreal_targets.hpp) and [Unreal package header](../src/unreal/public/darkhephy/unreal/unreal_package.hpp) | Unreal uses build, environment, content and artifact services, and its headers reach into workflow and Perforce. APP-01 and ADP-04/05 own the port boundary and removal of reverse dependencies on workflow. |
 | [CLI implementation](../src/darkhephy/private/main.cpp), [secret helper](../src/application/public/darkhephy/application/secret_access.hpp) and [Unreal process implementation](../src/unreal/private/unreal.cpp) | CLI owns command orchestration, platform calls and Unreal implementation access, including `unreal_detail.hpp`. Unreal owns Windows and POSIX process code. CORE-02 and APP-02/03/04 own the moves to platform, application and execution. |
 | [Artifacts implementation](../src/artifacts/private/artifacts.cpp), [provisioning references](../build/provisioning.vcxproj) and [inspection implementation](../src/environment/private/dependency_inspection.cpp) | Artifacts combines product and transport logic including WinHTTP. Provisioning links artifacts and environment. Inspection calls Windows APIs. CORE-02/06 and ADP-01/02 own separation of policy, platform effects and delivery. |
@@ -98,6 +98,18 @@ source cleanup after verified success. HTTP owns WinHTTP requests, wire encoding
 retry, and local markers. Both reuse Artifact receipt and byte-readback contracts. Platform provides shared Windows
 handle operations. Each adapter has a Windows implementation, an unsupported-host implementation, and its own
 Windows MSTest suite. See the [DIST-02 handoff](artifact-publication-acceptance.md#adp-02-requalification-for-dist-02).
+
+## ADP-03 source control ownership
+
+[Source evidence](../src/source_evidence/public/darkhephy/source_evidence/source_query.hpp) owns typed
+project, engine and UGS queries and observations. Workflow uses revision and proof data. The
+CLI composition root selects the project and engine providers and supplies the scoped UGS ports.
+Unreal owns the pinned engine identity and calls the injected queries when discovery or execution needs
+to observe source. Git and Perforce each build as a static library with a native test DLL. Git owns
+checkout discovery and the workspace probe. Perforce owns have-set qualification, pinned import
+attestation and approved UGS archive operations through Artifact product contracts.
+
+See the [Git wire contract](git-source.md) and [Perforce qualification handoff](perforce-source.md#adp-03-requalification-for-dist-02).
 
 ## CORE-06 ownership
 

@@ -1,6 +1,7 @@
 #include "darkhephy/unreal/unreal.hpp"
 #include "darkhephy/unreal/unreal_environment.hpp"
 #include "unreal_detail.hpp"
+#include "unreal_package_product.hpp"
 #include "unreal_target_metadata.hpp"
 #ifdef _WIN32
 #include "darkhephy/platform_contracts/legacy/paths.hpp"
@@ -228,14 +229,15 @@ bool supports_io_store(const SelectedPackageBuild &build)
 
 const SelectedPackageBuild *selected_package_build(
     const fs::path &root, dh::HostTarget target,
-    std::optional<dh::source_control::EngineImport> *import = nullptr)
+    std::optional<dh::source_control::EngineImport> *import = nullptr,
+    dh::source_control::InspectEngine inspect_source = nullptr)
 {
 #if defined(_M_X64)
     if (!root.empty() && target == dh::HostTarget::Windows)
     {
         if (!fs::exists(root / "Engine/Build/InstalledBuild.txt"))
         {
-            const auto engine = dh::inspect_unreal_engine(root, target);
+            const auto engine = dh::inspect_unreal_engine(root, target, inspect_source);
             if (import)
             {
                 *import = engine.perforce_import;
@@ -500,7 +502,7 @@ struct StageInventory
     std::optional<dh::PackageContainer> mode;
 };
 
-constexpr std::string_view content_report_filename = "content-report.json";
+using dh::unreal_detail::content_report_filename;
 
 struct ContentReport
 {
@@ -888,22 +890,6 @@ std::optional<std::string> staged_target(const fs::path &engine, const fs::path 
     return targets.size() == 1 ? std::optional(*targets.begin()) : std::nullopt;
 }
 
-std::string_view container_name(dh::PackageContainer container)
-{
-    using dh::PackageContainer;
-    switch (container)
-    {
-    case PackageContainer::Pak:
-        return "pak";
-    case PackageContainer::IoStore:
-        return "iostore";
-    case PackageContainer::ProjectDefault:
-        return "project_default";
-    }
-
-    throw std::logic_error("Unknown package container");
-}
-
 void write_observed_evidence(std::ostream &report, const ObservedPackage &evidence)
 {
     report << "{\"archive\":" << json_string(evidence.archive)
@@ -937,7 +923,8 @@ ContentReport write_content_report(const fs::path &output, const dh::ResolvedCon
     report << "{\n\"schema\":1,\n\"mode\":\"enforcement\",\n\"status\":" << json_string(status)
            << ",\n\"identity\":" << dh::artifacts::identity_json(identity)
            << ",\n\"inventory\":\"inventory.json\",\n\"container\":"
-           << (inventory.mode ? json_string(container_name(*inventory.mode)) : "null")
+           << (inventory.mode ? json_string(dh::unreal_detail::package_container_name(*inventory.mode))
+                              : "null")
            << ",\n\"policy\":{\"name\":" << json_string(selection.name) << ','
            << json_string(content::editor_content_field) << ':'
            << json_string(content::severity_name(policy.editor_content)) << ','
@@ -1020,7 +1007,8 @@ void write_inventory(const fs::path &output, const SelectedPackageBuild &build,
                      const dh::PackageComparison &comparison, std::string_view status,
                      std::optional<bool> booted, const std::vector<std::string> &errors,
                      const std::optional<std::string> &name, dh::PackageContainer requested,
-                     const std::optional<ContentReport> &policy)
+                     const std::optional<ContentReport> &policy,
+                     const std::optional<dh::source_control::GitWorkspace> &workspace)
 {
     using dh::PackageContainer;
     const auto format = inventory.mode.value_or(requested);
@@ -1032,12 +1020,15 @@ void write_inventory(const fs::path &output, const SelectedPackageBuild &build,
                           (format == PackageContainer::Pak       ? " legacy Pak"
                            : format == PackageContainer::IoStore ? " IoStore"
                                                                  : " project default"))
-           << ",\n\"requested_container\":" << json_string(container_name(requested))
-           << ",\n\"container\":" << (inventory.mode ? json_string(container_name(*inventory.mode)) : "null")
+           << ",\n\"requested_container\":"
+           << json_string(dh::unreal_detail::package_container_name(requested)) << ",\n\"container\":"
+           << (inventory.mode ? json_string(dh::unreal_detail::package_container_name(*inventory.mode))
+                              : "null")
            << ",\n\"role\":" << json_string(dh::build::role_name(identity.role))
            << ",\n\"configuration\":" << json_string(dh::build::configuration_name(identity.configuration))
            << ",\n\"platform\":" << json_string(dh::build::platform_name(identity.platform))
            << ",\n\"identity\":" << dh::artifacts::identity_json(identity);
+    dh::unreal_detail::write_git_workspace(report, workspace);
     if (identity.target)
     {
         report << ",\n\"target\":" << json_string(*identity.target);
@@ -1146,9 +1137,10 @@ UnrealBuildIdentity identify_unreal_environment(const fs::path &root)
                              "docs/unreal-package-qualification.md.");
 }
 
-EngineAdapter unreal_package_adapter(const fs::path &root, HostTarget target)
+EngineAdapter unreal_package_adapter(const fs::path &root, HostTarget target,
+                                     source_control::InspectEngine inspect_source)
 {
-    if (const auto *build = selected_package_build(root, target))
+    if (const auto *build = selected_package_build(root, target, nullptr, inspect_source))
     {
         try
         {
@@ -1207,197 +1199,91 @@ void validate_unreal_package_output(const fs::path &project, const fs::path &out
 
 namespace dh::unreal_detail
 {
-class StrictPackageVerification
+struct PackageProducts
 {
-  public:
-    static artifacts::VerifiedProduct product(
-        const fs::path &source, const fs::path &stage, build::Identity identity,
-        artifacts::FileInventory files, const ResolvedPackageOptions &options, std::string engine_revision,
-        PackageContainer container, bool legacy_schema1,
-        std::optional<artifacts::ContentQualification> content_policy,
-        const std::optional<source_control::EngineImport> &engine_import,
-        std::int64_t engine_build_changelist)
-    {
-        artifacts::StrictGameQualification qualification;
-        qualification.container = container;
-        qualification.content_policy = std::move(content_policy);
-        for (const auto &scene : options.scenes)
-        {
-            if (std::ranges::find(qualification.scenes, scene.asset_id) == qualification.scenes.end())
-            {
-                qualification.scenes.push_back(scene.asset_id);
-            }
-        }
+    const UnrealTools &tools;
+    const SelectedPackageBuild &build;
+    const ResolvedBuild &variant;
+    const ResolvedPackageOptions &options;
+    const fs::path &source;
+    const fs::path &output;
+    const UnrealProcessContext &process;
+    HostTarget host;
+    PackageContainer requested;
+    fs::path project = output / "project" / source.filename();
+    fs::path stage = output / stage_directory;
+    dh::ExpectedPackages expected{};
+    StageInventory inventory{};
+    dh::PackageReasons selected{};
+    dh::PackageComparison comparison{};
+    std::optional<bool> booted = options.boot ? std::optional(false) : std::nullopt;
+    std::vector<std::string> errors{};
+    fs::path boot_executable{};
+    bool inventory_complete = false;
 
-        if (options.boot)
-        {
-            qualification.boot_scene = options.boot->asset_id;
-        }
-
-        const auto perforce = package_snapshot(options);
-        if (perforce && perforce->state != source_control::State::Verified)
-        {
-            throw std::runtime_error("Verified package requires a clean, complete Perforce project snapshot");
-        }
-
-        artifacts::Manifest manifest{
-            artifacts::GamePackage{identity.role},
-            {.project = utf8(source.filename()),
-             .build = std::move(identity),
-             .engine_revision = std::move(engine_revision),
-             .source_provider = perforce                  ? std::optional(artifacts::SourceProvider::Perforce)
-                                : options.source_revision ? std::optional(artifacts::SourceProvider::Git)
-                                                          : std::nullopt,
-             .source_revision = options.source_revision,
-             .source_changelist = perforce ? perforce->change : std::nullopt,
-             .source_code_changelist = perforce ? perforce->code_change : std::nullopt,
-             .engine_import_changelist = engine_import ? std::optional(engine_import->change) : std::nullopt,
-             .engine_import_sha256 =
-                 engine_import ? std::optional(engine_import->attestation_sha256) : std::nullopt,
-             .engine_build_changelist =
-                 engine_import ? std::optional(engine_build_changelist) : std::nullopt},
-            std::move(files),
-            std::move(qualification),
-            options.name};
-        return {std::move(manifest), stage, legacy_schema1,
-                options.content_policy ? stage.parent_path() / content_report_filename : fs::path{}};
-    }
+    void cook();
+    void record_engine_startup();
+    void inspect();
+    void qualify_target(const fs::path &engine_root, build::Identity &identity, bool capture);
+    void boot();
+    bool ready(bool strict, const std::optional<ContentReport> &policy) const;
+    void evaluate_policy(const build::Identity &identity, std::optional<ContentReport> &policy);
+    artifacts::VerifiedProduct verify(build::Identity identity, std::optional<ContentReport> &policy,
+                                      const std::optional<source_control::EngineImport> &engine_import,
+                                      source_control::InspectProject inspect_project);
 };
 
-engine::CompletedOperation package_selected(const fs::path &engine_root, HostTarget target,
-                                            const ResolvedBuild &variant,
-                                            const ResolvedPackageOptions &options, const fs::path &source,
-                                            const fs::path &output,
-                                            std::optional<dh::artifacts::VerifiedProduct> *verified,
-                                            const UnrealProcessContext &process)
+void PackageProducts::cook()
 {
-    std::optional<dh::source_control::EngineImport> engine_import;
-    const auto *build = selected_package_build(engine_root, target, &engine_import);
-    const auto requested = options.container.value_or(PackageContainer::Pak);
-    if (!build || (requested != PackageContainer::Pak && !supports_io_store(*build)))
+    if (options.scenes.empty())
     {
-        throw std::invalid_argument(
-            "Unreal selected packaging requires a qualified engine and container mode");
+        throw std::runtime_error("Selected packaging requires an explicit scene set");
     }
 
-    if (options.content_policy && !supports_io_store(*build))
+    std::string maps;
+    for (const auto &scene : options.scenes)
     {
-        throw std::invalid_argument(
-            "Unreal content policy enforcement requires a qualified UE 5.9.0 installation");
+        dh::require_unreal_game_map(scene.asset_id);
+
+        maps += maps.empty() ? "" : "+";
+        maps += scene.asset_id;
     }
 
-    const auto tools = locate(engine_root, target);
-    dh::validate_unreal_package_output(source, output);
-    create_fresh_directory(output);
-    dh::ExpectedPackages expected;
-    StageInventory inventory;
-    dh::PackageReasons selected;
-    std::optional<ContentReport> policy;
-    dh::PackageComparison comparison;
-    const bool strict = options.strict.value_or(false);
-    std::optional<bool> booted = options.boot ? std::optional(false) : std::nullopt;
-    std::vector<std::string> errors;
-    const auto stage = output / stage_directory;
-    fs::path boot_executable;
-    auto identity = variant.identity(unreal_provider);
-    identity.engine_build = build->label;
-    bool inventory_complete = false;
-    const auto evaluate_policy = [&] {
-        if (options.content_policy)
-        {
-            try
-            {
-                policy = write_content_report(output, *options.content_policy, identity, expected, inventory,
-                                              selected, comparison, inventory_complete);
-            }
-            catch (const std::exception &error)
-            {
-                errors.emplace_back(error.what());
-                return;
-            }
-
-            if (policy->blocked)
-            {
-                errors.emplace_back("Content policy @" + options.content_policy->name + " blocked with " +
-                                    std::to_string(policy->blocked) +
-                                    " finding(s). See content-report.json.");
-            }
-        }
-    };
-    const auto write_report = [&](std::string_view status) {
-        write_inventory(output, *build, identity, boot_executable, expected, inventory, comparison, status,
-                        booted, errors, options.name, requested, policy);
-    };
-    const auto project = output / "project" / source.filename();
-    try
+    selected = dh::selected_package_roots(options);
+    prepare_package_project(source, project, options);
+    if (fs::is_directory(project.parent_path() / "Source"))
     {
-        if (options.scenes.empty())
-        {
-            throw std::runtime_error("Selected packaging requires an explicit scene set");
-        }
-
-        std::string maps;
-        for (const auto &scene : options.scenes)
-        {
-            dh::require_unreal_game_map(scene.asset_id);
-
-            maps += maps.empty() ? "" : "+";
-            maps += scene.asset_id;
-        }
-
-        selected = dh::selected_package_roots(options);
-        prepare_package_project(source, project, options);
-        if (fs::is_directory(project.parent_path() / "Source"))
-        {
-            invoke_uat(tools, output, "build-editor",
-                       {"BuildTarget", "-target=Editor", "-project=" + utf8(project), "-notools",
-                        "-unattended", "-nop4"},
-                       process);
-        }
-
-        const auto project_list = list_cook(tools, project, output, "source-cook-list", maps, true,
-                                            build->cook_instigators, process);
-        dh::cook_list_packages(project_list, selected);
-        const auto source_graph = read_source_graph(project);
-        expected = dh::expected_packages(source_graph, selected, {});
-        require_supported_dependencies(source_graph, expected);
-        const auto baseline = output / "engine-startup/EngineStartup.uproject";
-        create_fresh_directory(baseline.parent_path());
-        write_evidence(baseline, build->startup_project);
-        const auto startup_list = list_cook(tools, baseline, output, "engine-startup", "/Engine/Maps/Entry",
-                                            false, build->cook_instigators, process);
-        for (auto &[id, evidence] : dh::cook_list_packages(
-                 startup_list, {{"/engine/maps/entry", "Installed BaseEngine.ini ServerDefaultMap"}}))
-        {
-            if (id.starts_with("/engine/"))
-            {
-                evidence.required = false;
-                expected.try_emplace(id, std::move(evidence));
-            }
-        }
-
-        auto args = package_variant_arguments(variant, target, project, stage);
-        args.insert(args.end(),
-                    {"-unrealexe=" + utf8(tools.editor), "-map=" + maps, "-SkipCookingEditorContent"});
-        if (requested != PackageContainer::ProjectDefault)
-        {
-            args.emplace_back(requested == PackageContainer::IoStore ? "-iostore" : "-skipiostore");
-        }
-
-        invoke_uat(tools, output, "uat", std::move(args), process);
-    }
-    catch (const std::exception &e)
-    {
-        errors.emplace_back(e.what());
-        evaluate_policy();
-        write_report("failed");
-        return {1, {}, e.what()};
+        invoke_uat(tools, output, "build-editor",
+                   {"BuildTarget", "-target=Editor", "-project=" + utf8(project), "-notools", "-unattended",
+                    "-nop4"},
+                   process);
     }
 
+    const auto project_list =
+        list_cook(tools, project, output, "source-cook-list", maps, true, build.cook_instigators, process);
+    dh::cook_list_packages(project_list, selected);
+    const auto source_graph = read_source_graph(project);
+    expected = dh::expected_packages(source_graph, selected, {});
+    require_supported_dependencies(source_graph, expected);
+    record_engine_startup();
+
+    auto args = package_variant_arguments(variant, host, project, stage);
+    args.insert(args.end(),
+                {"-unrealexe=" + utf8(tools.editor), "-map=" + maps, "-SkipCookingEditorContent"});
+    if (requested != PackageContainer::ProjectDefault)
+    {
+        args.emplace_back(requested == PackageContainer::IoStore ? "-iostore" : "-skipiostore");
+    }
+
+    invoke_uat(tools, output, "uat", std::move(args), process);
+}
+
+void PackageProducts::inspect()
+{
     const auto project_name = utf8(source.stem());
     try
     {
-        inspect_stage(tools, output, stage, project_name, *build, requested, inventory, process);
+        inspect_stage(tools, output, stage, project_name, build, requested, inventory, process);
     }
     catch (const std::exception &e)
     {
@@ -1417,15 +1303,18 @@ engine::CompletedOperation package_selected(const fs::path &engine_root, HostTar
     }
 
     inventory_complete = errors.empty() && comparison.missing.empty();
+}
 
+void PackageProducts::qualify_target(const fs::path &engine_root, build::Identity &identity, bool capture)
+{
     if (errors.empty())
     {
-        const bool require_target_evidence = supports_io_store(*build) || variant.specification.target ||
-                                             (strict && verified && identity.target);
+        const bool require_target_evidence =
+            supports_io_store(build) || variant.specification.target || (capture && identity.target);
         try
         {
             const auto observed = staged_target(engine_root, project, identity, inventory,
-                                                variant.specification.target.has_value(), *build);
+                                                variant.specification.target.has_value(), build);
             if (require_target_evidence && (!observed || (identity.target && observed != identity.target)))
             {
                 errors.emplace_back(
@@ -1445,7 +1334,10 @@ engine::CompletedOperation package_selected(const fs::path &engine_root, HostTar
             }
         }
     }
+}
 
+void PackageProducts::boot()
+{
     if (options.boot && (!variant.specification.target || errors.empty()))
     {
         try
@@ -1470,7 +1362,7 @@ engine::CompletedOperation package_selected(const fs::path &engine_root, HostTar
                                                "-abslog=" + utf8(log),
                                                "-UserDir=" + utf8(user_dir),
                                                "-seconds=5"};
-            if (build->boot_shader_model == NullRhiShaderModel::SM5)
+            if (build.boot_shader_model == NullRhiShaderModel::SM5)
             {
                 boot_args.emplace_back("-sm5");
             }
@@ -1492,33 +1384,133 @@ engine::CompletedOperation package_selected(const fs::path &engine_root, HostTar
             errors.emplace_back(e.what());
         }
     }
+}
 
-    evaluate_policy();
-    const bool strict_verified = policy ? comparison.verified(policy->explained) : comparison.verified();
-    const bool ok = errors.empty() && comparison.missing.empty() && (!strict || strict_verified);
+void PackageProducts::record_engine_startup()
+{
+    const auto baseline = output / "engine-startup/EngineStartup.uproject";
+    create_fresh_directory(baseline.parent_path());
+    write_evidence(baseline, build.startup_project);
+    const auto startup_list = list_cook(tools, baseline, output, "engine-startup", "/Engine/Maps/Entry",
+                                        false, build.cook_instigators, process);
+    for (auto &[id, evidence] : dh::cook_list_packages(
+             startup_list, {{"/engine/maps/entry", "Installed BaseEngine.ini ServerDefaultMap"}}))
+    {
+        if (id.starts_with("/engine/"))
+        {
+            evidence.required = false;
+            expected.try_emplace(id, std::move(evidence));
+        }
+    }
+}
+
+bool PackageProducts::ready(bool strict, const std::optional<ContentReport> &policy) const
+{
+    return errors.empty() && comparison.missing.empty() &&
+           (!strict || (policy ? comparison.verified(policy->explained) : comparison.verified()));
+}
+
+void PackageProducts::evaluate_policy(const build::Identity &identity, std::optional<ContentReport> &policy)
+{
+    if (!options.content_policy)
+    {
+        return;
+    }
+
+    try
+    {
+        policy = write_content_report(output, *options.content_policy, identity, expected, inventory,
+                                      selected, comparison, inventory_complete);
+    }
+    catch (const std::exception &error)
+    {
+        errors.emplace_back(error.what());
+        return;
+    }
+
+    if (policy->blocked)
+    {
+        errors.emplace_back("Content policy @" + options.content_policy->name + " blocked with " +
+                            std::to_string(policy->blocked) + " finding(s). See content-report.json.");
+    }
+}
+
+artifacts::VerifiedProduct PackageProducts::verify(
+    build::Identity identity, std::optional<ContentReport> &policy,
+    const std::optional<source_control::EngineImport> &engine_import,
+    source_control::InspectProject inspect_project)
+{
+    if (const auto snapshot = package_snapshot(options);
+        snapshot && inspect_project({source}).perforce != snapshot)
+    {
+        throw std::runtime_error("Perforce project source changed during package verification");
+    }
+
+    const bool legacy_schema1 = *inventory.mode == PackageContainer::Pak && &build != &source_package_build &&
+                                !variant.specification.target &&
+                                identity.configuration == build::BuildConfiguration::Development;
+    const auto qualified_engine = qualified_unreal_identity(build.build);
+    return StrictPackageVerification::product(
+        source, stage, std::move(identity), std::move(inventory.files), options,
+        qualified_engine.source_revision.hex.empty() ? std::to_string(qualified_engine.changelist)
+                                                     : std::string(qualified_engine.source_revision.hex),
+        *inventory.mode, legacy_schema1 && !policy && !options.source_proof && !engine_import,
+        policy ? std::optional(std::move(policy->qualification)) : std::nullopt, engine_import,
+        qualified_engine.changelist);
+}
+
+engine::CompletedOperation package_selected(const UnrealTools &selected_tools, HostTarget target,
+                                            const ResolvedBuild &variant,
+                                            const ResolvedPackageOptions &options, const fs::path &source,
+                                            const fs::path &output,
+                                            std::optional<dh::artifacts::VerifiedProduct> *verified,
+                                            const UnrealProcessContext &process)
+{
+    const auto &engine_root = selected_tools.root;
+    std::optional<dh::source_control::EngineImport> engine_import;
+    const auto *build =
+        selected_package_build(engine_root, target, &engine_import, selected_tools.engine_source);
+    const auto requested =
+        require_selected_build(build != nullptr, build && supports_io_store(*build), options);
+    const auto tools = locate(engine_root, target);
+    dh::validate_unreal_package_output(source, output);
+    create_fresh_directory(output);
+    PackageProducts products{tools, *build, variant, options, source, output, process, target, requested};
+    const bool strict = options.strict.value_or(false);
+    std::optional<ContentReport> policy;
+    auto identity = variant.identity(unreal_provider);
+    identity.engine_build = build->label;
+    const auto write_report = [&](std::string_view status) {
+        write_inventory(output, *build, identity, products.boot_executable, products.expected,
+                        products.inventory, products.comparison, status, products.booted, products.errors,
+                        options.name, requested, policy, selected_tools.git_workspace);
+    };
+    try
+    {
+        products.cook();
+    }
+    catch (const std::exception &error)
+    {
+        products.errors.emplace_back(error.what());
+        products.evaluate_policy(identity, policy);
+        write_report("failed");
+        return {1, {}, error.what()};
+    }
+
+    products.inspect();
+    products.qualify_target(engine_root, identity, strict && verified);
+    products.boot();
+
+    products.evaluate_policy(identity, policy);
+    const bool ok = products.ready(strict, policy);
     write_report(ok ? (strict ? "verified" : "selection-checked") : "failed");
     if (ok && strict && verified)
     {
-        if (const auto snapshot = package_snapshot(options);
-            snapshot && inspect_unreal_project_source(source).perforce != snapshot)
-        {
-            throw std::runtime_error("Perforce project source changed during package verification");
-        }
-
-        const bool legacy_schema1 = *inventory.mode == PackageContainer::Pak &&
-                                    build != &source_package_build && !variant.specification.target &&
-                                    identity.configuration == build::BuildConfiguration::Development;
-        const auto qualified_engine = qualified_unreal_identity(build->build);
-        verified->emplace(StrictPackageVerification::product(
-            source, stage, std::move(identity), std::move(inventory.files), options,
-            qualified_engine.source_revision.hex.empty() ? std::to_string(qualified_engine.changelist)
-                                                         : std::string(qualified_engine.source_revision.hex),
-            *inventory.mode, legacy_schema1 && !policy && !options.source_proof && !engine_import,
-            policy ? std::optional(std::move(policy->qualification)) : std::nullopt, engine_import,
-            qualified_engine.changelist));
+        verified->emplace(
+            products.verify(std::move(identity), policy, engine_import, selected_tools.project_source));
     }
 
-    return {0, engine::package_evidence(ok, stage, strict)};
+    return {0, engine::package_evidence(ok, products.stage, strict)};
 }
 } // namespace dh::unreal_detail
 #endif

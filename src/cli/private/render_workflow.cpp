@@ -67,9 +67,22 @@ void print_package_publication(std::ostream &out, const ResolvedPlan &plan, cons
     }
 }
 
+static void print_source(std::ostream &out, const SourceSnapshot *source, const GitWorkspace *workspace,
+                         bool json)
+{
+    if (source)
+    {
+        print_project_source(out, *source, json);
+    }
+    else if (workspace)
+    {
+        print_project_source(out, *workspace, json);
+    }
+}
+
 static void print_text_plan(std::ostream &out, const dh::ResolvedPlan &plan,
                             const PublicationReport &destinations, const EngineLifecycleReport *engine,
-                            const SourceSnapshot *source, bool administrator)
+                            const SourceSnapshot *source, bool administrator, const GitWorkspace *workspace)
 {
     const bool show_build_specs = application::has_qualified_build(plan.steps());
     if (engine)
@@ -77,10 +90,7 @@ static void print_text_plan(std::ostream &out, const dh::ResolvedPlan &plan,
         print_engine_lifecycle(out, *engine, false);
     }
 
-    if (source)
-    {
-        print_project_source(out, *source, false);
-    }
+    print_source(out, source, workspace, false);
 
     print_environment(out, plan.environment(), false);
     if (show_build_specs)
@@ -249,7 +259,7 @@ static void print_json_step(std::ostream &out, const ResolvedPlan &plan, const R
 
 static void print_json_plan(std::ostream &out, const dh::ResolvedPlan &plan,
                             const PublicationReport &destinations, const EngineLifecycleReport *engine,
-                            const SourceSnapshot *source, bool administrator)
+                            const SourceSnapshot *source, bool administrator, const GitWorkspace *workspace)
 {
     const bool show_build_specs = application::has_qualified_build(plan.steps());
     out << "{\"workflow\":" << std::quoted(plan.workflow())
@@ -260,10 +270,7 @@ static void print_json_plan(std::ostream &out, const dh::ResolvedPlan &plan,
         print_engine_lifecycle(out, *engine, true);
     }
 
-    if (source)
-    {
-        print_project_source(out, *source, true);
-    }
+    print_source(out, source, workspace, true);
 
     print_environment(out, plan.environment(), true);
     out << ",\"steps\":[";
@@ -280,26 +287,26 @@ static void print_json_plan(std::ostream &out, const dh::ResolvedPlan &plan,
 
 void print_plan(std::ostream &out, const dh::ResolvedPlan &plan, const PublicationReport &destinations,
                 bool json, const EngineLifecycleReport *engine, const SourceSnapshot *source,
-                bool administrator)
+                bool administrator, const GitWorkspace *workspace)
 {
     if (json)
     {
-        print_json_plan(out, plan, destinations, engine, source, administrator);
+        print_json_plan(out, plan, destinations, engine, source, administrator, workspace);
     }
     else
     {
-        print_text_plan(out, plan, destinations, engine, source, administrator);
+        print_text_plan(out, plan, destinations, engine, source, administrator, workspace);
     }
 }
 
 void doctor_workflow(std::ostream &out, const ResolvedPlan &plan, const PublicationReport &destinations,
                      bool json, const EngineLifecycleReport *engine, const SourceSnapshot *source,
-                     bool administrator)
+                     bool administrator, const GitWorkspace *workspace)
 {
     const auto &environment = plan.environment();
     if (json)
     {
-        print_plan(out, plan, destinations, true, engine, source, administrator);
+        print_plan(out, plan, destinations, true, engine, source, administrator, workspace);
         return;
     }
 
@@ -308,10 +315,7 @@ void doctor_workflow(std::ostream &out, const ResolvedPlan &plan, const Publicat
         print_engine_lifecycle(out, *engine, false);
     }
 
-    if (source)
-    {
-        print_project_source(out, *source, false);
-    }
+    print_source(out, source, workspace, false);
 
     if (application::has_qualified_build(plan.steps()))
     {

@@ -42,7 +42,8 @@ struct UnrealWorkflowObservations
 
         if (!observed_engine.lifecycle)
         {
-            observed_engine.lifecycle = inspect_unreal_engine(require_engine_root(o), host);
+            observed_engine.lifecycle =
+                inspect_unreal_engine(require_engine_root(o), host, o.providers.engine_source);
         }
 
         return observed_engine.lifecycle->distribution == UnrealBuildDistribution::SourceBuilt
@@ -54,8 +55,8 @@ struct UnrealWorkflowObservations
     {
         if (!editor_source)
         {
-            editor_source =
-                unreal_detail::inspect_ugs_source(unreal_project(o, file.engine), require_engine_root(o));
+            editor_source = unreal_detail::inspect_ugs_source(
+                unreal_project(o, file.engine), require_engine_root(o), o.providers.editor_source);
         }
 
         return *editor_source;
@@ -70,7 +71,8 @@ struct UnrealWorkflowObservations
                 source_setup_requested || ugs_requested ||
                     (use != WorkflowUse::Run && source_recipe_engine() != nullptr),
                 ugs_requested ? &observed_engine.lifecycle : nullptr,
-                ugs_requested ? std::optional{verified_editor_source().engine} : std::nullopt);
+                ugs_requested ? std::optional{verified_editor_source().engine} : std::nullopt,
+                o.providers.engine_source);
         }
 
         return discovery(spec, package);
@@ -86,7 +88,8 @@ struct UnrealWorkflowObservations
             const auto metadata =
                 discover_unreal_targets(require_engine_root(o), unreal_project(o, file.engine), selected.host,
                                         source_setup_requested || ugs_requested ||
-                                            (use != WorkflowUse::Run && source_recipe_engine() != nullptr));
+                                            (use != WorkflowUse::Run && source_recipe_engine() != nullptr),
+                                        nullptr, o.providers.engine_source);
             const auto decision = metadata.qualify(legacy_package->build->specification);
             if (decision.eligibility == UnrealTargetEligibility::Ambiguous)
             {
@@ -108,7 +111,8 @@ struct UnrealWorkflowObservations
 
         if (!observed_engine.lifecycle)
         {
-            observed_engine.lifecycle = inspect_unreal_engine(require_engine_root(o), host);
+            observed_engine.lifecycle =
+                inspect_unreal_engine(require_engine_root(o), host, o.providers.engine_source);
         }
 
         if (use != WorkflowUse::Run && !o.engine.empty() &&
@@ -194,7 +198,8 @@ struct UnrealWorkflowObservations
         {
             if (!observed_engine.lifecycle)
             {
-                observed_engine.lifecycle = inspect_unreal_engine(require_engine_root(o), host);
+                observed_engine.lifecycle =
+                    inspect_unreal_engine(require_engine_root(o), host, o.providers.engine_source);
             }
 
             if (observed_engine.lifecycle->version)
@@ -208,7 +213,8 @@ struct UnrealWorkflowObservations
             const auto targets =
                 discover_unreal_targets(require_engine_root(o), unreal_project(o, file.engine), host,
                                         source_setup_requested || ugs_requested ||
-                                            (use != WorkflowUse::Run && source_recipe_engine() != nullptr));
+                                            (use != WorkflowUse::Run && source_recipe_engine() != nullptr),
+                                        nullptr, o.providers.engine_source);
             const auto selected = targets.qualify(build.specification);
             if (selected.target)
             {
@@ -233,7 +239,8 @@ application::WorkflowPlanning observe_unreal_workflow(const WorkflowOptions &o, 
         use,
         host,
         engine,
-        inspect_unreal_project_source(unreal_project(o, file.engine)),
+        o.providers.project_source(
+            {unreal_project(o, file.engine), source_control::ProjectInspection::Workspace}),
     });
     const auto source = observed->project_source.perforce;
 
@@ -257,6 +264,6 @@ application::WorkflowPlanning observe_unreal_workflow(const WorkflowOptions &o, 
         options.find_preparation = preparation_preview(operator_profile);
     }
 
-    return {std::move(adapter), std::move(options), source};
+    return {std::move(adapter), std::move(options), source, observed->project_source.workspace};
 }
 } // namespace dh::production

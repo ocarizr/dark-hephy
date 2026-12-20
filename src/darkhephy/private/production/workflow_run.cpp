@@ -135,7 +135,8 @@ void WorkflowRun::qualify_step(const ResolvedStep &step)
         !ugs_build(plan.steps(), static_cast<size_t>(&step - plan.steps().data()) + 1))
     {
         const auto qualify =
-            unreal_build_target_resolver(installed->tools.root, installed->project, plan.host());
+            unreal_build_target_resolver(installed->tools.root, installed->project, plan.host(), false,
+                                         nullptr, {}, o.providers.engine_source);
         if (qualify(step.build->specification, step.package) != *step.build->target)
         {
             throw std::runtime_error("The qualified Unreal target changed during the run");

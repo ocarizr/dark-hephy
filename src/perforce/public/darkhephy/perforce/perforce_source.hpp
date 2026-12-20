@@ -2,8 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <darkhephy/source_evidence/git_revision.hpp>
-#include <darkhephy/source_evidence/source_snapshot.hpp>
+#include <darkhephy/source_evidence/source_query.hpp>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -68,15 +67,6 @@ bool perforce_selected(const std::filesystem::path &path, bool git_detected,
 
 EditorSource inspect_ugs_source(const std::filesystem::path &project, const std::filesystem::path &root,
                                 GitRevisionView expected_engine);
-
-struct UgsApplicationSource
-{
-    std::int64_t change;
-    std::string branch;
-    std::string inputs_sha256;
-    std::string channel_sha256;
-    bool operator==(const UgsApplicationSource &) const = default;
-};
 
 UgsApplicationSource materialize_ugs_application(const std::filesystem::path &root,
                                                  GitRevisionView expected_engine,

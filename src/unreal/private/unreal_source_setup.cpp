@@ -209,7 +209,7 @@ UnrealSourcePreparation inspect_unreal_source_setup(const UnrealEngineLifecycle 
 
 UnrealEngineLifecycle reinspect_unreal_source(const UnrealEngineLifecycle &engine, HostTarget host)
 {
-    auto current = inspect_unreal_engine(engine.root, host);
+    auto current = inspect_unreal_engine(engine.root, host, engine.inspect_source);
     if (!current.metadata_blocker.empty() || current.distribution != UnrealBuildDistribution::SourceBuilt ||
         current.source_version != engine.source_version ||
         current.source_revision != engine.source_revision || current.changelist != engine.changelist ||

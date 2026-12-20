@@ -22,7 +22,7 @@ void WorkflowRun::validate_publication(const ResolvedStep &step, size_t ordinal)
 {
     if (step.archive_publish)
     {
-        source_control::validate_archive_publication_grant(step.archive_publish->destination, out);
+        o.providers.validate_ugs_archive(step.archive_publish->destination, out);
     }
 
     if (!step.publish)

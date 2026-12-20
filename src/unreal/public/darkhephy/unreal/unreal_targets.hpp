@@ -2,7 +2,7 @@
 
 #include "darkhephy/build_specification/legacy/build.hpp"
 #include "darkhephy/environment/environment.hpp"
-#include "darkhephy/unreal/perforce_source.hpp"
+#include <darkhephy/source_evidence/source_query.hpp>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -47,19 +47,14 @@ struct UnrealEngineLifecycle
     std::string compile_blocker;
     std::string launch_blocker;
     std::string package_blocker;
+    source_control::InspectEngine inspect_source{};
 };
 
-UnrealEngineLifecycle inspect_unreal_engine(const std::filesystem::path &root, HostTarget host);
+UnrealEngineLifecycle inspect_unreal_engine(const std::filesystem::path &root, HostTarget host,
+                                            source_control::InspectEngine inspect_source = nullptr);
 
-struct UnrealProjectSource
-{
-    std::optional<std::string> git_revision{};
-    std::optional<source_control::Snapshot> perforce{};
+using UnrealProjectSource = source_control::ProjectSource;
 
-    std::optional<std::string> revision() const;
-};
-
-UnrealProjectSource inspect_unreal_project_source(const std::filesystem::path &project);
 std::string_view unreal_distribution_name(UnrealBuildDistribution distribution);
 std::string_view unreal_engine_state_name(UnrealEngineState state);
 enum class UnrealProjectKind
@@ -110,5 +105,6 @@ struct UnrealTargetDiscovery
 UnrealTargetDiscovery discover_unreal_targets(const std::filesystem::path &engine_root,
                                               const std::filesystem::path &project, HostTarget host,
                                               bool source_setup = false,
-                                              const source_control::EngineImport *verified_import = nullptr);
+                                              const source_control::EngineImport *verified_import = nullptr,
+                                              source_control::InspectEngine inspect_source = nullptr);
 } // namespace dh
