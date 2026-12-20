@@ -1,8 +1,14 @@
 #include "artifact_evidence.hpp"
+#include "artifact_manifest.hpp"
 #include <vector>
 
 namespace dh::artifacts
 {
+bool is_digest(std::string_view text)
+{
+    return text.size() == sha256_text_length && text.find_first_not_of(lower_hex) == std::string_view::npos;
+}
+
 FileEvidence stream_evidence(const EvidenceStream &stream, FileHash &hash,
                              const std::function<void()> &checkpoint)
 {

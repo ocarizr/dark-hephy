@@ -131,11 +131,6 @@ FileEvidence stream_open_file(const File &read, const fs::path &source, const fs
     return stream_evidence(stream, hash, checkpoint);
 }
 
-bool is_digest(std::string_view text)
-{
-    return text.size() == sha256_text_length && text.find_first_not_of(lower_hex) == std::string_view::npos;
-}
-
 void require_artifact_host(const char *message)
 {
     (void)message;
