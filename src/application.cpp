@@ -151,4 +151,9 @@ Outcome run(const WorkflowRequest &request, bool managed_setup_only, const Workf
     ports.authorize_publication(file, &report.plan, PublicationUse::Run);
     return execution.execute(file, report.plan, ExecutionMode::Workflow);
 }
+
+execution::Result execute_workflow(const ResolvedPlan &plan, const execution::Effects &effects)
+{
+    return execution::execute(plan, effects);
+}
 } // namespace dh::application

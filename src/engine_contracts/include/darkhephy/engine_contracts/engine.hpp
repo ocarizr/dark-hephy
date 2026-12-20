@@ -93,6 +93,7 @@ enum class EvidenceKind
 struct BuildEvidence
 {
     std::filesystem::path receipt;
+    bool operator==(const BuildEvidence &) const = default;
 };
 
 struct SmokeEvidence
@@ -100,12 +101,14 @@ struct SmokeEvidence
     std::filesystem::path report;
     std::filesystem::path log;
     unsigned count;
+    bool operator==(const SmokeEvidence &) const = default;
 };
 
 struct PackageEvidence
 {
     std::filesystem::path archive;
     bool inventory_verified;
+    bool operator==(const PackageEvidence &) const = default;
 };
 
 using Product = std::variant<std::monostate, BuildEvidence, SmokeEvidence, PackageEvidence>;

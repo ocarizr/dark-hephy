@@ -94,9 +94,19 @@ UGS config delegates syntax changes to the existing source adapter.
 [CLI composition](../src/cli_command_adapters.hpp) binds the production ports to the observers and
 runtime adapters in the existing [entry translation unit](../src/main.cpp). It retains engine
 lifecycle facts for existing rendering. The execution boundary
-distinguishes independent archive workflows, managed setup and ordinary execution. Existing
-execution handles step sequencing, cancellation and receipts until APP-03. APP-04 owns final
-composition and presentation cleanup. Application tests substitute fakes at these boundaries.
+distinguishes independent archive workflows, managed setup and ordinary execution. Application tests substitute fakes at these boundaries. APP-04 owns final composition and presentation cleanup.
+
+## APP-03 ownership
+
+[Execution](../src/execution/include/darkhephy/execution/execution.hpp) verifies the resolved
+environment and runs effects in plan order, with cancellation checkpoints before dispatch and
+between lowered engine actions. It records the attempted step index, operation and typed result in
+the current run. The engine adapter lowers and interprets native results. Execution checks that
+collected evidence matches the completion from the current work and belongs to its output.
+A failed or cancelled step stops dispatch. Publication and editor bundling require the producer
+bound by Workflow to have completed, and the production effects verify the concrete product
+before export or publication. The offline Execution MSTest project links no Unreal adapter.
+The legacy Workflow integration suite also exercises the new execution entry point.
 
 ## Target matrix
 

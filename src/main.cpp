@@ -1,4 +1,5 @@
 #include "application.hpp"
+#include "cli/publication_run.hpp"
 #include "cli_publication.hpp"
 #include "cli_secret.hpp"
 #include "dependency_inspection.hpp"
@@ -2088,20 +2089,198 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
             }
         }
     };
-    const auto perform = [&](const ResolvedStep &step, size_t index) {
-        stop_if_cancelled();
+    const auto before_step = [&] {
         if (source_engine)
         {
             require_machine_recovery_clear();
         }
-
+    };
+    const auto perform_secret = [&](execution::Step &current) {
+        const auto &step = current.resolved();
+        return consume_secret(operator_profile, o.file, plan.workflow(), current.index(), *step.secret,
+                              process);
+    };
+#ifdef _WIN32
+    const auto publish_editor_archive = [&](const ArchiveBinding &effect, size_t index) {
+        const auto &[archive, version] = editor_archives.at(effect.producer_step);
+        record_perforce_publication(effect, archive, version,
+                                    out / (step_directory_prefix + std::to_string(index)));
+        return 0;
+    };
+    const auto perform_editor = [&](execution::Step &current) {
+        const auto &step = current.resolved();
         const auto name = dh::operation_name(step.operation);
-        if (step.secret)
+        const auto index = current.index();
+        const auto product = out / (step_directory_prefix + std::to_string(index));
+        const auto &bundle = step.editor_bundle;
+        if (resume_receipt)
         {
-            return consume_secret(operator_profile, o.file, plan.workflow(), index, *step.secret, process);
+            const auto &build = plan.steps()[bundle->build_step - 1].build;
+            auto reused = unreal_detail::resume_ugs_editor(
+                require_engine_root(o), unreal_project(o, plan.engine()), *build, *bundle, product,
+                from_utf8(*resume_receipt), *resume_pin, stop_if_cancelled);
+            std::cout << name << " -> " << reused.first.path << std::endl;
+            editor_archives.emplace(index, std::move(reused));
+            return 0;
         }
 
-        auto product = out / (step_directory_prefix + std::to_string(index));
+        if (!bundle->source ||
+            unreal_detail::inspect_ugs_source(unreal_project(o, plan.engine()), require_engine_root(o)) !=
+                dh::editor_source(*bundle))
+        {
+            throw std::runtime_error("UGS source changed after the editor build");
+        }
+
+        const auto &verified = editor_builds.at(bundle->build_step);
+        const auto archive =
+            artifacts::export_zip(verified, product / artifacts::zip_export_directory, stop_if_cancelled);
+        std::ofstream receipt(product / "editor-bundle.json", std::ios::binary);
+        receipt.exceptions(std::ios::badbit | std::ios::failbit);
+        receipt << artifacts::editor_bundle_receipt(verified, archive);
+        receipt.close();
+        if (std::ranges::any_of(plan.steps(), [&](const auto &consumer) {
+                return consumer.archive_publish && consumer.archive_publish->producer_step == index;
+            }))
+        {
+            editor_archives.emplace(index, std::pair(archive, artifacts::editor_archive_version(
+                                                                  {verified, archive}, stop_if_cancelled)));
+        }
+
+        std::cout << name << " -> " << archive.path << std::endl;
+        return 0;
+    };
+#else
+    const auto publish_editor_archive = [](const ArchiveBinding &, size_t) -> int {
+        throw std::logic_error("Perforce archive publication requires Windows");
+    };
+    const execution::StepEffect perform_editor{};
+#endif
+    const auto publish_http = [&](const PublishEffect &effect,
+                                  [[maybe_unused]] const OperatorProfile &current,
+                                  [[maybe_unused]] size_t index, const artifacts::VerifiedProduct &verified,
+                                  const artifacts::ZipExport &archive) {
+        const auto &http = file.stores.at(effect.request.store).http.value();
+        const auto &grant = destinations.http.at(effect.request.store);
+        artifacts::HttpProvider::Bearer bearer;
+#ifdef _WIN32
+        if (destinations.defer_destination_access)
+        {
+            const auto root = from_utf8(grant.receipt_root);
+            const auto base = o.file.parent_path();
+            if (!fixed_local_path(root) || !fs::is_directory(root) ||
+                artifacts::contains_physical_path(base, root) ||
+                artifacts::contains_physical_path(root, base))
+            {
+                throw std::invalid_argument("HTTP publication requires an existing operator receiptRoot");
+            }
+        }
+
+        if (effect.credential)
+        {
+            bearer = [&](const auto &use) {
+                const auto invocation =
+                    secret_invocation(current, o.file, plan.workflow(), index, *effect.credential);
+                if (invocation.grant.consumer != http_secret_consumer)
+                {
+                    throw std::invalid_argument(secret_denied);
+                }
+
+                PrivateCredentialResponse response;
+                private_credential(invocation, effect.credential->provider, "--http", response, process);
+                use(std::wstring_view(response.value.data()));
+            };
+        }
+#endif
+        artifacts::HttpProvider provider(
+            {http.options, from_utf8(grant.receipt_root),
+             http_metadata(http.body, verified.manifest(), unreal_package_naming), grant.idempotency},
+            archive, std::move(bearer));
+        const auto receipt =
+            artifacts::publish_verified(provider, effect.request, verified, stop_if_cancelled);
+        print_publication_location(Operation::Publish, receipt.location.reference);
+    };
+    const auto perform_publish = [&](execution::Step &current_step) {
+        const auto &step = current_step.resolved();
+        const auto index = current_step.index();
+        if (step.archive_publish)
+        {
+            return publish_editor_archive(*step.archive_publish, index);
+        }
+
+        OperatorProfile current(std::getenv(profile_environment));
+        if (publication_destinations(o.file, file, current, &plan, true) != destinations)
+        {
+            throw std::runtime_error("The operator publication destination changed during the run");
+        }
+
+        stop_if_cancelled();
+        const auto &effect = *step.publish;
+        const auto &verified = publication_products.at(effect.package_step);
+        if (!verified)
+        {
+            throw std::logic_error("Publish did not receive a verified package product");
+        }
+
+        verified->verify_content_report(stop_if_cancelled);
+        const auto *archive = prepare_publication_archive(
+            effect, *verified, out / (step_directory_prefix + std::to_string(effect.package_step)),
+            publication_exports, stop_if_cancelled);
+        if (destinations.is_http(effect.request.store))
+        {
+            publish_http(effect, current, index, *verified, *archive);
+            return 0;
+        }
+
+        const auto publish = [&](const fs::path &destination) {
+            artifacts::DirectoryProvider provider(destination, archive);
+            return artifacts::publish_verified(provider, effect.request, *verified, stop_if_cancelled);
+        };
+        const auto receipt = [&] {
+            if (!effect.credential)
+            {
+                const auto &store = effect.request.store;
+                const auto destination = publication_directory(
+                    o.file, store, file.stores.at(store).path.value, destinations, resolved_publication_paths,
+                    [&](const auto &path) { validate_directory_store(path, installed->project); });
+                return publish(destination);
+            }
+
+#ifdef _WIN32
+            const auto root = from_utf8(current.get()->allowed_roots.at(effect.request.store));
+            const auto &store = file.stores.at(effect.request.store);
+            const auto project = fs::canonical(installed->project);
+            const auto checkout = fs::canonical(o.file).parent_path();
+            const auto git = fs::weakly_canonical(checkout / ".git");
+            const auto worker_state = fs::weakly_canonical(checkout / state_directory);
+            const auto logon =
+                logon_smb(current, o.file, plan.workflow(), index, *effect.credential, process);
+            const auto destination =
+                artifacts::resolve_destination(o.file.parent_path(), root, store.path.value);
+            if (artifacts::contains_physical_path(destination, resolved_out) ||
+                artifacts::contains_physical_path(resolved_out, destination) ||
+                artifacts::contains_physical_path(destination, project) ||
+                (fixed_local_path(git) && artifacts::contains_physical_path(git, destination)) ||
+                (fixed_local_path(worker_state) &&
+                 artifacts::contains_physical_path(worker_state, destination)))
+            {
+                throw std::invalid_argument(
+                    "SMB destination aliases the run output, project or reserved state");
+            }
+
+            dh::validate_unreal_package_output(project, destination);
+            return publish(destination);
+#else
+            throw std::invalid_argument("Explicit SMB credentials require Windows");
+#endif
+        }();
+        report_directory_publication(step.operation, effect, receipt.location, archive, publication_exports);
+        return 0;
+    };
+    const auto perform_engine = [&](execution::Step &current) {
+        const auto &step = current.resolved();
+        const auto name = dh::operation_name(step.operation);
+        const auto index = current.index();
+        const auto product = out / (step_directory_prefix + std::to_string(index));
 #ifdef _WIN32
         if (const auto *bundle = ugs_build(plan.steps(), index))
         {
@@ -2117,228 +2296,7 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
                                              *step.build, *bundle, product, process, stop_if_cancelled));
             return 0;
         }
-
-        if (const auto &bundle = step.editor_bundle)
-        {
-            if (resume_receipt)
-            {
-                const auto &build = plan.steps()[bundle->build_step - 1].build;
-                auto reused = unreal_detail::resume_ugs_editor(
-                    require_engine_root(o), unreal_project(o, plan.engine()), *build, *bundle, product,
-                    from_utf8(*resume_receipt), *resume_pin, stop_if_cancelled);
-                std::cout << name << " -> " << reused.first.path << std::endl;
-                editor_archives.emplace(index, std::move(reused));
-                return 0;
-            }
-
-            if (!bundle->source ||
-                unreal_detail::inspect_ugs_source(unreal_project(o, plan.engine()), require_engine_root(o)) !=
-                    dh::editor_source(*bundle))
-            {
-                throw std::runtime_error("UGS source changed after the editor build");
-            }
-
-            const auto &verified = editor_builds.at(bundle->build_step);
-            const auto archive =
-                artifacts::export_zip(verified, product / artifacts::zip_export_directory, stop_if_cancelled);
-            std::ofstream receipt(product / "editor-bundle.json", std::ios::binary);
-            receipt.exceptions(std::ios::badbit | std::ios::failbit);
-            receipt << artifacts::editor_bundle_receipt(verified, archive);
-            receipt.close();
-            if (std::ranges::any_of(plan.steps(), [&](const auto &consumer) {
-                    return consumer.archive_publish && consumer.archive_publish->producer_step == index;
-                }))
-            {
-                editor_archives.emplace(
-                    index, std::pair(archive, artifacts::editor_archive_version({verified, archive},
-                                                                                stop_if_cancelled)));
-            }
-
-            std::cout << name << " -> " << archive.path << std::endl;
-            return 0;
-        }
-
-        if (step.archive_publish)
-        {
-            const auto &effect = *step.archive_publish;
-            const auto &[archive, version] = editor_archives.at(effect.producer_step);
-            record_perforce_publication(effect, archive, version, product);
-            return 0;
-        }
 #endif
-
-        if (step.publish)
-        {
-            OperatorProfile current(std::getenv(profile_environment));
-            if (publication_destinations(o.file, file, current, &plan, true) != destinations)
-            {
-                throw std::runtime_error("The operator publication destination changed during the run");
-            }
-
-            stop_if_cancelled();
-            const auto &effect = *step.publish;
-            const auto &verified = publication_products.at(effect.package_step);
-            if (!verified)
-            {
-                throw std::logic_error("Publish did not receive a verified package product");
-            }
-
-            verified->verify_content_report(stop_if_cancelled);
-            const artifacts::ZipExport *archive = nullptr;
-            if (effect.request.archive)
-            {
-                auto found = publication_exports.find(effect.package_step);
-                if (found == publication_exports.end())
-                {
-                    const auto exports = out / (step_directory_prefix + std::to_string(effect.package_step)) /
-                                         artifacts::zip_export_directory;
-                    found = publication_exports
-                                .emplace(effect.package_step,
-                                         artifacts::export_zip(*verified, exports, stop_if_cancelled))
-                                .first;
-                }
-
-                archive = &found->second;
-            }
-
-            if (destinations.is_http(effect.request.store))
-            {
-                const auto &http = file.stores.at(effect.request.store).http.value();
-                const auto &grant = destinations.http.at(effect.request.store);
-#ifdef _WIN32
-                if (destinations.defer_destination_access)
-                {
-                    const auto root = from_utf8(grant.receipt_root);
-                    const auto base = o.file.parent_path();
-                    if (!fixed_local_path(root) || !fs::is_directory(root) ||
-                        artifacts::contains_physical_path(base, root) ||
-                        artifacts::contains_physical_path(root, base))
-                    {
-                        throw std::invalid_argument(
-                            "HTTP publication requires an existing operator receiptRoot");
-                    }
-                }
-#endif
-                artifacts::HttpProvider::Bearer bearer;
-#ifdef _WIN32
-                if (effect.credential)
-                {
-                    bearer = [&](const auto &use) {
-                        const auto invocation =
-                            secret_invocation(current, o.file, plan.workflow(), index, *effect.credential);
-                        if (invocation.grant.consumer != http_secret_consumer)
-                        {
-                            throw std::invalid_argument(secret_denied);
-                        }
-
-                        PrivateCredentialResponse response;
-                        private_credential(invocation, effect.credential->provider, "--http", response,
-                                           process);
-                        use(std::wstring_view(response.value.data()));
-                    };
-                }
-#endif
-                artifacts::HttpProvider provider(
-                    {http.options, from_utf8(grant.receipt_root),
-                     http_metadata(http.body, verified->manifest(), unreal_package_naming),
-                     grant.idempotency},
-                    *archive, std::move(bearer));
-                const auto receipt =
-                    artifacts::publish_verified(provider, effect.request, *verified, stop_if_cancelled);
-                std::cout << name << " -> " << from_utf8(receipt.location.reference).make_preferred()
-                          << std::endl;
-                return 0;
-            }
-
-            const auto publish = [&](const fs::path &destination) {
-                artifacts::DirectoryProvider provider(destination, archive);
-                return artifacts::publish_verified(provider, effect.request, *verified, stop_if_cancelled);
-            };
-            const auto receipt = [&] {
-                if (!effect.credential)
-                {
-                    const auto &store = effect.request.store;
-                    const auto deferred = destinations.deferred_directory_roots.find(store);
-                    if (deferred == destinations.deferred_directory_roots.end())
-                    {
-                        return publish(destinations.directories.at(store));
-                    }
-
-                    const auto base = o.file.parent_path();
-                    const auto destination = artifacts::resolve_destination(base, deferred->second,
-                                                                            file.stores.at(store).path.value);
-                    if (artifacts::contains_physical_path(destination, base) ||
-                        artifacts::contains_physical_path(base / ".git", destination) ||
-                        artifacts::contains_physical_path(base / state_directory, destination))
-                    {
-                        throw std::invalid_argument(
-                            "Artifact store overlaps the definition or reserved state: " + store);
-                    }
-
-                    for (const auto &[other, path] : resolved_publication_paths)
-                    {
-                        if (other != store && (artifacts::contains_physical_path(destination, path) ||
-                                               artifacts::contains_physical_path(path, destination)))
-                        {
-                            throw std::invalid_argument("Overlapping artifact stores: " + other + " and " +
-                                                        store);
-                        }
-                    }
-
-                    validate_directory_store(destination, installed->project);
-                    const auto [known, inserted] = resolved_publication_paths.emplace(store, destination);
-                    if (!inserted && known->second != destination)
-                    {
-                        throw std::runtime_error("The resolved artifact store changed during the run: " +
-                                                 store);
-                    }
-
-                    return publish(destination);
-                }
-
-#ifdef _WIN32
-                const auto root = from_utf8(current.get()->allowed_roots.at(effect.request.store));
-                const auto &store = file.stores.at(effect.request.store);
-                const auto project = fs::canonical(installed->project);
-                const auto checkout = fs::canonical(o.file).parent_path();
-                const auto git = fs::weakly_canonical(checkout / ".git");
-                const auto worker_state = fs::weakly_canonical(checkout / state_directory);
-                const auto logon =
-                    logon_smb(current, o.file, plan.workflow(), index, *effect.credential, process);
-                const auto destination =
-                    artifacts::resolve_destination(o.file.parent_path(), root, store.path.value);
-                if (artifacts::contains_physical_path(destination, resolved_out) ||
-                    artifacts::contains_physical_path(resolved_out, destination) ||
-                    artifacts::contains_physical_path(destination, project) ||
-                    (fixed_local_path(git) && artifacts::contains_physical_path(git, destination)) ||
-                    (fixed_local_path(worker_state) &&
-                     artifacts::contains_physical_path(worker_state, destination)))
-                {
-                    throw std::invalid_argument(
-                        "SMB destination aliases the run output, project or reserved state");
-                }
-
-                dh::validate_unreal_package_output(project, destination);
-                return publish(destination);
-#else
-                throw std::invalid_argument("Explicit SMB credentials require Windows");
-#endif
-            }();
-            if (receipt.location.export_cleanup_pending)
-            {
-                std::cerr << "Archive committed; disposable ZIP cleanup is pending: " << archive->path
-                          << '\n';
-            }
-            else if (effect.request.archive &&
-                     effect.request.archive->transfer == artifacts::DirectoryTransfer::Move)
-            {
-                publication_exports.erase(effect.package_step);
-            }
-
-            std::cout << name << " -> " << from_utf8(receipt.location.reference).make_preferred()
-                      << std::endl;
-            return 0;
-        }
 
         if (environment.recipe_version)
         {
@@ -2350,44 +2308,39 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
 
         verify_package_source(installed->project, step.package);
         const auto requested = publication_products.find(index);
-        std::optional<artifacts::VerifiedProduct> archive_product;
-        auto *verified = requested != publication_products.end() ? &requested->second
-                         : step.package.archive                  ? &archive_product
-                                                                 : nullptr;
+        std::optional<artifacts::VerifiedProduct> verified;
+        auto *capture = requested != publication_products.end() || step.package.archive ? &verified : nullptr;
         std::cout << name << " -> " << product << std::endl;
-        if (dh::execute(installed->tools, step.engine_operation(), plan.host(), installed->project, product,
-                        verified, process) != 0)
+        const UnrealOperationPorts ports(installed->tools);
+        const bool selected =
+            !step.package.scenes.empty() || step.package.boot || step.package.strict.value_or(false);
+        const auto observed = ports.probe({installed->tools.root, plan.host(), selected});
+        const auto &result = current.run_engine(observed, installed->project, product, ports, ports,
+                                                [&](const auto &request, const auto &work) {
+                                                    return ports.run(request, work, capture, process);
+                                                });
+        stop_if_cancelled();
+        if (engine_result_failed(result, name))
         {
-            stop_if_cancelled();
-            std::cerr << name << " failed\n";
             return 1;
         }
 
+        verify_collected_product(result, capture);
+
         if (step.package.archive)
         {
-            if (!verified || !verified->has_value())
-            {
-                throw std::logic_error("ZIP export did not receive a verified package product");
-            }
-
-            const auto archive = artifacts::export_zip(**verified, product / artifacts::zip_export_directory,
+            const auto archive = artifacts::export_zip(*verified, product / artifacts::zip_export_directory,
                                                        stop_if_cancelled);
-            std::cout << "{\"action\":\"export_zip\",\"package_step\":" << index
-                      << ",\"path\":" << artifacts::json_string(path_utf8(archive.path))
-                      << ",\"bytes\":" << archive.archive.bytes
-                      << ",\"sha256\":" << artifacts::json_string(archive.archive.sha256)
-                      << ",\"content_sha256\":" << artifacts::json_string(archive.content.sha256);
-            if (archive.content_policy)
-            {
-                std::cout << ",\"content_policy\":"
-                          << artifacts::content_qualification_json(*archive.content_policy);
-            }
-
-            std::cout << "}\n";
+            print_archive_export(index, archive);
             if (requested != publication_products.end())
             {
                 publication_exports.emplace(index, archive);
             }
+        }
+
+        if (requested != publication_products.end())
+        {
+            requested->second = std::move(verified);
         }
 
         return 0;
@@ -2464,9 +2417,14 @@ int run(const Options &o, const Definition &file, const ResolvedPlan &plan, cons
         write_environment_report(out, selected_plan, report);
         std::cout << "Environment verified: " << out / environment_report_filename << '\n';
     };
-    const auto status = execute_plan(plan, perform, verify);
-    stop_if_cancelled();
-    if (status != 0)
+    const auto result = application::execute_workflow(plan, {.verify_environment = verify,
+                                                             .before_step = before_step,
+                                                             .secret = perform_secret,
+                                                             .editor = perform_editor,
+                                                             .publish = perform_publish,
+                                                             .engine = perform_engine,
+                                                             .cancelled = cancellation_requested});
+    if (const auto status = workflow_exit_code(result); status != 0)
     {
         return status;
     }

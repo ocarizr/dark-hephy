@@ -156,17 +156,17 @@ def project_surface(path, policy):
 
 
 def allowed(source, target, policy):
-    if source.owner == target.owner:
-        return True
-
     owner = source.owner.removeprefix("test:")
-    if source.owner.startswith("test:") and owner == target.owner:
+    if target.owner in {source.owner, owner}:
         return True
 
     if source.owner == "integration":
         return target.visibility != PRIVATE
 
-    edges = policy["dependencies"].get(owner, [])
+    edges = [
+        *policy["dependencies"].get(owner, []),
+        *policy.get("test_dependencies", {}).get(source.owner, []),
+    ]
     return target.owner in edges or (
         target.visibility == CONTRACT and f"{target.owner}:contract" in edges
     )
@@ -177,7 +177,7 @@ def include_path(path, name, surfaces):
     if local in surfaces:
         return local
 
-    if path.startswith("tests/") and name.startswith("src/") and name in surfaces:
+    if name.startswith("src/") and name in surfaces:
         return name
 
     parts = PurePosixPath(name).parts

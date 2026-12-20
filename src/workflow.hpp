@@ -201,7 +201,4 @@ class ResolvedPlan
 
 ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const EngineAdapter> adapters,
                   HostTarget host, const PlanningOptions &options = {});
-using VerifyEnvironment = std::function<void(const EnvironmentPlan &)>;
-int execute_plan(const ResolvedPlan &plan, const std::function<int(const ResolvedStep &, size_t)> &perform,
-                 const VerifyEnvironment &verify = {});
 } // namespace dh

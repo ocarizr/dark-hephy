@@ -445,7 +445,7 @@ engine::CompletedOperation compile(const UnrealTools &tools, const engine::Bound
     engine::CompletedOperation completed{*report.exit_code, {}, report.error};
     if (report.evidence)
     {
-        completed.product = engine::BuildEvidence{report.evidence->receipt};
+        completed.product = engine::BuildEvidence{output / receipt_snapshot_filename};
     }
 
     return completed;

@@ -2,6 +2,11 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.11
+
+- Extract ordered workflow execution into a native library with cancellation, typed step outcomes,
+  and engine evidence tied to the current operation output.
+
 ## 0.6.10
 
 - Route all six CLI commands through Application use cases. Preserve command output, exit codes, and receipts.

@@ -15,7 +15,7 @@
 
   <Import Project="native-inventory.props" />
   <PropertyGroup>
-    <Options>$(Options) -I&quot;$(MSBuildProjectDirectory)/../src/artifacts/include&quot; -I&quot;$(MSBuildProjectDirectory)/../src/build_specification/include&quot; -I&quot;$(MSBuildProjectDirectory)/../src/content_policy/include&quot; -I&quot;$(MSBuildProjectDirectory)/../src/environment/include&quot; -I&quot;$(MSBuildProjectDirectory)/../src/engine_contracts/include&quot; -I&quot;$(MSBuildProjectDirectory)/../src/syntax/include&quot; -I&quot;$(MSBuildProjectDirectory)/../src/models/include&quot; -I&quot;$(MSBuildProjectDirectory)/../src/source_evidence/include&quot; -I&quot;$(MSBuildProjectDirectory)/../src/platform_contracts/include&quot;</Options>
+    <Options>$(Options) -iquote &quot;$(MSBuildProjectDirectory)/..&quot; -I&quot;$(MSBuildProjectDirectory)/../src/artifacts/include&quot; -I&quot;$(MSBuildProjectDirectory)/../src/build_specification/include&quot; -I&quot;$(MSBuildProjectDirectory)/../src/content_policy/include&quot; -I&quot;$(MSBuildProjectDirectory)/../src/environment/include&quot; -I&quot;$(MSBuildProjectDirectory)/../src/execution/include&quot; -I&quot;$(MSBuildProjectDirectory)/../src/engine_contracts/include&quot; -I&quot;$(MSBuildProjectDirectory)/../src/syntax/include&quot; -I&quot;$(MSBuildProjectDirectory)/../src/models/include&quot; -I&quot;$(MSBuildProjectDirectory)/../src/source_evidence/include&quot; -I&quot;$(MSBuildProjectDirectory)/../src/platform_contracts/include&quot;</Options>
   </PropertyGroup>
   <Import Project="native-objects.props" />
   <Import Project="native-link.targets" />

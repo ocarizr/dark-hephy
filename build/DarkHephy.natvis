@@ -497,4 +497,22 @@
       <Item Name="Diagnostic">diagnostic</Item>
     </Expand>
   </Type>
+  <Type Name="dh::execution::Result">
+    <DisplayString>{workflow} ({host}) {status}</DisplayString>
+    <Expand>
+      <Item Name="Exit code">exit_code</Item>
+      <Item Name="Steps">steps</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::execution::StepResult">
+    <DisplayString>Step {index} {operation} {status}</DisplayString>
+    <Expand><Item Name="Engine outcome">engine</Item></Expand>
+  </Type>
+  <Type Name="dh::execution::EngineResult">
+    <DisplayString>{status} ({expected})</DisplayString>
+    <Expand>
+      <Item Name="Native exit code">native_exit_code</Item>
+      <Item Name="Evidence">evidence</Item>
+    </Expand>
+  </Type>
 </AutoVisualizer>

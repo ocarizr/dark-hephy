@@ -146,6 +146,10 @@ class UnrealOperationPorts final : public engine::DescribePort,
     engine::Collection collect(engine::EvidenceKind expected,
                                const engine::CompletedOperation &completed) const override;
 
+    engine::CompletedOperation run(const engine::LowerRequest &request, const engine::Work &work,
+                                   std::optional<artifacts::VerifiedProduct> *verified,
+                                   const UnrealProcessContext &process) const;
+
   private:
     UnrealTools tools;
 };
@@ -157,8 +161,4 @@ UnrealTools locate(const std::filesystem::path &root, HostTarget target);
 UnrealTools locate_program_tools(const std::filesystem::path &root, HostTarget target);
 std::vector<std::string> package_arguments(const std::string &project, const std::string &archive,
                                            HostTarget target);
-int execute(const UnrealTools &tools, const engine::BoundOperation &step, HostTarget target,
-            const std::filesystem::path &project, const std::filesystem::path &output,
-            std::optional<artifacts::VerifiedProduct> *verified = nullptr,
-            const UnrealProcessContext &process = {});
 } // namespace dh
