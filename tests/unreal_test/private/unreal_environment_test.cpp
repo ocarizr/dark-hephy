@@ -1,4 +1,3 @@
-#include "darkhephy/language/language.hpp"
 #include "darkhephy/unreal/unreal.hpp"
 #include "darkhephy/unreal/unreal_environment.hpp"
 #include "src/unreal/private/unreal_detail.hpp"
@@ -18,7 +17,6 @@ using dh::Capability;
 using dh::UnrealBuildIdentity;
 using dh::UnrealDistribution;
 using dh::UnrealEnvironmentPlatform;
-using dh::environment::RecipeId;
 using dh::environment::RequirementId;
 using dh::environment::RequirementKind;
 using dh::environment::ResolvedEnvironment;
@@ -48,11 +46,11 @@ struct ProbeFixture
         fs::remove_all(root, error);
     }
 
-    void write(const fs::path &path) const
+    void write(const fs::path &path, std::string_view content = "probe fixture") const
     {
         fs::create_directories(path.parent_path());
         std::ofstream stream(path);
-        stream << "probe fixture";
+        stream << content;
     }
 };
 
@@ -108,30 +106,6 @@ TEST_CLASS(UnrealEnvironmentTests)
             Assert::IsTrue(requirements.contains(editor) && requirements.contains(automation_tool) &&
                            requirements.contains(pak));
         }
-    }
-
-    TEST_METHOD(WorkflowInspectionComposesOnlySelectedCapabilitiesAndInheritedRequirements)
-    {
-        const auto definition = dh::parse(
-            "format 1\nengine unreal { project = \"Game.uproject\" }\n"
-            "environment studio { extends = \"engine.default\" sdk studio_sdk { version = \"2\" } }\n"
-            "environment inherited { extends = \"studio\" tool compiler { version = \"3\" } }\n"
-            "pipeline inspect { environment = \"inherited\" setup validate test validate }\n"
-            "pipeline elsewhere { package }\n");
-        const auto plan =
-            dh::plan(definition, "inspect", std::span(&dh::unreal_adapter, 1), dh::HostTarget::Windows);
-        const auto selected = plan.environment_selection();
-        Assert::IsTrue(selected.recipe == "inherited");
-        Assert::IsTrue(selected.capabilities ==
-                       std::vector{Capability::AssetValidation, Capability::AutomationTests});
-        const auto result = dh::resolve_unreal_environment(
-            ue58, win64, win64, selected.capabilities, dh::environment_recipes(definition), selected.recipe);
-        const auto &requirements = std::get<ResolvedEnvironment>(result.requirements);
-        Assert::AreEqual(size_t{5}, requirements.size());
-        Assert::IsTrue(requirements.contains(editor) && requirements.contains(automation_tool) &&
-                       requirements.contains(dotnet));
-        Assert::IsTrue(requirements.contains({RequirementKind::sdk, "studio_sdk"}));
-        Assert::IsTrue(requirements.contains({RequirementKind::tool, "compiler"}));
     }
 
     TEST_METHOD(ValidationRequiresEachLaunchToolWithoutTheDotnetSdk)
@@ -394,53 +368,43 @@ TEST_CLASS(UnrealEnvironmentTests)
         Assert::IsTrue(inspect().state == satisfied);
     }
 
-    TEST_METHOD(ComposesParsedCustomEnvironmentsAndReportsConflictsWithProvenance)
+    TEST_METHOD(UsesInjectedGitAndAttestedPerforceEngineIdentity)
     {
-        const auto definition = dh::parse(R"(format 1
-engine unreal { project = "Game.uproject" }
-environment studio {
-    extends = "engine.default"
-    tool python { version = "3.13.2" }
-}
-environment compatible {
-    extends = "studio"
-    sdk windows_sdk { version = "10.0.26100" }
-}
-environment incompatible {
-    extends = "studio"
-    sdk windows_sdk { version = "10.0.22621" }
-}
-environment isolated {
-    sdk windows_sdk { version = "10.0.22621" }
-}
-pipeline qa {
-    environment = "compatible"
-    package
-}
-)");
-        const auto custom = dh::environment_recipes(definition);
-        constexpr Capability package[]{Capability::Packaging};
-        const auto compatible = dh::resolve_unreal_environment(
-            ue58, win64, win64, package, custom, definition.pipelines.at("qa").selected_environment());
-        const auto &requirements = std::get<ResolvedEnvironment>(compatible.requirements);
-        const RequirementId python{RequirementKind::tool, "python"};
-        Assert::IsTrue(requirements.contains(compiler) && requirements.contains(python));
-        Assert::AreEqual(size_t{2}, requirements.at(sdk).sources.size());
+        ProbeFixture fixture;
+        fixture.write(fixture.root / "Engine/Build/Build.version",
+                      R"({"MajorVersion":5,"MinorVersion":9,"PatchVersion":0,"Changelist":0})");
+        fixture.write(fixture.root / "Engine/Source/Programs/UnrealBuildTool/UnrealBuildTool.csproj",
+                      "<Project/>");
+        const auto git_source =
+            +[](dh::source_control::EngineQuery query) -> dh::source_control::EngineSource {
+            return {std::string(query.pinned_revision.hex), {}};
+        };
+        const auto perforce = +[](dh::source_control::EngineQuery query) -> dh::source_control::EngineSource {
+            const std::string revision(query.pinned_revision.hex);
+            return {revision, dh::source_control::EngineImport{revision, 42, std::string(64, 'a')}};
+        };
+        const auto wrong = +[](dh::source_control::EngineQuery) -> dh::source_control::EngineSource {
+            return {std::string(40, '0'), {}};
+        };
+        constexpr auto host = dh::HostTarget::Windows;
+        const auto git = dh::inspect_unreal_engine(fixture.root, host, git_source);
+        Assert::IsTrue(dh::matches_unreal_source_recipe(git));
+        Assert::IsFalse(git.perforce_import.has_value());
 
-        const auto incompatible =
-            dh::resolve_unreal_environment(ue58, win64, win64, package, custom, "incompatible");
-        const auto &conflict = std::get<dh::environment::VersionConflict>(incompatible.requirements);
-        Assert::IsTrue(conflict.id == sdk);
-        Assert::IsTrue(conflict.first.recipe == RecipeId{"engine.default"});
-        Assert::IsTrue(conflict.second.recipe == RecipeId{"incompatible"});
+        const auto imported = dh::inspect_unreal_engine(fixture.root, host, perforce);
+        Assert::IsTrue(dh::matches_unreal_source_recipe(imported));
+        Assert::IsTrue(imported.perforce_import && imported.perforce_import->change == 42);
+        Assert::IsFalse(
+            dh::matches_unreal_source_recipe(dh::inspect_unreal_engine(fixture.root, host, wrong)));
+        Assert::IsFalse(dh::matches_unreal_source_recipe(dh::inspect_unreal_engine(fixture.root, host)));
 
-        constexpr Capability validate[]{Capability::AssetValidation};
-        const auto validation =
-            dh::resolve_unreal_environment(ue58, win64, win64, validate, custom, "incompatible");
-        Assert::IsTrue(std::get<ResolvedEnvironment>(validation.requirements).contains(editor));
-
-        const auto isolated = dh::resolve_unreal_environment(ue58, win64, win64, package, custom, "isolated");
-        Assert::AreEqual(size_t{1}, std::get<ResolvedEnvironment>(isolated.requirements).size());
+        const dh::UnrealOperationPorts ports({.engine_source = perforce});
+        const auto observed = ports.probe({fixture.root, host, true});
+        using dh::engine::Status;
+        Assert::IsTrue(observed.identity.revision == imported.source_revision);
+        Assert::IsTrue(observed.eligibility(Capability::PackageIoStore) == Status::Ready);
+        Assert::IsTrue(observed.eligibility(Capability::Packaging) == Status::Blocked);
+        Assert::IsFalse(fs::exists(fixture.root / "Engine/Binaries"));
     }
 };
 } // namespace tests

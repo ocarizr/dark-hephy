@@ -238,3 +238,8 @@ Use a resettable Windows x64 VM or an ephemeral Windows x64 CI agent. Start from
 - Record the Windows image, checkout revision, worker permissions, toolchain and SDK evidence before and after the later qualification and reset the worker between runs.
 
 The repository configures a preprovisioned GitHub Actions `windows-2025-vs2026` runner for Dark Hephy's own build and test jobs. The engine CI examples declare operator-provided workers. The checked-in configuration identifies no disposable worker with the baseline and approved Epic access above. For the fresh-worker run, inventory the guest and record the result of each gate in the [Cold-worker acceptance procedure](provisioning-acceptance.md#milestone-6-phase-a). PROV-01 uses disposable fixtures and read-only inspection of the existing development checkout. A successful inspection establishes the reported prerequisite evidence. Fresh-machine provisioning and the toolchain that UBT selects require separate execution evidence.
+
+ADP-04 passes selected capabilities, target platform and source Editor requirements into the Unreal recipe
+resolver. Windows probes report versions and observed tools to CORE-06 readiness. Fixture verification covers
+the pinned recipe and read-only observations. Requalify the live MSVC, Windows SDK, and .NET prerequisites
+with the pinned source engine before release.

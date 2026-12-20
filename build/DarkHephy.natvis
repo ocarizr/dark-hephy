@@ -256,6 +256,15 @@
     <DisplayString>{distribution} Unreal {version} CL {changelist} / BuildId {build_id}</DisplayString>
     <Expand><Item Name="Distribution">distribution</Item><Item Name="Version">version</Item><Item Name="Changelist">changelist</Item><Item Name="BuildId">build_id</Item><Item Name="Preview">preview</Item></Expand>
   </Type>
+  <Type Name="dh::UnrealEnvironmentRequest">
+    <DisplayString>Unreal recipe {recipe}, target {target}</DisplayString>
+    <Expand>
+      <Item Name="Target">target</Item>
+      <Item Name="Recipe">recipe</Item>
+      <Item Name="Capabilities">capabilities</Item>
+      <Item Name="Builds Source Editor">builds_source_editor</Item>
+    </Expand>
+  </Type>
   <Type Name="dh::UnrealEnvironmentResolution">
     <DisplayString>Unreal environment recipe v{recipe_version}</DisplayString>
     <Expand><Item Name="Recipe Version">recipe_version</Item><Item Name=".NET Inspection Scope">dotnet_scope</Item><Item Name="Requirements">requirements</Item></Expand>

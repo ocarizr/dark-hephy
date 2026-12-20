@@ -415,10 +415,9 @@ std::optional<environment::MachineComponent> unreal_source_machine_component(
 }
 
 UnrealEnvironmentResolution resolve_unreal_environment(const std::filesystem::path &root,
-                                                       const WorkflowEnvironment &workflow,
+                                                       const UnrealEnvironmentRequest &request,
                                                        std::span<const environment::Recipe> custom,
-                                                       const UnrealEngineLifecycle *lifecycle,
-                                                       bool builds_checkout_editor)
+                                                       const UnrealEngineLifecycle *lifecycle)
 {
     const auto host = current_unreal_environment_platform();
     if (host != win64)
@@ -426,14 +425,8 @@ UnrealEnvironmentResolution resolve_unreal_environment(const std::filesystem::pa
         throw std::runtime_error("Unreal engine.default requires a Windows x64 host and Win64 target");
     }
 
-    // Portable planning currently guarantees a native target for every build and package step.
-    const auto build_step =
-        std::ranges::find_if(workflow.steps, [](const auto &step) { return step.build.has_value(); });
-    const auto platform = build_step == workflow.steps.end()
-                              ? build::resolve(build::BuildOperation::Build, {}, workflow.host).platform
-                              : build_step->build->specification.platform;
     auto target = UnrealEnvironmentPlatform::Unknown;
-    switch (platform)
+    switch (request.target)
     {
     case build::TargetPlatform::Windows:
         target = win64;
@@ -462,39 +455,11 @@ UnrealEnvironmentResolution resolve_unreal_environment(const std::filesystem::pa
                                            {lifecycle->source_revision
                                                 ? std::string_view(*lifecycle->source_revision)
                                                 : std::string_view{}}};
-        const bool builds_project_editor = std::ranges::any_of(workflow.steps, [](const auto &step) {
-            return step.build && step.build->specification.role == build::BuildRole::Editor;
-        });
-        return resolve_unreal_environment(identity, host, target, workflow.capabilities, custom,
-                                          workflow.recipe, builds_checkout_editor || builds_project_editor);
+        return resolve_unreal_environment(identity, host, target, request.capabilities, custom,
+                                          request.recipe, request.builds_source_editor);
     }
 
-    return resolve_unreal_environment(identify_unreal_environment(root), host, target, workflow.capabilities,
-                                      custom, workflow.recipe);
+    return resolve_unreal_environment(identify_unreal_environment(root), host, target, request.capabilities,
+                                      custom, request.recipe);
 }
-
-UnrealEnvironmentResolution resolve_unreal_environment(const std::filesystem::path &root,
-                                                       const WorkflowEnvironment &workflow,
-                                                       std::span<const environment::Recipe> catalog,
-                                                       const UnrealEngineLifecycle *lifecycle,
-                                                       std::span<const EngineSetupAction> checkout_actions)
-{
-    auto scoped = workflow;
-    std::vector<Capability> capabilities(workflow.capabilities.begin(), workflow.capabilities.end());
-    const auto builds_checkout_target = std::ranges::any_of(checkout_actions, [](const auto &action) {
-        return action.name == unreal_requirements::unreal_editor ||
-               action.name == unreal_requirements::unreal_shader_compile_worker;
-    });
-    if (builds_checkout_target)
-    {
-        capabilities.push_back(Capability::Compilation);
-        scoped.capabilities = capabilities;
-    }
-
-    const bool builds_checkout_editor = std::ranges::any_of(checkout_actions, [](const auto &action) {
-        return action.name == unreal_requirements::unreal_editor;
-    });
-    return resolve_unreal_environment(root, scoped, catalog, lifecycle, builds_checkout_editor);
-}
-
 } // namespace dh

@@ -28,35 +28,6 @@ std::string utf8(const fs::path &path)
 
 } // namespace dh::unreal_detail
 
-namespace
-{
-struct UnrealPlatform
-{
-    const char *name;
-    const char *editor;
-    const char *editor_gui;
-    const char *runtime;
-    const char *rid;
-};
-
-UnrealPlatform unreal_platform(dh::HostTarget target)
-{
-    switch (target)
-    {
-    case dh::HostTarget::Windows:
-        return {"Win64", "Win64/UnrealEditor-Cmd.exe", "Win64/UnrealEditor.exe", "dotnet.exe", "win-x64"};
-    case dh::HostTarget::MacOS:
-        return {"Mac", "Mac/UnrealEditor-Cmd", "Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor", "dotnet",
-                "mac-arm64"};
-    case dh::HostTarget::Linux:
-        return {"Linux", "Linux/UnrealEditor-Cmd", "Linux/UnrealEditor", "dotnet", "linux-x64"};
-    }
-
-    throw std::logic_error("Unknown Unreal host target");
-}
-
-} // namespace
-
 namespace dh
 {
 using unreal_detail::launch;
@@ -79,82 +50,6 @@ void validate_unreal_package_output(const fs::path &, const fs::path &)
 {
 }
 #endif
-
-fs::path unreal_detail::editor_path(const fs::path &root, HostTarget host)
-{
-    return root / "Engine/Binaries" / unreal_platform(host).editor_gui;
-}
-
-fs::path unreal_detail::editor_command_path(const fs::path &root, HostTarget host)
-{
-    return root / "Engine/Binaries" / unreal_platform(host).editor;
-}
-
-fs::path unreal_detail::automation_tool_path(const fs::path &root)
-{
-    return root / "Engine/Binaries/DotNET/AutomationTool/AutomationTool.dll";
-}
-
-fs::path unreal_detail::build_tool_path(const fs::path &root)
-{
-    return root / "Engine/Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.dll";
-}
-
-std::string_view unreal_detail::build_platform_name(HostTarget host)
-{
-    return unreal_platform(host).name;
-}
-
-std::vector<fs::path> unreal_detail::bundled_dotnet_hosts(const fs::path &root, HostTarget host)
-{
-    const auto platform = unreal_platform(host);
-    const auto bundled = root / "Engine/Binaries/ThirdParty/DotNet";
-    std::vector<fs::path> hosts;
-    if (fs::is_directory(bundled))
-    {
-        for (const auto &file : fs::recursive_directory_iterator(bundled))
-        {
-            const auto directory = file.path().parent_path().filename();
-            const bool legacy_windows = host == HostTarget::Windows && directory == "windows";
-            if (file.path().filename() == platform.runtime && (directory == platform.rid || legacy_windows) &&
-                file.is_regular_file())
-            {
-                hosts.push_back(file.path());
-            }
-        }
-    }
-
-    return hosts;
-}
-
-UnrealTools locate(const fs::path &root, HostTarget host)
-{
-    auto editor = unreal_detail::editor_command_path(root, host);
-    auto automation = unreal_detail::automation_tool_path(root);
-    auto dotnet = unreal_detail::bundled_dotnet_hosts(root, host);
-    if (dotnet.size() > 1)
-    {
-        throw std::runtime_error("Ambiguous bundled .NET runtime");
-    }
-
-    if (!fs::is_regular_file(editor) || !fs::is_regular_file(automation) || dotnet.empty())
-    {
-        throw std::runtime_error("Incomplete Unreal installation: " + root.string());
-    }
-
-    return {std::move(editor), std::move(dotnet.front()), std::move(automation), root};
-}
-
-UnrealTools locate_program_tools(const fs::path &root, HostTarget host)
-{
-    auto dotnet = unreal_detail::bundled_dotnet_hosts(root, host);
-    if (dotnet.size() != 1 || !fs::is_regular_file(unreal_detail::build_tool_path(root)))
-    {
-        throw std::runtime_error("Program compilation requires UnrealBuildTool and one bundled .NET host");
-    }
-
-    return {{}, std::move(dotnet.front()), {}, root};
-}
 
 namespace
 {

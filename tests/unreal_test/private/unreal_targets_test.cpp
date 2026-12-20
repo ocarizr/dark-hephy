@@ -116,6 +116,18 @@ constexpr auto game_development =
 TEST_CLASS(UnrealTargetTests)
 {
   public:
+    TEST_METHOD(AutomaticProjectSearchSkipsGeneratedAndPluginDirectories)
+    {
+        TargetFixture fixture;
+        fixture.write("Project/Plugins/Nested/Plugin.uproject", "{}");
+        fixture.write("Project/Intermediate/Generated.uproject", "{}");
+        fixture.write(".hidden/Hidden.uproject", "{}");
+        Assert::IsTrue(dh::discover_unreal_project(fixture.root) == fixture.root / project);
+
+        fixture.write("Second/Second.uproject", "{}");
+        Assert::ExpectException<std::invalid_argument>([&] { dh::discover_unreal_project(fixture.root); });
+    }
+
     TEST_METHOD(SourceNetFxRequirementFollowsEditorAndPackagingCapabilities)
     {
         using namespace dh::environment;

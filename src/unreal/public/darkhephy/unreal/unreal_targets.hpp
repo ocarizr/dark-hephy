@@ -10,6 +10,10 @@
 
 namespace dh
 {
+inline constexpr auto unreal_project_extension = ".uproject";
+
+std::filesystem::path discover_unreal_project(const std::filesystem::path &base);
+
 enum class UnrealBuildDistribution
 {
     Unknown,

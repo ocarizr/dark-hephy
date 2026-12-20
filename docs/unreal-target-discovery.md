@@ -70,3 +70,15 @@ vstest.console.exe out/windows-x64/Release/unreal_test.dll /Settings:build/tests
 ```
 
 The [HarborGame fixture reproduction](unreal-fixture-reproduction.md) provides versioned project rules and isolated discovery variants for new runs.
+
+## Adapter boundary
+
+Project search, project classification, engine identity, stock receipts and variant checks run inside the
+Unreal adapter. The application supplies the explicit project path when it is bound in a workflow. Automatic
+search remains an init behavior. Discovery matches the typed build specification against exact variant evidence.
+Source identity uses the injected Git observation or verified Perforce engine import. The execution layer
+receives the qualified target, engine identity and prerequisite observations and controls setup, compilation
+and packaging.
+
+Offline fixtures cover metadata, readiness and effect-free discovery. Live Launcher and pinned UE 5.9.0 source
+installations, including attested Perforce imports, need requalification on their supported workers.

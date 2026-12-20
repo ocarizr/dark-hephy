@@ -2,8 +2,8 @@
 #include "darkhephy/unreal/unreal_environment.hpp"
 #include "workflow_runtime.hpp"
 #include <algorithm>
-#include <cstdlib>
 #include <darkhephy/platform_contracts/effects.hpp>
+#include <darkhephy/platform_contracts/files.hpp>
 
 namespace dh::production
 {
@@ -19,9 +19,9 @@ fs::path engine_root(const WorkflowOptions &o)
         return o.engine;
     }
 
-    if (auto *path = std::getenv(engine_root_environment))
+    if (const auto path = platform::environment_value(engine_root_environment))
     {
-        return dh::from_utf8(path);
+        return dh::from_utf8(*path);
     }
 
     return {};
@@ -78,6 +78,14 @@ const std::string *source_tool_blocker(const UnrealEngineLifecycle &engine, Oper
     return blocker;
 }
 } // namespace
+
+std::vector<Operation> unreal_step_operations(std::span<const ResolvedStep> steps)
+{
+    std::vector<Operation> selected_operations;
+    selected_operations.reserve(steps.size());
+    std::ranges::transform(steps, std::back_inserter(selected_operations), &ResolvedStep::operation);
+    return selected_operations;
+}
 
 std::string source_operation_blocker(const UnrealEngineLifecycle &engine, std::span<const ResolvedStep> steps)
 {
@@ -146,6 +154,39 @@ InstalledUnreal locate_unreal(const WorkflowOptions &o, const dh::EngineResource
     return {std::move(project), program_only ? dh::locate_program_tools(root, host) : dh::locate(root, host)};
 }
 
+namespace
+{
+UnrealEnvironmentResolution resolve_selected_recipe(const fs::path &root, const WorkflowEnvironment &selected,
+                                                    std::span<const environment::Recipe> catalog,
+                                                    const UnrealEngineLifecycle *source_engine,
+                                                    std::span<const EngineSetupAction> checkout_actions)
+{
+    const auto build_step =
+        std::ranges::find_if(selected.steps, [](const auto &step) { return step.build.has_value(); });
+    const auto platform = build_step == selected.steps.end()
+                              ? build::resolve(build::BuildOperation::Build, {}, selected.host).platform
+                              : build_step->build->specification.platform;
+    const auto builds_checkout_editor = std::ranges::any_of(checkout_actions, [](const auto &action) {
+        return action.name == unreal_requirements::unreal_editor;
+    });
+    const auto builds_shader_worker = std::ranges::any_of(checkout_actions, [](const auto &action) {
+        return action.name == unreal_requirements::unreal_shader_compile_worker;
+    });
+    auto capabilities = selected.capabilities;
+    if (builds_checkout_editor || builds_shader_worker)
+    {
+        capabilities.push_back(Capability::Compilation);
+    }
+
+    const auto builds_project_editor = std::ranges::any_of(selected.steps, [](const auto &step) {
+        return step.build && step.build->specification.role == build::BuildRole::Editor;
+    });
+    return resolve_unreal_environment(
+        root, {platform, capabilities, selected.recipe, builds_checkout_editor || builds_project_editor},
+        catalog, source_engine);
+}
+} // namespace
+
 EnvironmentInspection inspect_workflow_environment(const WorkflowOptions &o, const Definition &file,
                                                    const WorkflowEnvironment &selected, bool preview,
                                                    bool source_setup,
@@ -160,7 +201,7 @@ EnvironmentInspection inspect_workflow_environment(const WorkflowOptions &o, con
         resolve_engine = [&](std::span<const environment::Recipe> catalog) {
             engine = require_engine_root(o);
             auto resolved =
-                resolve_unreal_environment(engine, selected, catalog, source_engine, checkout_actions);
+                resolve_selected_recipe(engine, selected, catalog, source_engine, checkout_actions);
             dotnet_scope = resolved.dotnet_scope;
             return environment::EngineRecipe{std::move(resolved.requirements),
                                              resolved.distribution == UnrealDistribution::Source
