@@ -93,7 +93,7 @@ The `tool msvc` pin is the x64 toolset family selected in the AUD-02 fixture's U
 | 5.8.4 | `14.50.35717` | Bundle required, exact version unrecorded |
 | 5.9.0 final | `14.50.35717` | `10.0.203` |
 
-The recipe probes check the installed editor, AutomationTool, bundled .NET and UnrealPak at the selected root. Environment fingerprints cover Build.version, InstalledBuild.txt and UnrealEditor.modules. The strict gate also checks tool and configuration payloads. The 5.9.0 final gate includes UBT, the bundled .NET host and the Cascade files that initialize the startup cooker. [Recipe probes](../python/tests/unreal_launcher_builds.py)
+The recipe probes check the installed editor, AutomationTool, bundled .NET and UnrealPak at the selected root. Environment fingerprints cover Build.version, InstalledBuild.txt and UnrealEditor.modules. The strict gate also checks tool and configuration payloads. The 5.9.0 final gate includes UBT, the bundled .NET host and the Cascade files that initialize the startup cooker. [Recipe probes](../python/tests/unreal_qualification_checks/unreal_launcher_builds.py)
 
 Asset validation and automation tests resolve the editor, AutomationTool and bundled .NET host used in the adapter's launch preflight. Builds also resolve MSVC, the Windows SDK and the SDK payload in the bundled .NET installation. Packaging adds UnrealPak to the build requirements. An empty capability set contributes no built-in requirements. Custom declarations that extend `engine.default` inherit the requirements for that capability set. Additional pins compose with inherited requirements, and disjoint constraints report both declaring recipes. A custom declaration without a parent contributes only its own requirements.
 
@@ -134,7 +134,7 @@ Build the native executable and install the Python test dependencies. Set `DARKH
 ```powershell
 $env:DARKHEPHY_BINARY = (Resolve-Path out/windows-x64/Release/darkhephy.exe).Path
 $env:DARKHEPHY_QUALIFICATION_OUT = (Resolve-Path out).Path
-python -m pytest -s python/tests/test_unreal_scene_cli.py -k local
+python -m pytest -s python/tests/unreal_qualification_checks/test_unreal_scene_cli.py -k local
 ```
 
 Each requested build generates its own assets with the original fixture generator, a renamed project and logical aliases. The 5.5–5.7 fixture runs the script as an editor commandlet because those builds crashed in the interactive editor under NullRHI. The test checks the changelist, installed distribution marker, editor module BuildId and generating editor's version log. The source project defaults to the second map. Both source scenes independently reference the same material. The test checks boot of the requested map, compares the CLI's required package closure with the fixture's uncooked graph, and verifies that both clean cooks ship identical package IDs. The non-strict case checks selection and boot independently with both fixture scenes. The local publication control publishes the verified stage twice to the same content-keyed drop and verifies the receipt, staged SHA-256 digests and file sizes. The contaminated run must boot the requested map, reject exactly the unrelated map, and leave the QA store byte-for-byte unchanged.
@@ -184,7 +184,7 @@ The Preview 2 run used CL and BuildId 60738873. Its results apply to that build,
 Use PowerShell at the repository root with Python 3.12+, the pinned engine's Win64 components, and a Visual Studio C++ toolchain and Windows SDK recognized by that build's UBT. Install the exact build through an authorized Epic distribution or obtain a licensed, already provisioned builder for that build. For a source distribution, record the source revision and distribution separately. Verify the root against `Engine/Build/Build.version`, `Engine/Binaries/Win64/UnrealEditor.modules`, and the executable/tool paths recorded by the run. Some Launcher patches use a compatible module BuildId that differs from the release changelist.
 
 ```powershell
-python python/unreal_package_evidence.py --engine $env:DARKHEPHY_QUALIFY_UE58 --expect-cl 58902052 --output out/ueq-58
+python python/qualification/unreal/unreal_package_evidence.py --engine $env:DARKHEPHY_QUALIFY_UE58 --expect-cl 58902052 --output out/ueq-58
 ```
 
 For an untested row, substitute its engine root, exact CL, and output path. Use a fresh, short output path for each run. Two cases produce separate project, intermediate, and staging directories. UAT may build a temporary native target because the fixture disables default engine plugins. The 5.9 Preview 2 installation supplies the renderer's GPU particle console variables through the Cascade plugin, which the fixture enables when the modular plugin is present.

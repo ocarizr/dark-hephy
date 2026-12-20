@@ -44,9 +44,9 @@ jobs:
           fi
 
           echo "base=$base" >>"$GITHUB_OUTPUT"
-          version=$(python3 python/release_version.py "$base" "$GITHUB_SHA")
+          version=$(python3 python/release/release_version.py "$base" "$GITHUB_SHA")
           if [[ -n "$version" ]]; then
-            python3 python/changelog.py check --base "$base"
+            python3 python/release/changelog.py check --base "$base"
             echo "version=$version" >>"$GITHUB_OUTPUT"
           else
             echo "No release version required for these changes"
@@ -96,7 +96,7 @@ jobs:
           $locator = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
           $runner = & $locator -latest -version '[18.0,19.0)' -find 'Common7/IDE/Extensions/TestPlatform/vstest.console.exe'
           $suites = (Get-ChildItem 'out/windows-x64/Release/*_test.dll').FullName
-          python python/tests/run_native_tests.py --runner $runner --report out/test-results/native.trx @suites
+          python python/tests/build_checks/run_native_tests.py --runner $runner --report out/test-results/native.trx @suites
       - uses: actions/upload-artifact@v4
         if: always() && runner.os == 'Windows'
         with:
@@ -104,7 +104,7 @@ jobs:
           path: out/test-results/native*.trx
       - name: Install current pytest
         shell: pwsh
-        run: python -m pip install --upgrade -r python/requirements-test.txt
+        run: python -m pip install --upgrade -r python/testing/requirements-test.txt
       - name: Validate native build parity
         shell: pwsh
         env:
@@ -117,7 +117,7 @@ jobs:
             Enter-VsDevShell -VsInstallPath $install -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
           }
 
-          python python/build_parity.py --report out/native-parity.json
+          python python/build/build_parity.py --report out/native-parity.json
       - uses: actions/upload-artifact@v4
         with:
           name: native-parity-${{ matrix.host }}
@@ -132,7 +132,7 @@ jobs:
           $env:DARKHEPHY_BINARY = "$dir/darkhephy$ext"
           if ($IsWindows) {
             # Check the denied administrator path before exercising standard-worker workflows.
-            python -m pytest python/tests/test_cli_managed_source_install.py
+            python -m pytest python/tests/cli/test_cli_managed_source_install.py
             if ($LASTEXITCODE -ne 0) {
               exit $LASTEXITCODE
             }
@@ -163,7 +163,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install --upgrade -r python/requirements-test.txt
+      - run: python -m pip install --upgrade -r python/testing/requirements-test.txt
       - run: sudo apt-get update && sudo apt-get install -y clang-tidy-18
       - name: Engineering quality and debt
         env:
@@ -171,16 +171,16 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           python -m pytest --version
-          python -m pytest python/tests/test_engineering_quality.py python/tests/test_build_parity.py
+          python -m pytest python/tests/engineering_checks/test_engineering_quality.py python/tests/build_checks/test_build_parity.py
           flags=()
           if [[ -n "$VERSION" && ! "$VERSION" =~ ^0\.[0-6]\. ]]; then
             flags+=(--release)
           fi
 
-          python python/check_engineering.py --base "$BASE" --revision "$GITHUB_SHA" "${flags[@]}"
+          python -m python.engineering.check_engineering --base "$BASE" --revision "$GITHUB_SHA" "${flags[@]}"
       - name: Formatting and static analysis
         run: |
-          python python/check_format.py
+          python -m python.formatting.check_format
           dotnet msbuild build/native.proj -t:Analyze -p:Analyzer=clang-tidy-18
       - name: AddressSanitizer
         run: |

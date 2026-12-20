@@ -48,7 +48,7 @@ The recipe targets Visual Studio 2026 Build Tools Stable 18.11.1, build `18.11.1
 Use a networked Windows x64 layout-preparation machine with Python 3.12 or later and a new layout directory. From an elevated PowerShell, run the following from the Dark Hephy repository. This downloads and verifies a layout for reuse. Machine installation happens on the disposable worker in the later phase.
 
 ~~~powershell
-python python/microsoft_toolchain_layout.py prepare C:/LayoutPreparation/UE59
+python python/build/microsoft_toolchain_layout.py prepare C:/LayoutPreparation/UE59
 ~~~
 
 The helper downloads the fixed Microsoft bootstrapper, checks its SHA-256, acquires the selected components in English, checks the catalog product, build and package identities, and invokes Microsoft's layout `--verify`. Review Microsoft's verification output and setup logs for missing or invalid files before approving the printed inventory SHA-256. Archive the verified directory and digest in operator-controlled storage. Microsoft limits layout verification to the latest servicing release within a minor version. If verification or acquisition of this fixed release becomes unavailable, use the previously verified layout and its independently retained digest, or qualify a new recipe revision. Preserve the layout files exactly as approved. [Microsoft layout creation and verification](https://learn.microsoft.com/visualstudio/install/create-a-network-installation-of-visual-studio)
@@ -57,7 +57,7 @@ On the disposable worker, copy the complete layout to local NTFS. Use separate d
 
 ~~~powershell
 $approved = Read-Host 'Approved layout SHA-256 from the preparation record'
-$profile = python python/microsoft_toolchain_layout.py profile D:/WorkerPayloads/UE59 --approved-layout $approved
+$profile = python python/build/microsoft_toolchain_layout.py profile D:/WorkerPayloads/UE59 --approved-layout $approved
 if ($LASTEXITCODE -ne 0) { throw 'Profile generation failed' }
 
 $profile | Set-Content -Encoding utf8NoBOM D:/WorkerConfig/ue59.json
@@ -183,7 +183,7 @@ To reproduce the standard-worker check from Developer PowerShell, run the native
 $env:DARKHEPHY_UNTRUSTED_FIXTURE = 'must-not-inherit'
 vstest.console.exe out/windows-x64/Release/provisioning_test.dll /Settings:build/tests.runsettings
 $env:DARKHEPHY_BINARY = 'out/windows-x64/Release/darkhephy.exe'
-python -m pytest python/tests/test_cli_managed_source_install.py
+python -m pytest python/tests/cli/test_cli_managed_source_install.py
 ~~~
 
 PROV-08 exercises NetFx selection, missing and shadowed registrations, incomplete SDK files, the exact payload and grant checks, and post-install verification and reuse with controlled fixtures. The managed Developer Pack invocation, a cold combined install, and the standard-identity Editor and package builds are PROV-09 qualification cases.

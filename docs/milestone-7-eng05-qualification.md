@@ -6,7 +6,7 @@ Run the ordinary Windows Release MSTest suites through the Python runner from th
 
 ```powershell
 $suites = (Get-ChildItem out/windows-x64/Release/*_test.dll).FullName
-python python/tests/run_native_tests.py --runner (Get-Command vstest.console.exe).Source --report out/test-results/native.trx @suites
+python python/tests/build_checks/run_native_tests.py --runner (Get-Command vstest.console.exe).Source --report out/test-results/native.trx @suites
 python -m pytest python -rs --junitxml=out/test-results/pytest.xml
 ```
 

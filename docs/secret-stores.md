@@ -6,7 +6,7 @@ The [two-provider example](../examples/secret-stores/Build.dh) defines separate 
 
 ## Worker installation and identities
 
-Install Python 3.12 or later in an operator-owned directory. Install the [worker SDK requirements](../python/requirements-secret-worker.txt) there and copy the matching [secret worker](../python/secret_worker.py) from the reviewed source into the same trusted area. Lock down that installation, provider configuration, workload identity, profile and consumer executables to the worker operator. Keep them outside the game checkout. Run this job on a worker reserved for the approved checkout and identity. Any code with access to the worker's workload identity can use the cloud permissions granted to it.
+Install Python 3.12 or later in an operator-owned directory. Install the [worker SDK requirements](../python/worker/requirements-secret-worker.txt) there and copy the matching [secret worker](../python/worker/secret_worker.py) from the reviewed source into the same trusted area. Lock down that installation, provider configuration, workload identity, profile and consumer executables to the worker operator. Keep them outside the game checkout. Run this job on a worker reserved for the approved checkout and identity. Any code with access to the worker's workload identity can use the cloud permissions granted to it.
 
 | Store provider | Identity, permission and input format |
 | --- | --- |

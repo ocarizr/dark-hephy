@@ -27,7 +27,7 @@ The archive excludes debugging symbols including stripped PDBs, symbol stores, c
 
 The result is `exports/Editor.zip` in the bundle step directory with `editor-bundle.json` beside the export directory. The plan reports the code CL on the bound Editor build. The sidecar records SHA-256 and size for the archive and every member, the qualified Editor target, Epic import provenance, project CL, stream snapshot CL and editor code CL.
 
-Set `DARKHEPHY_UGS_RECEIPT` to the sidecar and run `python -m pytest python/tests/test_verified_zip.py -k ugs_editor_bundle` to independently read the ZIP, hash every member and verify version metadata, tools and module BuildIds. Use `DARKHEPHY_UGS_MODULES` for a space-separated list of project and plugin modules that must be present.
+Set `DARKHEPHY_UGS_RECEIPT` to the sidecar and run `python -m pytest python/tests/artifacts/test_verified_zip.py -k ugs_editor_bundle` to independently read the ZIP, hash every member and verify version metadata, tools and module BuildIds. Use `DARKHEPHY_UGS_MODULES` for a space-separated list of project and plugin modules that must be present.
 
 ## Version and reuse
 

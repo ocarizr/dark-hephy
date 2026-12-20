@@ -1,0 +1,194 @@
+#include "darkhephy/workflow/workflow.hpp"
+#include <CppUnitTest.h>
+#include <darkhephy/execution/execution.hpp>
+
+using namespace Microsoft::VisualStudio::CppUnitTestFramework;
+
+namespace dh::execution
+{
+namespace
+{
+class OfflineOperation final : public engine::LowerPort, public engine::CollectPort
+{
+  public:
+    engine::Product substituted;
+    engine::EvidenceKind expected = engine::EvidenceKind::StrictPackage;
+
+    engine::LoweredOperation lower(const engine::LowerRequest &) const override
+    {
+        return {engine::Status::Ready, {engine::Action::PackageSelected}, {}, {}, expected};
+    }
+
+    engine::Collection collect(engine::EvidenceKind kind,
+                               const engine::CompletedOperation &completed) const override
+    {
+        if (!std::holds_alternative<std::monostate>(substituted))
+        {
+            return {engine::Status::Ready, substituted};
+        }
+
+        return engine::collect_evidence(kind, completed);
+    }
+};
+
+ResolvedPlan package_plan()
+{
+    constexpr Capability capabilities[]{Capability::Packaging};
+    const EngineAdapter adapters[]{{"fixture", capabilities}};
+    const Definition definition{{"fixture", "Game.uproject"},
+                                {{"qa", {{{Operation::Package}, {Operation::Package}}}}}};
+    return plan(definition, "qa", adapters, HostTarget::Windows);
+}
+} // namespace
+
+TEST_CLASS(ExecutionTests)
+{
+  public:
+    TEST_METHOD(StopsAfterFirstFailure)
+    {
+        const auto selected = package_plan();
+        std::vector<size_t> steps;
+        const StepEffect run = [&](Step &step) {
+            steps.push_back(step.index());
+            return 47;
+        };
+        const auto result = execute(selected, {.engine = run});
+        Assert::IsTrue(steps == std::vector<size_t>{1});
+        Assert::IsTrue(result.status == Status::Failed);
+        Assert::AreEqual(47, result.exit_code);
+    }
+
+    TEST_METHOD(PreservesTheFirstThrownFailure)
+    {
+        const auto selected = package_plan();
+        size_t attempts = 0;
+        const auto result = execute(selected, {.engine = [&](Step &) -> int {
+                                        ++attempts;
+                                        throw std::invalid_argument("authorization changed");
+                                    }});
+        Assert::AreEqual(size_t{1}, attempts);
+        Assert::IsTrue(result.status == Status::Failed);
+        Assert::ExpectException<std::invalid_argument>([&] { std::rethrow_exception(result.failure); });
+    }
+
+    TEST_METHOD(CancellationBlocksRemainingEffects)
+    {
+        const auto selected = package_plan();
+        bool cancelled = true;
+        size_t calls = 0;
+        const StepEffect run = [&](Step &) {
+            ++calls;
+            cancelled = true;
+            return 0;
+        };
+        const Effects effects{.engine = run, .cancelled = [&] { return cancelled; }};
+        Assert::IsTrue(execute(selected, effects).status == Status::Cancelled);
+        Assert::AreEqual(size_t{0}, calls);
+        cancelled = false;
+        Assert::IsTrue(execute(selected, effects).status == Status::Cancelled);
+        Assert::AreEqual(size_t{1}, calls);
+    }
+
+    TEST_METHOD(RepeatedOperationsKeepEvidenceWithTheirStep)
+    {
+        const auto selected = package_plan();
+        OfflineOperation port;
+        const auto effect = [&](Step &step) {
+            const auto output = std::filesystem::path("run") / std::to_string(step.index());
+            step.run_engine({}, {}, output, port, port, [](const auto &request, const auto &) {
+                Assert::IsTrue(request.bound.operation == Operation::Package);
+                return engine::CompletedOperation{0,
+                                                  engine::PackageEvidence{request.output / "package", true}};
+            });
+            return 0;
+        };
+        const auto result = execute(selected, {.engine = effect});
+        Assert::IsTrue(result.status == Status::Succeeded);
+        Assert::IsTrue(result.workflow == "qa" && result.host == HostTarget::Windows);
+        Assert::AreEqual(size_t{2}, result.steps.size());
+        for (const auto &record : result.steps)
+        {
+            Assert::IsTrue(record.operation == Operation::Package && record.engine.has_value());
+            const auto &package = std::get<engine::PackageEvidence>(record.engine->evidence);
+            Assert::IsTrue(package.archive ==
+                           std::filesystem::path("run") / std::to_string(record.index) / "package");
+        }
+    }
+
+    TEST_METHOD(OrdinaryPackageMayUseTheStepOutputAsItsArchive)
+    {
+        const auto selected = package_plan();
+        OfflineOperation port;
+        port.expected = engine::EvidenceKind::Package;
+        const auto result = execute(
+            selected, {.engine = [&](Step &step) {
+                const auto output = std::filesystem::path("run") / std::to_string(step.index());
+                step.run_engine({}, {}, output, port, port, [](const auto &request, const auto &) {
+                    return engine::CompletedOperation{0, engine::PackageEvidence{request.output, false}};
+                });
+                return 0;
+            }});
+        Assert::IsTrue(result.status == Status::Succeeded);
+        Assert::AreEqual(size_t{2}, result.steps.size());
+    }
+
+    TEST_METHOD(RejectsAbsentSubstitutedAndPreviousStepEvidence)
+    {
+        const auto selected = package_plan();
+        OfflineOperation port;
+        const engine::Product current = engine::PackageEvidence{"run/1/package", true};
+        const auto attempt = [&](const engine::Product &completed, const engine::Product &substituted) {
+            port.substituted = substituted;
+            return execute(selected, {.engine = [&](Step &step) {
+                               const auto output =
+                                   std::filesystem::path("run") / std::to_string(step.index());
+                               step.run_engine({}, {}, output, port, port, [&](const auto &, const auto &) {
+                                   return engine::CompletedOperation{0, completed};
+                               });
+                               return 0;
+                           }});
+        };
+        const auto absent = attempt({}, {});
+        const auto swapped = attempt(current, engine::PackageEvidence{"run/1/other", true});
+        const auto previous = attempt(current, {});
+        Assert::AreEqual(size_t{1}, absent.steps.size());
+        Assert::AreEqual(size_t{1}, swapped.steps.size());
+        Assert::AreEqual(size_t{2}, previous.steps.size());
+        for (const auto *report : {&absent, &swapped, &previous})
+        {
+            Assert::IsTrue(report->status == Status::Failed);
+            Assert::IsTrue(report->steps.back().engine->status == engine::Status::EvidenceUnavailable);
+        }
+    }
+
+    TEST_METHOD(ReportsNativeFailureAndCancellationWithoutRunningTheNextStep)
+    {
+        const auto selected = package_plan();
+        OfflineOperation port;
+        bool cancelled = false;
+        bool cancel_on_run = false;
+        const Effects effects{
+            .engine =
+                [&](Step &step) {
+                    step.run_engine({}, {}, "run/1", port, port, [&](const auto &, const auto &) {
+                        cancelled = cancel_on_run;
+                        return engine::CompletedOperation{47, {}, "child diagnostic"};
+                    });
+                    return 0;
+                },
+            .cancelled = [&] { return cancelled; },
+        };
+        const auto failed = execute(selected, effects);
+        Assert::IsTrue(failed.status == Status::Failed);
+        Assert::AreEqual(size_t{1}, failed.steps.size());
+        Assert::AreEqual(47, failed.steps.front().engine->native_exit_code);
+        Assert::IsTrue(failed.steps.front().engine->diagnostic == "child diagnostic");
+
+        cancel_on_run = true;
+        const auto stopped = execute(selected, effects);
+        Assert::IsTrue(stopped.status == Status::Cancelled);
+        Assert::AreEqual(size_t{1}, stopped.steps.size());
+        Assert::IsTrue(stopped.steps.front().engine->diagnostic == "child diagnostic");
+    }
+};
+} // namespace dh::execution

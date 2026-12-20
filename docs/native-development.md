@@ -45,8 +45,8 @@ the corresponding --configuration option. When overriding the Unix compiler, pas
 path to --compiler.
 
 ```sh
-python python/build_parity.py --report out/native-parity.json
-python -m pytest python/tests/test_build_parity.py python/tests/test_engineering_quality.py
+python python/build/build_parity.py --report out/native-parity.json
+python -m pytest python/tests/build_checks/test_build_parity.py python/tests/engineering_checks/test_engineering_quality.py
 ```
 
 PR and main health compare the actual MSBuild evaluation with the expected inventory for each
@@ -62,8 +62,8 @@ In Developer PowerShell for VS 2026:
 ```powershell
 msbuild DarkHephy.sln /m /p:Configuration=Release /p:Platform=x64 /p:RunCodeAnalysis=true
 $suites = (Get-ChildItem out/windows-x64/Release/*_test.dll).FullName
-python python/tests/run_native_tests.py --runner (Get-Command vstest.console.exe).Source --report out/test-results/native.trx @suites
-python -m pip install --upgrade -r python/requirements-test.txt
+python python/tests/build_checks/run_native_tests.py --runner (Get-Command vstest.console.exe).Source --report out/test-results/native.trx @suites
+python -m pip install --upgrade -r python/testing/requirements-test.txt
 $env:DARKHEPHY_BINARY = "out/windows-x64/Release/darkhephy.exe"
 python -m pytest python
 ```
@@ -81,8 +81,8 @@ EditorConfig covers encoding, line endings and indentation. clang-tidy checks na
 From the repository root with Python 3.12 or later, Git and PowerShell 7 (`pwsh` on PATH):
 
 ```sh
-python -m pip install -r python/requirements-format.txt
-python python/check_format.py
+python -m pip install -r python/formatting/requirements-format.txt
+python -m python.formatting.check_format
 ```
 
 CI runs the same read-only command. It checks Git-tracked source and new files that Git does not ignore. Install the pinned formatters in the Python environment used for the check. If you create a virtual environment in the checkout, put it under the ignored `out/` directory.
@@ -91,7 +91,7 @@ Leave a blank line between a completed control block and the next statement in i
 
 | Source | Block and function style |
 | --- | --- |
-| C++ | Use braces around control bodies. Format with clang-format 22.1.3, then run `python python/block_spacing.py --fix` to insert missing blank lines. Keep `else`, `catch` and a do-loop's trailing `while` attached. |
+| C++ | Use braces around control bodies. Format with clang-format 22.1.3, then run `python -m python.formatting.block_spacing --fix` to insert missing blank lines. Keep `else`, `catch` and a do-loop's trailing `while` attached. |
 | Python | Use a colon and an indented suite. Format with `ruff format python`, then resolve any remaining blank-line diagnostics. Keep `elif`, `else`, `except` and `finally` attached. |
 | Bash and POSIX shell | Use `then`/`fi`, `do`/`done`, `case`/`esac` and braces for function bodies. Use shfmt with two spaces and the script's dialect. Keep `elif` and `else` attached. |
 | PowerShell | Use brace-delimited bodies. The PowerShell parser checks spacing without running the scripts. Keep `elseif`, `else`, `catch`, `finally` and a do-loop's trailing `while` or `until` attached. |
