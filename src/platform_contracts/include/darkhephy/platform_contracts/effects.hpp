@@ -6,6 +6,8 @@
 
 namespace dh::platform
 {
+void binary_stdout();
+
 using MonotonicClock = std::chrono::steady_clock;
 using WallClock = std::chrono::system_clock;
 

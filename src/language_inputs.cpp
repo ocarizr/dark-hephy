@@ -122,7 +122,7 @@ void apply_inputs(Definition &file, const Inputs &inputs)
 
 namespace dh
 {
-void add_input(Inputs &inputs, std::string_view assignment)
+void add_input(decltype(Inputs::explicit_values) &inputs, std::string_view assignment)
 {
     const auto delimiter = assignment.find('=');
     const auto name = assignment.substr(0, delimiter);
@@ -131,7 +131,7 @@ void add_input(Inputs &inputs, std::string_view assignment)
         throw std::invalid_argument("Expected --input NAME=VALUE with a public parameter name");
     }
 
-    if (!inputs.explicit_values.try_emplace(std::string(name), assignment.substr(delimiter + 1)).second)
+    if (!inputs.try_emplace(std::string(name), assignment.substr(delimiter + 1)).second)
     {
         throw std::invalid_argument("Duplicate input: " + std::string(name));
     }

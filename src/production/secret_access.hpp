@@ -1,20 +1,14 @@
 #pragma once
+#include <darkhephy/platform_contracts/network_logon.hpp>
 #include <darkhephy/platform_contracts/process.hpp>
 
-#include "cli_publication.hpp"
+#include "publication_policy.hpp"
 #include <algorithm>
 #include <array>
-#include <cstdlib>
 #include <exception>
 #include <vector>
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#endif
 
-namespace dh::cli
+namespace dh::production
 {
 inline std::optional<fs::path> operator_file(std::string_view name, const fs::path &checkout)
 {
@@ -45,26 +39,10 @@ struct SecretInvocation
     SecretGrant grant;
 };
 
-inline SecretInvocation secret_invocation(const OperatorProfile &profile, const fs::path &definition,
-                                          std::string_view workflow, size_t index,
-                                          const SecretBinding &binding)
+inline const auto &verify_secret_grant(const auto &access, const fs::path &actual, std::string_view workflow,
+                                       size_t index, const SecretBinding &binding)
 {
     constexpr auto denied = secret_denied;
-    const auto actual = fs::canonical(definition);
-    const auto checkout = actual.parent_path();
-    const auto *profile_path = std::getenv(profile_environment);
-    if (!profile_path || !operator_file(profile_path, checkout))
-    {
-        throw std::invalid_argument(denied);
-    }
-
-    const auto config = profile.current();
-    if (!config || !config->secrets || !config->effects.contains("read_secret"))
-    {
-        throw std::invalid_argument(denied);
-    }
-
-    const auto &access = *config->secrets;
     const auto store = access.stores.find(binding.store);
     if (store == access.stores.end() || store->second.provider != binding.provider)
     {
@@ -86,6 +64,30 @@ inline SecretInvocation secret_invocation(const OperatorProfile &profile, const 
         throw std::invalid_argument(denied);
     }
 
+    return grant;
+}
+
+inline SecretInvocation secret_invocation(const OperatorProfile &profile, const fs::path &definition,
+                                          std::string_view workflow, size_t index,
+                                          const SecretBinding &binding)
+{
+    constexpr auto denied = secret_denied;
+    const auto actual = fs::canonical(definition);
+    const auto checkout = actual.parent_path();
+    const auto profile_path = platform::environment_bytes(profile_environment);
+    if (!profile_path || !operator_file(*profile_path, checkout))
+    {
+        throw std::invalid_argument(denied);
+    }
+
+    const auto config = profile.current();
+    if (!config || !config->secrets || !config->effects.contains("read_secret"))
+    {
+        throw std::invalid_argument(denied);
+    }
+
+    const auto &access = *config->secrets;
+    const auto &grant = verify_secret_grant(access, actual, workflow, index, binding);
     const auto python = operator_file(access.python, checkout);
     const auto worker = operator_file(access.worker, checkout);
     if (!python || !worker)
@@ -93,12 +95,10 @@ inline SecretInvocation secret_invocation(const OperatorProfile &profile, const 
         throw std::invalid_argument(denied);
     }
 
-#ifdef _WIN32
-    if (python->extension() != L".exe")
+    if (current_host_target() == HostTarget::Windows && python->extension() != ".exe")
     {
         throw std::invalid_argument(denied);
     }
-#endif
 
     return {*python, *worker, grant};
 }
@@ -115,21 +115,17 @@ inline int consume_secret(const OperatorProfile &profile, const fs::path &defini
         throw std::invalid_argument(secret_denied);
     }
 
-#ifdef _WIN32
-    if (consumer->extension() != L".exe")
+    if (current_host_target() == HostTarget::Windows && consumer->extension() != ".exe")
     {
         throw std::invalid_argument(secret_denied);
     }
-#endif
 
     constexpr int worker_consumer_failure = 3;
     int status;
     try
     {
-        fs::path working_directory;
-#ifdef _WIN32
-        working_directory = invocation.worker.parent_path();
-#endif
+        const auto working_directory =
+            current_host_target() == HostTarget::Windows ? invocation.worker.parent_path() : fs::path{};
         const std::vector<std::string> arguments{"-I",
                                                  "-B",
                                                  path_utf8(invocation.worker),
@@ -166,7 +162,6 @@ inline int consume_secret(const OperatorProfile &profile, const fs::path &defini
     return status;
 }
 
-#ifdef _WIN32
 class PrivateCredentialResponse
 {
   public:
@@ -174,64 +169,13 @@ class PrivateCredentialResponse
 
     ~PrivateCredentialResponse()
     {
-        SecureZeroMemory(value.data(), sizeof(value));
+        platform::clear_credential(value);
     }
 
     PrivateCredentialResponse(const PrivateCredentialResponse &) = delete;
     PrivateCredentialResponse &operator=(const PrivateCredentialResponse &) = delete;
 
     std::array<wchar_t, 1024> value{};
-};
-
-class SmbLogon
-{
-  public:
-    explicit SmbLogon(std::span<const wchar_t> credential)
-    {
-        const auto field = [&] {
-            const auto end = std::ranges::find(credential, L'\0');
-            if (end == credential.end())
-            {
-                throw std::runtime_error("Invalid SMB credential response");
-            }
-
-            const auto *text = credential.data();
-            credential = credential.subspan(static_cast<size_t>(end - credential.begin()) + 1);
-            return text;
-        };
-
-        const auto *username = field();
-        const auto *domain = field();
-        const auto *password = field();
-        if (!*username || !*password ||
-            !LogonUserW(username, *domain ? domain : nullptr, password, LOGON32_LOGON_NEW_CREDENTIALS,
-                        LOGON32_PROVIDER_WINNT50, &token))
-        {
-            throw std::runtime_error("Could not establish the isolated SMB network logon");
-        }
-
-        if (!ImpersonateLoggedOnUser(token))
-        {
-            CloseHandle(token);
-            throw std::runtime_error("Could not activate the isolated SMB network logon");
-        }
-    }
-
-    ~SmbLogon()
-    {
-        if (!RevertToSelf())
-        {
-            std::terminate();
-        }
-
-        CloseHandle(token);
-    }
-
-    SmbLogon(const SmbLogon &) = delete;
-    SmbLogon &operator=(const SmbLogon &) = delete;
-
-  private:
-    HANDLE token = nullptr;
 };
 
 inline void private_credential(const SecretInvocation &invocation, SecretProvider provider,
@@ -276,9 +220,11 @@ inline void private_credential(const SecretInvocation &invocation, SecretProvide
     }
 }
 
-inline SmbLogon logon_smb(const OperatorProfile &profile, const fs::path &definition,
-                          std::string_view workflow, size_t index, const SecretBinding &binding,
-                          const platform::ProcessContext &context)
+inline std::unique_ptr<platform::NetworkLogon> logon_smb(const OperatorProfile &profile,
+                                                         const fs::path &definition,
+                                                         std::string_view workflow, size_t index,
+                                                         const SecretBinding &binding,
+                                                         const platform::ProcessContext &context)
 {
     const auto invocation = secret_invocation(profile, definition, workflow, index, binding);
     const auto &grant = invocation.grant;
@@ -290,12 +236,7 @@ inline SmbLogon logon_smb(const OperatorProfile &profile, const fs::path &defini
     PrivateCredentialResponse response;
     private_credential(invocation, binding.provider, "--smb", response, context);
 
-    return SmbLogon(response.value);
+    return platform::start_network_logon(response.value);
 }
 
-inline bool fixed_local_path(const fs::path &path)
-{
-    return GetDriveTypeW(path.root_path().c_str()) == DRIVE_FIXED;
-}
-#endif
-} // namespace dh::cli
+} // namespace dh::production

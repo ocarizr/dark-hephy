@@ -64,7 +64,7 @@ struct Inputs
     bool structural = false;
 };
 
-void add_input(Inputs &inputs, std::string_view assignment);
+void add_input(decltype(Inputs::explicit_values) &inputs, std::string_view assignment);
 Definition parse(std::string_view text, const std::filesystem::path &entry_file = {},
                  const Inputs &inputs = {});
 } // namespace dh

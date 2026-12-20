@@ -268,7 +268,8 @@ def verify_outputs(projection, outputs, host):
 
 def verify_headers(headers, host, compiler):
     include_roots = sorted(
-        {
+        {ROOT}
+        | {
             ROOT / "src" / owner / "include"
             for owner, header, public in headers
             if public == "true" and "/include/darkhephy/" in header

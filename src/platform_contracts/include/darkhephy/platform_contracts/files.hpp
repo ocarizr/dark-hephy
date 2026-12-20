@@ -7,6 +7,15 @@
 
 namespace dh::platform
 {
+enum class ExclusiveWrite
+{
+    Complete,
+    CannotCreate,
+    Incomplete,
+};
+
+ExclusiveWrite create_exclusive_file(const std::filesystem::path &, std::string_view bytes);
+
 class ExclusiveFileLock
 {
   public:
