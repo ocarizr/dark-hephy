@@ -117,9 +117,7 @@ def test_http_wire_and_replay(tmp_path, scenario, count):
     if not vstest:
         pytest.skip("Set DARKHEPHY_QUALIFY_VSTEST to the native MSTest console")
 
-    suite = (
-        Path(os.environ["DARKHEPHY_BINARY"]).resolve().with_name("artifacts_test.dll")
-    )
+    suite = Path(os.environ["DARKHEPHY_BINARY"]).resolve().with_name("http_test.dll")
     requests = []
     archives = []
 
@@ -146,7 +144,7 @@ def test_http_wire_and_replay(tmp_path, scenario, count):
                 metadata = json.loads(data)
                 archive = base64.b64decode(metadata.pop("asset"), validate=True)
                 assert metadata == {
-                    "project": 'Harbor "夜"',
+                    "project": 'Harbor "å¤œ"',
                     "build": 42,
                     "release": True,
                 }
@@ -159,7 +157,7 @@ def test_http_wire_and_replay(tmp_path, scenario, count):
                     meta.get_param("name", header="content-disposition") == "build_data"
                 )
                 assert json.loads(meta.get_payload(decode=True)) == {
-                    "project": 'Harbor "夜"',
+                    "project": 'Harbor "å¤œ"',
                     "build": 42,
                     "release": True,
                 }

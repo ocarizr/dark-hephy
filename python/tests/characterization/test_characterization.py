@@ -287,7 +287,10 @@ pipeline release {
 
 @WINDOWS
 def test_directory_receipt(capture, tmp_path):
-    suite = capture.binary.with_name("artifacts_test.dll")
+    suite = capture.binary.with_name("directory_test.dll")
+    if not suite.is_file():
+        suite = capture.binary.with_name("artifacts_test.dll")
+
     if not suite.is_file():
         pytest.skip("Directory receipt fixture requires the Release MSTest DLL")
 

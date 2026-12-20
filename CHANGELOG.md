@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.15
+
+### Changed
+
+- Isolate directory and SMB publication and HTTP delivery in separate native adapters. Preserve existing receipts, archive verification, and replay behavior.
+
 ## 0.6.14
 
 ### Changed

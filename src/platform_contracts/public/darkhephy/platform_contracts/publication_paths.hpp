@@ -1,0 +1,24 @@
+#pragma once
+
+#include <filesystem>
+#include <string>
+
+namespace dh::platform
+{
+inline std::string generic_path_utf8(const std::filesystem::path &path)
+{
+    const auto value = path.generic_u8string();
+    return {value.begin(), value.end()};
+}
+
+enum class PathKind
+{
+    Missing,
+    Directory,
+    File,
+};
+
+PathKind inspect_path(const std::filesystem::path &path);
+bool is_share_root(const std::filesystem::path &path);
+bool same_path_component(const std::filesystem::path &left, const std::filesystem::path &right);
+} // namespace dh::platform

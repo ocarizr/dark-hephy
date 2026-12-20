@@ -1,4 +1,4 @@
-#include "artifact_fixture.hpp"
+#include "directory_fixture.hpp"
 #include <CppUnitTest.h>
 #include <future>
 #include <thread>

@@ -5,6 +5,27 @@ from enum import StrEnum
 import json
 
 
+SYSTEM_HEADERS = set(
+    """
+    windows.h winhttp.h aclapi.h bcrypt.h shlobj.h sddl.h io.h fcntl.h spawn.h
+    unistd.h pthread.h dlfcn.h winsock2.h ws2tcpip.h processthreadsapi.h
+    securitybaseapi.h shellapi.h process.h winbase.h winreg.h ntdef.h mach/mach.h
+    windows.foundation.h
+""".split()
+)
+NATIVE_SYMBOLS = set(
+    """
+    _WIN32 _WIN64 _M_X64 __APPLE__ __linux__ __unix__ WINAPI HANDLE DWORD HRESULT
+    HWND HINTERNET SECURITY_ATTRIBUTES STARTUPINFOW PROCESS_INFORMATION HMODULE HKEY
+    BOOL LPWSTR LPCWSTR SOCKET pid_t mode_t uid_t gid_t ssize_t pthread_t
+    posix_spawn_file_actions_t CreateProcessW CreateProcessA CreateFileW CloseHandle
+    GetLastError WaitForSingleObject GetEnvironmentVariableW SetEnvironmentVariableW
+    fork execve waitpid posix_spawn posix_spawnp dlopen LoadLibraryW WinHttpOpen
+    WinHttpConnect WinHttpSendRequest TerminateProcess
+""".split()
+)
+
+
 class Rule(StrEnum):
     FILE = "file-lines"
     SPAN = "function-lines"

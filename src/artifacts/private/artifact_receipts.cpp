@@ -1,6 +1,5 @@
-#include "artifact_receipts.hpp"
 #include "artifact_manifest.hpp"
-#include "darkhephy/artifacts/publication_providers.hpp"
+#include "darkhephy/artifacts/contracts/publication_receipts.hpp"
 #include <darkhephy/models/json.hpp>
 #include <stdexcept>
 

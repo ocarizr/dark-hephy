@@ -17,7 +17,12 @@ from python.engineering.engineering_metrics import (
     tree_root,
     walk,
 )
-from python.engineering.engineering_policy import Finding, Rule
+from python.engineering.engineering_policy import (
+    Finding,
+    NATIVE_SYMBOLS,
+    Rule,
+    SYSTEM_HEADERS,
+)
 
 
 MATRIX = Path(__file__).with_name("engineering_matrix.json")
@@ -30,25 +35,6 @@ CORE = set(
     models syntax language workflow execution application cli engine_contracts
     platform_contracts environment provisioning artifacts build_specification
     source_evidence content_policy
-""".split()
-)
-SYSTEM_HEADERS = set(
-    """
-    windows.h winhttp.h aclapi.h bcrypt.h shlobj.h sddl.h io.h fcntl.h spawn.h
-    unistd.h pthread.h dlfcn.h winsock2.h ws2tcpip.h processthreadsapi.h
-    securitybaseapi.h shellapi.h process.h winbase.h winreg.h ntdef.h mach/mach.h
-    windows.foundation.h
-""".split()
-)
-NATIVE_SYMBOLS = set(
-    """
-    _WIN32 _WIN64 _M_X64 __APPLE__ __linux__ __unix__ WINAPI HANDLE DWORD HRESULT
-    HWND HINTERNET SECURITY_ATTRIBUTES STARTUPINFOW PROCESS_INFORMATION HMODULE HKEY
-    BOOL LPWSTR LPCWSTR SOCKET pid_t mode_t uid_t gid_t ssize_t pthread_t
-    posix_spawn_file_actions_t CreateProcessW CreateProcessA CreateFileW CloseHandle
-    GetLastError WaitForSingleObject GetEnvironmentVariableW SetEnvironmentVariableW
-    fork execve waitpid posix_spawn posix_spawnp dlopen LoadLibraryW WinHttpOpen
-    WinHttpConnect WinHttpSendRequest TerminateProcess
 """.split()
 )
 PROVIDER_NAMES = set(
@@ -73,10 +59,15 @@ class Surface:
     visibility: str
 
 
-NATIVE_IMPLEMENTATIONS = {
-    Surface(PLATFORM, PRIVATE),
-    Surface("test:" + PLATFORM, PRIVATE),
-}
+def allows_native_effects(path, surface):
+    native = {"directory", "http", "test:directory", PLATFORM, f"test:{PLATFORM}"}
+    return (
+        surface.visibility == PRIVATE
+        and surface.owner in native
+        and (surface.owner.endswith(PLATFORM) or path.endswith("_windows.cpp"))
+        or path
+        == "src/platform_contracts/public/darkhephy/platform_contracts/windows_files.hpp"
+    )
 
 
 @dataclass(frozen=True)
@@ -93,14 +84,16 @@ def architecture_policy():
 
 
 def source_surface(path, policy):
-    if path in policy["legacy_sources"]:
+    if path in policy["legacy_sources"] or path in policy["legacy_contracts"]:
         visibility = PRIVATE
         if path in policy["legacy_contracts"]:
             visibility = CONTRACT
         elif path in policy["legacy_public"]:
             visibility = PUBLIC
 
-        return Surface(policy["legacy_sources"][path], visibility)
+        return Surface(
+            policy["legacy_sources"].get(path, PurePosixPath(path).parts[1]), visibility
+        )
 
     parts = PurePosixPath(path).parts
     if len(parts) >= 3 and parts[0] == "src" and parts[1] in policy["dependencies"]:
@@ -122,6 +115,9 @@ def test_surface(path, parts, policy):
     stem = PurePosixPath(path).stem
     subject = policy["test_subjects"].get(stem)
     subject = subject or (parts[1] if len(parts) >= 3 else "")
+    if path == "tests/artifacts_test/private/artifact_fixture.hpp":
+        return Surface("test:artifacts", PUBLIC)
+
     if subject in policy["dependencies"]:
         return Surface("test:" + subject, PRIVATE)
 
@@ -180,7 +176,7 @@ def include_path(path, name, surfaces):
     if local in surfaces:
         return local
 
-    if name.startswith("src/") and name in surfaces:
+    if name.startswith(("src/", "tests/")) and name in surfaces:
         return name
 
     parts = PurePosixPath(name).parts
@@ -258,7 +254,7 @@ def includes(path, root, surface, surfaces, policy):
                 detail="include through its exported path",
             )
 
-        if platform_include(name) and surface not in NATIVE_IMPLEMENTATIONS:
+        if platform_include(name) and not allows_native_effects(path, surface):
             yield Finding(
                 Rule.OS,
                 path,
@@ -300,7 +296,7 @@ def native_symbols(path, root, surface):
 
         for name in set(re.findall(r"\b\w+\b", text)):
             line = node.start_point.row + 1
-            if name in NATIVE_SYMBOLS and surface not in NATIVE_IMPLEMENTATIONS:
+            if name in NATIVE_SYMBOLS and not allows_native_effects(path, surface):
                 yield Finding(
                     Rule.OS,
                     path,
@@ -355,6 +351,9 @@ def reference_targets(path, references, projects, policy):
             root_link = path == "build/darkhephy.vcxproj" or surface.owner.startswith(
                 "test:"
             )
+            if target.owner == "artifacts" and surface.owner in {"directory", "http"}:
+                target = Surface(target.owner, CONTRACT)
+
             if not allowed(surface, target, policy) and not (
                 root_link and target.owner == PLATFORM
             ):
@@ -576,15 +575,15 @@ def architecture(files, policy):
             for kind, attributes, line in items
             if kind == "ProjectReference"
         ]
-        resolved = []
-        collect(
-            reference_targets(path, references, projects, policy), findings, resolved
-        )
-        project_edges.extend(resolved)
-        physical_project_edges.extend(
-            Edge(edge.path, edge.line, edge.path, edge.detail, edge.detail)
-            for edge in resolved
-        )
+        for item in reference_targets(path, references, projects, policy):
+            if isinstance(item, Finding):
+                findings.append(item)
+            else:
+                project_edges.append(item)
+                physical_project_edges.append(
+                    Edge(item.path, item.line, item.path, item.detail, item.detail)
+                )
+
         findings.extend(project_membership(path, items, projects, sources))
 
     findings.extend(cycle_findings(include_edges, Rule.INCLUDE_CYCLE))

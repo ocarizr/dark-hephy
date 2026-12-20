@@ -43,31 +43,6 @@ TEST_CLASS(ArtifactProductTests)
         Assert::ExpectException<std::invalid_argument>([&] { artifact::content_identity(manifest); });
     }
 
-    TEST_METHOD(PerforceReceiptKeepsProjectCodeAndEngineChangesDistinct)
-    {
-        Fixture fixture;
-        auto &origin = fixture.product.manifest.origin;
-        origin.source_provider = artifact::SourceProvider::Perforce;
-        origin.source_revision = "14";
-        origin.source_changelist = 14;
-        origin.source_code_changelist = 11;
-        origin.engine_revision = "fixture-epic-revision";
-        origin.engine_build_changelist = 0;
-        origin.engine_import_changelist = 8;
-        origin.engine_import_sha256 = std::string(64, 'a');
-        const auto receipt = publish_directory(fixture.store, "qa", fixture.product);
-        std::ifstream file(dh::from_utf8(receipt.location.reference), std::ios::binary);
-        const std::string contents{std::istreambuf_iterator<char>(file), {}};
-        Assert::IsTrue(contents.find(R"("source_provider":"perforce")") != std::string::npos);
-        Assert::IsTrue(contents.find(R"("source_changelist":14)") != std::string::npos);
-        Assert::IsTrue(contents.find(R"("source_code_changelist":11)") != std::string::npos);
-        Assert::IsTrue(contents.find(R"("engine_build_changelist":0)") != std::string::npos);
-        Assert::IsTrue(contents.find(R"("engine_import_changelist":8)") != std::string::npos);
-        origin.source_code_changelist = 15;
-        Assert::ExpectException<std::invalid_argument>(
-            [&] { publish_directory(fixture.store, "qa", fixture.product); });
-    }
-
     TEST_METHOD(CancelledPublicationNeverCallsProvider)
     {
         Fixture fixture;
@@ -160,72 +135,6 @@ TEST_CLASS(ArtifactProductTests)
         origin.build->target = "StudioTools";
         Assert::IsTrue(artifact::default_logical_name(artifact::EditorBundle{}, origin) ==
                        "StudioTools-Win64-Development");
-    }
-
-    TEST_METHOD(PolicyEvidenceDistinguishesEqualBytesAndCannotBeReusedWithAnotherPolicy)
-    {
-        Fixture fixture;
-        auto manifest = fixture.product.manifest;
-        manifest.strict_game->content_policy = artifact::ContentQualification{artifact::sha256("QA"), 2, 1};
-        const auto qa_report = fixture.root / "qa.json";
-        write(qa_report, "QA");
-        const auto qa =
-            artifact::testing::ProductFixture::verified(manifest, fixture.stage, false, qa_report);
-        const auto zip = artifact::export_zip(qa, fixture.root / "qa");
-        const artifact::PublicationRequest request{
-            "qa",
-            manifest.product,
-            *manifest.origin.build,
-            {},
-            artifact::ArchivePublication{artifact::DirectoryTransfer::Copy, true}};
-        artifact::DirectoryProvider provider(fixture.store, &zip);
-        const auto first = artifact::publish_verified(provider, request, qa);
-        Assert::IsTrue(artifact::publish_verified(provider, request, qa).location.key == first.location.key);
-        const auto latest = fixture.store / "latest.json";
-        const auto qa_latest = artifact::measure(latest);
-        const auto receipt = drop_directory(first) / "receipt.json";
-        std::ifstream input(receipt);
-        const std::string json((std::istreambuf_iterator<char>(input)), {});
-        Assert::IsTrue(json.find(artifact::content_qualification_json(*zip.content_policy)) !=
-                       std::string::npos);
-
-        manifest.strict_game->content_policy =
-            artifact::ContentQualification{artifact::sha256("release"), 0, 0};
-        const auto release_report = fixture.root / "release.json";
-        write(release_report, "release");
-        const auto release =
-            artifact::testing::ProductFixture::verified(manifest, fixture.stage, false, release_report);
-        Assert::ExpectException<std::invalid_argument>(
-            [&] { artifact::publish_verified(provider, request, release); });
-        Assert::IsTrue(artifact::measure(latest) == qa_latest);
-        const auto release_zip = artifact::export_zip(release, fixture.root / "release");
-        Assert::IsTrue(zip.content == release_zip.content && zip.archive == release_zip.archive);
-        artifact::DirectoryProvider release_provider(fixture.store, &release_zip);
-        Assert::IsTrue(artifact::publish_verified(release_provider, request, release).location.key !=
-                       first.location.key);
-
-        fixture.product.manifest = qa.manifest();
-        fixture.product.report = qa_report;
-        const auto direct_qa = publish_directory(fixture.root / "direct", "qa", fixture.product);
-        fixture.product.manifest = release.manifest();
-        fixture.product.report = release_report;
-        const auto direct_release = publish_directory(fixture.root / "direct", "qa", fixture.product);
-        Assert::IsTrue(direct_qa.location.key != direct_release.location.key);
-
-        const auto release_latest = artifact::measure(latest);
-        Assert::IsTrue(release_latest != qa_latest);
-        write(release_report, "altered report");
-        const auto rejected = fixture.root / "rejected-export";
-        Assert::ExpectException<std::runtime_error>([&] { artifact::export_zip(release, rejected); });
-        Assert::IsFalse(fs::exists(rejected));
-        Assert::ExpectException<std::runtime_error>(
-            [&] { artifact::publish_verified(release_provider, request, release); });
-        Assert::IsTrue(artifact::measure(latest) == release_latest);
-        write(release_report, "release");
-        write(fixture.stage / "game/artifact.pak", "altered after exporting");
-        Assert::ExpectException<std::runtime_error>(
-            [&] { artifact::publish_verified(release_provider, request, release); });
-        Assert::IsTrue(artifact::measure(latest) == release_latest);
     }
 
     TEST_METHOD(UgsReuseRequiresVerifiedMatchingArchivesAndCodeInputs)

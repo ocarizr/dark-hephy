@@ -1,5 +1,13 @@
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup>
+    <NativeKind_http_test>DynamicLibrary</NativeKind_http_test>
+    <NativeGuid_http_test>{2424E13E-C254-4C22-8949-66E28F3B542C}</NativeGuid_http_test>
+    <NativeKind_http>StaticLibrary</NativeKind_http>
+    <NativeGuid_http>{ACF7E74B-7E9A-4A59-A838-46C2F4DAF5F0}</NativeGuid_http>
+    <NativeKind_directory_test>DynamicLibrary</NativeKind_directory_test>
+    <NativeGuid_directory_test>{485B96B1-D54E-480B-A092-FD7669ACEC94}</NativeGuid_directory_test>
+    <NativeKind_directory>StaticLibrary</NativeKind_directory>
+    <NativeGuid_directory>{BAC9925A-E6D0-45E9-9E92-DBDAA2D6B81E}</NativeGuid_directory>
     <NativeKind_platform_services>StaticLibrary</NativeKind_platform_services>
     <NativeGuid_platform_services>{9A36EC1D-CA70-43E0-A3B3-FD5E8F6A28B2}</NativeGuid_platform_services>
     <NativeKind_platform_fixture>Application</NativeKind_platform_fixture>
@@ -75,6 +83,10 @@
     <NativeTarget Include="platform_services" Kind="$(NativeKind_platform_services)" Guid="$(NativeGuid_platform_services)" />
     <NativeTarget Include="platform_fixture" Kind="$(NativeKind_platform_fixture)" Guid="$(NativeGuid_platform_fixture)" />
     <NativeTarget Include="platform_services_test" Kind="$(NativeKind_platform_services_test)" Guid="$(NativeGuid_platform_services_test)" Host="windows-x64" Reason="Visual Studio native unit tests" />
+    <NativeTarget Include="directory" Kind="$(NativeKind_directory)" Guid="$(NativeGuid_directory)" />
+    <NativeTarget Include="directory_test" Kind="$(NativeKind_directory_test)" Guid="$(NativeGuid_directory_test)" Host="windows-x64" Reason="Visual Studio native adapter tests" />
+    <NativeTarget Include="http" Kind="$(NativeKind_http)" Guid="$(NativeGuid_http)" />
+    <NativeTarget Include="http_test" Kind="$(NativeKind_http_test)" Guid="$(NativeGuid_http_test)" Host="windows-x64" Reason="Visual Studio native adapter tests" />
     <NativeTarget Include="artifacts" Kind="$(NativeKind_artifacts)" Guid="$(NativeGuid_artifacts)" />
     <NativeTarget Include="artifacts_test" Kind="$(NativeKind_artifacts_test)" Guid="$(NativeGuid_artifacts_test)" Host="windows-x64" Reason="MSTest or its Windows provisioning executable fixture" />
     <NativeTarget Include="build_specification" Kind="$(NativeKind_build_specification)" Guid="$(NativeGuid_build_specification)" />
@@ -109,6 +121,21 @@
     <NativeTarget Include="workflow_test" Kind="$(NativeKind_workflow_test)" Guid="$(NativeGuid_workflow_test)" Host="windows-x64" Reason="MSTest or its Windows provisioning executable fixture" />
   </ItemGroup>
   <ItemGroup>
+    <NativeSource Include="../src/artifacts/private/artifact_file_readback_windows.cpp" Owner="artifacts" Host="windows-x64" Reason="Reads pinned Windows artifact handles" />
+    <NativeSource Include="../src/artifacts/private/artifact_file_readback_posix.cpp" Owner="artifacts" Host="posix" Reason="Reports unavailable verified storage evidence" />
+    <NativeSource Include="../src/http/private/http_transfer_windows.cpp" Owner="http" Host="windows-x64" Reason="Uses WinHTTP for the Windows implementation" />
+    <NativeHeader Include="../src/http/private/http_transfer_windows.hpp" Owner="http" />
+    <NativeSource Include="../src/directory/private/directory_store_windows.cpp" Owner="directory" Host="windows-x64" Reason="Uses Windows filesystem commit effects" />
+    <NativeHeader Include="../src/directory/private/directory_store_windows.hpp" Owner="directory" />
+    <NativeSource Include="../tests/http_test/private/http_delivery_test.cpp" Owner="http_test" />
+    <NativeSource Include="../tests/directory_test/private/directory_logon_test_windows.cpp" Owner="directory_test" />
+    <NativeSource Include="../tests/directory_test/private/directory_worker_test_windows.cpp" Owner="directory_test" />
+    <NativeSource Include="../tests/directory_test/private/artifact_directory_test.cpp" Owner="directory_test" />
+    <NativeSource Include="../tests/directory_test/private/artifact_archive_delivery_test.cpp" Owner="directory_test" />
+    <NativeSource Include="../src/http/private/http_provider_posix.cpp" Owner="http" Host="posix" Reason="Reports unavailable publication on this host" />
+    <NativeSource Include="../src/http/private/http_provider_windows.cpp" Owner="http" Host="windows-x64" Reason="Native Windows publication effects" />
+    <NativeSource Include="../src/directory/private/directory_provider_posix.cpp" Owner="directory" Host="posix" Reason="Reports unavailable publication on this host" />
+    <NativeSource Include="../src/directory/private/directory_provider_windows.cpp" Owner="directory" Host="windows-x64" Reason="Native Windows publication effects" />
     <NativeSource Include="../src/darkhephy/private/production/workflow_observations.cpp" Owner="darkhephy" />
     <NativeSource Include="../src/darkhephy/private/production/workflow_run_publication.cpp" Owner="darkhephy" />
     <NativeSource Include="../src/darkhephy/private/production/workflow_run_engine.cpp" Owner="darkhephy" />
@@ -136,6 +163,14 @@
     <NativeSource Include="../src/platform_services/private/process_posix.cpp" Owner="platform_services" Host="posix" Reason="Uses posix host APIs" />
     <NativeSource Include="../tests/platform_fixture/private/platform_fixture.cpp" Owner="platform_fixture" />
     <NativeSource Include="../tests/platform_services_test/private/platform_services_test.cpp" Owner="platform_services_test" />
+    <NativeHeader Include="../src/platform_contracts/public/darkhephy/platform_contracts/publication_paths.hpp" Owner="platform_contracts" Public="true" />
+    <NativeHeader Include="../src/platform_contracts/public/darkhephy/platform_contracts/windows_files.hpp" Owner="platform_contracts" Public="true" />
+    <NativeHeader Include="../src/artifacts/public/darkhephy/artifacts/contracts/http_publication.hpp" Owner="artifacts" Public="true" />
+    <NativeHeader Include="../src/artifacts/public/darkhephy/artifacts/contracts/publication_receipts.hpp" Owner="artifacts" Public="true" />
+    <NativeHeader Include="../src/artifacts/public/darkhephy/artifacts/contracts/file_readback.hpp" Owner="artifacts" Public="true" />
+    <NativeHeader Include="../tests/directory_test/private/directory_fixture.hpp" Owner="directory_test" />
+    <NativeHeader Include="../src/http/public/darkhephy/http/http_provider.hpp" Owner="http" Public="true" />
+    <NativeHeader Include="../src/directory/public/darkhephy/directory/directory_provider.hpp" Owner="directory" Public="true" />
     <NativeHeader Include="../src/darkhephy/private/production/workflow_observations.hpp" Owner="darkhephy" />
     <NativeHeader Include="../src/darkhephy/private/production/workflow_run.hpp" Owner="darkhephy" />
     <NativeHeader Include="../src/darkhephy/private/production/commands.hpp" Owner="darkhephy" />
@@ -157,6 +192,7 @@
     <NativeHeader Include="../src/platform_contracts/public/darkhephy/platform_contracts/paths.hpp" Owner="platform_contracts" Public="true" />
     <NativeHeader Include="../src/platform_contracts/public/darkhephy/platform_contracts/process.hpp" Owner="platform_contracts" Public="true" />
     <NativeSource Include="../src/artifacts/private/artifact_products.cpp" Owner="artifacts" />
+    <NativeSource Include="../src/artifacts/private/artifact_paths.cpp" Owner="artifacts" />
     <NativeSource Include="../src/artifacts/private/artifacts.cpp" Owner="artifacts" />
     <NativeSource Include="../src/artifacts/private/artifact_evidence.cpp" Owner="artifacts" />
     <NativeHeader Include="../src/artifacts/private/artifact_evidence.hpp" Owner="artifacts" />
@@ -170,7 +206,6 @@
     <NativeSource Include="../src/artifacts/private/artifact_manifest_validation.cpp" Owner="artifacts" />
     <NativeSource Include="../src/artifacts/private/artifact_editor_archive.cpp" Owner="artifacts" />
     <NativeSource Include="../src/artifacts/private/artifact_receipts.cpp" Owner="artifacts" />
-    <NativeHeader Include="../src/artifacts/private/artifact_receipts.hpp" Owner="artifacts" />
     <NativeSource Include="../src/artifacts/private/artifact_publication.cpp" Owner="artifacts" />
     <NativeSource Include="../src/artifacts/private/artifact_zip_records.cpp" Owner="artifacts" />
     <NativeHeader Include="../src/artifacts/private/artifact_manifest.hpp" Owner="artifacts" />
@@ -178,8 +213,6 @@
     <NativeHeader Include="../src/artifacts/private/artifact_zip_records.hpp" Owner="artifacts" />
     <NativeSource Include="../src/artifacts/private/artifact_names.cpp" Owner="artifacts" />
     <NativeSource Include="../tests/artifacts_test/private/artifacts_test.cpp" Owner="artifacts_test" />
-    <NativeSource Include="../tests/artifacts_test/private/artifact_archive_delivery_test.cpp" Owner="artifacts_test" />
-    <NativeSource Include="../tests/artifacts_test/private/artifact_directory_test.cpp" Owner="artifacts_test" />
     <NativeSource Include="../tests/artifacts_test/private/artifact_product_test.cpp" Owner="artifacts_test" />
     <NativeSource Include="../tests/artifacts_test/private/artifact_publication_policy_test.cpp" Owner="artifacts_test" />
     <NativeSource Include="../tests/artifacts_test/private/artifact_zip_test.cpp" Owner="artifacts_test" />
@@ -268,7 +301,6 @@
     <NativeHeader Include="../src/artifacts/public/darkhephy/artifacts/artifact_products.hpp" Owner="artifacts" Public="true" />
     <NativeHeader Include="../src/artifacts/public/darkhephy/artifacts/artifacts.hpp" Owner="artifacts" Public="true" />
     <NativeHeader Include="../src/artifacts/public/darkhephy/artifacts/archive_replay.hpp" Owner="artifacts" Public="true" />
-    <NativeHeader Include="../src/artifacts/public/darkhephy/artifacts/publication_providers.hpp" Owner="artifacts" Public="true" />
     <NativeHeader Include="../src/artifacts/public/darkhephy/artifacts/publication_provider.hpp" Owner="artifacts" Public="true" />
     <NativeHeader Include="../src/artifacts/public/darkhephy/artifacts/verified_archive.hpp" Owner="artifacts" Public="true" />
     <NativeHeader Include="../src/artifacts/public/darkhephy/artifacts/verified_product.hpp" Owner="artifacts" Public="true" />
@@ -325,6 +357,25 @@
     <NativeHeader Include="../src/workflow/public/darkhephy/workflow/workflow.hpp" Owner="workflow" Public="true" />
   </ItemGroup>
   <ItemGroup>
+    <NativeEdge Include="unreal.vcxproj" Owner="directory_test" Project="$(NativeGuid_unreal)" />
+    <NativeEdge Include="workflow.vcxproj" Owner="directory_test" Project="$(NativeGuid_workflow)" />
+    <NativeEdge Include="language.vcxproj" Owner="directory_test" Project="$(NativeGuid_language)" />
+    <NativeEdge Include="http.vcxproj" Owner="darkhephy" Project="$(NativeGuid_http)" />
+    <NativeEdge Include="platform_contracts.vcxproj" Owner="http_test" Project="$(NativeGuid_platform_contracts)" />
+    <NativeEdge Include="platform_services.vcxproj" Owner="http_test" Project="$(NativeGuid_platform_services)" />
+    <NativeEdge Include="artifacts.vcxproj" Owner="http_test" Project="$(NativeGuid_artifacts)" />
+    <NativeEdge Include="http.vcxproj" Owner="http_test" Project="$(NativeGuid_http)" />
+    <NativeEdge Include="platform_contracts.vcxproj" Owner="http" Project="$(NativeGuid_platform_contracts)" />
+    <NativeEdge Include="models.vcxproj" Owner="http" Project="$(NativeGuid_models)" />
+    <NativeEdge Include="artifacts.vcxproj" Owner="http" Project="$(NativeGuid_artifacts)" />
+    <NativeEdge Include="directory.vcxproj" Owner="darkhephy" Project="$(NativeGuid_directory)" />
+    <NativeEdge Include="platform_contracts.vcxproj" Owner="directory_test" Project="$(NativeGuid_platform_contracts)" />
+    <NativeEdge Include="platform_services.vcxproj" Owner="directory_test" Project="$(NativeGuid_platform_services)" />
+    <NativeEdge Include="artifacts.vcxproj" Owner="directory_test" Project="$(NativeGuid_artifacts)" />
+    <NativeEdge Include="directory.vcxproj" Owner="directory_test" Project="$(NativeGuid_directory)" />
+    <NativeEdge Include="platform_contracts.vcxproj" Owner="directory" Project="$(NativeGuid_platform_contracts)" />
+    <NativeEdge Include="models.vcxproj" Owner="directory" Project="$(NativeGuid_models)" />
+    <NativeEdge Include="artifacts.vcxproj" Owner="directory" Project="$(NativeGuid_artifacts)" />
     <NativeEdge Include="platform_contracts.vcxproj" Owner="artifacts" Project="$(NativeGuid_platform_contracts)" />
     <NativeEdge Include="platform_contracts.vcxproj" Owner="unreal" Project="$(NativeGuid_platform_contracts)" />
     <NativeEdge Include="platform_contracts.vcxproj" Owner="environment" Project="$(NativeGuid_platform_contracts)" />

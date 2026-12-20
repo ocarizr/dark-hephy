@@ -52,11 +52,12 @@ class VerifiedProduct
     const std::filesystem::path &stage() const;
     void verify_content_report(const std::function<void()> &checkpoint = {}) const;
 
+    bool allows_legacy_directory_replay() const;
+
   private:
     friend class dh::unreal_detail::StrictPackageVerification;
     friend class dh::unreal_detail::EditorBundleVerification;
     friend class dh::unreal_detail::UgsApplicationVerification;
-    friend class DirectoryProvider;
     friend struct testing::ProductFixture;
 
     VerifiedProduct(Manifest manifest, std::filesystem::path stage, bool legacy_schema1,

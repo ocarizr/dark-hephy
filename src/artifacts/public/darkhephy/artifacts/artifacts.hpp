@@ -1,7 +1,7 @@
 #pragma once
 
 #include "darkhephy/artifacts/artifact_file_evidence.hpp"
-#include "darkhephy/artifacts/publication_providers.hpp"
+#include "darkhephy/artifacts/contracts/publication_receipts.hpp"
 #include <darkhephy/models/json.hpp>
 
 namespace dh::artifacts

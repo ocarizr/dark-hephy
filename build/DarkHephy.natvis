@@ -435,6 +435,18 @@
       <Item Name="Content policy">content_policy</Item>
     </Expand>
   </Type>
+  <Type Name="dh::artifacts::DirectoryProvider">
+    <DisplayString Condition="archive == 0">Directory publication (tree)</DisplayString>
+    <DisplayString>Directory publication (ZIP)</DisplayString>
+    <Expand><Item Name="Destination">destination</Item></Expand>
+  </Type>
+  <Type Name="dh::artifacts::HttpProvider">
+    <DisplayString>HTTP publication ({settings.options.method})</DisplayString>
+    <Expand>
+      <Item Name="Method">settings.options.method</Item>
+      <Item Name="Idempotency">settings.idempotency</Item>
+    </Expand>
+  </Type>
   <Type Name="dh::artifacts::HttpPublication">
     <DisplayString>{options.method}, idempotency={idempotency}</DisplayString>
     <Expand>

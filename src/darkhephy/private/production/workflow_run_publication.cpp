@@ -93,7 +93,7 @@ void WorkflowRun::publish_http(const PublishEffect &effect, [[maybe_unused]] con
 {
     const auto &http = file.stores.at(effect.request.store).http.value();
     const auto &grant = destinations.http.at(effect.request.store);
-    artifacts::HttpProvider::Bearer bearer;
+    artifacts::PublicationBearer bearer;
     if (current_host_target() == HostTarget::Windows)
     {
         if (destinations.defer_destination_access)

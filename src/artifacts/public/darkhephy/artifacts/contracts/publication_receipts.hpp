@@ -1,10 +1,12 @@
 #pragma once
 
 #include "darkhephy/artifacts/archive_replay.hpp"
+#include "darkhephy/artifacts/publication_provider.hpp"
 #include "darkhephy/artifacts/verified_archive.hpp"
 
 namespace dh::artifacts
 {
+inline constexpr std::string_view receipt_filename = "receipt.json";
 inline constexpr std::string_view archive_manifest_filename = "manifest.json";
 
 struct RawDropReceipt

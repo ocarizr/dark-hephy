@@ -86,10 +86,18 @@ planned identity, and qualification evidence before calling the selected provide
 the receipt, entry names, manifest, and archive evidence through readback callbacks before the provider can advance
 latest or clean up a moved export. UGS uses the scoped verified Editor archive and changelist policy.
 
-ADP-02 owns the concrete directory and SMB handles, locking, interruption recovery, atomic commits, pointer
-promotion, HTTP wire encoding, confirmation, idempotent retry, and marker effects. Live requalification covers
-encrypted SMB copy and move, HTTPS transfer and confirmation with operator-scoped credentials, and UGS
-submission and sync through Perforce.
+## ADP-02 storage adapter ownership
+
+The [Directory/SMB](../build/directory.vcxproj) and [HTTP](../build/http.vcxproj) libraries implement the publication
+port. [Production startup](../src/darkhephy/private/main.cpp) constructs the adapters. The production publication
+bridge supplies the validated destination or HTTP settings and scoped bearer callback after it revalidates
+authorization.
+
+Directory/SMB owns immutable commits, locking and interruption recovery, optional latest promotion, and ZIP
+source cleanup after verified success. HTTP owns WinHTTP requests, wire encoding, digest and byte-count confirmation,
+retry, and local markers. Both reuse Artifact receipt and byte-readback contracts. Platform provides shared Windows
+handle operations. Each adapter has a Windows implementation, an unsupported-host implementation, and its own
+Windows MSTest suite. See the [DIST-02 handoff](artifact-publication-acceptance.md#adp-02-requalification-for-dist-02).
 
 ## CORE-06 ownership
 
@@ -171,8 +179,8 @@ An arrow goes from the consumer to its direct dependency. Each row lists the all
 | Git · Source owner | Git revision and clean, dirty or unknown observations | Git process calls and result handling in CLI | Source evidence, Models and facts, Platform contracts |
 | Perforce · Source owner | P4 revision and snapshot probes and scoped archive/depot effects for UGS | `perforce_source.*`, provider-specific portions of publication and source setup | Source evidence, Models and facts, Artifact products contracts, Platform contracts |
 | UGS · Distribution owner | Editor bundle assembly and publication, configuration, application updates and verified reuse | `unreal_editor_bundle_windows.cpp`, UGS logic in Perforce, Unreal and CLI | Engine contracts, Models and facts, Build specification, Artifact products, Source evidence, Platform contracts |
-| Directory/SMB · Storage owner | Local and SMB publication and observation, copy/move and conflict behavior | Filesystem delivery in `artifacts.cpp`, publication helper | Artifact products contracts, Models and facts, Platform contracts |
-| HTTP · Storage owner | HTTP publication mapping, request/confirmation and replay policy | HTTP delivery in `artifacts.cpp`, publication helper | Artifact products contracts, Models and facts, Platform contracts |
+| Directory/SMB · Storage owner | Local and SMB publication and observation, copy/move and conflict behavior | `directory`, `directory_test` | Artifact products contracts, Models and facts, Platform contracts |
+| HTTP · Storage owner | HTTP publication mapping, request/confirmation and replay policy | `http`, `http_test` | Artifact products contracts, Models and facts, Platform contracts |
 | Test-only synthetic engine · QA owner | Deterministic fake implementation and programmable conformance evidence | New in QA-02 | Engine contracts, Models and facts, Build specification, Environment contracts, Artifact products contracts |
 | Production composition root · Application owner | Concrete provider selection, construction and startup wiring | Construction and selection in `main.cpp` | CLI, Application, Provisioning, Artifact products, Engine contracts, Source evidence, Platform services, Unreal, Git, Perforce, UGS, Directory/SMB, HTTP |
 

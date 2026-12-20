@@ -1,18 +1,10 @@
 #pragma once
 
-#include "darkhephy/artifacts/artifact_file_evidence.hpp"
+#include "darkhephy/artifacts/contracts/file_readback.hpp"
 #include <span>
 
 namespace dh::artifacts
 {
-class FileHash
-{
-  public:
-    virtual ~FileHash() = default;
-    virtual void add(std::span<const unsigned char> bytes) = 0;
-    virtual std::string finish() = 0;
-};
-
 struct EvidenceStream
 {
     std::function<size_t(std::span<unsigned char>)> read;

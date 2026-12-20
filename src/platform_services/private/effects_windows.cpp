@@ -1,3 +1,4 @@
+#include "darkhephy/platform_contracts/publication_paths.hpp"
 #ifdef _WIN32
 #include "windows_handle.hpp"
 #include <atomic>
@@ -10,6 +11,8 @@
 #include <fstream>
 #include <io.h>
 #include <stdexcept>
+
+namespace fs = std::filesystem;
 
 namespace dh::platform
 {
@@ -202,6 +205,43 @@ ExclusiveWrite create_exclusive_file(const std::filesystem::path &path, std::str
     const auto written = std::fwrite(bytes.data(), 1, bytes.size(), file);
     const auto closed = std::fclose(file);
     return written == bytes.size() && closed == 0 ? ExclusiveWrite::Complete : ExclusiveWrite::Incomplete;
+}
+
+PathKind inspect_path(const fs::path &path)
+{
+    const auto attributes = GetFileAttributesW(platform::native_path_for_io(path).c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES)
+    {
+        const auto error = GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
+        {
+            return PathKind::Missing;
+        }
+
+        throw fs::filesystem_error("Cannot inspect artifact path", path,
+                                   std::error_code(static_cast<int>(error), std::system_category()));
+    }
+
+    if (attributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE))
+    {
+        throw std::invalid_argument("Linked or special artifact path: " + generic_path_utf8(path));
+    }
+
+    return (attributes & FILE_ATTRIBUTE_DIRECTORY) ? PathKind::Directory : PathKind::File;
+}
+
+bool is_share_root(const fs::path &path)
+{
+    const auto name = path.root_name().generic_wstring();
+    const auto relative = path.relative_path();
+    return name.starts_with(L"//") && relative == relative.filename();
+}
+
+bool same_path_component(const fs::path &left, const fs::path &right)
+{
+    const auto l = left.generic_wstring();
+    const auto r = right.generic_wstring();
+    return CompareStringOrdinal(l.c_str(), -1, r.c_str(), -1, TRUE) == CSTR_EQUAL;
 }
 
 } // namespace dh::platform
