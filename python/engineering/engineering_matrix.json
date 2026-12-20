@@ -233,7 +233,6 @@
     "src/application/public/darkhephy/application/application.hpp": "application",
     "src/application/private/application_files.cpp": "application",
     "src/application/public/darkhephy/application/publication_planning.hpp": "application",
-    "src/unreal/public/darkhephy/unreal/unreal_ugs.hpp": "unreal",
     "src/application/public/darkhephy/application/application_commands.hpp": "application",
     "src/application/private/application_cli_inputs.cpp": "application",
     "src/cli/public/darkhephy/cli/command_line.hpp": "cli",
@@ -294,9 +293,10 @@
     "src/unreal/private/unreal_targets.cpp": "unreal",
     "src/unreal/public/darkhephy/unreal/unreal_targets.hpp": "unreal",
     "src/unreal/private/perforce_source.cpp": "perforce",
-    "src/unreal/private/unreal_editor_bundle_windows.cpp": "ugs"
+    "src/unreal/private/unreal_editor_bundle_windows.cpp": "unreal"
   },
   "legacy_projects": {
+    "ugs": "ugs",
     "darkhephy": "composition",
     "artifacts": "artifacts",
     "build_specification": "build_specification",
@@ -313,7 +313,6 @@
     "src/application/public/darkhephy/application/publication_policy.hpp",
     "src/application/public/darkhephy/application/publication_planning.hpp",
     "src/application/public/darkhephy/application/secret_access.hpp",
-    "src/unreal/public/darkhephy/unreal/unreal_ugs.hpp",
     "src/cli/public/darkhephy/cli/command_line.hpp",
     "src/language/public/darkhephy/language/definition.hpp",
     "src/models/public/darkhephy/models/legacy/host_target.hpp",
@@ -346,6 +345,9 @@
     "src/artifacts/public/darkhephy/artifacts/verified_archive.hpp"
   ],
   "test_subjects": {
+    "ugs_test": "ugs",
+    "ugs_config_test": "ugs",
+    "ugs_distribution_test": "ugs",
     "git_test": "git",
     "perforce_test": "perforce",
     "application_test": "application",

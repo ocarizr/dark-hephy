@@ -3,6 +3,7 @@
 #include "darkhephy/build_specification/legacy/build.hpp"
 #include <cstdint>
 #include <darkhephy/source_evidence/source_proof.hpp>
+#include <darkhephy/source_evidence/source_snapshot.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -26,6 +27,16 @@ struct ResolvedEditorBundle
     std::optional<EditorSourceStamp> source{};
     bool operator==(const ResolvedEditorBundle &) const = default;
 };
+
+inline const EditorSourceEvidence &editor_source(const ResolvedEditorBundle &bundle)
+{
+    return bundle.source.value().proof.value<EditorSourceEvidence>();
+}
+
+inline EditorSourceStamp editor_source_stamp(const EditorSourceEvidence &source)
+{
+    return {source.stream_change, source.code_change, SourceProof::capture(source)};
+}
 
 } // namespace dh
 

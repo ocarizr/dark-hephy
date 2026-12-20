@@ -75,6 +75,19 @@ stops downstream work on failure.
 DIST-02 should rerun supported Launcher and pinned source Win64 builds and packages, including Pak,
 IoStore with companion Pak, selected maps, boot proof, content alert and block, and downstream publication.
 
+## ADP-06 UGS distribution ownership
+
+[UGS](../src/ugs/public/darkhephy/ugs/distribution.hpp) stages application runtime files, exports verified
+Editor and application archives, checks independently pinned receipts against fresh source evidence, and
+coordinates the scoped publisher and local receipt commit. Its parser proposes the legacy or modern INI
+change. Application retains the exclusive output contract and identical-output replay.
+
+The Windows composition root binds Unreal's Editor build, payload eligibility and build identity, source
+inspection and application materialization, and scoped archive publication. Unreal owns BuildGraph,
+GitDependencies, .NET invocation and native module and tool evidence. Perforce owns depot queries,
+exact-path authorization, locking, submit and readback. Artifacts owns manifests, ZIP integrity and archive
+version comparisons. [Phase D handoff](milestone-7-adp06-ugs.md)
+
 ## CORE-05 ownership
 
 [Workflow](../src/workflow/public/darkhephy/workflow/workflow.hpp) selects and orders steps, checks capability requirements, binds a strict
@@ -159,7 +172,7 @@ UGS config. It binds definitions through Language and resolves selected workflow
 Typed reports carry check results, project and source observations, workflow plans and readiness
 outcomes. Workflow entry points receive adapter descriptors, observation callbacks and publication
 authorization through ports. Init and UGS config share an exclusive-write result contract, and
-UGS config delegates syntax changes to the existing source adapter.
+UGS config delegates syntax changes to the distribution library.
 
 The [native command bridge](../src/darkhephy/private/production/commands.cpp) binds the production ports to observations and
 runtime adapters selected by [startup](../src/darkhephy/private/main.cpp). It retains engine

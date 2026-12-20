@@ -8,7 +8,6 @@ namespace dh::unreal_detail
 {
 class StrictPackageVerification;
 class EditorBundleVerification;
-class UgsApplicationVerification;
 } // namespace dh::unreal_detail
 
 namespace dh::artifacts
@@ -57,7 +56,7 @@ class VerifiedProduct
   private:
     friend class dh::unreal_detail::StrictPackageVerification;
     friend class dh::unreal_detail::EditorBundleVerification;
-    friend class dh::unreal_detail::UgsApplicationVerification;
+    friend class ToolBundleStage;
     friend struct testing::ProductFixture;
 
     VerifiedProduct(Manifest manifest, std::filesystem::path stage, bool legacy_schema1,

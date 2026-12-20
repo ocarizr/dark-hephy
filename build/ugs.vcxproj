@@ -1,0 +1,7 @@
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="native-inventory.props" />
+  <PropertyGroup Label="Globals"><ProjectGuid>$(NativeGuid_ugs)</ProjectGuid><NativeKind>$(NativeKind_ugs)</NativeKind></PropertyGroup>
+  <Import Project="native-common.props" />
+  <Import Project="native-visual-studio.props" />
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

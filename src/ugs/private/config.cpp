@@ -1,22 +1,12 @@
-#include "darkhephy/perforce/perforce_source.hpp"
-#include "darkhephy/platform_contracts/legacy/paths.hpp"
+#include "darkhephy/ugs/config.hpp"
 #include <algorithm>
-#include <charconv>
-#include <cstring>
-#include <darkhephy/models/json_fields.hpp>
-#include <darkhephy/platform_contracts/files.hpp>
-#include <darkhephy/platform_contracts/process.hpp>
-#include <fstream>
-#include <ranges>
+#include <map>
+#include <optional>
 #include <regex>
-#include <set>
-#include <sstream>
 #include <stdexcept>
 
-namespace dh::source_control
+namespace dh::ugs
 {
-namespace fs = std::filesystem;
-
 namespace
 {
 constexpr std::string_view ugs_bom = "\xef\xbb\xbf";
@@ -272,4 +262,4 @@ std::string configure_ugs_archive(std::string_view config, std::string_view proj
     return insert_archive_entry(config, project, archive, newline, insertion, syntax);
 }
 
-} // namespace dh::source_control
+} // namespace dh::ugs

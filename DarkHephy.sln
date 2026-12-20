@@ -88,6 +88,10 @@ Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "git_test", "build\git_test.
 EndProject
 Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "perforce_test", "build\perforce_test.vcxproj", "{53D26F62-58B1-414E-B0CF-4C577BF620A1}"
 EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "ugs", "build\ugs.vcxproj", "{B44C6390-AF32-4CAE-950D-B21863AEB90D}"
+EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "ugs_test", "build\ugs_test.vcxproj", "{7081D029-1D40-4917-921E-B6ECB390D83F}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -99,17 +103,25 @@ Global
 		{53D26F62-58B1-414E-B0CF-4C577BF620A1}.Release|x64.ActiveCfg = Release|x64
 		{53D26F62-58B1-414E-B0CF-4C577BF620A1}.Release|x64.Build.0 = Release|x64
 		{E06AA398-C475-438D-9E51-18C4C37DA73E}.Debug|x64.ActiveCfg = Debug|x64
+		{7081D029-1D40-4917-921E-B6ECB390D83F}.Debug|x64.ActiveCfg = Debug|x64
 		{E06AA398-C475-438D-9E51-18C4C37DA73E}.Debug|x64.Build.0 = Debug|x64
+		{7081D029-1D40-4917-921E-B6ECB390D83F}.Debug|x64.Build.0 = Debug|x64
 		{E06AA398-C475-438D-9E51-18C4C37DA73E}.Release|x64.ActiveCfg = Release|x64
+		{7081D029-1D40-4917-921E-B6ECB390D83F}.Release|x64.ActiveCfg = Release|x64
 		{E06AA398-C475-438D-9E51-18C4C37DA73E}.Release|x64.Build.0 = Release|x64
+		{7081D029-1D40-4917-921E-B6ECB390D83F}.Release|x64.Build.0 = Release|x64
 		{F79339B8-DA14-4706-AF18-7B07B7657923}.Debug|x64.ActiveCfg = Debug|x64
 		{F79339B8-DA14-4706-AF18-7B07B7657923}.Debug|x64.Build.0 = Debug|x64
 		{F79339B8-DA14-4706-AF18-7B07B7657923}.Release|x64.ActiveCfg = Release|x64
 		{F79339B8-DA14-4706-AF18-7B07B7657923}.Release|x64.Build.0 = Release|x64
 		{A06F0A09-AA21-4B99-A06F-75EC33C1B817}.Debug|x64.ActiveCfg = Debug|x64
+		{B44C6390-AF32-4CAE-950D-B21863AEB90D}.Debug|x64.ActiveCfg = Debug|x64
 		{A06F0A09-AA21-4B99-A06F-75EC33C1B817}.Debug|x64.Build.0 = Debug|x64
+		{B44C6390-AF32-4CAE-950D-B21863AEB90D}.Debug|x64.Build.0 = Debug|x64
 		{A06F0A09-AA21-4B99-A06F-75EC33C1B817}.Release|x64.ActiveCfg = Release|x64
+		{B44C6390-AF32-4CAE-950D-B21863AEB90D}.Release|x64.ActiveCfg = Release|x64
 		{A06F0A09-AA21-4B99-A06F-75EC33C1B817}.Release|x64.Build.0 = Release|x64
+		{B44C6390-AF32-4CAE-950D-B21863AEB90D}.Release|x64.Build.0 = Release|x64
 		{2424E13E-C254-4C22-8949-66E28F3B542C}.Debug|x64.ActiveCfg = Debug|x64
 		{2424E13E-C254-4C22-8949-66E28F3B542C}.Debug|x64.Build.0 = Debug|x64
 		{2424E13E-C254-4C22-8949-66E28F3B542C}.Release|x64.ActiveCfg = Release|x64

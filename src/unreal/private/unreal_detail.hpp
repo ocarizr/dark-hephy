@@ -8,7 +8,6 @@
 
 namespace dh::unreal_detail
 {
-source_control::GitRevisionView pinned_revision();
 std::string source_package_label();
 std::string utf8(const std::filesystem::path &path);
 std::string build_graph_attribute(std::string_view value);
@@ -60,7 +59,11 @@ engine::CompletedOperation package_selected(const UnrealTools &selected_tools, H
                                             const UnrealProcessContext &context);
 
 #ifdef _WIN32
-bool ugs_editor_payload_path(const std::filesystem::path &path, const std::filesystem::path &project_dir);
+void run_tool(const std::filesystem::path &exe, const std::vector<std::string> &args,
+              const std::filesystem::path &work, const std::filesystem::path &log,
+              const UnrealProcessContext &process);
+void prepare_ugs_dependencies(const std::filesystem::path &root, const std::filesystem::path &work,
+                              const std::filesystem::path &log, const UnrealProcessContext &process);
 
 struct NetFxRegistration
 {

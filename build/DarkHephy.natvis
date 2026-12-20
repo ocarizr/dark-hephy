@@ -575,4 +575,11 @@
       <Item Name="Diagnostic">error</Item>
     </Expand>
   </Type>
+  <Type Name="dh::ugs::Archive">
+    <DisplayString>UGS archive at code CL {version.code_change}</DisplayString>
+    <Expand>
+      <Item Name="Archive">zip</Item>
+      <Item Name="Version evidence">version</Item>
+    </Expand>
+  </Type>
 </AutoVisualizer>

@@ -33,9 +33,8 @@ adding a Windows target. Mark exported headers with the Public metadata.
 
 Windows uses MSVC project references and Clang uses the same direct edges to order the
 archives at link time. Each compiled production target produces one static archive. The
-current Unreal target keeps its mutually dependent Unreal and Perforce implementation and
-its Windows UGS implementation together. The Milestone 7 ownership tasks retire those
-remaining couplings. Models and platform contracts are header-only projects. Platform services build a host static library and an offline fixture that pytest runs on Windows, Linux and macOS. The Windows
+UGS library builds on each host. The live Editor and application producers and the concrete
+Perforce publisher use the Windows source set. Models and platform contracts are header-only projects. Platform services build a host static library and an offline fixture that pytest runs on Windows, Linux and macOS. The Windows
 implementations and MSTest and provisioning fixtures declare their host and reason in the
 inventory. Header and implementation ownership can be reviewed against the engineering matrix.
 

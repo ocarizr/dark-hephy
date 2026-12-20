@@ -18,15 +18,6 @@ struct ArchiveVersion;
 
 namespace dh::source_control
 {
-enum class UgsArchiveSyntax
-{
-    Legacy,
-    Modern,
-};
-
-std::string configure_ugs_archive(std::string_view config, std::string_view project, std::string_view archive,
-                                  UgsArchiveSyntax syntax = UgsArchiveSyntax::Legacy);
-
 struct Revision
 {
     std::int64_t number;

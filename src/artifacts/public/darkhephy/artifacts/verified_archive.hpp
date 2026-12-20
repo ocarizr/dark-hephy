@@ -40,6 +40,8 @@ FileEvidence verify_zip(const std::filesystem::path &path, const FileInventory &
                         const std::function<void()> &checkpoint = {});
 ZipExport export_zip(const VerifiedProduct &product, const std::filesystem::path &directory,
                      const std::function<void()> &checkpoint = {});
+ZipExport export_tool_zip(Manifest manifest, const std::filesystem::path &stage,
+                          const std::filesystem::path &directory, const std::function<void()> &checkpoint);
 ZipExport verify_zip_export(const std::filesystem::path &path, const Manifest &manifest,
                             const FileEvidence &expected, const std::function<void()> &checkpoint = {});
 
@@ -63,6 +65,11 @@ struct ArchiveVersion
     std::string inputs_sha256;
     bool operator==(const ArchiveVersion &) const = default;
 };
+
+Origin editor_origin(const std::filesystem::path &relative, build::Identity identity,
+                     const EditorSourceEvidence &source, std::optional<std::string> revision,
+                     std::optional<std::int64_t> change, std::optional<std::int64_t> code,
+                     std::int64_t stream);
 
 ArchiveVersion editor_archive_version(const Manifest &manifest, const ZipExport &archive);
 

@@ -8,6 +8,7 @@
 #include <darkhephy/platform_contracts/effects.hpp>
 #include <darkhephy/platform_contracts/paths.hpp>
 #include <darkhephy/platform_contracts/process.hpp>
+#include <darkhephy/unreal/unreal_ugs.hpp>
 #include <iostream>
 #include <vector>
 
@@ -86,36 +87,57 @@ dh::source_control::EngineSource engine_source(dh::source_control::EngineQuery q
     return {git ? git_head_revision(query.root) : std::nullopt};
 }
 
-const dh::production::Providers providers{
-    [](dh::UnrealTools tools) {
-        tools.project_source = project_source;
-        tools.engine_source = engine_source;
-        return dh::UnrealOperationPorts(std::move(tools));
-    },
-    project_source,
-    engine_source,
-    [](dh::source_control::EditorQuery query) {
-        return dh::source_control::inspect_ugs_source(query.project, query.root, query.pinned_revision);
-    },
-    [](dh::source_control::UgsApplicationQuery query) {
+dh::ugs::EditorPorts editor_ports()
+{
+    dh::ugs::EditorPorts ports{};
+    ports.inspect = [](const fs::path &project, const fs::path &root) {
+        return dh::source_control::inspect_ugs_source(project, root, dh::unreal_detail::pinned_revision());
+    };
+    return ports;
+}
+
+dh::ugs::ApplicationPorts application_ports()
+{
+    dh::ugs::ApplicationPorts ports{};
+    ports.revision = dh::unreal_detail::pinned_revision();
+    ports.materialize = [](dh::source_control::UgsApplicationQuery query) {
         return dh::source_control::materialize_ugs_application(query.root, query.pinned_revision, query.work,
                                                                query.checkpoint);
-    },
-    dh::source_control::validate_archive_publication_grant,
-    dh::source_control::publish_archive,
-    [](std::filesystem::path destination,
-       const dh::artifacts::ZipExport *archive) -> std::unique_ptr<dh::artifacts::PublicationProvider> {
-        return std::make_unique<dh::artifacts::DirectoryProvider>(std::move(destination), archive);
-    },
-    [](dh::artifacts::HttpPublication settings, const dh::artifacts::ZipExport &archive,
-       dh::artifacts::PublicationBearer bearer) -> std::unique_ptr<dh::artifacts::PublicationProvider> {
-        return std::make_unique<dh::artifacts::HttpProvider>(std::move(settings), archive, std::move(bearer));
-    }};
+    };
+    return ports;
+}
+
+dh::production::Providers make_providers()
+{
+    dh::production::Providers providers{
+        [](dh::UnrealTools tools) {
+            tools.project_source = project_source;
+            tools.engine_source = engine_source;
+            return dh::UnrealOperationPorts(std::move(tools));
+        },
+        project_source,
+        engine_source,
+        editor_ports(),
+        application_ports(),
+        dh::source_control::validate_archive_publication_grant,
+        dh::source_control::publish_archive,
+        [](std::filesystem::path destination,
+           const dh::artifacts::ZipExport *archive) -> std::unique_ptr<dh::artifacts::PublicationProvider> {
+            return std::make_unique<dh::artifacts::DirectoryProvider>(std::move(destination), archive);
+        },
+        [](dh::artifacts::HttpPublication settings, const dh::artifacts::ZipExport &archive,
+           dh::artifacts::PublicationBearer bearer) -> std::unique_ptr<dh::artifacts::PublicationProvider> {
+            return std::make_unique<dh::artifacts::HttpProvider>(std::move(settings), archive,
+                                                                 std::move(bearer));
+        }};
+    dh::production::wire_ugs_engine(providers.editor_distribution, providers.ugs_application);
+    return providers;
+}
 
 int start(std::span<const std::string> arguments)
 {
     constexpr dh::EngineAdapter engines[]{dh::unreal_adapter};
-    return dh::cli::command_line(arguments, dh::production::commands(engines, providers), std::cout,
+    return dh::cli::command_line(arguments, dh::production::commands(engines, make_providers()), std::cout,
                                  std::cerr, dh::platform::binary_stdout);
 }
 

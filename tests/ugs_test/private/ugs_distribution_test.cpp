@@ -1,0 +1,288 @@
+#include <CppUnitTest.h>
+#include <array>
+#include <chrono>
+#include <darkhephy/artifacts/artifacts.hpp>
+#include <darkhephy/ugs/distribution.hpp>
+#include <fstream>
+
+using namespace Microsoft::VisualStudio::CppUnitTestFramework;
+
+namespace dh::artifacts::testing
+{
+struct ProductFixture
+{
+    static VerifiedProduct verified(Manifest manifest, const std::filesystem::path &stage)
+    {
+        return VerifiedProduct(std::move(manifest), stage, false, {});
+    }
+};
+} // namespace dh::artifacts::testing
+
+namespace tests
+{
+namespace
+{
+using namespace dh;
+using namespace dh::ugs;
+namespace fs = std::filesystem;
+
+void write(const fs::path &path, std::string_view bytes)
+{
+    std::ofstream file(path, std::ios::binary);
+    file.exceptions(std::ios::badbit | std::ios::failbit);
+    file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+}
+
+struct Scratch
+{
+    fs::path root =
+        fs::canonical(fs::temp_directory_path()) /
+        ("darkhephy-ugs-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+
+    Scratch()
+    {
+        Assert::IsTrue(fs::create_directory(root));
+    }
+
+    ~Scratch()
+    {
+        std::error_code ignored;
+        fs::remove_all(root, ignored);
+    }
+};
+
+source_control::UgsApplicationSource materialize(source_control::UgsApplicationQuery query)
+{
+    const auto inputs = fs::exists(query.root / "changed") ? "changed" : "reviewed";
+    const auto change = fs::exists(query.root / "newer") ? 42 : 41;
+    return {change, "//Depot/Main", artifacts::sha256(inputs), artifacts::sha256("fixture channel")};
+}
+
+void build(const fs::path &root, const fs::path &, const fs::path &output, const std::string &version)
+{
+    if (fs::exists(root / "no-build"))
+    {
+        throw std::logic_error("Fixture engine must not run when reusing output");
+    }
+
+    const auto published = output / "published";
+    fs::create_directory(published);
+    for (const auto *file :
+         {"UnrealGameSync.dll", "ugs.dll", "UnrealGameSync.deps.json", "UnrealGameSync.runtimeconfig.json",
+          "ugs.deps.json", "ugs.runtimeconfig.json", "UnrealGameSyncShared.dll", "EpicGames.Perforce.dll",
+          "System.Windows.Forms.dll", "coreclr.dll", "hostfxr.dll", "hostpolicy.dll", "Toolbox.json"})
+    {
+        write(published / file, version);
+    }
+
+    std::array<char, 70> executable{};
+    executable[0] = 'M';
+    executable[1] = 'Z';
+    executable[60] = 64;
+    executable[64] = 'P';
+    executable[65] = 'E';
+    executable[68] = 0x64;
+    executable[69] = static_cast<char>(0x86);
+    for (const auto *file : {"UnrealGameSync.exe", "ugs.exe"})
+    {
+        write(published / file, {executable.data(), executable.size()});
+    }
+
+    write(published / "UnrealGameSync.pdb", "symbol fixture");
+}
+
+source_control::EditorSource editor_observation(const fs::path &, const fs::path &root)
+{
+    const auto change = fs::exists(root / "code-changed") ? 44 : 41;
+    return {43,
+            change,
+            "//Depot/Main",
+            {source_control::State::Verified, 43, change},
+            {"fixture-import", 40, artifacts::sha256("engine")},
+            artifacts::sha256("editor inputs")};
+}
+
+build::Identity editor_identity(const ResolvedBuild &variant, std::int64_t code_change)
+{
+    auto identity = variant.identity("fixture");
+    identity.engine_build = "engine-" + std::to_string(code_change);
+    return identity;
+}
+
+bool editor_payload(const fs::path &, const fs::path &)
+{
+    return true;
+}
+
+artifacts::VerifiedProduct editor_stage(const fs::path &stage, const fs::path &relative,
+                                        const ResolvedBuild &build, const ResolvedEditorBundle &bundle,
+                                        const Checkpoint &checkpoint)
+{
+    artifacts::FileInventory files;
+    for (const auto *name : {"Engine/Build/Build.version", "Engine/Build/PrecompiledBinaries.txt",
+                             "Game/Intermediate/TargetInfo.json", "Game/Binaries/Win64/Game.dll"})
+    {
+        const auto path = stage / name;
+        fs::create_directories(path.parent_path());
+        write(path, name);
+        files.emplace(name, artifacts::measure(path, checkpoint));
+    }
+
+    const auto &source = editor_source(bundle);
+    auto origin = artifacts::editor_origin(relative, editor_identity(build, source.code_change), source,
+                                           std::to_string(42), 42, source.code_change, 42);
+    return artifacts::testing::ProductFixture::verified(
+        {artifacts::EditorBundle{}, std::move(origin), std::move(files), {}, bundle.name}, stage);
+}
+
+struct ApplicationFixture
+{
+    Scratch scratch;
+    fs::path source = scratch.root / "source";
+    fs::path producer = scratch.root / "producer";
+    fs::path run = scratch.root / "run";
+    fs::path receipt = producer / "ugs-update.json";
+    ApplicationPorts ports{{"0123456789012345678901234567890123456789"}, materialize, build};
+    Checkpoint checkpoint = [] {};
+
+    ApplicationFixture()
+    {
+        fs::create_directory(source);
+        fs::create_directory(run);
+    }
+
+    Archive produce() const
+    {
+        return build_application(source, artifacts::UgsChannel::Preview, producer, checkpoint, ports);
+    }
+
+    Archive resume(artifacts::UgsChannel channel, std::string_view pin, std::string_view output) const
+    {
+        return resume_application(source, channel, run / output, receipt, pin, checkpoint, ports);
+    }
+};
+} // namespace
+
+TEST_CLASS(UgsDistribution)
+{
+  public:
+    TEST_METHOD(ApplicationReplaysPreviewAndPromotesIdenticalBytesWithoutBuilding)
+    {
+        ApplicationFixture fixture;
+        const auto preview = fixture.produce();
+        Assert::IsTrue(preview.zip.path.filename() == "UnstableRelease.zip");
+        Assert::IsFalse(fs::exists(fixture.producer / "payload/UnrealGameSync.pdb"));
+        write(fixture.source / "no-build", "");
+        write(fixture.source / "newer", "");
+        const auto pin = artifacts::measure(fixture.receipt, fixture.checkpoint).sha256;
+        const auto replay = fixture.resume(artifacts::UgsChannel::Preview, pin, "replay");
+        const auto live = fixture.resume(artifacts::UgsChannel::Live, pin, "promotion");
+        Assert::IsTrue(preview.zip.path == replay.zip.path);
+        Assert::IsTrue(preview.version == replay.version);
+        Assert::IsTrue(live.zip.path.filename() == "Release.zip");
+        Assert::IsTrue(preview.zip.archive == live.zip.archive);
+        Assert::IsTrue(preview.version.channel_sha256 != live.version.channel_sha256);
+        Assert::IsTrue(live.version.code_change == 41);
+        Assert::IsTrue(fs::exists(fixture.run / "promotion/retained-ugs-update.json"));
+    }
+
+    TEST_METHOD(ApplicationRejectsBadPinChangedInputsAndTamperedPayload)
+    {
+        ApplicationFixture fixture;
+        fixture.produce();
+        const auto pin = artifacts::measure(fixture.receipt, fixture.checkpoint).sha256;
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { fixture.resume(artifacts::UgsChannel::Preview, std::string(64, '0'), "bad-pin"); });
+        write(fixture.source / "changed", "");
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { fixture.resume(artifacts::UgsChannel::Live, pin, "changed"); });
+        fs::remove(fixture.source / "changed");
+        write(fixture.producer / "payload/Toolbox.json", "changed payload");
+        Assert::ExpectException<std::runtime_error>(
+            [&] { fixture.resume(artifacts::UgsChannel::Live, pin, "tampered"); });
+        Assert::IsTrue(fs::is_empty(fixture.run));
+    }
+
+    TEST_METHOD(EditorReusesContentOnlyHistoryAndRejectsChangedCodeAndWorkspaceCollisions)
+    {
+        Scratch scratch;
+        const auto source = scratch.root / "source";
+        const fs::path relative = "Game/Game.uproject";
+        const auto project = source / relative;
+        fs::create_directories(project.parent_path());
+        write(project, "{}");
+        const auto producer = scratch.root / "producer";
+        fs::create_directory(producer);
+        const auto run = scratch.root / "run";
+        fs::create_directory(run);
+        const ResolvedBuild build{{build::BuildOperation::Build, build::BuildRole::Editor,
+                                   build::BuildConfiguration::Development, build::TargetPlatform::Windows},
+                                  "GameEditor",
+                                  41};
+        const ResolvedEditorBundle bundle{"Editor", 1, "Game",
+                                          editor_source_stamp(editor_observation(project, source))};
+        const Checkpoint checkpoint = [] {};
+        const auto staged = editor_stage(producer / "stage", relative, build, bundle, checkpoint);
+        const auto original =
+            export_editor(source, project, bundle, producer, staged, true, checkpoint, editor_observation);
+        const auto receipt = producer / "editor-bundle.json";
+        const auto pin = artifacts::measure(receipt, checkpoint).sha256;
+        const EditorPorts ports{editor_observation, editor_payload, editor_identity, nullptr};
+        const auto resumed =
+            resume_editor(source, project, build, bundle, run / "reuse", receipt, pin, checkpoint, ports);
+        Assert::IsTrue(resumed.zip.path == original.archive.path);
+        Assert::IsTrue(resumed.version == *original.version);
+        Assert::IsTrue(resumed.version.code_change == 41 && resumed.version.project_change == 42);
+        Assert::IsTrue(fs::exists(run / "reuse/archive-reuse.json"));
+
+        const auto collision = source / "Game/Binaries/Win64/Game.dll";
+        fs::create_directories(collision.parent_path());
+        write(collision, "synced file");
+        Assert::ExpectException<std::invalid_argument>([&] {
+            resume_editor(source, project, build, bundle, run / "collision", receipt, pin, checkpoint, ports);
+        });
+        Assert::IsFalse(fs::exists(run / "collision"));
+        write(source / "code-changed", "");
+        Assert::ExpectException<std::runtime_error>([&] {
+            resume_editor(source, project, build, bundle, run / "changed", receipt, pin, checkpoint, ports);
+        });
+        Assert::IsFalse(fs::exists(run / "changed"));
+    }
+
+    TEST_METHOD(PublisherFailureCannotCommitALocalReceipt)
+    {
+        ApplicationFixture fixture;
+        const auto archive = fixture.produce();
+        const auto stopped = [](std::string_view, const artifacts::ZipExport &,
+                                const artifacts::ArchiveVersion &, const fs::path &,
+                                const Checkpoint &checkpoint) -> std::string {
+            checkpoint();
+            throw std::logic_error("Cancelled publisher continued");
+        };
+        Assert::ExpectException<std::runtime_error>([&] {
+            publish_archive(
+                "//Depot/Editor.zip", archive.zip, archive.version, fixture.run,
+                [] { throw std::runtime_error("Cancelled"); }, stopped);
+        });
+        Assert::IsTrue(fs::is_empty(fixture.run));
+    }
+
+    TEST_METHOD(PublicationRejectsDowngradeWrongChannelAndSameVersionInputConflicts)
+    {
+        using artifacts::ArchiveVersion;
+        using artifacts::EditorArchiveDecision;
+        const ArchiveVersion head{42, {}, "preview", "reviewed"};
+        Assert::IsTrue(artifacts::archive_update(head, head) == EditorArchiveDecision::Reuse);
+        Assert::IsTrue(artifacts::archive_update({43, {}, "preview", "reviewed"}, head) ==
+                       EditorArchiveDecision::Reuse);
+        Assert::IsTrue(artifacts::archive_update({44, {}, "preview", "restored"}, head) ==
+                       EditorArchiveDecision::Publish);
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { artifacts::archive_update({41, {}, "preview", "reviewed"}, head); });
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { artifacts::archive_update({43, {}, "live", "reviewed"}, head); });
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { artifacts::archive_update({42, {}, "preview", "changed"}, head); });
+    }
+};
+} // namespace tests

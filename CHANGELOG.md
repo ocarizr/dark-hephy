@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.19
+
+### Changed
+
+- Isolate UnrealGameSync archive delivery, verified reuse, application updates, and configuration in a dedicated distribution library.
+
 ## 0.6.18
 
 ### Changed

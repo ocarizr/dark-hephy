@@ -23,16 +23,6 @@ inline constexpr PackageNamingRules unreal_package_naming{
     }};
 inline constexpr EngineAdapter unreal_adapter{unreal_provider, unreal_capabilities, unreal_package_naming};
 
-inline const source_control::EditorSource &editor_source(const ResolvedEditorBundle &bundle)
-{
-    return bundle.source.value().proof.value<source_control::EditorSource>();
-}
-
-inline EditorSourceStamp editor_source_stamp(const source_control::EditorSource &source)
-{
-    return {source.stream_change, source.code_change, SourceProof::capture(source)};
-}
-
 inline PackageNamingEvidence package_source_naming(const UnrealProjectSource &source, bool needs_revision)
 {
     PackageNamingEvidence evidence;
@@ -93,25 +83,6 @@ struct UnrealTools
     source_control::InspectProject project_source{};
     source_control::InspectEngine engine_source{};
 };
-
-#ifdef _WIN32
-namespace unreal_detail
-{
-std::pair<artifacts::ZipExport, artifacts::ArchiveVersion> resume_ugs_editor(
-    const std::filesystem::path &source_root, const std::filesystem::path &project,
-    const ResolvedBuild &editor, const ResolvedEditorBundle &bundle, const std::filesystem::path &output,
-    const std::filesystem::path &receipt, std::string_view receipt_pin,
-    const std::function<void()> &checkpoint, source_control::InspectEditor inspect);
-
-artifacts::VerifiedProduct build_ugs_editor(const std::filesystem::path &source_root,
-                                            const std::filesystem::path &project, const ResolvedBuild &editor,
-                                            const ResolvedEditorBundle &bundle,
-                                            const std::filesystem::path &output,
-                                            const UnrealProcessContext &process,
-                                            const std::function<void()> &checkpoint,
-                                            source_control::InspectEditor inspect);
-} // namespace unreal_detail
-#endif
 
 QualifyBuildTarget unreal_build_target_resolver(
     std::filesystem::path root, std::filesystem::path project, HostTarget host, bool source_setup = false,

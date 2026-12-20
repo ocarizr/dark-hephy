@@ -78,6 +78,10 @@
     <NativeGuid_workflow>{670D0A84-F70C-4538-8279-7BE71EB83202}</NativeGuid_workflow>
     <NativeKind_workflow_test>DynamicLibrary</NativeKind_workflow_test>
     <NativeGuid_workflow_test>{670D0A84-F70C-4538-8279-7BE71EB83205}</NativeGuid_workflow_test>
+    <NativeKind_ugs>StaticLibrary</NativeKind_ugs>
+    <NativeGuid_ugs>{B44C6390-AF32-4CAE-950D-B21863AEB90D}</NativeGuid_ugs>
+    <NativeKind_ugs_test>DynamicLibrary</NativeKind_ugs_test>
+    <NativeGuid_ugs_test>{7081D029-1D40-4917-921E-B6ECB390D83F}</NativeGuid_ugs_test>
     <NativeKind_git>StaticLibrary</NativeKind_git>
     <NativeGuid_git>{A06F0A09-AA21-4B99-A06F-75EC33C1B817}</NativeGuid_git>
     <NativeKind_perforce>StaticLibrary</NativeKind_perforce>
@@ -90,10 +94,25 @@
   <ItemGroup>
     <NativeHeader Include="../src/platform_contracts/public/darkhephy/platform_contracts/bounded_metadata.hpp" Owner="platform_contracts" Public="true" />
     <NativeHeader Include="../src/unreal/private/unreal_package_product.hpp" Owner="unreal" Host="windows-x64" Reason="Windows packaging and receipt contracts" />
+    <NativeTarget Include="ugs" Kind="$(NativeKind_ugs)" Guid="$(NativeGuid_ugs)" />
+    <NativeTarget Include="ugs_test" Kind="$(NativeKind_ugs_test)" Guid="$(NativeGuid_ugs_test)" Host="windows-x64" Reason="Visual Studio native adapter tests" />
     <NativeTarget Include="git" Kind="$(NativeKind_git)" Guid="$(NativeGuid_git)" />
     <NativeTarget Include="perforce" Kind="$(NativeKind_perforce)" Guid="$(NativeGuid_perforce)" />
     <NativeTarget Include="git_test" Kind="$(NativeKind_git_test)" Guid="$(NativeGuid_git_test)" Host="windows-x64" Reason="Visual Studio native adapter tests" />
     <NativeTarget Include="perforce_test" Kind="$(NativeKind_perforce_test)" Guid="$(NativeGuid_perforce_test)" Host="windows-x64" Reason="Visual Studio native adapter tests" />
+    <NativeSource Include="../src/ugs/private/config.cpp" Owner="ugs" />
+    <NativeSource Include="../src/ugs/private/receipts.cpp" Owner="ugs" />
+    <NativeSource Include="../src/ugs/private/application_update.cpp" Owner="ugs" />
+    <NativeSource Include="../src/ugs/private/editor_archive.cpp" Owner="ugs" />
+    <NativeSource Include="../src/ugs/private/publication.cpp" Owner="ugs" />
+    <NativeHeader Include="../src/ugs/private/distribution_detail.hpp" Owner="ugs" />
+    <NativeHeader Include="../src/ugs/public/darkhephy/ugs/config.hpp" Owner="ugs" Public="true" />
+    <NativeHeader Include="../src/ugs/public/darkhephy/ugs/distribution.hpp" Owner="ugs" Public="true" />
+    <NativeSource Include="../tests/ugs_test/private/ugs_config_test.cpp" Owner="ugs_test" />
+    <NativeSource Include="../tests/ugs_test/private/ugs_distribution_test.cpp" Owner="ugs_test" />
+    <NativeHeader Include="../src/unreal/private/unreal_ugs_editor.hpp" Owner="unreal" Host="windows-x64" Reason="Private Windows Editor producer interface" />
+    <NativeSource Include="../src/unreal/private/unreal_ugs_editor_build_windows.cpp" Owner="unreal" Host="windows-x64" Reason="Runs the Windows Editor BuildGraph producer" />
+    <NativeSource Include="../src/unreal/private/unreal_ugs_tools_windows.cpp" Owner="unreal" Host="windows-x64" Reason="Invokes Unreal Windows UGS tools" />
     <NativeSource Include="../src/git/private/git_metadata.cpp" Owner="git" />
     <NativeHeader Include="../src/git/private/git_metadata.hpp" Owner="git" />
     <NativeSource Include="../src/git/private/git_workspace.cpp" Owner="git" />
@@ -109,7 +128,6 @@
     <NativeSource Include="../src/perforce/private/perforce_import_windows.cpp" Owner="perforce" Host="windows-x64" Reason="Uses Windows source and publication effects" />
     <NativeSource Include="../src/perforce/private/perforce_snapshot.cpp" Owner="perforce" />
     <NativeSource Include="../src/perforce/private/perforce_snapshot_windows.cpp" Owner="perforce" Host="windows-x64" Reason="Uses Windows source and publication effects" />
-    <NativeSource Include="../src/perforce/private/ugs_config.cpp" Owner="perforce" />
     <NativeHeader Include="../src/perforce/public/darkhephy/perforce/perforce_source.hpp" Owner="perforce" Public="true" />
     <NativeSource Include="../tests/perforce_test/private/perforce_test.cpp" Owner="perforce_test" />
     <NativeHeader Include="../src/models/public/darkhephy/models/json_fields.hpp" Owner="models" Public="true" />
@@ -413,6 +431,15 @@
     <NativeHeader Include="../src/workflow/public/darkhephy/workflow/workflow.hpp" Owner="workflow" Public="true" />
   </ItemGroup>
   <ItemGroup>
+    <NativeEdge Include="models.vcxproj" Owner="ugs" Project="$(NativeGuid_models)" />
+    <NativeEdge Include="artifacts.vcxproj" Owner="ugs" Project="$(NativeGuid_artifacts)" />
+    <NativeEdge Include="platform_contracts.vcxproj" Owner="ugs" Project="$(NativeGuid_platform_contracts)" />
+    <NativeEdge Include="engine_contracts.vcxproj" Owner="ugs" Project="$(NativeGuid_engine_contracts)" />
+    <NativeEdge Include="source_evidence.vcxproj" Owner="ugs" Project="$(NativeGuid_source_evidence)" />
+    <NativeEdge Include="build_specification.vcxproj" Owner="ugs" Project="$(NativeGuid_build_specification)" />
+    <NativeEdge Include="platform_services.vcxproj" Owner="ugs_test" Project="$(NativeGuid_platform_services)" />
+    <NativeEdge Include="ugs.vcxproj" Owner="ugs_test" Project="$(NativeGuid_ugs)" />
+    <NativeEdge Include="ugs.vcxproj" Owner="darkhephy" Project="$(NativeGuid_ugs)" />
     <NativeEdge Include="models.vcxproj" Owner="git" Project="$(NativeGuid_models)" />
     <NativeEdge Include="source_evidence.vcxproj" Owner="git" Project="$(NativeGuid_source_evidence)" />
     <NativeEdge Include="platform_contracts.vcxproj" Owner="git" Project="$(NativeGuid_platform_contracts)" />
