@@ -1,6 +1,8 @@
 #pragma once
 
-#include "darkhephy/workflow/workflow.hpp"
+#include "darkhephy/build_specification/legacy/build.hpp"
+#include "darkhephy/engine_contracts/binding.hpp"
+#include "darkhephy/environment/environment.hpp"
 #include <darkhephy/source_evidence/git_revision.hpp>
 #include <filesystem>
 
@@ -75,8 +77,6 @@ bool matches_unreal_source_recipe(const UnrealEngineLifecycle &engine);
 std::optional<environment::MachineComponent> unreal_source_machine_component(
     const environment::RequirementId &id);
 
-// Checks ancestry without resolving requirement constraints.
-
 enum class UnrealDotnetScope
 {
     Host,
@@ -103,17 +103,18 @@ UnrealEnvironmentResolution resolve_unreal_environment(
     std::span<const Capability> capabilities, std::span<const environment::Recipe> custom = {},
     std::string_view selected = environment::engine_default_recipe, bool builds_source_editor = false);
 
-UnrealEnvironmentResolution resolve_unreal_environment(const std::filesystem::path &root,
-                                                       const WorkflowEnvironment &workflow,
-                                                       std::span<const environment::Recipe> custom,
-                                                       const UnrealEngineLifecycle *lifecycle = nullptr,
-                                                       bool builds_checkout_editor = false);
+struct UnrealEnvironmentRequest
+{
+    build::TargetPlatform target;
+    std::span<const Capability> capabilities;
+    std::string_view recipe;
+    bool builds_source_editor = false;
+};
 
 UnrealEnvironmentResolution resolve_unreal_environment(const std::filesystem::path &root,
-                                                       const WorkflowEnvironment &workflow,
+                                                       const UnrealEnvironmentRequest &request,
                                                        std::span<const environment::Recipe> catalog,
-                                                       const UnrealEngineLifecycle *source,
-                                                       std::span<const EngineSetupAction> checkout_actions);
+                                                       const UnrealEngineLifecycle *lifecycle = nullptr);
 
 enum class UnrealSourceProbeScope
 {

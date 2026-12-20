@@ -183,14 +183,8 @@ class Tokens
     }
 };
 
-TargetRules read_rules(std::string_view text, std::string_view target)
+void read_imports(Tokens &tokens)
 {
-    if (!valid_target_name(target))
-    {
-        throw std::runtime_error("Uninterpreted target name");
-    }
-
-    Tokens tokens(text);
     bool references_ubt = false;
     while (tokens.take("using"))
     {
@@ -209,8 +203,10 @@ TargetRules read_rules(std::string_view text, std::string_view target)
     {
         throw std::runtime_error("Target rules do not import UnrealBuildTool");
     }
+}
 
-    TargetRules result{};
+void read_attributes(Tokens &tokens, TargetRules &result)
+{
     while (tokens.take("["))
     {
         const auto attribute = tokens.identifier();
@@ -258,6 +254,82 @@ TargetRules read_rules(std::string_view text, std::string_view target)
 
         tokens.expect({")", "]"});
     }
+}
+
+void read_extra_modules(Tokens &tokens)
+{
+    tokens.expect({"."});
+    if (tokens.take("Add"))
+    {
+        tokens.expect({"("});
+        tokens.module();
+        tokens.expect({")", ";"});
+    }
+    else
+    {
+        tokens.expect({"AddRange", "(", "new", "string", "[", "]", "{"});
+        do
+        {
+            tokens.module();
+        } while (tokens.take(",") && tokens.current != "}");
+
+        tokens.expect({"}", ")", ";"});
+    }
+}
+
+void read_program_member(Tokens &tokens, std::string_view member, TargetRules &result)
+{
+    if (member == "LaunchModuleName")
+    {
+        const auto module = tokens.module();
+        if (!valid_target_name(module))
+        {
+            throw std::runtime_error("Uninterpreted Program launch module");
+        }
+
+        result.launch_module = module;
+    }
+    else if (member == "LinkType")
+    {
+        tokens.expect({"TargetLinkType", ".", "Monolithic"});
+    }
+    else if (member == "bCompileAgainstEngine" || member == "bCompileAgainstCoreUObject" ||
+             member == "bCompileAgainstApplicationCore" || member == "bIsBuildingConsoleApplication" ||
+             member == "bOutputToEngineBinaries")
+    {
+        if (!tokens.take("true"))
+        {
+            tokens.expect({"false"});
+        }
+    }
+    else
+    {
+        throw std::runtime_error("Program target rules require evaluation");
+    }
+}
+
+void validate_rules_result(bool found_type, const Tokens &tokens,
+                           const std::set<std::string_view> &program_members, const TargetRules &result)
+{
+    if (!found_type || !tokens.current.empty() ||
+        (!program_members.empty() && result.role != BuildRole::Program))
+    {
+        throw std::runtime_error("No unique literal TargetType in target rules");
+    }
+}
+
+TargetRules read_rules(std::string_view text, std::string_view target)
+{
+    if (!valid_target_name(target))
+    {
+        throw std::runtime_error("Uninterpreted target name");
+    }
+
+    Tokens tokens(text);
+    read_imports(tokens);
+
+    TargetRules result{};
+    read_attributes(tokens, result);
 
     const auto class_name = std::string(target) + "Target";
     tokens.expect(
@@ -273,24 +345,7 @@ TargetRules read_rules(std::string_view text, std::string_view target)
         const auto member = tokens.identifier();
         if (member == "ExtraModuleNames")
         {
-            tokens.expect({"."});
-            if (tokens.take("Add"))
-            {
-                tokens.expect({"("});
-                tokens.module();
-                tokens.expect({")", ";"});
-            }
-            else
-            {
-                tokens.expect({"AddRange", "(", "new", "string", "[", "]", "{"});
-                do
-                {
-                    tokens.module();
-                } while (tokens.take(",") && tokens.current != "}");
-
-                tokens.expect({"}", ")", ";"});
-            }
-
+            read_extra_modules(tokens);
             continue;
         }
 
@@ -326,33 +381,7 @@ TargetRules read_rules(std::string_view text, std::string_view target)
         }
         else if (program_members.insert(member).second)
         {
-            if (member == "LaunchModuleName")
-            {
-                const auto module = tokens.module();
-                if (!valid_target_name(module))
-                {
-                    throw std::runtime_error("Uninterpreted Program launch module");
-                }
-
-                result.launch_module = module;
-            }
-            else if (member == "LinkType")
-            {
-                tokens.expect({"TargetLinkType", ".", "Monolithic"});
-            }
-            else if (member == "bCompileAgainstEngine" || member == "bCompileAgainstCoreUObject" ||
-                     member == "bCompileAgainstApplicationCore" ||
-                     member == "bIsBuildingConsoleApplication" || member == "bOutputToEngineBinaries")
-            {
-                if (!tokens.take("true"))
-                {
-                    tokens.expect({"false"});
-                }
-            }
-            else
-            {
-                throw std::runtime_error("Program target rules require evaluation");
-            }
+            read_program_member(tokens, member, result);
         }
         else
         {
@@ -363,11 +392,7 @@ TargetRules read_rules(std::string_view text, std::string_view target)
     }
 
     tokens.expect({"}"});
-    if (!found_type || !tokens.current.empty() ||
-        (!program_members.empty() && result.role != BuildRole::Program))
-    {
-        throw std::runtime_error("No unique literal TargetType in target rules");
-    }
+    validate_rules_result(found_type, tokens, program_members, result);
 
     return result;
 }
@@ -451,6 +476,47 @@ std::optional<TargetRules> target_rules(std::string_view text, std::string_view 
     }
 }
 
+namespace
+{
+bool is_installed_row(std::string_view key)
+{
+    return key.size() > 1 && key.front() == '+' && equal_folded(key.substr(1), installed_array);
+}
+
+std::optional<InstalledVariant> parse_installed_variant(std::string_view value, std::string_view platform)
+{
+    const auto fields = row_fields(value);
+    const auto platform_name = fields.find("PlatformName");
+    if (platform_name == fields.end())
+    {
+        throw std::runtime_error("Installed platform row is missing PlatformName");
+    }
+
+    if (!equal_folded(platform_name->second, platform))
+    {
+        return std::nullopt;
+    }
+
+    const auto get = [&](std::string_view name, std::string_view fallback = {}) {
+        const auto field = fields.find(name);
+        return field == fields.end() ? fallback : field->second;
+    };
+    const auto type = role(get("PlatformType", "Game"));
+    const auto config = configuration(get("Configuration"));
+    const auto project = get("ProjectType", "Any");
+    if (!type || !config || (project != "Any" && project != "Code" && project != "Content"))
+    {
+        throw std::runtime_error("Uninterpreted native installed platform variant");
+    }
+
+    const auto project_type = project == "Code"      ? ProjectType::Code
+                              : project == "Content" ? ProjectType::Content
+                                                     : ProjectType::Any;
+    return InstalledVariant{*type, *config, project_type, std::string(get("Architecture")),
+                            std::string(get("RequiredFile"))};
+}
+} // namespace
+
 std::vector<InstalledVariant> installed_variants(std::string_view ini, std::string_view platform)
 {
     std::vector<InstalledVariant> result;
@@ -484,38 +550,13 @@ std::vector<InstalledVariant> installed_variants(std::string_view ini, std::stri
         {
             enabled = equal_folded(value, "true");
         }
-        else if (key.size() > 1 && key.front() == '+' && equal_folded(key.substr(1), installed_array))
+        else if (is_installed_row(key))
         {
-            const auto fields = row_fields(value);
-            const auto platform_name = fields.find("PlatformName");
-            if (platform_name == fields.end())
-            {
-                throw std::runtime_error("Installed platform row is missing PlatformName");
-            }
-
             saw_row = true;
-            if (!equal_folded(platform_name->second, platform))
+            if (auto variant = parse_installed_variant(value, platform))
             {
-                continue;
+                result.push_back(std::move(*variant));
             }
-
-            const auto get = [&](std::string_view name, std::string_view fallback = {}) {
-                const auto field = fields.find(name);
-                return field == fields.end() ? fallback : field->second;
-            };
-            const auto type = role(get("PlatformType", "Game"));
-            const auto config = configuration(get("Configuration"));
-            const auto project = get("ProjectType", "Any");
-            if (!type || !config || (project != "Any" && project != "Code" && project != "Content"))
-            {
-                throw std::runtime_error("Uninterpreted native installed platform variant");
-            }
-
-            const auto project_type = project == "Code"      ? ProjectType::Code
-                                      : project == "Content" ? ProjectType::Content
-                                                             : ProjectType::Any;
-            result.push_back({*type, *config, project_type, std::string(get("Architecture")),
-                              std::string(get("RequiredFile"))});
         }
         else if (equal_folded(key, installed_array) ||
                  (key.size() > 1 && equal_folded(key.substr(1), installed_array)))

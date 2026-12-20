@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.17
+
+### Changed
+
+- Separate Unreal project discovery, engine identity, target selection, packaging capability checks, and prerequisite inspection from operation execution.
+
 ## 0.6.16
 
 ### Added

@@ -48,6 +48,20 @@ Unreal, source setup, Perforce and the secret worker share an argument-vector la
 | Credential buffer clearing, impersonation and local-volume check | The secret and SMB helpers retain credential ownership through token acquisition, cleanup and grant checks. Child I/O and process supervision use the platform service. |
 | Unreal registry discovery, source and SDK qualification | Unreal retains the provider-specific keys, lookup order and build evidence. Generic path conversion and child execution use platform contracts. |
 
+## ADP-04 Unreal discovery ownership
+
+[Unreal discovery](../src/unreal/private) locates projects and engines, reads project descriptors and literal
+rules, identifies installations and source checkouts, reads stock target receipts, and evaluates exact build
+variants and prerequisites. Production composition interprets workflow steps, selects source providers, and
+supplies typed recipe and operation requests. Engine revision stays distinct from project revision and
+observational Git cleanliness. Engine describe and probe expose capabilities, availability, identity, and variants.
+CORE-06 combines Unreal and worker observations into readiness.
+
+ADP-05 consumes the qualified target in the bound build specification, the typed probe result, and prerequisite
+observations. It owns operation execution and package evidence collection. ADP-06 owns UGS. The two parsed
+workflow and recipe MSTest cases retain their assertions and method names in the directory integration target,
+which already links Unreal, Language, and Workflow.
+
 ## CORE-05 ownership
 
 [Workflow](../src/workflow/public/darkhephy/workflow/workflow.hpp) selects and orders steps, checks capability requirements, binds a strict

@@ -310,8 +310,15 @@
     <NativeSource Include="../src/unreal/private/unreal_package.cpp" Owner="unreal" />
     <NativeSource Include="../src/unreal/private/unreal_package_windows.cpp" Owner="unreal" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
     <NativeSource Include="../src/unreal/private/unreal_source_setup.cpp" Owner="unreal" />
+    <NativeSource Include="../src/unreal/private/unreal_engine_discovery.cpp" Owner="unreal" />
+    <NativeSource Include="../src/unreal/private/unreal_project_discovery.cpp" Owner="unreal" />
+    <NativeSource Include="../src/unreal/private/unreal_stock_targets.cpp" Owner="unreal" />
+    <NativeSource Include="../src/unreal/private/unreal_packaging_discovery_windows.cpp" Owner="unreal" Host="windows-x64" Reason="Qualifies exact Win64 Launcher and source installations" />
+    <NativeSource Include="../src/unreal/private/unreal_prerequisite_inspection_windows.cpp" Owner="unreal" Host="windows-x64" Reason="Evaluates Win64 Unreal prerequisite observations" />
+    <NativeSource Include="../src/unreal/private/unreal_probe.cpp" Owner="unreal" />
     <NativeSource Include="../src/unreal/private/unreal_target_metadata.cpp" Owner="unreal" />
     <NativeSource Include="../src/unreal/private/unreal_targets.cpp" Owner="unreal" />
+    <NativeSource Include="../tests/directory_test/private/unreal_workflow_environment_test.cpp" Owner="directory_test" />
     <NativeSource Include="../tests/unreal_test/private/unreal_environment_test.cpp" Owner="unreal_test" />
     <NativeSource Include="../tests/unreal_test/private/unreal_targets_test.cpp" Owner="unreal_test" />
     <NativeSource Include="../tests/engine_contracts_test/private/engine_contracts_test.cpp" Owner="engine_contracts_test" />
@@ -384,6 +391,9 @@
     <NativeHeader Include="../src/unreal/private/unreal_detail.hpp" Owner="unreal" />
     <NativeHeader Include="../src/unreal/public/darkhephy/unreal/unreal_environment.hpp" Owner="unreal" Public="true" />
     <NativeHeader Include="../src/unreal/public/darkhephy/unreal/unreal_package.hpp" Owner="unreal" Public="true" />
+    <NativeHeader Include="../src/unreal/private/unreal_discovery_detail.hpp" Owner="unreal" />
+    <NativeHeader Include="../src/unreal/private/unreal_packaging_discovery.hpp" Owner="unreal" />
+    <NativeHeader Include="../src/unreal/private/unreal_windows_prerequisites.hpp" Owner="unreal" />
     <NativeHeader Include="../src/unreal/private/unreal_target_metadata.hpp" Owner="unreal" />
     <NativeHeader Include="../src/unreal/public/darkhephy/unreal/unreal_targets.hpp" Owner="unreal" Public="true" />
     <NativeHeader Include="../src/workflow/private/workflow_detail.hpp" Owner="workflow" />
@@ -488,9 +498,7 @@
     <NativeEdge Include="content_policy.vcxproj" Owner="unreal" Project="$(NativeGuid_content_policy)" />
     <NativeEdge Include="environment.vcxproj" Owner="unreal" Project="$(NativeGuid_environment)" />
     <NativeEdge Include="artifacts.vcxproj" Owner="unreal_test" Project="$(NativeGuid_artifacts)" />
-    <NativeEdge Include="language.vcxproj" Owner="unreal_test" Project="$(NativeGuid_language)" />
     <NativeEdge Include="unreal.vcxproj" Owner="unreal_test" Project="$(NativeGuid_unreal)" />
-    <NativeEdge Include="workflow.vcxproj" Owner="unreal_test" Project="$(NativeGuid_workflow)" />
     <NativeEdge Include="artifacts.vcxproj" Owner="workflow" Project="$(NativeGuid_artifacts)" />
     <NativeEdge Include="build_specification.vcxproj" Owner="workflow" Project="$(NativeGuid_build_specification)" />
     <NativeEdge Include="environment.vcxproj" Owner="workflow" Project="$(NativeGuid_environment)" />

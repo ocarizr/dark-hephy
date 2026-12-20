@@ -125,7 +125,8 @@ struct UnrealWorkflowObservations
         if (source_setup_requested &&
             observed_engine.lifecycle->distribution == UnrealBuildDistribution::SourceBuilt)
         {
-            auto preparation = inspect_unreal_source_setup(*observed_engine.lifecycle, host, selected.steps);
+            auto preparation = inspect_unreal_source_setup(*observed_engine.lifecycle, host,
+                                                           unreal_step_operations(selected.steps));
             auto evidence =
                 inspect_workflow_environment(o, file, selected, true, !source, source, preparation.actions);
             if (source)

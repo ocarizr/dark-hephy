@@ -81,33 +81,6 @@ void validate_engine_inputs(const Definition &file, const fs::path &path)
     }
 }
 
-fs::path discover_init_project(const fs::path &base)
-{
-    fs::path project;
-    for (auto it = fs::recursive_directory_iterator(base); it != fs::recursive_directory_iterator(); ++it)
-    {
-        auto name = it->path().filename().string();
-        if (it->is_directory() && (name.starts_with(".") || name == "Saved" || name == "Intermediate" ||
-                                   name == "Plugins" || name == "out" || name == "Binaries"))
-        {
-            it.disable_recursion_pending();
-            continue;
-        }
-
-        if (it->is_regular_file() && it->path().extension() == dh::unreal_project_extension)
-        {
-            if (!project.empty())
-            {
-                throw std::invalid_argument("Multiple projects; select --project PATH");
-            }
-
-            project = it->path();
-        }
-    }
-
-    return project;
-}
-
 std::string read_ugs_config(const fs::path &path)
 {
     return platform::read_file(path, "Cannot open the UGS configuration");
@@ -271,7 +244,7 @@ application::Commands commands(std::span<const EngineAdapter> engines, Providers
                 return application::init(
                     request,
                     {.exists = [](const auto &path) { return fs::exists(path); },
-                     .discover_project = discover_init_project,
+                     .discover_project = discover_unreal_project,
                      .is_project =
                          [](const auto &path) {
                              return path.extension() == unreal_project_extension && fs::is_regular_file(path);

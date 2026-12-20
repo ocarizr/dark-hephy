@@ -178,8 +178,9 @@ void WorkflowRun::prepare_source(const EnvironmentPlan &selected_plan, Environme
             activate_environment(selected_plan, report.verification, process, true);
         }
     };
-    prepare_unreal_source(*source_engine, plan.host(), plan.steps(), selected_plan.engine_setup,
-                          out / source_setup_directory, process, verify_prerequisites);
+    prepare_unreal_source(*source_engine, plan.host(), unreal_step_operations(plan.steps()),
+                          selected_plan.engine_setup, out / source_setup_directory, process,
+                          verify_prerequisites);
     if (selected_plan.recipe_version)
     {
         report.verification = inspect_source();

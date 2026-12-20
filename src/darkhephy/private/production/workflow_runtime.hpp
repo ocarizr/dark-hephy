@@ -38,6 +38,7 @@ EnvironmentInspection inspect_workflow_environment(const WorkflowOptions &, cons
                                                    bool source_setup = false,
                                                    const UnrealEngineLifecycle *source_engine = nullptr,
                                                    std::span<const EngineSetupAction> checkout_actions = {});
+std::vector<Operation> unreal_step_operations(std::span<const ResolvedStep> steps);
 std::string source_operation_blocker(const UnrealEngineLifecycle &, std::span<const ResolvedStep>);
 EngineAdapter workflow_adapter(const WorkflowOptions &, const Definition &, HostTarget);
 void revalidate_capabilities(const ResolvedPlan &, const EngineAdapter &);

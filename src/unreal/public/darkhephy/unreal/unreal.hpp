@@ -14,7 +14,6 @@
 namespace dh
 {
 inline constexpr auto unreal_provider = "unreal";
-inline constexpr auto unreal_project_extension = ".uproject";
 inline constexpr Capability unreal_capabilities[]{Capability::EditorBuild, Capability::AssetValidation,
                                                   Capability::AutomationTests, Capability::Compilation,
                                                   Capability::Packaging};
@@ -126,16 +125,15 @@ struct UnrealSourcePreparation
     std::string blocker;
 };
 
-struct ResolvedStep;
-
 bool supports_unreal_source_setup(HostTarget host);
 UnrealSourcePreparation inspect_unreal_source_setup(const UnrealEngineLifecycle &engine, HostTarget host,
-                                                    std::span<const ResolvedStep> steps);
+                                                    std::span<const Operation> selected_operations);
 UnrealEngineLifecycle reinspect_unreal_source(const UnrealEngineLifecycle &engine, HostTarget host);
 using VerifySourcePrerequisites = std::function<void(const UnrealEngineLifecycle &)>;
 void prepare_unreal_source(const UnrealEngineLifecycle &engine, HostTarget host,
-                           std::span<const ResolvedStep> steps, std::span<const EngineSetupAction> planned,
-                           const std::filesystem::path &output, const UnrealProcessContext &process,
+                           std::span<const Operation> selected_operations,
+                           std::span<const EngineSetupAction> planned, const std::filesystem::path &output,
+                           const UnrealProcessContext &process,
                            const VerifySourcePrerequisites &verify_prerequisites);
 
 class UnrealOperationPorts final : public engine::DescribePort,
