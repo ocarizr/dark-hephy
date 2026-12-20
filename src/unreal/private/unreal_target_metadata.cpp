@@ -48,7 +48,6 @@ std::optional<Enum> named(std::string_view name,
 }
 
 constexpr auto whitespace = " \t\r\n"sv;
-constexpr auto digits = "0123456789"sv;
 constexpr auto letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_"sv;
 constexpr auto word = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789"sv;
 
