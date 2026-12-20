@@ -109,195 +109,195 @@
     <NativeTarget Include="workflow_test" Kind="$(NativeKind_workflow_test)" Guid="$(NativeGuid_workflow_test)" Host="windows-x64" Reason="MSTest or its Windows provisioning executable fixture" />
   </ItemGroup>
   <ItemGroup>
-    <NativeSource Include="../src/production/workflow_observations.cpp" Owner="darkhephy" />
-    <NativeSource Include="../src/production/workflow_run_publication.cpp" Owner="darkhephy" />
-    <NativeSource Include="../src/production/workflow_run_engine.cpp" Owner="darkhephy" />
-    <NativeSource Include="../src/production/commands.cpp" Owner="darkhephy" />
-    <NativeSource Include="../src/production/environment_run.cpp" Owner="darkhephy" />
-    <NativeSource Include="../src/production/managed_setup.cpp" Owner="darkhephy" />
-    <NativeSource Include="../src/production/ugs_run_windows.cpp" Owner="darkhephy" Host="windows-x64" Reason="Uses Windows UGS adapter" />
-    <NativeSource Include="../src/production/workflow_run_editor_windows.cpp" Owner="darkhephy" Host="windows-x64" Reason="Uses Windows UGS adapter" />
-    <NativeSource Include="../src/production/workflow_run_editor_posix.cpp" Owner="darkhephy" Host="posix" Reason="Reports unsupported native UGS effects" />
-    <NativeSource Include="../src/production/unreal_observation.cpp" Owner="darkhephy" />
-    <NativeSource Include="../src/production/workflow_run.cpp" Owner="darkhephy" />
-    <NativeSource Include="../src/application_cli_inputs.cpp" Owner="application" />
-    <NativeSource Include="../src/cli/render_workflow.cpp" Owner="cli" />
-    <NativeSource Include="../src/cli/render_run.cpp" Owner="cli" />
-    <NativeSource Include="../src/cli/render_source.cpp" Owner="cli" />
-    <NativeSource Include="../src/cli/render_environment.cpp" Owner="cli" />
-    <NativeSource Include="../src/cli/render_package.cpp" Owner="cli" />
-    <NativeSource Include="../src/cli/command_line.cpp" Owner="cli" />
-    <NativeSource Include="../src/platform_services/common.cpp" Owner="platform_services" />
-    <NativeSource Include="../src/platform_services/effects_windows.cpp" Owner="platform_services" Host="windows-x64" Reason="Uses windows host APIs" />
-    <NativeSource Include="../src/platform_services/network_logon_windows.cpp" Owner="platform_services" Host="windows-x64" Reason="Uses windows host APIs" />
-    <NativeSource Include="../src/platform_services/process_windows.cpp" Owner="platform_services" Host="windows-x64" Reason="Uses windows host APIs" />
-    <NativeSource Include="../src/platform_services/effects_posix.cpp" Owner="platform_services" Host="posix" Reason="Uses posix host APIs" />
-    <NativeSource Include="../src/platform_services/network_logon_posix.cpp" Owner="platform_services" Host="posix" Reason="Uses posix host APIs" />
-    <NativeSource Include="../src/platform_services/process_posix.cpp" Owner="platform_services" Host="posix" Reason="Uses posix host APIs" />
-    <NativeSource Include="../tests/platform_fixture.cpp" Owner="platform_fixture" />
-    <NativeSource Include="../tests/platform_services_test.cpp" Owner="platform_services_test" />
-    <NativeHeader Include="../src/production/workflow_observations.hpp" Owner="darkhephy" />
-    <NativeHeader Include="../src/production/workflow_run.hpp" Owner="darkhephy" />
-    <NativeHeader Include="../src/production/commands.hpp" Owner="darkhephy" />
-    <NativeHeader Include="../src/production/environment_run.hpp" Owner="darkhephy" />
-    <NativeHeader Include="../src/production/publication_planning.hpp" Owner="application" Public="true" />
-    <NativeHeader Include="../src/production/publication_policy.hpp" Owner="application" Public="true" />
-    <NativeHeader Include="../src/production/publication_run.hpp" Owner="darkhephy" />
-    <NativeHeader Include="../src/production/secret_access.hpp" Owner="application" Public="true" />
-    <NativeHeader Include="../src/production/workflow_runtime.hpp" Owner="darkhephy" />
-    <NativeHeader Include="../src/application_commands.hpp" Owner="application" Public="true" />
-    <NativeHeader Include="../src/models/include/darkhephy/models/path_text.hpp" Owner="models" Public="true" />
-    <NativeHeader Include="../src/models/include/darkhephy/models/json.hpp" Owner="models" Public="true" />
-    <NativeHeader Include="../src/cli/render.hpp" Owner="cli" />
-    <NativeHeader Include="../src/cli/command_line.hpp" Owner="cli" Public="true" />
-    <NativeHeader Include="../src/platform_services/windows_handle.hpp" Owner="platform_services" Host="windows-x64" Reason="Win32 handle ownership" />
-    <NativeHeader Include="../src/platform_contracts/include/darkhephy/platform_contracts/effects.hpp" Owner="platform_contracts" Public="true" />
-    <NativeHeader Include="../src/platform_contracts/include/darkhephy/platform_contracts/files.hpp" Owner="platform_contracts" Public="true" />
-    <NativeHeader Include="../src/platform_contracts/include/darkhephy/platform_contracts/network_logon.hpp" Owner="platform_contracts" Public="true" />
-    <NativeHeader Include="../src/platform_contracts/include/darkhephy/platform_contracts/paths.hpp" Owner="platform_contracts" Public="true" />
-    <NativeHeader Include="../src/platform_contracts/include/darkhephy/platform_contracts/process.hpp" Owner="platform_contracts" Public="true" />
-    <NativeSource Include="../src/artifact_products.cpp" Owner="artifacts" />
-    <NativeSource Include="../src/artifacts.cpp" Owner="artifacts" />
-    <NativeSource Include="../src/artifact_names.cpp" Owner="artifacts" />
-    <NativeSource Include="../tests/artifacts_test.cpp" Owner="artifacts_test" />
-    <NativeSource Include="../tests/artifact_archive_delivery_test.cpp" Owner="artifacts_test" />
-    <NativeSource Include="../tests/artifact_directory_test.cpp" Owner="artifacts_test" />
-    <NativeSource Include="../tests/artifact_product_test.cpp" Owner="artifacts_test" />
-    <NativeSource Include="../tests/artifact_zip_test.cpp" Owner="artifacts_test" />
-    <NativeHeader Include="../tests/artifact_fixture.hpp" Owner="artifacts_test" />
-    <NativeSource Include="../src/build.cpp" Owner="build_specification" />
-    <NativeSource Include="../tests/build_test.cpp" Owner="build_test" />
-    <NativeSource Include="../src/content_policy.cpp" Owner="content_policy" />
-    <NativeSource Include="../tests/content_policy_test.cpp" Owner="content_policy_test" />
-    <NativeSource Include="../src/execution/execution.cpp" Owner="execution" />
-    <NativeSource Include="../tests/execution_test.cpp" Owner="execution_test" />
-    <NativeSource Include="../src/application.cpp" Owner="application" />
-    <NativeSource Include="../src/application_files.cpp" Owner="application" />
-    <NativeSource Include="../tests/cli_test.cpp" Owner="cli_test" />
-    <NativeSource Include="../tests/application_test.cpp" Owner="application_test" />
-    <NativeSource Include="../src/main.cpp" Owner="darkhephy" />
-    <NativeSource Include="../src/dependency_inspection.cpp" Owner="environment" />
-    <NativeSource Include="../src/environment.cpp" Owner="environment" />
-    <NativeSource Include="../tests/environment_test.cpp" Owner="environment_test" />
-    <NativeSource Include="../tests/syntax_test.cpp" Owner="syntax_test" />
-    <NativeSource Include="../src/syntax/entry.cpp" Owner="syntax" />
-    <NativeSource Include="../src/syntax/entry_resources.cpp" Owner="syntax" />
-    <NativeSource Include="../src/syntax/entry_steps.cpp" Owner="syntax" />
-    <NativeSource Include="../src/syntax/entry_values.cpp" Owner="syntax" />
-    <NativeSource Include="../src/language_entry.cpp" Owner="language" />
-    <NativeSource Include="../src/language_entry_resources.cpp" Owner="language" />
-    <NativeSource Include="../src/language_entry_steps.cpp" Owner="language" />
-    <NativeSource Include="../src/syntax/grammar.cpp" Owner="syntax" />
-    <NativeSource Include="../src/syntax/lexer.cpp" Owner="syntax" />
-    <NativeSource Include="../src/syntax/source_text.cpp" Owner="syntax" />
-    <NativeSource Include="../src/language_fields.cpp" Owner="language" />
-    <NativeSource Include="../src/language_inputs.cpp" Owner="language" />
-    <NativeSource Include="../src/language_interpolation.cpp" Owner="language" />
-    <NativeSource Include="../src/language_modules.cpp" Owner="language" />
-    <NativeSource Include="../src/language_profile.cpp" Owner="language" />
-    <NativeSource Include="../src/language_resources.cpp" Owner="language" />
-    <NativeSource Include="../src/language_scope.cpp" Owner="language" />
-    <NativeSource Include="../src/language_types.cpp" Owner="language" />
-    <NativeSource Include="../src/language.cpp" Owner="language" />
-    <NativeSource Include="../tests/language_test.cpp" Owner="language_test" />
-    <NativeSource Include="../src/provisioning_handoff.cpp" Owner="provisioning" />
-    <NativeSource Include="../src/provisioning_setup.cpp" Owner="provisioning" />
-    <NativeSource Include="../src/provisioning.cpp" Owner="provisioning" />
-    <NativeSource Include="../src/provisioning_archive_windows.cpp" Owner="provisioning" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
-    <NativeSource Include="../src/provisioning_installer_windows.cpp" Owner="provisioning" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
-    <NativeSource Include="../src/provisioning_machine_windows.cpp" Owner="provisioning" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
-    <NativeSource Include="../src/provisioning_windows.cpp" Owner="provisioning" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
-    <NativeSource Include="../tests/provisioning_fixture.cpp" Owner="provisioning_fixture" />
-    <NativeSource Include="../tests/provisioning_test.cpp" Owner="provisioning_test" />
-    <NativeSource Include="../tests/provisioning_managed_test.cpp" Owner="provisioning_test" />
-    <NativeSource Include="../tests/provisioning_staged_test.cpp" Owner="provisioning_test" />
-    <NativeHeader Include="../tests/provisioning_worker_support.hpp" Owner="provisioning_test" />
-    <NativeHeader Include="../tests/provisioning_managed_support.hpp" Owner="provisioning_test" />
-    <NativeSource Include="../tests/provisioning_worker_fixture.cpp" Owner="provisioning_worker_fixture" />
-    <NativeSource Include="../src/perforce_source.cpp" Owner="unreal" />
-    <NativeSource Include="../src/unreal_operations.cpp" Owner="unreal" />
-    <NativeSource Include="../src/unreal.cpp" Owner="unreal" />
-    <NativeSource Include="../src/unreal_build.cpp" Owner="unreal" />
-    <NativeSource Include="../src/unreal_editor_bundle_windows.cpp" Owner="unreal" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
-    <NativeSource Include="../src/unreal_environment.cpp" Owner="unreal" />
-    <NativeSource Include="../src/unreal_environment_windows.cpp" Owner="unreal" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
-    <NativeSource Include="../src/unreal_package.cpp" Owner="unreal" />
-    <NativeSource Include="../src/unreal_package_windows.cpp" Owner="unreal" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
-    <NativeSource Include="../src/unreal_source_setup.cpp" Owner="unreal" />
-    <NativeSource Include="../src/unreal_target_metadata.cpp" Owner="unreal" />
-    <NativeSource Include="../src/unreal_targets.cpp" Owner="unreal" />
-    <NativeSource Include="../tests/unreal_environment_test.cpp" Owner="unreal_test" />
-    <NativeSource Include="../tests/unreal_targets_test.cpp" Owner="unreal_test" />
-    <NativeSource Include="../tests/engine_contracts_test.cpp" Owner="engine_contracts_test" />
-    <NativeSource Include="../tests/unreal_operation_test.cpp" Owner="unreal_test" />
-    <NativeSource Include="../tests/unreal_test.cpp" Owner="unreal_test" />
-    <NativeSource Include="../src/workflow_ordering.cpp" Owner="workflow" />
-    <NativeSource Include="../src/workflow_environment.cpp" Owner="workflow" />
-    <NativeSource Include="../src/workflow_capabilities.cpp" Owner="workflow" />
-    <NativeSource Include="../src/workflow_package.cpp" Owner="workflow" />
-    <NativeSource Include="../src/workflow_identity.cpp" Owner="workflow" />
-    <NativeSource Include="../src/workflow_eligibility.cpp" Owner="workflow" />
-    <NativeSource Include="../src/workflow_step.cpp" Owner="workflow" />
-    <NativeSource Include="../src/workflow.cpp" Owner="workflow" />
-    <NativeSource Include="../tests/workflow_test.cpp" Owner="workflow_test" />
-    <NativeSource Include="../tests/workflow_publication_test.cpp" Owner="workflow_test" />
-    <NativeSource Include="../tests/workflow_environment_test.cpp" Owner="workflow_test" />
-    <NativeHeader Include="../tests/workflow_contract_fixture.hpp" Owner="workflow_test" />
+    <NativeSource Include="../src/darkhephy/private/production/workflow_observations.cpp" Owner="darkhephy" />
+    <NativeSource Include="../src/darkhephy/private/production/workflow_run_publication.cpp" Owner="darkhephy" />
+    <NativeSource Include="../src/darkhephy/private/production/workflow_run_engine.cpp" Owner="darkhephy" />
+    <NativeSource Include="../src/darkhephy/private/production/commands.cpp" Owner="darkhephy" />
+    <NativeSource Include="../src/darkhephy/private/production/environment_run.cpp" Owner="darkhephy" />
+    <NativeSource Include="../src/darkhephy/private/production/managed_setup.cpp" Owner="darkhephy" />
+    <NativeSource Include="../src/darkhephy/private/production/ugs_run_windows.cpp" Owner="darkhephy" Host="windows-x64" Reason="Uses Windows UGS adapter" />
+    <NativeSource Include="../src/darkhephy/private/production/workflow_run_editor_windows.cpp" Owner="darkhephy" Host="windows-x64" Reason="Uses Windows UGS adapter" />
+    <NativeSource Include="../src/darkhephy/private/production/workflow_run_editor_posix.cpp" Owner="darkhephy" Host="posix" Reason="Reports unsupported native UGS effects" />
+    <NativeSource Include="../src/darkhephy/private/production/unreal_observation.cpp" Owner="darkhephy" />
+    <NativeSource Include="../src/darkhephy/private/production/workflow_run.cpp" Owner="darkhephy" />
+    <NativeSource Include="../src/application/private/application_cli_inputs.cpp" Owner="application" />
+    <NativeSource Include="../src/cli/private/render_workflow.cpp" Owner="cli" />
+    <NativeSource Include="../src/cli/private/render_run.cpp" Owner="cli" />
+    <NativeSource Include="../src/cli/private/render_source.cpp" Owner="cli" />
+    <NativeSource Include="../src/cli/private/render_environment.cpp" Owner="cli" />
+    <NativeSource Include="../src/cli/private/render_package.cpp" Owner="cli" />
+    <NativeSource Include="../src/cli/private/command_line.cpp" Owner="cli" />
+    <NativeSource Include="../src/platform_services/private/common.cpp" Owner="platform_services" />
+    <NativeSource Include="../src/platform_services/private/effects_windows.cpp" Owner="platform_services" Host="windows-x64" Reason="Uses windows host APIs" />
+    <NativeSource Include="../src/platform_services/private/network_logon_windows.cpp" Owner="platform_services" Host="windows-x64" Reason="Uses windows host APIs" />
+    <NativeSource Include="../src/platform_services/private/process_windows.cpp" Owner="platform_services" Host="windows-x64" Reason="Uses windows host APIs" />
+    <NativeSource Include="../src/platform_services/private/effects_posix.cpp" Owner="platform_services" Host="posix" Reason="Uses posix host APIs" />
+    <NativeSource Include="../src/platform_services/private/network_logon_posix.cpp" Owner="platform_services" Host="posix" Reason="Uses posix host APIs" />
+    <NativeSource Include="../src/platform_services/private/process_posix.cpp" Owner="platform_services" Host="posix" Reason="Uses posix host APIs" />
+    <NativeSource Include="../tests/platform_fixture/private/platform_fixture.cpp" Owner="platform_fixture" />
+    <NativeSource Include="../tests/platform_services_test/private/platform_services_test.cpp" Owner="platform_services_test" />
+    <NativeHeader Include="../src/darkhephy/private/production/workflow_observations.hpp" Owner="darkhephy" />
+    <NativeHeader Include="../src/darkhephy/private/production/workflow_run.hpp" Owner="darkhephy" />
+    <NativeHeader Include="../src/darkhephy/private/production/commands.hpp" Owner="darkhephy" />
+    <NativeHeader Include="../src/darkhephy/private/production/environment_run.hpp" Owner="darkhephy" />
+    <NativeHeader Include="../src/application/public/darkhephy/application/publication_planning.hpp" Owner="application" Public="true" />
+    <NativeHeader Include="../src/application/public/darkhephy/application/publication_policy.hpp" Owner="application" Public="true" />
+    <NativeHeader Include="../src/darkhephy/private/production/publication_run.hpp" Owner="darkhephy" />
+    <NativeHeader Include="../src/application/public/darkhephy/application/secret_access.hpp" Owner="application" Public="true" />
+    <NativeHeader Include="../src/darkhephy/private/production/workflow_runtime.hpp" Owner="darkhephy" />
+    <NativeHeader Include="../src/application/public/darkhephy/application/application_commands.hpp" Owner="application" Public="true" />
+    <NativeHeader Include="../src/models/public/darkhephy/models/path_text.hpp" Owner="models" Public="true" />
+    <NativeHeader Include="../src/models/public/darkhephy/models/json.hpp" Owner="models" Public="true" />
+    <NativeHeader Include="../src/cli/private/render.hpp" Owner="cli" />
+    <NativeHeader Include="../src/cli/public/darkhephy/cli/command_line.hpp" Owner="cli" Public="true" />
+    <NativeHeader Include="../src/platform_services/private/windows_handle.hpp" Owner="platform_services" Host="windows-x64" Reason="Win32 handle ownership" />
+    <NativeHeader Include="../src/platform_contracts/public/darkhephy/platform_contracts/effects.hpp" Owner="platform_contracts" Public="true" />
+    <NativeHeader Include="../src/platform_contracts/public/darkhephy/platform_contracts/files.hpp" Owner="platform_contracts" Public="true" />
+    <NativeHeader Include="../src/platform_contracts/public/darkhephy/platform_contracts/network_logon.hpp" Owner="platform_contracts" Public="true" />
+    <NativeHeader Include="../src/platform_contracts/public/darkhephy/platform_contracts/paths.hpp" Owner="platform_contracts" Public="true" />
+    <NativeHeader Include="../src/platform_contracts/public/darkhephy/platform_contracts/process.hpp" Owner="platform_contracts" Public="true" />
+    <NativeSource Include="../src/artifacts/private/artifact_products.cpp" Owner="artifacts" />
+    <NativeSource Include="../src/artifacts/private/artifacts.cpp" Owner="artifacts" />
+    <NativeSource Include="../src/artifacts/private/artifact_names.cpp" Owner="artifacts" />
+    <NativeSource Include="../tests/artifacts_test/private/artifacts_test.cpp" Owner="artifacts_test" />
+    <NativeSource Include="../tests/artifacts_test/private/artifact_archive_delivery_test.cpp" Owner="artifacts_test" />
+    <NativeSource Include="../tests/artifacts_test/private/artifact_directory_test.cpp" Owner="artifacts_test" />
+    <NativeSource Include="../tests/artifacts_test/private/artifact_product_test.cpp" Owner="artifacts_test" />
+    <NativeSource Include="../tests/artifacts_test/private/artifact_zip_test.cpp" Owner="artifacts_test" />
+    <NativeHeader Include="../tests/artifacts_test/private/artifact_fixture.hpp" Owner="artifacts_test" />
+    <NativeSource Include="../src/build_specification/private/build.cpp" Owner="build_specification" />
+    <NativeSource Include="../tests/build_test/private/build_test.cpp" Owner="build_test" />
+    <NativeSource Include="../src/content_policy/private/content_policy.cpp" Owner="content_policy" />
+    <NativeSource Include="../tests/content_policy_test/private/content_policy_test.cpp" Owner="content_policy_test" />
+    <NativeSource Include="../src/execution/private/execution.cpp" Owner="execution" />
+    <NativeSource Include="../tests/execution_test/private/execution_test.cpp" Owner="execution_test" />
+    <NativeSource Include="../src/application/private/application.cpp" Owner="application" />
+    <NativeSource Include="../src/application/private/application_files.cpp" Owner="application" />
+    <NativeSource Include="../tests/cli_test/private/cli_test.cpp" Owner="cli_test" />
+    <NativeSource Include="../tests/application_test/private/application_test.cpp" Owner="application_test" />
+    <NativeSource Include="../src/darkhephy/private/main.cpp" Owner="darkhephy" />
+    <NativeSource Include="../src/environment/private/dependency_inspection.cpp" Owner="environment" />
+    <NativeSource Include="../src/environment/private/environment.cpp" Owner="environment" />
+    <NativeSource Include="../tests/environment_test/private/environment_test.cpp" Owner="environment_test" />
+    <NativeSource Include="../tests/syntax_test/private/syntax_test.cpp" Owner="syntax_test" />
+    <NativeSource Include="../src/syntax/private/entry.cpp" Owner="syntax" />
+    <NativeSource Include="../src/syntax/private/entry_resources.cpp" Owner="syntax" />
+    <NativeSource Include="../src/syntax/private/entry_steps.cpp" Owner="syntax" />
+    <NativeSource Include="../src/syntax/private/entry_values.cpp" Owner="syntax" />
+    <NativeSource Include="../src/language/private/language_entry.cpp" Owner="language" />
+    <NativeSource Include="../src/language/private/language_entry_resources.cpp" Owner="language" />
+    <NativeSource Include="../src/language/private/language_entry_steps.cpp" Owner="language" />
+    <NativeSource Include="../src/syntax/private/grammar.cpp" Owner="syntax" />
+    <NativeSource Include="../src/syntax/private/lexer.cpp" Owner="syntax" />
+    <NativeSource Include="../src/syntax/private/source_text.cpp" Owner="syntax" />
+    <NativeSource Include="../src/language/private/language_fields.cpp" Owner="language" />
+    <NativeSource Include="../src/language/private/language_inputs.cpp" Owner="language" />
+    <NativeSource Include="../src/language/private/language_interpolation.cpp" Owner="language" />
+    <NativeSource Include="../src/language/private/language_modules.cpp" Owner="language" />
+    <NativeSource Include="../src/language/private/language_profile.cpp" Owner="language" />
+    <NativeSource Include="../src/language/private/language_resources.cpp" Owner="language" />
+    <NativeSource Include="../src/language/private/language_scope.cpp" Owner="language" />
+    <NativeSource Include="../src/language/private/language_types.cpp" Owner="language" />
+    <NativeSource Include="../src/language/private/language.cpp" Owner="language" />
+    <NativeSource Include="../tests/language_test/private/language_test.cpp" Owner="language_test" />
+    <NativeSource Include="../src/provisioning/private/provisioning_handoff.cpp" Owner="provisioning" />
+    <NativeSource Include="../src/provisioning/private/provisioning_setup.cpp" Owner="provisioning" />
+    <NativeSource Include="../src/provisioning/private/provisioning.cpp" Owner="provisioning" />
+    <NativeSource Include="../src/provisioning/private/provisioning_archive_windows.cpp" Owner="provisioning" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
+    <NativeSource Include="../src/provisioning/private/provisioning_installer_windows.cpp" Owner="provisioning" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
+    <NativeSource Include="../src/provisioning/private/provisioning_machine_windows.cpp" Owner="provisioning" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
+    <NativeSource Include="../src/provisioning/private/provisioning_windows.cpp" Owner="provisioning" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
+    <NativeSource Include="../tests/provisioning_fixture/private/provisioning_fixture.cpp" Owner="provisioning_fixture" />
+    <NativeSource Include="../tests/provisioning_test/private/provisioning_test.cpp" Owner="provisioning_test" />
+    <NativeSource Include="../tests/provisioning_test/private/provisioning_managed_test.cpp" Owner="provisioning_test" />
+    <NativeSource Include="../tests/provisioning_test/private/provisioning_staged_test.cpp" Owner="provisioning_test" />
+    <NativeHeader Include="../tests/provisioning_test/private/provisioning_worker_support.hpp" Owner="provisioning_test" />
+    <NativeHeader Include="../tests/provisioning_test/private/provisioning_managed_support.hpp" Owner="provisioning_test" />
+    <NativeSource Include="../tests/provisioning_worker_fixture/private/provisioning_worker_fixture.cpp" Owner="provisioning_worker_fixture" />
+    <NativeSource Include="../src/unreal/private/perforce_source.cpp" Owner="unreal" />
+    <NativeSource Include="../src/unreal/private/unreal_operations.cpp" Owner="unreal" />
+    <NativeSource Include="../src/unreal/private/unreal.cpp" Owner="unreal" />
+    <NativeSource Include="../src/unreal/private/unreal_build.cpp" Owner="unreal" />
+    <NativeSource Include="../src/unreal/private/unreal_editor_bundle_windows.cpp" Owner="unreal" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
+    <NativeSource Include="../src/unreal/private/unreal_environment.cpp" Owner="unreal" />
+    <NativeSource Include="../src/unreal/private/unreal_environment_windows.cpp" Owner="unreal" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
+    <NativeSource Include="../src/unreal/private/unreal_package.cpp" Owner="unreal" />
+    <NativeSource Include="../src/unreal/private/unreal_package_windows.cpp" Owner="unreal" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
+    <NativeSource Include="../src/unreal/private/unreal_source_setup.cpp" Owner="unreal" />
+    <NativeSource Include="../src/unreal/private/unreal_target_metadata.cpp" Owner="unreal" />
+    <NativeSource Include="../src/unreal/private/unreal_targets.cpp" Owner="unreal" />
+    <NativeSource Include="../tests/unreal_test/private/unreal_environment_test.cpp" Owner="unreal_test" />
+    <NativeSource Include="../tests/unreal_test/private/unreal_targets_test.cpp" Owner="unreal_test" />
+    <NativeSource Include="../tests/engine_contracts_test/private/engine_contracts_test.cpp" Owner="engine_contracts_test" />
+    <NativeSource Include="../tests/unreal_test/private/unreal_operation_test.cpp" Owner="unreal_test" />
+    <NativeSource Include="../tests/unreal_test/private/unreal_test.cpp" Owner="unreal_test" />
+    <NativeSource Include="../src/workflow/private/workflow_ordering.cpp" Owner="workflow" />
+    <NativeSource Include="../src/workflow/private/workflow_environment.cpp" Owner="workflow" />
+    <NativeSource Include="../src/workflow/private/workflow_capabilities.cpp" Owner="workflow" />
+    <NativeSource Include="../src/workflow/private/workflow_package.cpp" Owner="workflow" />
+    <NativeSource Include="../src/workflow/private/workflow_identity.cpp" Owner="workflow" />
+    <NativeSource Include="../src/workflow/private/workflow_eligibility.cpp" Owner="workflow" />
+    <NativeSource Include="../src/workflow/private/workflow_step.cpp" Owner="workflow" />
+    <NativeSource Include="../src/workflow/private/workflow.cpp" Owner="workflow" />
+    <NativeSource Include="../tests/workflow_test/private/workflow_test.cpp" Owner="workflow_test" />
+    <NativeSource Include="../tests/workflow_test/private/workflow_publication_test.cpp" Owner="workflow_test" />
+    <NativeSource Include="../tests/workflow_test/private/workflow_environment_test.cpp" Owner="workflow_test" />
+    <NativeHeader Include="../tests/workflow_test/private/workflow_contract_fixture.hpp" Owner="workflow_test" />
   </ItemGroup>
   <ItemGroup>
-    <NativeHeader Include="../src/artifact_options.hpp" Owner="artifacts" Public="true" />
-    <NativeHeader Include="../src/artifact_products.hpp" Owner="artifacts" Public="true" />
-    <NativeHeader Include="../src/artifacts.hpp" Owner="artifacts" Public="true" />
-    <NativeHeader Include="../src/build.hpp" Owner="build_specification" Public="true" />
-    <NativeHeader Include="../src/content_policy_definition.hpp" Owner="content_policy" Public="true" />
-    <NativeHeader Include="../src/content_policy.hpp" Owner="content_policy" Public="true" />
-    <NativeHeader Include="../src/execution/include/darkhephy/execution/execution.hpp" Owner="execution" Public="true" />
-    <NativeHeader Include="../src/application.hpp" Owner="application" Public="true" />
-    <NativeHeader Include="../src/dependency_inspection.hpp" Owner="environment" Public="true" />
-    <NativeHeader Include="../src/environment_identity.hpp" Owner="environment" Public="true" />
-    <NativeHeader Include="../src/environment.hpp" Owner="environment" Public="true" />
-    <NativeHeader Include="../src/syntax/include/darkhephy/syntax/ast.hpp" Owner="syntax" Public="true" />
-    <NativeHeader Include="../src/syntax/include/darkhephy/syntax/entry.hpp" Owner="syntax" Public="true" />
-    <NativeHeader Include="../src/syntax/entry_parser.hpp" Owner="syntax" />
-    <NativeHeader Include="../src/language_entry.hpp" Owner="language" />
-    <NativeHeader Include="../src/language_entry_projection.hpp" Owner="language" />
-    <NativeHeader Include="../src/syntax/include/darkhephy/syntax/grammar.hpp" Owner="syntax" Public="true" />
-    <NativeHeader Include="../src/syntax/include/darkhephy/syntax/lexer.hpp" Owner="syntax" Public="true" />
-    <NativeHeader Include="../src/models/include/darkhephy/models/utf8.hpp" Owner="models" Public="true" />
-    <NativeHeader Include="../src/language_binding.hpp" Owner="language" />
-    <NativeHeader Include="../src/language_inputs.hpp" Owner="language" />
-    <NativeHeader Include="../src/language_types.hpp" Owner="language" />
-    <NativeHeader Include="../src/language.hpp" Owner="language" Public="true" />
-    <NativeHeader Include="../src/host_target.hpp" Owner="models" Public="true" />
-    <NativeHeader Include="../src/definition.hpp" Owner="language" Public="true" />
-    <NativeHeader Include="../src/models/include/darkhephy/models/operation.hpp" Owner="models" Public="true" />
-    <NativeHeader Include="../src/models/include/darkhephy/models/source_location.hpp" Owner="models" Public="true" />
-    <NativeHeader Include="../src/source_evidence/include/darkhephy/source_evidence/git_revision.hpp" Owner="source_evidence" Public="true" />
-    <NativeHeader Include="../src/source_evidence/include/darkhephy/source_evidence/source_snapshot.hpp" Owner="source_evidence" Public="true" />
-    <NativeHeader Include="../src/source_evidence/include/darkhephy/source_evidence/source_proof.hpp" Owner="source_evidence" Public="true" />
-    <NativeHeader Include="../src/version.hpp" Owner="models" Public="true" />
-    <NativeHeader Include="../src/paths.hpp" Owner="platform_contracts" Public="true" />
-    <NativeHeader Include="../src/provisioning.hpp" Owner="provisioning" Public="true" />
-    <NativeHeader Include="../src/provisioning_detail.hpp" Owner="provisioning" />
-    <NativeHeader Include="../src/provisioning_types.hpp" Owner="provisioning" Public="true" />
-    <NativeHeader Include="../src/perforce_source.hpp" Owner="unreal" Public="true" />
-    <NativeHeader Include="../src/models/include/darkhephy/models/host_target.hpp" Owner="models" Public="true" />
-    <NativeHeader Include="../src/build_specification/include/darkhephy/build_specification/build.hpp" Owner="build_specification" Public="true" />
-    <NativeHeader Include="../src/content_policy/include/darkhephy/content_policy/contracts/policy.hpp" Owner="content_policy" Public="true" />
-    <NativeHeader Include="../src/environment/include/darkhephy/environment/contracts/identity.hpp" Owner="environment" Public="true" />
-    <NativeHeader Include="../src/environment/include/darkhephy/environment/contracts/observation.hpp" Owner="environment" Public="true" />
-    <NativeHeader Include="../src/artifacts/include/darkhephy/artifacts/contracts/package_options.hpp" Owner="artifacts" Public="true" />
-    <NativeHeader Include="../src/engine_contracts/include/darkhephy/engine_contracts/binding.hpp" Owner="engine_contracts" Public="true" />
-    <NativeHeader Include="../src/engine_contracts/include/darkhephy/engine_contracts/engine.hpp" Owner="engine_contracts" Public="true" />
-    <NativeHeader Include="../src/unreal_ugs.hpp" Owner="unreal" Public="true" />
-    <NativeHeader Include="../src/unreal.hpp" Owner="unreal" Public="true" />
-    <NativeHeader Include="../src/unreal_detail.hpp" Owner="unreal" />
-    <NativeHeader Include="../src/unreal_environment.hpp" Owner="unreal" Public="true" />
-    <NativeHeader Include="../src/unreal_package.hpp" Owner="unreal" Public="true" />
-    <NativeHeader Include="../src/unreal_target_metadata.hpp" Owner="unreal" />
-    <NativeHeader Include="../src/unreal_targets.hpp" Owner="unreal" Public="true" />
-    <NativeHeader Include="../src/workflow_detail.hpp" Owner="workflow" />
-    <NativeHeader Include="../src/workflow.hpp" Owner="workflow" Public="true" />
+    <NativeHeader Include="../src/artifacts/public/darkhephy/artifacts/artifact_options.hpp" Owner="artifacts" Public="true" />
+    <NativeHeader Include="../src/artifacts/public/darkhephy/artifacts/artifact_products.hpp" Owner="artifacts" Public="true" />
+    <NativeHeader Include="../src/artifacts/public/darkhephy/artifacts/artifacts.hpp" Owner="artifacts" Public="true" />
+    <NativeHeader Include="../src/build_specification/public/darkhephy/build_specification/legacy/build.hpp" Owner="build_specification" Public="true" />
+    <NativeHeader Include="../src/content_policy/public/darkhephy/content_policy/content_policy_definition.hpp" Owner="content_policy" Public="true" />
+    <NativeHeader Include="../src/content_policy/public/darkhephy/content_policy/content_policy.hpp" Owner="content_policy" Public="true" />
+    <NativeHeader Include="../src/execution/public/darkhephy/execution/execution.hpp" Owner="execution" Public="true" />
+    <NativeHeader Include="../src/application/public/darkhephy/application/application.hpp" Owner="application" Public="true" />
+    <NativeHeader Include="../src/environment/public/darkhephy/environment/dependency_inspection.hpp" Owner="environment" Public="true" />
+    <NativeHeader Include="../src/environment/public/darkhephy/environment/environment_identity.hpp" Owner="environment" Public="true" />
+    <NativeHeader Include="../src/environment/public/darkhephy/environment/environment.hpp" Owner="environment" Public="true" />
+    <NativeHeader Include="../src/syntax/public/darkhephy/syntax/ast.hpp" Owner="syntax" Public="true" />
+    <NativeHeader Include="../src/syntax/public/darkhephy/syntax/entry.hpp" Owner="syntax" Public="true" />
+    <NativeHeader Include="../src/syntax/private/entry_parser.hpp" Owner="syntax" />
+    <NativeHeader Include="../src/language/private/language_entry.hpp" Owner="language" />
+    <NativeHeader Include="../src/language/private/language_entry_projection.hpp" Owner="language" />
+    <NativeHeader Include="../src/syntax/public/darkhephy/syntax/grammar.hpp" Owner="syntax" Public="true" />
+    <NativeHeader Include="../src/syntax/public/darkhephy/syntax/lexer.hpp" Owner="syntax" Public="true" />
+    <NativeHeader Include="../src/models/public/darkhephy/models/utf8.hpp" Owner="models" Public="true" />
+    <NativeHeader Include="../src/language/private/language_binding.hpp" Owner="language" />
+    <NativeHeader Include="../src/language/private/language_inputs.hpp" Owner="language" />
+    <NativeHeader Include="../src/language/private/language_types.hpp" Owner="language" />
+    <NativeHeader Include="../src/language/public/darkhephy/language/language.hpp" Owner="language" Public="true" />
+    <NativeHeader Include="../src/models/public/darkhephy/models/legacy/host_target.hpp" Owner="models" Public="true" />
+    <NativeHeader Include="../src/language/public/darkhephy/language/definition.hpp" Owner="language" Public="true" />
+    <NativeHeader Include="../src/models/public/darkhephy/models/operation.hpp" Owner="models" Public="true" />
+    <NativeHeader Include="../src/models/public/darkhephy/models/source_location.hpp" Owner="models" Public="true" />
+    <NativeHeader Include="../src/source_evidence/public/darkhephy/source_evidence/git_revision.hpp" Owner="source_evidence" Public="true" />
+    <NativeHeader Include="../src/source_evidence/public/darkhephy/source_evidence/source_snapshot.hpp" Owner="source_evidence" Public="true" />
+    <NativeHeader Include="../src/source_evidence/public/darkhephy/source_evidence/source_proof.hpp" Owner="source_evidence" Public="true" />
+    <NativeHeader Include="../src/models/public/darkhephy/models/version.hpp" Owner="models" Public="true" />
+    <NativeHeader Include="../src/platform_contracts/public/darkhephy/platform_contracts/legacy/paths.hpp" Owner="platform_contracts" Public="true" />
+    <NativeHeader Include="../src/provisioning/public/darkhephy/provisioning/provisioning.hpp" Owner="provisioning" Public="true" />
+    <NativeHeader Include="../src/provisioning/private/provisioning_detail.hpp" Owner="provisioning" />
+    <NativeHeader Include="../src/provisioning/public/darkhephy/provisioning/provisioning_types.hpp" Owner="provisioning" Public="true" />
+    <NativeHeader Include="../src/unreal/public/darkhephy/unreal/perforce_source.hpp" Owner="unreal" Public="true" />
+    <NativeHeader Include="../src/models/public/darkhephy/models/host_target.hpp" Owner="models" Public="true" />
+    <NativeHeader Include="../src/build_specification/public/darkhephy/build_specification/build.hpp" Owner="build_specification" Public="true" />
+    <NativeHeader Include="../src/content_policy/public/darkhephy/content_policy/contracts/policy.hpp" Owner="content_policy" Public="true" />
+    <NativeHeader Include="../src/environment/public/darkhephy/environment/contracts/identity.hpp" Owner="environment" Public="true" />
+    <NativeHeader Include="../src/environment/public/darkhephy/environment/contracts/observation.hpp" Owner="environment" Public="true" />
+    <NativeHeader Include="../src/artifacts/public/darkhephy/artifacts/contracts/package_options.hpp" Owner="artifacts" Public="true" />
+    <NativeHeader Include="../src/engine_contracts/public/darkhephy/engine_contracts/binding.hpp" Owner="engine_contracts" Public="true" />
+    <NativeHeader Include="../src/engine_contracts/public/darkhephy/engine_contracts/engine.hpp" Owner="engine_contracts" Public="true" />
+    <NativeHeader Include="../src/unreal/public/darkhephy/unreal/unreal_ugs.hpp" Owner="unreal" Public="true" />
+    <NativeHeader Include="../src/unreal/public/darkhephy/unreal/unreal.hpp" Owner="unreal" Public="true" />
+    <NativeHeader Include="../src/unreal/private/unreal_detail.hpp" Owner="unreal" />
+    <NativeHeader Include="../src/unreal/public/darkhephy/unreal/unreal_environment.hpp" Owner="unreal" Public="true" />
+    <NativeHeader Include="../src/unreal/public/darkhephy/unreal/unreal_package.hpp" Owner="unreal" Public="true" />
+    <NativeHeader Include="../src/unreal/private/unreal_target_metadata.hpp" Owner="unreal" />
+    <NativeHeader Include="../src/unreal/public/darkhephy/unreal/unreal_targets.hpp" Owner="unreal" Public="true" />
+    <NativeHeader Include="../src/workflow/private/workflow_detail.hpp" Owner="workflow" />
+    <NativeHeader Include="../src/workflow/public/darkhephy/workflow/workflow.hpp" Owner="workflow" Public="true" />
   </ItemGroup>
   <ItemGroup>
     <NativeEdge Include="platform_contracts.vcxproj" Owner="artifacts" Project="$(NativeGuid_platform_contracts)" />

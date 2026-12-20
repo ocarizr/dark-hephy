@@ -28,9 +28,9 @@ jobs:
           pattern: darkhephy-${{ github.sha }}-*
           path: bundles
       - name: Package the three tested executables
-        run: python3 python/package_release.py "$GITHUB_SHA"
+        run: python3 python/release/package_release.py "$GITHUB_SHA"
       - name: Publish verified release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.health.outputs.version }}
-        run: python3 python/publish_release.py "$VERSION" "$GITHUB_SHA" assets
+        run: python3 python/release/publish_release.py "$VERSION" "$GITHUB_SHA" assets

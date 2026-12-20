@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.13
+
+### Changed
+
+- Organize the native sources, tests and Python tooling by owning project or purpose. Update contributor and qualification commands to use their new paths.
+
 ## 0.6.12
 
 ### Changed

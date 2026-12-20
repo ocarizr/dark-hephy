@@ -11,7 +11,7 @@ The reference is the released [v0.6.0](https://github.com/ocarizr/dark-hephy/tre
 | Windows execution | Editor build, validation and Smoke order observed by the fixture child, target receipt and build report, typed Shipping package plan and argument vector, absent follow-on work after a child exits 47 |
 | Publication | Offline directory binding and policy denial, no drop or scratch output, committed local directory receipt and byte readback on first publish and replay through the existing Windows MSTest fixture |
 
-Run `python -m pytest python/tests/test_characterization.py` with `DARKHEPHY_BINARY` pointing to the host Release binary. The normal health workflow discovers the suite. The environment and execution captures use the Windows fixture contract. The directory receipt additionally requires the sibling `artifacts_test.dll` and Visual Studio Test Platform. The common captures run on each host. No credentials, external service, real engine, worker installation or network-backed artifact store is required.
+Run `python -m pytest python/tests/characterization/test_characterization.py` with `DARKHEPHY_BINARY` pointing to the host Release binary. The normal health workflow discovers the suite. The environment and execution captures use the Windows fixture contract. The directory receipt additionally requires the sibling `artifacts_test.dll` and Visual Studio Test Platform. The common captures run on each host. No credentials, external service, real engine, worker installation or network-backed artifact store is required.
 
 The JSON captures preserve fields, nested values, optional field presence, and array order. Text checks preserve diagnostics, line breaks and stream assignment. Literal fixture writes use explicit CRLF to match the recorded source bytes on every host. Subprocess universal newline handling accounts for line endings in CLI output. Normalization replaces only the temporary fixture root, including its escaped spelling in quoted output, and its adjacent path separator. Child arguments and all remaining path characters are preserved. For the common JSON plan the native host value is asserted before substitution. The standalone version line has a separate format check before its value is substituted, and the existing `test_binary_reports_checked_in_version` checks the candidate's exact declared version. No receipt hashes, outcomes, byte offsets or exit statuses are elided.
 
@@ -70,7 +70,7 @@ Cold CLI samples are first invocations of that command in a fresh trial fixture.
 | Package | Cold | 112.77 | 115.42 | +2.3% | 9.88 | 9.83 |
 | Package | Warm | 109.75 | 115.68 | +5.4% | 9.89 | 9.84 |
 
-To repeat, set `DARKHEPHY_BINARY` and a new absolute `DARKHEPHY_PERFORMANCE_OUT` in ignored scratch. Run `python -m pytest python/tests/test_characterization_performance.py` on each revision with the same environment and toolchain. The runner appends raw rows and is skipped in regular pytest runs.
+To repeat, set `DARKHEPHY_BINARY` and a new absolute `DARKHEPHY_PERFORMANCE_OUT` in ignored scratch. Run `python -m pytest python/tests/characterization/test_characterization_performance.py` from the current checkout with each archived binary selected in turn, using the same environment and toolchain. The runner appends raw rows and is skipped in regular pytest runs.
 
 ### Native solution build
 

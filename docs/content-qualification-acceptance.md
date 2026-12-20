@@ -57,10 +57,10 @@ $env:DARKHEPHY_BINARY = (Resolve-Path out/windows-x64/Release/darkhephy.exe).Pat
 Get-FileHash $env:DARKHEPHY_BINARY -Algorithm SHA256
 $env:DARKHEPHY_QUALIFICATION_OUT = '<existing short local scratch directory>'
 $env:DARKHEPHY_QUALIFY_UE59_CONTENT_DETECTION = '<exact engine root>'
-python -m pytest python/tests/test_unreal_content_qualification.py -k ue59_packaged_content_enforcement -s -vv
+python -m pytest python/tests/unreal_qualification_checks/test_unreal_content_qualification.py -k ue59_packaged_content_enforcement -s -vv
 vstest.console.exe out/windows-x64/Release/*_test.dll /Settings:build/tests.runsettings
 python -m pytest python
-python -m pytest python/tests/test_cli_installer.py -k runtime_stops_after_preparation_failure
+python -m pytest python/tests/cli/test_cli_installer.py -k runtime_stops_after_preparation_failure
 ```
 
 For the representative Launcher controls, begin with the fixture's generated `Requested` and `Second` maps. Open `Requested` in the Editor and add `Second` as an always-loaded streaming level. Assign a saved material under `/Game/Temporary/` to a staged mesh. Run a strict Pak package selecting only `Requested` with unlisted-map and restricted-content rules at `report`. Run the same package again with no policy and a directory publish step. For the strict negative, force `Contamination/Unrelated` via `AlwaysCookMaps`, ignore the map rule, and keep the temporary material rule at `report`. For the stock material check, remove the forced map and assign `/Engine/BasicShapes/BasicShapeMaterial` to a staged mesh with the editor-content rule at `report`.

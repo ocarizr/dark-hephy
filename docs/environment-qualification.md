@@ -63,7 +63,7 @@ Build the Release CLI and set the seven `DARKHEPHY_QUALIFY_UE*` roots from the [
 ~~~powershell
 $env:DARKHEPHY_BINARY = (Resolve-Path out/windows-x64/Release/darkhephy.exe).Path
 $env:DARKHEPHY_QUALIFICATION_OUT = (Resolve-Path out).Path
-python -m pytest -s python/tests/test_unreal_environment_cli.py -k environment
+python -m pytest -s python/tests/unreal_qualification_checks/test_unreal_environment_cli.py -k environment
 ~~~
 
 Run the native MSTest suites and the Python contracts under `python/` for the disposable worker controls. Use a console session on Windows to include the CLI Ctrl+Break case. [Native development checks](native-development.md#development-checks)

@@ -12,12 +12,12 @@ beginning with 0.7.0 use the zero-debt gate before publication.
 From the checkout root with Git, Python 3.12 and PowerShell 7 on PATH:
 
 ```sh
-python -m pip install --upgrade -r python/requirements-test.txt
+python -m pip install --upgrade -r python/testing/requirements-test.txt
 python -m pytest --version
 git fetch origin main
-python -m pytest python/tests/test_engineering_quality.py
-python python/check_engineering.py --base origin/main
-python python/check_format.py
+python -m pytest python/tests/engineering_checks/test_engineering_quality.py
+python -m python.engineering.check_engineering --base origin/main
+python -m python.formatting.check_format
 ```
 
 Add `--revision HEAD` to measure the committed candidate as CI does. Add `--release` to require
@@ -71,9 +71,9 @@ renamed clones, cross-language duplication and duplicated policy manually.
 
 ## Architecture enforcement
 
-The machine-readable [matrix](../python/engineering_matrix.json) maps current flat source
-files, projects and test subjects to owners. New native source goes in `src/<domain>/`.
-Exported headers go in `src/<domain>/include/darkhephy/<domain>/`, with `contracts/` for
+The machine-readable [matrix](../python/engineering/engineering_matrix.json) maps native sources, projects and test subjects to domain owners.
+Native sources and internal headers go in `src/<project>/private/`.
+Exported headers go in `src/<project>/public/darkhephy/<project>/`, with `contracts/` for
 contract-only access. Declare native tests with their owning subject. A domain test can use
 its subject's private headers. Integration tests use public headers.
 
@@ -95,7 +95,7 @@ does not establish Natvis behavior, characterize the CLI, or run live qualificat
 
 ## Debt review
 
-[The baseline](../python/engineering_baseline.json) records measured legacy debt with its
+[The baseline](../python/engineering/engineering_baseline.json) records measured legacy debt with its
 current location, owner, reason and removal task. Its keys combine rule, repository path and
 semantic subject. Callable keys include enclosing names where available, C++ parameter type
 labels and an ordinal for repeated names. Dependency keys retain the destination. Line
@@ -111,7 +111,7 @@ resolved row must be deleted. Use `--inventory` for a read-only report of measur
 and representative lines. Preserve and review the ownership and removal metadata when
 updating entries. A locally generated inventory cannot authorize added debt.
 
-[The exception register](../python/engineering_exceptions.json) starts empty. For an
+[The exception register](../python/engineering/engineering_exceptions.json) starts empty. For an
 exception, propose an entry with the exact finding key, maximum value, line, owner, reason,
 removal task, reviewer, review permalink and UTC expiry date in `YYYY-MM-DD` form.
 The domain owner and engineering maintainer verify the approval and the expiry in the
