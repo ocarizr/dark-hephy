@@ -1,14 +1,14 @@
-#include <cstdio>
-#include <fcntl.h>
-#include <io.h>
 #ifdef _WIN32
 #include "windows_handle.hpp"
 #include <atomic>
+#include <cstdio>
 #include <darkhephy/platform_contracts/effects.hpp>
 #include <darkhephy/platform_contracts/files.hpp>
 #include <darkhephy/platform_contracts/paths.hpp>
 #include <darkhephy/platform_contracts/process.hpp>
+#include <fcntl.h>
 #include <fstream>
+#include <io.h>
 #include <stdexcept>
 
 namespace dh::platform

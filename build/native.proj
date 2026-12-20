@@ -1,6 +1,7 @@
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup>
     <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
+    <Analyzer Condition="'$(Analyzer)' == ''">clang-tidy</Analyzer>
     <Compiler Condition="'$(Compiler)' == ''">clang++</Compiler>
     <Flags Condition="'$(Configuration)' == 'Debug'">-O0 -g</Flags>
     <Flags Condition="'$(Configuration)' == 'Release'">-O2 -DNDEBUG</Flags>
@@ -46,6 +47,14 @@
     <OrderArchives Targets="@(BuildTarget)" Edges="@(BuildEdge)" Entry="darkhephy">
       <Output TaskParameter="Archives" ItemName="LinkArchive" />
     </OrderArchives>
+  </Target>
+
+  <Target Name="Analyze" DependsOnTargets="Plan">
+    <ItemGroup>
+      <AnalysisSource Include="@(BuildSource)" Condition="$([System.String]::Copy('%(BuildSource.Identity)').StartsWith('../src/'))" />
+    </ItemGroup>
+    <Error Condition="'@(AnalysisSource)' == ''" Text="No native library or executable sources to analyze." />
+    <Exec Command="&quot;$(Analyzer)&quot; &quot;%(AnalysisSource.FullPath)&quot; -- $(Options)" />
   </Target>
 
   <Target Name="Compile" DependsOnTargets="Plan">
