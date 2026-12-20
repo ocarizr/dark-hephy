@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <darkhephy/models/host_target.hpp>
+#include <darkhephy/models/json.hpp>
 #include <darkhephy/models/utf8.hpp>
 #include <limits>
 #include <stdexcept>
@@ -98,4 +99,32 @@ std::string zip_filename(std::string_view stem)
     validate_logical_name(stem);
     return std::string(stem) + ".zip";
 }
+
+std::string identity_json(const build::Identity &identity)
+{
+    auto result = "{\"engine\":" + json_string(identity.engine) +
+                  ",\"role\":" + json_string(build::role_name(identity.role)) +
+                  ",\"configuration\":" + json_string(build::configuration_name(identity.configuration)) +
+                  ",\"platform\":" + json_string(build::platform_name(identity.platform)) +
+                  ",\"architecture\":" + json_string(build::architecture_name(identity.architecture));
+    if (identity.target)
+    {
+        result += ",\"target\":" + json_string(*identity.target);
+    }
+
+    if (identity.engine_build)
+    {
+        result += ",\"engine_build\":" + json_string(*identity.engine_build);
+    }
+
+    return result + '}';
+}
+
+std::string content_qualification_json(const ContentQualification &qualification)
+{
+    return "{\"report_sha256\":" + json_string(qualification.report_sha256) +
+           ",\"warnings\":" + std::to_string(qualification.warnings) +
+           ",\"explained_unexpected\":" + std::to_string(qualification.explained_unexpected) + '}';
+}
+
 } // namespace dh::artifacts

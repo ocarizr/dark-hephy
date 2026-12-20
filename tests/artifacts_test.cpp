@@ -1,6 +1,7 @@
-#include "../src/cli_publication.hpp"
-#include "../src/cli_secret.hpp"
 #include "artifact_fixture.hpp"
+#include "src/production/publication_planning.hpp"
+#include "src/production/publication_policy.hpp"
+#include "src/production/secret_access.hpp"
 #include <CppUnitTest.h>
 #include <Windows.h>
 #include <algorithm>
@@ -50,8 +51,9 @@ pipeline drop { package { scenes = [@harbor] strict = $verify } publish { to = @
         Assert::IsTrue(publication.path == "artifacts/preview/42");
         Assert::AreEqual(size_t{1}, publication.package_step);
 
-        dh::cli::OperatorProfile profile(nullptr);
-        const auto destinations = dh::cli::publication_destinations(definition, file, profile, &plan, true);
+        dh::production::OperatorProfile profile(nullptr);
+        const auto destinations =
+            dh::production::publication_destinations(definition, file, profile, &plan, true);
         const auto &path = destinations.directories.at(publication.request.store);
         Assert::IsTrue(path == fs::canonical(fixture.root) / "artifacts" / "preview" / "42");
         Assert::IsFalse(fs::exists(path));
@@ -109,9 +111,9 @@ pipeline both {
                   "{\"schema\":1,\"effects\":[" + std::string(effects) + "],\"stores\":{" + stores + "}}");
         };
         const auto resolve = [&](const dh::ResolvedPlan *plan, bool running = false) {
-            dh::cli::OperatorProfile operator_profile(profile_path.c_str());
-            return dh::cli::publication_destinations(fixture.root / "Build.dh", file, operator_profile, plan,
-                                                     running);
+            dh::production::OperatorProfile operator_profile(profile_path.c_str());
+            return dh::production::publication_destinations(fixture.root / "Build.dh", file, operator_profile,
+                                                            plan, running);
         };
 
         set_profile(R"("read","write_scratch","publish")", false);
@@ -162,11 +164,11 @@ pipeline build_only { build }
 )");
         const auto &body = file.stores.at("studio").http->body;
         auto manifest = test_manifest({});
-        const auto development = dh::cli::http_metadata(body, manifest);
+        const auto development = dh::production::http_metadata(body, manifest);
         Assert::IsTrue(development == R"({"build":42,"configuration":"Development","name":"Harbor \"夜\"",)"
                                       R"("platform":"Win64","project":"Harbor","ready":true})");
         manifest.origin.build->configuration = dh::build::BuildConfiguration::Shipping;
-        Assert::IsTrue(dh::cli::http_metadata(body, manifest).find("\"configuration\":\"Shipping\"") !=
+        Assert::IsTrue(dh::production::http_metadata(body, manifest).find("\"configuration\":\"Shipping\"") !=
                        std::string::npos);
     }
 
@@ -282,15 +284,17 @@ pipeline build_only { build }
         const auto plan = dh::plan(file, "drop", adapters, dh::HostTarget::Windows);
         const auto &effect = *plan.steps().back().publish;
         const auto &request = effect.request;
-        dh::cli::OperatorProfile profile(std::getenv(dh::cli::profile_environment));
-        const auto authorized = dh::cli::publication_destinations(definition, file, profile, &plan, true);
+        dh::production::OperatorProfile profile(std::getenv(dh::production::profile_environment));
+        const auto authorized =
+            dh::production::publication_destinations(definition, file, profile, &plan, true);
         const auto root = dh::from_utf8(profile.get()->allowed_roots.at(request.store));
         Fixture fixture;
         auto manifest = fixture.product.manifest;
         manifest.logical_name = request.logical_name;
         const auto product = artifact::testing::ProductFixture::verified(manifest, fixture.stage);
         const auto exported = artifact::export_zip(product, fixture.root / "exports");
-        const auto network_logon = dh::cli::logon_smb(profile, definition, "drop", 2, *effect.credential, {});
+        const auto network_logon =
+            dh::production::logon_smb(profile, definition, "drop", 2, *effect.credential, {});
         HANDLE thread_token = nullptr;
         Assert::IsTrue(OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &thread_token));
         TOKEN_STATISTICS thread_stats{};
@@ -456,21 +460,21 @@ pipeline artists { build { role = editor configuration = development } editor_bu
                                                              : "HarborGame";
                                               },
                                           .inspect_editor_source = [] { return dh::EditorSourceStamp{8, 6}; },
-                                          .policy = dh::cli::planning::policy};
+                                          .policy = dh::production::planning::policy};
         const auto plan = dh::plan(file, "artists", std::span(&adapter, 1), dh::HostTarget::Windows, options);
         const auto &bundle = plan.steps()[1].editor_bundle.value();
         Assert::AreEqual(size_t{1}, bundle.build_step);
         Assert::IsTrue(bundle.name == "HarborGame-Editor" && bundle.game_target == "HarborGame");
         Assert::IsTrue(plan.steps().front().build->editor_code_changelist == 6);
-        dh::validate_bindings(file, dh::HostTarget::Windows, dh::cli::planning::policy);
+        dh::validate_bindings(file, dh::HostTarget::Windows, dh::production::planning::policy);
 
         auto wrong = file;
         wrong.pipelines.at("artists").steps.front().build.role->value = dh::build::BuildRole::Game;
         Assert::ExpectException<std::invalid_argument>(
-            [&] { dh::validate_bindings(wrong, dh::HostTarget::Windows, dh::cli::planning::policy); });
+            [&] { dh::validate_bindings(wrong, dh::HostTarget::Windows, dh::production::planning::policy); });
         wrong.pipelines.at("artists").steps.erase(wrong.pipelines.at("artists").steps.begin());
         Assert::ExpectException<std::invalid_argument>(
-            [&] { dh::validate_bindings(wrong, dh::HostTarget::Windows, dh::cli::planning::policy); });
+            [&] { dh::validate_bindings(wrong, dh::HostTarget::Windows, dh::production::planning::policy); });
     }
 
     TEST_METHOD(HttpPublicationBindsEachArchiveProducer)
@@ -490,7 +494,7 @@ pipeline drops {
         const dh::EngineAdapter adapter{"studio", capabilities};
         const dh::PlanningOptions options{
             .qualify_build = [](const auto &, const auto &) { return "Harbor"; },
-            .policy = dh::cli::planning::policy};
+            .policy = dh::production::planning::policy};
         const auto plan =
             dh::plan(definition, "drops", std::span(&adapter, 1), dh::HostTarget::Windows, options);
         const auto &first = *plan.steps()[1].publish;

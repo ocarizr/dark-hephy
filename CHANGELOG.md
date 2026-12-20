@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.12
+
+### Changed
+
+- Isolated the CLI command interface from native workflow adapters and startup wiring.
+
 ## 0.6.11
 
 - Extract ordered workflow execution into a native library with cancellation, typed step outcomes,

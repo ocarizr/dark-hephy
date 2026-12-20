@@ -1,10 +1,9 @@
 #pragma once
 
-#include "src/application.hpp"
-#include "src/cli_publication.hpp"
-#include <iostream>
+#include "publication_policy.hpp"
+#include "src/application_commands.hpp"
 
-namespace dh::cli
+namespace dh::production
 {
 using PublicationPaths = std::map<std::string, fs::path, std::less<>>;
 using PublicationExports = std::map<size_t, artifacts::ZipExport>;
@@ -72,45 +71,27 @@ inline const artifacts::ZipExport *prepare_publication_archive(const PublishEffe
     return archive;
 }
 
-inline void print_publication_location(Operation operation, std::string_view reference)
-{
-    std::cout << dh::operation_name(operation) << " -> " << from_utf8(reference).make_preferred()
-              << std::endl;
-}
-
 inline void report_directory_publication(Operation operation, const PublishEffect &effect,
                                          const artifacts::PublicationLocation &location,
                                          const artifacts::ZipExport *archive,
-                                         PublicationExports &publication_exports)
+                                         PublicationExports &publication_exports,
+                                         const application::RunReports &reports)
 {
     if (location.export_cleanup_pending)
     {
-        std::cerr << "Archive committed; disposable ZIP cleanup is pending: " << archive->path << '\n';
+        reports.path({application::RunPathKind::ArchiveCleanupPending, archive->path});
     }
     else if (effect.request.archive && effect.request.archive->transfer == artifacts::DirectoryTransfer::Move)
     {
         publication_exports.erase(effect.package_step);
     }
 
-    print_publication_location(operation, location.reference);
+    reports.path({application::RunPathKind::OperationOutput, from_utf8(location.reference).make_preferred(),
+                  operation});
 }
 
-inline void print_archive_export(size_t index, const artifacts::ZipExport &archive)
-{
-    std::cout << "{\"action\":\"export_zip\",\"package_step\":" << index
-              << ",\"path\":" << artifacts::json_string(path_utf8(archive.path))
-              << ",\"bytes\":" << archive.archive.bytes
-              << ",\"sha256\":" << artifacts::json_string(archive.archive.sha256)
-              << ",\"content_sha256\":" << artifacts::json_string(archive.content.sha256);
-    if (archive.content_policy)
-    {
-        std::cout << ",\"content_policy\":" << artifacts::content_qualification_json(*archive.content_policy);
-    }
-
-    std::cout << "}\n";
-}
-
-inline bool engine_result_failed(const execution::EngineResult &result, std::string_view name)
+inline bool engine_result_failed(const execution::EngineResult &result, Operation operation,
+                                 const application::RunReports &reports)
 {
     if (result.status == engine::Status::Ready)
     {
@@ -129,7 +110,7 @@ inline bool engine_result_failed(const execution::EngineResult &result, std::str
         throw std::runtime_error(result.diagnostic);
     }
 
-    std::cerr << name << " failed\n";
+    reports.failed(operation);
     return true;
 }
 
@@ -149,7 +130,7 @@ inline void verify_collected_product(const execution::EngineResult &result,
     }
 }
 
-inline int workflow_exit_code(const execution::Result &result)
+inline application::Outcome workflow_outcome(const execution::Result &result)
 {
     if (result.failure)
     {
@@ -161,6 +142,16 @@ inline int workflow_exit_code(const execution::Result &result)
         throw std::runtime_error("Run cancelled");
     }
 
-    return result.exit_code;
+    switch (result.exit_code)
+    {
+    case 0:
+        return application::Outcome::Complete;
+    case 3:
+        return application::Outcome::Blocked;
+    case 4:
+        return application::Outcome::RestartRequired;
+    default:
+        return application::Outcome::Failed;
+    }
 }
-} // namespace dh::cli
+} // namespace dh::production

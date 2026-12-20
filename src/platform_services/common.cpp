@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <darkhephy/platform_contracts/files.hpp>
 #include <darkhephy/platform_contracts/process.hpp>
 #include <fstream>
@@ -6,6 +7,16 @@
 
 namespace dh::platform
 {
+std::optional<std::string> environment_bytes(std::string_view name)
+{
+    if (const auto *value = std::getenv(std::string(name).c_str()))
+    {
+        return std::string(value);
+    }
+
+    return {};
+}
+
 std::string read_file(const std::filesystem::path &path, std::string_view open_failure)
 {
     std::ifstream input(path, std::ios::binary);

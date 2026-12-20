@@ -68,6 +68,10 @@ Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "syntax", "build\syntax.vcxp
 EndProject
 Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "syntax_test", "build\syntax_test.vcxproj", "{E9CEC152-0E36-4010-9CBF-B3A7667EB6CC}"
 EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "cli", "build\cli.vcxproj", "{FF6453B9-9F0B-4142-877B-81B8609CF37C}"
+EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "cli_test", "build\cli_test.vcxproj", "{22081479-F19B-406F-9B8E-D5E9B158FC59}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -134,6 +138,14 @@ Global
 		{BFD49AD5-6B72-449E-B222-DA0465139DFD}.Release|x64.ActiveCfg = Release|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83202}.Release|x64.Build.0 = Release|x64
 		{BFD49AD5-6B72-449E-B222-DA0465139DFD}.Release|x64.Build.0 = Release|x64
+		{22081479-F19B-406F-9B8E-D5E9B158FC59}.Debug|x64.ActiveCfg = Debug|x64
+		{22081479-F19B-406F-9B8E-D5E9B158FC59}.Debug|x64.Build.0 = Debug|x64
+		{22081479-F19B-406F-9B8E-D5E9B158FC59}.Release|x64.ActiveCfg = Release|x64
+		{22081479-F19B-406F-9B8E-D5E9B158FC59}.Release|x64.Build.0 = Release|x64
+		{FF6453B9-9F0B-4142-877B-81B8609CF37C}.Debug|x64.ActiveCfg = Debug|x64
+		{FF6453B9-9F0B-4142-877B-81B8609CF37C}.Debug|x64.Build.0 = Debug|x64
+		{FF6453B9-9F0B-4142-877B-81B8609CF37C}.Release|x64.ActiveCfg = Release|x64
+		{FF6453B9-9F0B-4142-877B-81B8609CF37C}.Release|x64.Build.0 = Release|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83203}.Debug|x64.ActiveCfg = Debug|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83203}.Debug|x64.Build.0 = Debug|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83203}.Release|x64.ActiveCfg = Release|x64

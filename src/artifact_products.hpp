@@ -31,6 +31,19 @@ struct ResolvedEditorBundle
 
 namespace dh::artifacts
 {
+struct ContentQualification
+{
+    std::string report_sha256;
+    size_t warnings;
+    size_t explained_unexpected;
+    bool operator==(const ContentQualification &) const = default;
+};
+
+std::string content_qualification_json(const ContentQualification &qualification);
+inline constexpr std::string_view zip_export_directory = "exports";
+std::string zip_filename(std::string_view stem);
+std::string identity_json(const build::Identity &identity);
+
 struct GamePackage
 {
     build::BuildRole role;

@@ -515,4 +515,14 @@
       <Item Name="Evidence">evidence</Item>
     </Expand>
   </Type>
+  <Type Name="dh::application::WorkflowPresentation">
+    <DisplayString>Workflow report ({report.outcome})</DisplayString>
+    <Expand>
+      <Item Name="Plan">report.plan</Item>
+      <Item Name="Source">report.source</Item>
+      <Item Name="Engine">engine</Item>
+      <Item Name="Directory Destinations">publication.directories</Item>
+      <Item Name="HTTP Stores">publication.http_stores</Item>
+    </Expand>
+  </Type>
 </AutoVisualizer>

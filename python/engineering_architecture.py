@@ -193,10 +193,6 @@ def include_path(path, name, surfaces):
 
 
 def include_access(path, line, target_path, surface, target, policy):
-    mixed_root = path in {"src/main.cpp", "src/cli_secret.hpp"}
-    if mixed_root and target.owner == "platform_contracts":
-        surface = Surface("application", surface.visibility)
-
     if not allowed(surface, target, policy):
         yield Finding(
             Rule.INCLUDE,

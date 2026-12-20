@@ -134,4 +134,22 @@ std::error_code move_file(const std::filesystem::path &from, const std::filesyst
 
     return {};
 }
+
+void binary_stdout()
+{
+}
+
+ExclusiveWrite create_exclusive_file(const std::filesystem::path &path, std::string_view bytes)
+{
+    auto *file = std::fopen(path.c_str(), "wbx");
+    if (!file)
+    {
+        return ExclusiveWrite::CannotCreate;
+    }
+
+    const auto written = std::fwrite(bytes.data(), 1, bytes.size(), file);
+    const auto closed = std::fclose(file);
+    return written == bytes.size() && closed == 0 ? ExclusiveWrite::Complete : ExclusiveWrite::Incomplete;
+}
+
 } // namespace dh::platform

@@ -28,33 +28,6 @@ namespace fs = std::filesystem;
 
 namespace dh::artifacts
 {
-std::string content_qualification_json(const ContentQualification &qualification)
-{
-    return "{\"report_sha256\":" + json_string(qualification.report_sha256) +
-           ",\"warnings\":" + std::to_string(qualification.warnings) +
-           ",\"explained_unexpected\":" + std::to_string(qualification.explained_unexpected) + '}';
-}
-
-std::string identity_json(const build::Identity &identity)
-{
-    auto result = "{\"engine\":" + json_string(identity.engine) +
-                  ",\"role\":" + json_string(build::role_name(identity.role)) +
-                  ",\"configuration\":" + json_string(build::configuration_name(identity.configuration)) +
-                  ",\"platform\":" + json_string(build::platform_name(identity.platform)) +
-                  ",\"architecture\":" + json_string(build::architecture_name(identity.architecture));
-    if (identity.target)
-    {
-        result += ",\"target\":" + json_string(*identity.target);
-    }
-
-    if (identity.engine_build)
-    {
-        result += ",\"engine_build\":" + json_string(*identity.engine_build);
-    }
-
-    return result + '}';
-}
-
 namespace
 {
 constexpr std::string_view lower_hex = "0123456789abcdef";
@@ -1516,31 +1489,6 @@ void verify_receipt(const fs::path &directory, const std::string &expected, cons
 }
 #endif
 } // namespace
-
-std::string json_string(std::string_view value)
-{
-    std::string result = "\"";
-    for (const unsigned char c : value)
-    {
-        if (c == '"' || c == '\\')
-        {
-            result += '\\';
-            result += static_cast<char>(c);
-        }
-        else if (c < 32)
-        {
-            result += "\\u00";
-            result += lower_hex[c >> 4];
-            result += lower_hex[c & 15];
-        }
-        else
-        {
-            result += static_cast<char>(c);
-        }
-    }
-
-    return result + '"';
-}
 
 bool contains_path(const fs::path &root, const fs::path &candidate)
 {

@@ -1,4 +1,5 @@
 #pragma once
+#include <darkhephy/models/json.hpp>
 
 #include "artifact_products.hpp"
 #include <array>
@@ -38,16 +39,6 @@ struct FileEvidence
 };
 
 using FileInventory = std::map<std::string, FileEvidence, std::less<>>;
-
-struct ContentQualification
-{
-    std::string report_sha256;
-    size_t warnings;
-    size_t explained_unexpected;
-    bool operator==(const ContentQualification &) const = default;
-};
-
-std::string content_qualification_json(const ContentQualification &qualification);
 
 struct StrictGameQualification
 {
@@ -98,9 +89,6 @@ class VerifiedProduct
     std::filesystem::path content_report;
     bool legacy_schema1;
 };
-
-inline constexpr std::string_view zip_export_directory = "exports";
-std::string zip_filename(std::string_view stem);
 
 class ZipExport
 {
@@ -244,8 +232,7 @@ class HttpProvider final : public PublicationProvider
 Receipt publish_verified(PublicationProvider &provider, const PublicationRequest &request,
                          const VerifiedProduct &product, const std::function<void()> &checkpoint = {});
 
-std::string json_string(std::string_view value);
-std::string identity_json(const build::Identity &identity);
+using dh::json_string;
 std::string editor_bundle_receipt(const VerifiedProduct &product, const ZipExport &archive);
 std::filesystem::path authorize_destination(const std::filesystem::path &base,
                                             const std::filesystem::path &root, std::string_view configured);

@@ -34,10 +34,10 @@
     </ClCompile>
     <Link><SubSystem>Console</SubSystem></Link>
   </ItemDefinitionGroup>
-  <ItemDefinitionGroup Condition="('$(MSBuildProjectName)' == 'darkhephy' or '$(MSBuildProjectName)' == 'execution' or
+  <ItemDefinitionGroup Condition="('$(MSBuildProjectName)' == 'darkhephy' or '$(MSBuildProjectName)' == 'cli' or '$(MSBuildProjectName)' == 'execution' or
                                    '$(MSBuildProjectName)' == 'artifacts_test' or
                                    '$(MSBuildProjectName)' == 'provisioning_test' or
-                                   '$(MSBuildProjectName)' == 'application_test' or '$(MSBuildProjectName)' == 'execution_test' or
+                                   '$(MSBuildProjectName)' == 'cli_test' or '$(MSBuildProjectName)' == 'application_test' or '$(MSBuildProjectName)' == 'execution_test' or
                                    '$(MSBuildProjectName)' == 'workflow_test' or '$(MSBuildProjectName)' == 'unreal_test')">
     <ClCompile><AdditionalIncludeDirectories>$(MSBuildProjectDirectory)\..;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
   </ItemDefinitionGroup>

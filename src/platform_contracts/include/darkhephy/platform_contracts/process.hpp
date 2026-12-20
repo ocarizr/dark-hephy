@@ -44,4 +44,7 @@ struct ProcessRequest
 std::wstring quote_windows_argument(std::wstring_view value);
 int run_process(const ProcessRequest &request);
 std::optional<std::string> environment_value(std::string_view name);
+
+// Read the CRT byte representation used by existing operator profile paths.
+std::optional<std::string> environment_bytes(std::string_view name);
 } // namespace dh::platform

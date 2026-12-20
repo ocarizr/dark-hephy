@@ -1,3 +1,6 @@
+#include <cstdio>
+#include <fcntl.h>
+#include <io.h>
 #ifdef _WIN32
 #include "windows_handle.hpp"
 #include <atomic>
@@ -179,5 +182,27 @@ std::unique_ptr<ExclusiveFileLock> ExclusiveFileLock::try_open(const std::filesy
     auto state = std::make_unique<State>(State{std::move(file)});
     return std::unique_ptr<ExclusiveFileLock>(new ExclusiveFileLock(std::move(state)));
 }
+
+void binary_stdout()
+{
+    if (_setmode(_fileno(stdout), _O_BINARY) == -1)
+    {
+        throw std::runtime_error("Cannot select binary output for the UGS configuration preview");
+    }
+}
+
+ExclusiveWrite create_exclusive_file(const std::filesystem::path &path, std::string_view bytes)
+{
+    auto *file = _wfopen(path.c_str(), L"wbx");
+    if (!file)
+    {
+        return ExclusiveWrite::CannotCreate;
+    }
+
+    const auto written = std::fwrite(bytes.data(), 1, bytes.size(), file);
+    const auto closed = std::fclose(file);
+    return written == bytes.size() && closed == 0 ? ExclusiveWrite::Complete : ExclusiveWrite::Incomplete;
+}
+
 } // namespace dh::platform
 #endif

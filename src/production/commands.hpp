@@ -1,0 +1,21 @@
+#pragma once
+
+#include "src/application_commands.hpp"
+#include "src/artifacts.hpp"
+#include "src/unreal.hpp"
+#include <memory>
+
+namespace dh::production
+{
+struct Providers
+{
+    UnrealOperationPorts (*unreal)(UnrealTools);
+    std::unique_ptr<artifacts::PublicationProvider> (*directory)(std::filesystem::path,
+                                                                 const artifacts::ZipExport *);
+    std::unique_ptr<artifacts::PublicationProvider> (*http)(artifacts::HttpPublication,
+                                                            const artifacts::ZipExport &,
+                                                            artifacts::HttpProvider::Bearer);
+};
+
+application::Commands commands(std::span<const EngineAdapter> engines, Providers providers);
+} // namespace dh::production
