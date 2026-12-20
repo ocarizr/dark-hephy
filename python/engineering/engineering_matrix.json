@@ -163,7 +163,9 @@
   },
   "test_dependencies": {
     "test:workflow": ["execution"],
-    "test:artifacts": ["application"]
+    "test:artifacts": ["application"],
+    "test:directory": ["test:artifacts", "artifacts", "application", "unreal", "language", "workflow", "platform_services"],
+    "test:http": ["test:artifacts", "artifacts", "platform_services"]
   },
   "legacy_sources": {
     "src/language/public/darkhephy/language/definition.hpp": "language",
@@ -317,14 +319,21 @@
     "src/environment/public/darkhephy/environment/environment.hpp",
     "src/provisioning/public/darkhephy/provisioning/provisioning_types.hpp",
     "src/artifacts/public/darkhephy/artifacts/artifact_options.hpp",
-    "src/artifacts/public/darkhephy/artifacts/artifact_products.hpp"
+    "src/artifacts/public/darkhephy/artifacts/artifact_products.hpp",
+    "src/artifacts/public/darkhephy/artifacts/artifact_file_evidence.hpp",
+    "src/artifacts/public/darkhephy/artifacts/publication_provider.hpp",
+    "src/artifacts/public/darkhephy/artifacts/verified_archive.hpp"
   ],
   "test_subjects": {
     "application_test": "application",
     "cli_test": "cli",
     "execution_test": "execution",
-    "artifact_archive_delivery_test": "artifacts",
-    "artifact_directory_test": "artifacts",
+    "artifact_archive_delivery_test": "directory",
+    "artifact_directory_test": "directory",
+    "directory_fixture": "directory",
+    "directory_worker_test_windows": "directory",
+    "directory_logon_test_windows": "directory",
+    "http_delivery_test": "http",
     "artifact_product_test": "artifacts",
     "artifact_publication_policy_test": "artifacts",
     "artifact_zip_test": "artifacts",

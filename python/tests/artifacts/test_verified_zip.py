@@ -17,14 +17,14 @@ from qualification_support.qualification_prerequisites import (
 )
 
 
-def artifact_test_runner():
+def artifact_test_runner(suite_name="artifacts_test.dll"):
     require(
         sys.platform == "win32",
         "The ZIP interoperability qualification requires Windows",
     )
     vstest = require_path("DARKHEPHY_QUALIFY_VSTEST", "the native MSTest console")
     binary = require_path("DARKHEPHY_BINARY", "the built Dark Hephy binary")
-    suite = binary.with_name("artifacts_test.dll")
+    suite = binary.with_name(suite_name)
     require(suite.is_file(), f"Build the native MSTest suite at {suite}")
     return vstest, suite
 
@@ -111,7 +111,7 @@ def test_published_zip_and_receipt_readback(tmp_path):
         os.environ.get("DARKHEPHY_QUALIFY_VSTEST"),
         "Set DARKHEPHY_QUALIFY_VSTEST for the native archive fixture",
     )
-    vstest, suite = artifact_test_runner()
+    vstest, suite = artifact_test_runner("directory_test.dll")
     store = tmp_path / "store"
     result = subprocess.run(
         [
@@ -153,7 +153,7 @@ def test_archive_publication_recovers_after_test_host_exit(tmp_path):
         os.environ.get("DARKHEPHY_QUALIFY_VSTEST"),
         "Set DARKHEPHY_QUALIFY_VSTEST for the native archive fixture",
     )
-    vstest, suite = artifact_test_runner()
+    vstest, suite = artifact_test_runner("directory_test.dll")
     stage = tmp_path / "stage"
     stage.mkdir()
     megabyte = 1024 * 1024

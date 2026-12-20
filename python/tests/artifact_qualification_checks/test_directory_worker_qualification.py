@@ -42,7 +42,7 @@ def prepare_directory_workers(destination):
     )
     runner = require_path("DARKHEPHY_QUALIFY_VSTEST", "the native MSTest console")
     binary = require_path("DARKHEPHY_BINARY", "the built Dark Hephy binary")
-    suite = binary.with_name("artifacts_test.dll")
+    suite = binary.with_name("directory_test.dll")
     require(suite.is_file(), f"Build the native MSTest suite at {suite}")
     scratch = require_path(
         "DARKHEPHY_QUALIFICATION_OUT", "a disposable root", directory=True

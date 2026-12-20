@@ -87,3 +87,24 @@ python -m pytest python/tests/artifacts/test_verified_zip.py python/tests/artifa
 ```
 
 5. Retain private logs, receipt summaries and readback results in protected storage. Stop the service and tunnel, remove the approved test-owned paths and temporary token and certificate material, and verify that the exact roots, listener, and temporary trust entry are absent.
+
+## ADP-02 requalification for DIST-02
+
+Use the candidate Windows x64 Release binary and the strict Harbor package in the reproduction above. Retain the
+candidate SHA, expected and actual outcomes, and independent manifest, receipt, and byte readback.
+
+- On the encrypted SMB share, run mapped-drive directory and ZIP copy, verified replay, and UNC ZIP move. Verify
+  alias resolution, preserved stage bytes, source ZIP removal after success, optional latest promotion, and immutable
+  conflicts. Rerun contention and interruption with `directory_test.dll` and the mounted worker with
+  `DARKHEPHY_QA_TEST_SHARE`. For deployments using explicit logon, run `QualifiesExplicitSmbCredential`
+  with its disposable credential fixture.
+- On the operator-scoped HTTPS route, use hostname-valid TLS and the existing secret worker grant. Run multipart
+  POST with custom parts, headers and confirmation, JSON PUT, and raw PUT. Verify changed-grant rejection,
+  unauthorized retrieval, independent digest and size readback, same-key retry after disconnect, conflict preservation,
+  and bad confirmation with pending and blocked markers and no completed receipt.
+- Recheck scoped UGS Editor ZIP reuse and receipt readback through the shared verified ZIP boundary. Run the existing
+  Perforce submission and sync qualification and compare the bundle and changelist identities.
+  [UGS acceptance](ugs-perforce-publication.md)
+
+The local directory worker and HTTP loopback suites use disposable data and fixtures. The DIST-02 cases require
+operator transport and authorization evidence.

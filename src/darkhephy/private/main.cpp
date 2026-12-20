@@ -1,4 +1,6 @@
 #include "darkhephy/cli/command_line.hpp"
+#include "darkhephy/directory/directory_provider.hpp"
+#include "darkhephy/http/http_provider.hpp"
 #include "production/commands.hpp"
 #include <darkhephy/platform_contracts/effects.hpp>
 #include <darkhephy/platform_contracts/paths.hpp>
@@ -14,7 +16,7 @@ const dh::production::Providers providers{
         return std::make_unique<dh::artifacts::DirectoryProvider>(std::move(destination), archive);
     },
     [](dh::artifacts::HttpPublication settings, const dh::artifacts::ZipExport &archive,
-       dh::artifacts::HttpProvider::Bearer bearer) -> std::unique_ptr<dh::artifacts::PublicationProvider> {
+       dh::artifacts::PublicationBearer bearer) -> std::unique_ptr<dh::artifacts::PublicationProvider> {
         return std::make_unique<dh::artifacts::HttpProvider>(std::move(settings), archive, std::move(bearer));
     }};
 

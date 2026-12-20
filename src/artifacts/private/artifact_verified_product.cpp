@@ -67,4 +67,9 @@ void VerifiedProduct::verify_content_report(const std::function<void()> &checkpo
         throw std::runtime_error("Content report does not match the verified package evidence");
     }
 }
+
+bool VerifiedProduct::allows_legacy_directory_replay() const
+{
+    return legacy_schema1 && !evidence.strict_game->content_policy;
+}
 } // namespace dh::artifacts

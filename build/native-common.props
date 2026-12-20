@@ -21,7 +21,7 @@
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
-      <AdditionalIncludeDirectories>$(MSBuildProjectDirectory)\..\src\application\public;$(MSBuildProjectDirectory)\..\src\artifacts\public;$(MSBuildProjectDirectory)\..\src\build_specification\public;$(MSBuildProjectDirectory)\..\src\cli\public;$(MSBuildProjectDirectory)\..\src\content_policy\public;$(MSBuildProjectDirectory)\..\src\engine_contracts\public;$(MSBuildProjectDirectory)\..\src\environment\public;$(MSBuildProjectDirectory)\..\src\execution\public;$(MSBuildProjectDirectory)\..\src\language\public;$(MSBuildProjectDirectory)\..\src\models\public;$(MSBuildProjectDirectory)\..\src\platform_contracts\public;$(MSBuildProjectDirectory)\..\src\provisioning\public;$(MSBuildProjectDirectory)\..\src\source_evidence\public;$(MSBuildProjectDirectory)\..\src\syntax\public;$(MSBuildProjectDirectory)\..\src\unreal\public;$(MSBuildProjectDirectory)\..\src\workflow\public;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(MSBuildProjectDirectory)\..\src\application\public;$(MSBuildProjectDirectory)\..\src\artifacts\public;$(MSBuildProjectDirectory)\..\src\directory\public;$(MSBuildProjectDirectory)\..\src\http\public;$(MSBuildProjectDirectory)\..\src\build_specification\public;$(MSBuildProjectDirectory)\..\src\cli\public;$(MSBuildProjectDirectory)\..\src\content_policy\public;$(MSBuildProjectDirectory)\..\src\engine_contracts\public;$(MSBuildProjectDirectory)\..\src\environment\public;$(MSBuildProjectDirectory)\..\src\execution\public;$(MSBuildProjectDirectory)\..\src\language\public;$(MSBuildProjectDirectory)\..\src\models\public;$(MSBuildProjectDirectory)\..\src\platform_contracts\public;$(MSBuildProjectDirectory)\..\src\provisioning\public;$(MSBuildProjectDirectory)\..\src\source_evidence\public;$(MSBuildProjectDirectory)\..\src\syntax\public;$(MSBuildProjectDirectory)\..\src\unreal\public;$(MSBuildProjectDirectory)\..\src\workflow\public;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <WarningLevel>Level4</WarningLevel>
       <TreatWarningAsError>true</TreatWarningAsError>
@@ -34,7 +34,7 @@
     </ClCompile>
     <Link><SubSystem>Console</SubSystem></Link>
   </ItemDefinitionGroup>
-  <ItemDefinitionGroup Condition="'$(MSBuildProjectName)' == 'provisioning_worker_fixture' or '$(MSBuildProjectName)' == 'provisioning_test' or '$(MSBuildProjectName)' == 'unreal_test'">
+  <ItemDefinitionGroup Condition="'$(MSBuildProjectName)' == 'provisioning_worker_fixture' or '$(MSBuildProjectName)' == 'provisioning_test' or '$(MSBuildProjectName)' == 'unreal_test' or '$(MSBuildProjectName)' == 'directory_test' or '$(MSBuildProjectName)' == 'http_test'">
     <ClCompile><AdditionalIncludeDirectories>$(MSBuildProjectDirectory)\..;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup><Natvis Include="DarkHephy.natvis" /></ItemGroup>

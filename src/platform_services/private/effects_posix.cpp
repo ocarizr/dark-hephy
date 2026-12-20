@@ -1,3 +1,4 @@
+#include "darkhephy/platform_contracts/publication_paths.hpp"
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -8,6 +9,8 @@
 #include <stdexcept>
 #include <sys/file.h>
 #include <unistd.h>
+
+namespace fs = std::filesystem;
 
 namespace dh::platform
 {
@@ -150,6 +153,37 @@ ExclusiveWrite create_exclusive_file(const std::filesystem::path &path, std::str
     const auto written = std::fwrite(bytes.data(), 1, bytes.size(), file);
     const auto closed = std::fclose(file);
     return written == bytes.size() && closed == 0 ? ExclusiveWrite::Complete : ExclusiveWrite::Incomplete;
+}
+
+PathKind inspect_path(const fs::path &path)
+{
+    const auto status = fs::symlink_status(path);
+    if (!fs::exists(status))
+    {
+        return PathKind::Missing;
+    }
+
+    if (fs::is_directory(status))
+    {
+        return PathKind::Directory;
+    }
+
+    if (fs::is_regular_file(status))
+    {
+        return PathKind::File;
+    }
+
+    throw std::invalid_argument("Linked or special artifact path: " + generic_path_utf8(path));
+}
+
+bool is_share_root(const fs::path &)
+{
+    return false;
+}
+
+bool same_path_component(const fs::path &left, const fs::path &right)
+{
+    return left == right;
 }
 
 } // namespace dh::platform

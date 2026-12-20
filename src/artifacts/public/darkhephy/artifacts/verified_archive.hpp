@@ -14,8 +14,12 @@ class ZipExport
     const ContentIdentity content;
     const std::optional<ContentQualification> content_policy;
 
+    bool matches_file_identity(const std::array<std::uint32_t, 3> &identity) const
+    {
+        return file_identity == identity;
+    }
+
   private:
-    friend class DirectoryProvider;
     friend ZipExport export_zip(const VerifiedProduct &, const std::filesystem::path &,
                                 const std::function<void()> &);
     friend ZipExport verify_zip_export(const std::filesystem::path &, const Manifest &, const FileEvidence &,
