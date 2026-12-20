@@ -158,11 +158,30 @@
     <NativeHeader Include="../src/platform_contracts/public/darkhephy/platform_contracts/process.hpp" Owner="platform_contracts" Public="true" />
     <NativeSource Include="../src/artifacts/private/artifact_products.cpp" Owner="artifacts" />
     <NativeSource Include="../src/artifacts/private/artifacts.cpp" Owner="artifacts" />
+    <NativeSource Include="../src/artifacts/private/artifact_evidence.cpp" Owner="artifacts" />
+    <NativeHeader Include="../src/artifacts/private/artifact_evidence.hpp" Owner="artifacts" />
+    <NativeSource Include="../src/artifacts/private/artifact_zip_verification.cpp" Owner="artifacts" />
+    <NativeSource Include="../src/artifacts/private/artifact_zip_writer.cpp" Owner="artifacts" />
+    <NativeSource Include="../src/artifacts/private/artifact_zip_entry.cpp" Owner="artifacts" />
+    <NativeHeader Include="../src/artifacts/private/artifact_zip_entry.hpp" Owner="artifacts" />
+    <NativeHeader Include="../src/artifacts/private/artifact_zip_io.hpp" Owner="artifacts" />
+    <NativeSource Include="../src/artifacts/private/artifact_verified_product.cpp" Owner="artifacts" />
+    <NativeSource Include="../src/artifacts/private/artifact_manifest.cpp" Owner="artifacts" />
+    <NativeSource Include="../src/artifacts/private/artifact_manifest_validation.cpp" Owner="artifacts" />
+    <NativeSource Include="../src/artifacts/private/artifact_editor_archive.cpp" Owner="artifacts" />
+    <NativeSource Include="../src/artifacts/private/artifact_receipts.cpp" Owner="artifacts" />
+    <NativeHeader Include="../src/artifacts/private/artifact_receipts.hpp" Owner="artifacts" />
+    <NativeSource Include="../src/artifacts/private/artifact_publication.cpp" Owner="artifacts" />
+    <NativeSource Include="../src/artifacts/private/artifact_zip_records.cpp" Owner="artifacts" />
+    <NativeHeader Include="../src/artifacts/private/artifact_manifest.hpp" Owner="artifacts" />
+    <NativeHeader Include="../src/artifacts/private/artifact_publication_stage.hpp" Owner="artifacts" />
+    <NativeHeader Include="../src/artifacts/private/artifact_zip_records.hpp" Owner="artifacts" />
     <NativeSource Include="../src/artifacts/private/artifact_names.cpp" Owner="artifacts" />
     <NativeSource Include="../tests/artifacts_test/private/artifacts_test.cpp" Owner="artifacts_test" />
     <NativeSource Include="../tests/artifacts_test/private/artifact_archive_delivery_test.cpp" Owner="artifacts_test" />
     <NativeSource Include="../tests/artifacts_test/private/artifact_directory_test.cpp" Owner="artifacts_test" />
     <NativeSource Include="../tests/artifacts_test/private/artifact_product_test.cpp" Owner="artifacts_test" />
+    <NativeSource Include="../tests/artifacts_test/private/artifact_publication_policy_test.cpp" Owner="artifacts_test" />
     <NativeSource Include="../tests/artifacts_test/private/artifact_zip_test.cpp" Owner="artifacts_test" />
     <NativeHeader Include="../tests/artifacts_test/private/artifact_fixture.hpp" Owner="artifacts_test" />
     <NativeSource Include="../src/build_specification/private/build.cpp" Owner="build_specification" />
@@ -248,6 +267,12 @@
     <NativeHeader Include="../src/artifacts/public/darkhephy/artifacts/artifact_options.hpp" Owner="artifacts" Public="true" />
     <NativeHeader Include="../src/artifacts/public/darkhephy/artifacts/artifact_products.hpp" Owner="artifacts" Public="true" />
     <NativeHeader Include="../src/artifacts/public/darkhephy/artifacts/artifacts.hpp" Owner="artifacts" Public="true" />
+    <NativeHeader Include="../src/artifacts/public/darkhephy/artifacts/archive_replay.hpp" Owner="artifacts" Public="true" />
+    <NativeHeader Include="../src/artifacts/public/darkhephy/artifacts/publication_providers.hpp" Owner="artifacts" Public="true" />
+    <NativeHeader Include="../src/artifacts/public/darkhephy/artifacts/publication_provider.hpp" Owner="artifacts" Public="true" />
+    <NativeHeader Include="../src/artifacts/public/darkhephy/artifacts/verified_archive.hpp" Owner="artifacts" Public="true" />
+    <NativeHeader Include="../src/artifacts/public/darkhephy/artifacts/verified_product.hpp" Owner="artifacts" Public="true" />
+    <NativeHeader Include="../src/artifacts/public/darkhephy/artifacts/artifact_file_evidence.hpp" Owner="artifacts" Public="true" />
     <NativeHeader Include="../src/build_specification/public/darkhephy/build_specification/legacy/build.hpp" Owner="build_specification" Public="true" />
     <NativeHeader Include="../src/content_policy/public/darkhephy/content_policy/content_policy_definition.hpp" Owner="content_policy" Public="true" />
     <NativeHeader Include="../src/content_policy/public/darkhephy/content_policy/content_policy.hpp" Owner="content_policy" Public="true" />

@@ -68,6 +68,20 @@ TEST_CLASS(ArtifactProductTests)
             [&] { publish_directory(fixture.store, "qa", fixture.product); });
     }
 
+    TEST_METHOD(CancelledPublicationNeverCallsProvider)
+    {
+        Fixture fixture;
+        const auto &manifest = fixture.product.manifest;
+        const artifact::PublicationRequest request{"qa", manifest.product, manifest.origin.build.value()};
+        const auto product = artifact::testing::ProductFixture::verified(manifest, fixture.stage);
+        RecordingProvider provider;
+        Assert::ExpectException<std::runtime_error>([&] {
+            artifact::publish_verified(provider, request, product, {},
+                                       [] { throw std::runtime_error("Cancelled"); });
+        });
+        Assert::AreEqual(size_t{0}, provider.calls);
+    }
+
     TEST_METHOD(ProductSpecificVerificationPrecedesAnyProviderCall)
     {
         Fixture fixture;

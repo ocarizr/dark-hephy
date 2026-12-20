@@ -1,4 +1,8 @@
 #include "darkhephy/artifacts/artifacts.hpp"
+#include "artifact_manifest.hpp"
+#include "artifact_publication_stage.hpp"
+#include "artifact_receipts.hpp"
+#include "artifact_zip_io.hpp"
 #include "darkhephy/platform_contracts/legacy/paths.hpp"
 #include <algorithm>
 #include <array>
@@ -30,13 +34,6 @@ namespace dh::artifacts
 {
 namespace
 {
-constexpr std::string_view lower_hex = "0123456789abcdef";
-constexpr size_t sha256_bytes = 32;
-
-bool is_digest(std::string_view text)
-{
-    return text.size() == sha256_bytes * 2 && text.find_first_not_of(lower_hex) == std::string_view::npos;
-}
 
 std::string utf8(const fs::path &path)
 {
@@ -274,7 +271,7 @@ class File
     HANDLE handle;
 };
 
-class Sha256
+class Sha256 final : public FileHash
 {
   public:
     Sha256()
@@ -291,7 +288,7 @@ class Sha256
         }
     }
 
-    ~Sha256()
+    ~Sha256() override
     {
         BCryptDestroyHash(handle);
         BCryptCloseAlgorithmProvider(algorithm, 0);
@@ -300,7 +297,7 @@ class Sha256
     Sha256(const Sha256 &) = delete;
     Sha256 &operator=(const Sha256 &) = delete;
 
-    void add(std::span<const unsigned char> bytes)
+    void add(std::span<const unsigned char> bytes) override
     {
         if (BCryptHashData(handle, const_cast<unsigned char *>(bytes.data()),
                            static_cast<ULONG>(bytes.size()), 0) != 0)
@@ -309,7 +306,7 @@ class Sha256
         }
     }
 
-    std::string finish()
+    std::string finish() override
     {
         std::array<unsigned char, sha256_bytes> digest{};
         if (BCryptFinishHash(handle, digest.data(), static_cast<ULONG>(digest.size()), 0) != 0)
@@ -342,7 +339,7 @@ void write_bytes(const File &file, const void *data, DWORD count, const fs::path
     }
 }
 
-void flush(const File &file, const fs::path &path)
+void flush_file(const File &file, const fs::path &path)
 {
     if (!FlushFileBuffers(file.get()))
     {
@@ -359,41 +356,26 @@ FileEvidence stream_open_file(const File &read, const fs::path &source, const fs
         write.emplace(target, GENERIC_WRITE, 0, CREATE_NEW);
     }
 
-    std::vector<unsigned char> buffer(copy_buffer_bytes);
-    Sha256 hash;
-    std::uint64_t bytes = 0;
-    for (;;)
-    {
-        if (checkpoint)
-        {
-            checkpoint();
-        }
-
+    EvidenceStream stream;
+    stream.read = [&](std::span<unsigned char> buffer) {
         DWORD count = 0;
         if (!ReadFile(read.get(), buffer.data(), static_cast<DWORD>(buffer.size()), &count, nullptr))
         {
             windows_error("Cannot read artifact data", source);
         }
 
-        if (!count)
-        {
-            break;
-        }
-
-        hash.add(std::span(buffer).first(count));
-        bytes += count;
-        if (write)
-        {
-            write_bytes(*write, buffer.data(), count, target);
-        }
-    }
-
+        return count;
+    };
     if (write)
     {
-        flush(*write, target);
+        stream.write = [&](std::span<const unsigned char> bytes) {
+            write_bytes(*write, bytes.data(), static_cast<std::uint32_t>(bytes.size()), target);
+        };
+        stream.flush = [&] { flush_file(*write, target); };
     }
 
-    return {bytes, hash.finish()};
+    Sha256 hash;
+    return stream_evidence(stream, hash, checkpoint);
 }
 
 FileEvidence stream_file(const fs::path &source, const fs::path &target,
@@ -427,7 +409,7 @@ struct LessPath
     }
 };
 
-void validate_files(const FileInventory &files)
+void validate_inventory_paths(const FileInventory &files)
 {
     if (files.empty())
     {
@@ -470,201 +452,6 @@ void validate_files(const FileInventory &files)
 }
 
 #ifdef _WIN32
-// Stored entries have a canonical layout. Sizes equal the uncompressed sizes,
-// names use UTF-8, and timestamps are fixed to the first valid DOS date.
-constexpr std::uint32_t local_signature = 0x04034b50;
-constexpr std::uint32_t central_signature = 0x02014b50;
-constexpr std::uint32_t zip64_end_signature = 0x06064b50;
-constexpr std::uint32_t zip64_locator_signature = 0x07064b50;
-constexpr std::uint32_t end_signature = 0x06054b50;
-constexpr std::uint16_t zip_version = 20;
-constexpr std::uint16_t zip64_version = 45;
-constexpr std::uint16_t utf8_flag = 1 << 11;
-constexpr std::uint16_t stored_method = 0;
-constexpr std::uint16_t first_dos_date = (1 << 5) | 1;
-constexpr std::uint16_t zip64_extra_id = 1;
-constexpr std::uint32_t zip32_limit = UINT32_MAX;
-constexpr std::uint16_t zip16_limit = UINT16_MAX;
-constexpr size_t local_crc_offset = 14;
-constexpr std::uint32_t crc_polynomial = 0xedb88320;
-constexpr std::uint64_t zip64_end_body_bytes = 44;
-
-constexpr auto crc_table = [] {
-    std::array<std::uint32_t, 256> table{};
-    std::uint32_t index = 0;
-    for (auto &entry : table)
-    {
-        auto crc = index++;
-        for (int bit = 0; bit != 8; ++bit)
-        {
-            crc = (crc >> 1) ^ ((crc & 1) ? crc_polynomial : 0);
-        }
-
-        entry = crc;
-    }
-
-    return table;
-}();
-
-class EntryDigest
-{
-  public:
-    void add(std::span<const unsigned char> bytes)
-    {
-        hash.add(bytes);
-        for (const auto byte : bytes)
-        {
-            crc = (crc >> 8) ^ crc_table[(crc ^ byte) & 0xff];
-        }
-    }
-
-    std::uint32_t verify(const FileEvidence &evidence, std::string_view name)
-    {
-        if (hash.finish() != evidence.sha256)
-        {
-            throw std::runtime_error("ZIP entry digest mismatch: " + std::string(name));
-        }
-
-        return ~crc;
-    }
-
-  private:
-    Sha256 hash;
-    std::uint32_t crc = UINT32_MAX;
-};
-
-struct ZipEntry
-{
-    std::string_view name;
-    std::uint64_t bytes;
-    std::uint64_t offset;
-    std::uint32_t crc = 0;
-};
-
-class ZipRecord
-{
-  public:
-    void word(std::uint16_t value)
-    {
-        integer(value);
-    }
-
-    void dword(std::uint32_t value)
-    {
-        integer(value);
-    }
-
-    void qword(std::uint64_t value)
-    {
-        integer(value);
-    }
-
-    void name(std::string_view value)
-    {
-        bytes.insert(bytes.end(), value.begin(), value.end());
-    }
-
-    std::vector<unsigned char> bytes;
-
-  private:
-    template <class UInt> void integer(UInt value)
-    {
-        for (size_t byte = 0; byte != sizeof(UInt); ++byte)
-        {
-            bytes.push_back(static_cast<unsigned char>(value & 0xff));
-            value >>= 8;
-        }
-    }
-};
-
-ZipRecord entry_record(const ZipEntry &entry, bool central)
-{
-    const bool large_size = entry.bytes >= zip32_limit;
-    const bool large_offset = central && entry.offset >= zip32_limit;
-    const auto version = large_size || large_offset ? zip64_version : zip_version;
-    const auto extra_data = static_cast<std::uint16_t>((large_size ? 2 * sizeof(std::uint64_t) : 0) +
-                                                       (large_offset ? sizeof(std::uint64_t) : 0));
-    const auto size_field = large_size ? zip32_limit : static_cast<std::uint32_t>(entry.bytes);
-    ZipRecord record;
-    record.dword(central ? central_signature : local_signature);
-    if (central)
-    {
-        record.word(version); // Created on a DOS-compatible system.
-    }
-
-    record.word(version);
-    record.word(utf8_flag);
-    record.word(stored_method);
-    record.word(0); // DOS time.
-    record.word(first_dos_date);
-    record.dword(entry.crc);
-    record.dword(size_field);
-    record.dword(size_field);
-    record.word(static_cast<std::uint16_t>(entry.name.size()));
-    record.word(extra_data ? static_cast<std::uint16_t>(2 * sizeof(std::uint16_t) + extra_data) : 0);
-    if (central)
-    {
-        record.word(0);  // Comment length.
-        record.word(0);  // Disk number.
-        record.word(0);  // Internal attributes.
-        record.dword(0); // External attributes. All members are regular files.
-        record.dword(large_offset ? zip32_limit : static_cast<std::uint32_t>(entry.offset));
-    }
-
-    record.name(entry.name);
-    if (extra_data)
-    {
-        record.word(zip64_extra_id);
-        record.word(extra_data);
-    }
-
-    if (large_size)
-    {
-        record.qword(entry.bytes);
-        record.qword(entry.bytes);
-    }
-
-    if (large_offset)
-    {
-        record.qword(entry.offset);
-    }
-
-    return record;
-}
-
-ZipRecord end_records(size_t count, std::uint64_t start, std::uint64_t end)
-{
-    const auto size = end - start;
-    ZipRecord record;
-    if (count >= zip16_limit || size >= zip32_limit || start >= zip32_limit)
-    {
-        record.dword(zip64_end_signature);
-        record.qword(zip64_end_body_bytes);
-        record.word(zip64_version);
-        record.word(zip64_version);
-        record.dword(0); // This disk.
-        record.dword(0); // Central directory disk.
-        record.qword(count);
-        record.qword(count);
-        record.qword(size);
-        record.qword(start);
-        record.dword(zip64_locator_signature);
-        record.dword(0); // End record disk.
-        record.qword(end);
-        record.dword(1); // Total disks.
-    }
-
-    const auto short_count = static_cast<std::uint16_t>(std::min<size_t>(count, zip16_limit));
-    record.dword(end_signature);
-    record.word(0);
-    record.word(0);
-    record.word(short_count);
-    record.word(short_count);
-    record.dword(static_cast<std::uint32_t>(std::min<std::uint64_t>(size, zip32_limit)));
-    record.dword(static_cast<std::uint32_t>(std::min<std::uint64_t>(start, zip32_limit)));
-    record.word(0); // Archive comment length.
-    return record;
-}
 
 std::uint64_t file_position(const File &file, const fs::path &path, DWORD origin = FILE_CURRENT,
                             std::uint64_t offset = 0)
@@ -706,11 +493,6 @@ void require_eof(const File &file, const fs::path &path)
     {
         throw std::runtime_error("Unexpected trailing ZIP data or staged input: " + utf8(path));
     }
-}
-
-void write_record(const File &file, const fs::path &path, const ZipRecord &record)
-{
-    write_bytes(file, record.bytes.data(), static_cast<DWORD>(record.bytes.size()), path);
 }
 
 void check_zip_name_lengths(const FileInventory &inventory)
@@ -760,168 +542,119 @@ void check_zip_stage(const fs::path &root, const FileInventory &inventory, Direc
     }
 }
 
-template <class Transfer>
-void transfer_entry(std::span<unsigned char> buffer, std::uint64_t bytes,
-                    const std::function<void()> &checkpoint, const Transfer &transfer)
-{
-    while (bytes != 0)
-    {
-        if (checkpoint)
-        {
-            checkpoint();
-        }
-
-        const auto chunk = static_cast<size_t>(std::min<std::uint64_t>(bytes, buffer.size()));
-        transfer(buffer.first(chunk));
-        bytes -= chunk;
-    }
-}
-
-void write_zip(const File &output, const fs::path &path, const fs::path &stage,
-               const FileInventory &inventory, const std::function<void()> &checkpoint)
-{
-    std::vector<ZipEntry> entries;
-    entries.reserve(inventory.size());
-    std::vector<unsigned char> buffer(copy_buffer_bytes);
-    for (const auto &[name, evidence] : inventory)
-    {
-        if (checkpoint)
-        {
-            checkpoint();
-        }
-
-        const auto source = stage / from_utf8(name);
-        const File input(source, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING);
-        ZipEntry entry{name, evidence.bytes, file_position(output, path)};
-        write_record(output, path, entry_record(entry, false));
-        EntryDigest digest;
-        transfer_entry(buffer, entry.bytes, checkpoint, [&](auto chunk) {
-            read_exact(input, source, chunk);
-            digest.add(chunk);
-            write_bytes(output, chunk.data(), static_cast<DWORD>(chunk.size()), path);
-        });
-        require_eof(input, source);
-        entry.crc = digest.verify(evidence, name);
-        const auto end = file_position(output, path);
-        file_position(output, path, FILE_BEGIN, entry.offset + local_crc_offset);
-        ZipRecord crc;
-        crc.dword(entry.crc);
-        write_record(output, path, crc);
-        file_position(output, path, FILE_BEGIN, end);
-        entries.push_back(entry);
-    }
-
-    const auto central_start = file_position(output, path);
-    for (const auto &entry : entries)
-    {
-        if (checkpoint)
-        {
-            checkpoint();
-        }
-
-        write_record(output, path, entry_record(entry, true));
-    }
-
-    write_record(output, path, end_records(entries.size(), central_start, file_position(output, path)));
-    flush(output, path);
-}
-
-class ZipReader
+class OpenZipInput : public ZipInput
 {
   public:
-    ZipReader(const File &input, const fs::path &path) : input(input), path(path)
+    OpenZipInput(const File &file, fs::path path) : file(file), path(std::move(path))
     {
     }
 
-    void read(std::span<unsigned char> bytes)
+    void read(std::span<unsigned char> bytes) override
     {
-        read_exact(input, path, bytes);
-        hash.add(bytes);
-        position += bytes.size();
+        read_exact(file, path, bytes);
     }
 
-    void expect(const ZipRecord &expected)
+    void require_end() override
     {
-        std::vector<unsigned char> actual(expected.bytes.size());
-        read(actual);
-        if (actual != expected.bytes)
-        {
-            throw std::runtime_error("ZIP structure does not match the inventory: " + utf8(path));
-        }
+        require_eof(file, path);
     }
 
-    FileEvidence finish()
+    std::string label() const override
     {
-        require_eof(input, path);
-        return {position, hash.finish()};
+        return utf8(path);
     }
-
-    std::uint64_t position = 0;
 
   private:
-    const File &input;
+    const File &file;
+    fs::path path;
+};
+
+class StagedZipInput final : public ZipInput
+{
+  public:
+    explicit StagedZipInput(const fs::path &path)
+        : file(path, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING), input(file, path)
+    {
+    }
+
+    void read(std::span<unsigned char> bytes) override
+    {
+        input.read(bytes);
+    }
+
+    void require_end() override
+    {
+        input.require_end();
+    }
+
+    std::string label() const override
+    {
+        return input.label();
+    }
+
+  private:
+    File file;
+    OpenZipInput input;
+};
+
+class OpenZipOutput final : public ZipOutput
+{
+  public:
+    OpenZipOutput(const File &file, const fs::path &path) : file(file), path(path)
+    {
+    }
+
+    std::uint64_t position() override
+    {
+        return file_position(file, path);
+    }
+
+    void seek(std::uint64_t offset) override
+    {
+        file_position(file, path, FILE_BEGIN, offset);
+    }
+
+    void write(std::span<const unsigned char> bytes) override
+    {
+        write_bytes(file, bytes.data(), static_cast<std::uint32_t>(bytes.size()), path);
+    }
+
+    void flush() override
+    {
+        flush_file(file, path);
+    }
+
+  private:
+    const File &file;
     const fs::path &path;
-    Sha256 hash;
+};
+
+class NativeZipSources final : public ZipSources
+{
+  public:
+    explicit NativeZipSources(fs::path stage = {}) : stage(std::move(stage))
+    {
+    }
+
+    std::unique_ptr<FileHash> open_hash() const override
+    {
+        return std::make_unique<Sha256>();
+    }
+
+    std::unique_ptr<ZipInput> open(std::string_view name) const override
+    {
+        return std::make_unique<StagedZipInput>(stage / from_utf8(name));
+    }
+
+  private:
+    fs::path stage;
 };
 
 FileEvidence read_zip(const File &input, const fs::path &path, const FileInventory &inventory,
                       const std::function<void()> &checkpoint)
 {
-    ZipReader reader(input, path);
-    std::vector<ZipEntry> entries;
-    entries.reserve(inventory.size());
-    std::vector<unsigned char> buffer(copy_buffer_bytes);
-    // Walk records from byte zero using independently known names and sizes. ZIP offsets
-    // and lengths are never trusted for reads. Every central and end record is checked.
-    for (const auto &[name, evidence] : inventory)
-    {
-        if (checkpoint)
-        {
-            checkpoint();
-        }
-
-        ZipEntry entry{name, evidence.bytes, reader.position};
-        auto expected = entry_record(entry, false);
-        std::vector<unsigned char> header(expected.bytes.size());
-        reader.read(header);
-        const auto crc_bytes = std::span(header).subspan<local_crc_offset, sizeof(entry.crc)>();
-        for (size_t byte = 0; byte != crc_bytes.size(); ++byte)
-        {
-            entry.crc |= static_cast<std::uint32_t>(crc_bytes[byte]) << (byte * 8);
-        }
-
-        expected = entry_record(entry, false);
-        if (header != expected.bytes)
-        {
-            throw std::runtime_error("Invalid ZIP local record: " + std::string(name));
-        }
-
-        EntryDigest digest;
-        transfer_entry(buffer, entry.bytes, checkpoint, [&](auto chunk) {
-            reader.read(chunk);
-            digest.add(chunk);
-        });
-        if (entry.crc != digest.verify(evidence, name))
-        {
-            throw std::runtime_error("ZIP entry CRC mismatch: " + std::string(name));
-        }
-
-        entries.push_back(entry);
-    }
-
-    const auto central_start = reader.position;
-    for (const auto &entry : entries)
-    {
-        if (checkpoint)
-        {
-            checkpoint();
-        }
-
-        reader.expect(entry_record(entry, true));
-    }
-
-    reader.expect(end_records(entries.size(), central_start, reader.position));
-    return reader.finish();
+    OpenZipInput source(input, path);
+    return verify_archive_bytes(source, NativeZipSources{}, inventory, checkpoint);
 }
 
 fs::path zip_temporary_path(const fs::path &directory)
@@ -986,103 +719,6 @@ class PrivateZip
   private:
     bool committed = false;
 };
-
-constexpr unsigned content_identity_schema = 1;
-
-std::string files_json(const FileInventory &files)
-{
-    std::string result = "[";
-    std::string_view separator;
-    for (const auto &[path, file] : files)
-    {
-        result += separator;
-        result += "{\"path\":" + json_string(path) + ",\"bytes\":" + std::to_string(file.bytes) +
-                  ",\"sha256\":" + json_string(file.sha256) + "}";
-        separator = ",";
-    }
-
-    return result + ']';
-}
-
-enum class DirectorySchema
-{
-    Legacy = 1,
-    ResolvedBuild = 2,
-};
-
-std::string provenance_json(const Origin &origin)
-{
-    if (origin.source_provider != SourceProvider::Perforce && !origin.engine_import_changelist)
-    {
-        return {};
-    }
-
-    std::string result;
-    if (origin.source_provider)
-    {
-        result += ",\"source_provider\":" + json_string(source_provider_name(*origin.source_provider));
-    }
-
-    if (origin.source_revision)
-    {
-        result += ",\"source_revision\":" + json_string(*origin.source_revision);
-    }
-
-    if (origin.source_changelist)
-    {
-        result += ",\"source_changelist\":" + std::to_string(*origin.source_changelist);
-    }
-
-    if (origin.stream_changelist)
-    {
-        result += ",\"stream_changelist\":" + std::to_string(*origin.stream_changelist);
-    }
-
-    if (origin.editor_code_changelist)
-    {
-        result += ",\"editor_code_changelist\":" + std::to_string(*origin.editor_code_changelist) +
-                  ",\"editor_stream_sha256\":" + json_string(*origin.editor_stream_sha256) +
-                  ",\"editor_inputs_sha256\":" + json_string(*origin.editor_inputs_sha256);
-    }
-
-    if (origin.source_code_changelist)
-    {
-        result += ",\"source_code_changelist\":" + std::to_string(*origin.source_code_changelist);
-    }
-
-    if (origin.engine_import_changelist)
-    {
-        result += ",\"engine_revision\":" + json_string(*origin.engine_revision) +
-                  ",\"engine_build_changelist\":" + std::to_string(*origin.engine_build_changelist) +
-                  ",\"engine_import_changelist\":" + std::to_string(*origin.engine_import_changelist) +
-                  ",\"engine_import_sha256\":" + json_string(*origin.engine_import_sha256);
-    }
-
-    return result;
-}
-
-std::string directory_manifest(std::string_view store, const Manifest &manifest, DirectorySchema schema)
-{
-    const auto strict_game_type = manifest.strict_game->container == PackageContainer::IoStore
-                                      ? "unreal-selected-scene-iostore"
-                                      : "unreal-selected-scene-pak";
-    constexpr std::string_view legacy_game_type = "unreal-win64-development-legacy-pak";
-    auto result =
-        "{\"schema\":" + std::to_string(static_cast<unsigned>(schema)) + ",\"store\":" + json_string(store) +
-        ",\"type\":" + json_string(schema == DirectorySchema::Legacy ? legacy_game_type : strict_game_type);
-    if (schema == DirectorySchema::ResolvedBuild)
-    {
-        result += ",\"identity\":" + identity_json(manifest.origin.build.value());
-        result += provenance_json(manifest.origin);
-    }
-
-    if (const auto &policy = manifest.strict_game->content_policy)
-    {
-        result += ",\"content_policy\":" + content_qualification_json(*policy);
-    }
-
-    return result + ",\"files\":" + files_json(manifest.files) + '}';
-}
 
 void verify_tree(const fs::path &from, const fs::path &to, const FileInventory &files,
                  const std::function<void()> &checkpoint)
@@ -1223,7 +859,7 @@ void recover_staging(const fs::path &staging)
         }
 
         const File owner(marker, GENERIC_WRITE, 0, CREATE_NEW);
-        flush(owner, marker);
+        flush_file(owner, marker);
         return;
     }
 
@@ -1288,7 +924,6 @@ void probe_rename(const fs::path &workspace)
 }
 
 constexpr std::string_view builds_directory = "builds";
-constexpr std::string_view archive_manifest_filename = "manifest.json";
 constexpr std::string_view latest_filename = "latest.json";
 constexpr size_t latest_digest_length = sha256_bytes * 2;
 constexpr size_t latest_record_limit = 256;
@@ -1297,7 +932,7 @@ void write_document(const fs::path &path, std::string_view text)
 {
     const File file(path, GENERIC_WRITE, 0, CREATE_NEW);
     write_bytes(file, text.data(), static_cast<DWORD>(text.size()), path);
-    flush(file, path);
+    flush_file(file, path);
 }
 
 std::string read_document(const fs::path &path, size_t limit)
@@ -1390,48 +1025,25 @@ void advance_latest(const fs::path &work, const fs::path &root, const std::strin
 }
 
 std::optional<std::string> verify_archive_drop(const fs::path &directory, const fs::path &archive_name,
-                                               const FileEvidence &expected, const std::string &manifest,
-                                               const std::string &receipt_prefix,
+                                               const FileEvidence &expected,
+                                               const ArchiveDropReceipt &evidence,
                                                const std::function<void()> &checkpoint)
 {
     const auto receipt = directory / receipt_filename;
     const auto manifest_path = directory / archive_manifest_filename;
     const auto zip = directory / archive_name;
-    const auto text = read_document(receipt, receipt_prefix.size() + latest_digest_length + 4);
-    constexpr std::string_view suffix = "}\n";
-    if (!text.starts_with(receipt_prefix) || !text.ends_with(suffix))
-    {
-        throw std::runtime_error("Conflicting committed archive receipt: " + utf8(receipt));
-    }
-
-    const auto previous = std::string_view(text).substr(receipt_prefix.size(),
-                                                        text.size() - receipt_prefix.size() - suffix.size());
-    std::optional<std::string> latest_predecessor;
-    if (previous.size() == latest_digest_length + 2 && previous.front() == '"' && previous.back() == '"' &&
-        is_digest(previous.substr(1, latest_digest_length)))
-    {
-        latest_predecessor = previous.substr(1, latest_digest_length);
-    }
-    else if (previous != "null")
-    {
-        throw std::runtime_error("Conflicting latest predecessor in archive receipt: " + utf8(receipt));
-    }
-
-    for (const auto &entry : fs::directory_iterator(directory))
-    {
-        if (entry.path() != receipt && entry.path() != manifest_path && entry.path() != zip)
-        {
-            throw std::runtime_error("Unexpected entry in committed archive drop: " + utf8(entry.path()));
-        }
-    }
-
-    if (read_document(manifest_path, manifest.size()) != manifest ||
-        stream_file(zip, {}, checkpoint) != expected)
-    {
-        throw std::runtime_error("Conflicting committed archive evidence: " + utf8(directory));
-    }
-
-    return latest_predecessor;
+    const ArchiveReplayReadback readback{
+        [&](size_t limit) { return read_document(receipt, limit); },
+        [&](const auto &visit) {
+            for (const auto &entry : fs::directory_iterator(directory))
+            {
+                visit(entry.path());
+            }
+        },
+        [&](size_t limit) { return read_document(manifest_path, limit); },
+        [&] { return stream_file(zip, {}, checkpoint); },
+    };
+    return verify_archive_replay(evidence, expected, readback, archive_name, directory);
 }
 
 class ArchiveScratch
@@ -1489,6 +1101,46 @@ void verify_receipt(const fs::path &directory, const std::string &expected, cons
 }
 #endif
 } // namespace
+
+bool is_digest(std::string_view text)
+{
+    return text.size() == sha256_bytes * 2 && text.find_first_not_of(lower_hex) == std::string_view::npos;
+}
+
+void require_artifact_host(const char *message)
+{
+#ifdef _WIN32
+    (void)message;
+#else
+    throw std::runtime_error(message);
+#endif
+}
+
+std::string hash_artifact_text(std::string_view contents, const char *unavailable)
+{
+#ifdef _WIN32
+    (void)unavailable;
+    return sha256(contents);
+#else
+    (void)contents;
+    throw std::runtime_error(unavailable);
+#endif
+}
+
+void validate_inventory(const FileInventory &inventory)
+{
+    validate_inventory_paths(inventory);
+}
+
+void verify_archive_stage(const VerifiedProduct &product, const std::function<void()> &checkpoint)
+{
+#ifdef _WIN32
+    verify_tree(fs::absolute(product.stage()), {}, product.manifest().files, checkpoint);
+#else
+    (void)product;
+    (void)checkpoint;
+#endif
+}
 
 bool contains_path(const fs::path &root, const fs::path &candidate)
 {
@@ -1608,295 +1260,11 @@ FileEvidence measure(const fs::path &file, const std::function<void()> &checkpoi
 #endif
 }
 
-std::string_view product_name(const ProductDescriptor &product)
-{
-    if (const auto *game = std::get_if<GamePackage>(&product))
-    {
-        switch (game->role)
-        {
-        case build::BuildRole::Game:
-        case build::BuildRole::Client:
-        case build::BuildRole::Server:
-            return "game-package";
-        default:
-            throw std::invalid_argument("Invalid game package role");
-        }
-    }
-
-    if (std::holds_alternative<EditorBundle>(product))
-    {
-        return "editor-bundle";
-    }
-
-    return "tool-bundle";
-}
-
-std::string_view source_provider_name(SourceProvider provider)
-{
-    switch (provider)
-    {
-    case SourceProvider::Git:
-        return "git";
-    case SourceProvider::Perforce:
-        return "perforce";
-    }
-
-    throw std::invalid_argument("Invalid artifact source provider");
-}
-
-void validate_manifest(const Manifest &manifest)
-{
-    if (manifest.logical_name)
-    {
-        validate_logical_name(*manifest.logical_name);
-    }
-
-    product_name(manifest.product);
-    validate_files(manifest.files);
-
-    const auto &origin = manifest.origin;
-    if (origin.project == std::string{} || origin.engine_revision == std::string{} ||
-        origin.source_revision == std::string{})
-    {
-        throw std::invalid_argument("Artifact origin contains empty metadata");
-    }
-
-    if (origin.source_provider)
-    {
-        source_provider_name(*origin.source_provider);
-    }
-
-    if ((origin.source_provider == SourceProvider::Perforce &&
-         (!origin.source_changelist || *origin.source_changelist <= 0 ||
-          origin.source_revision != std::to_string(*origin.source_changelist))) ||
-        (origin.source_changelist && origin.source_provider != SourceProvider::Perforce) ||
-        (origin.source_code_changelist && (!origin.source_changelist || *origin.source_code_changelist <= 0 ||
-                                           *origin.source_code_changelist > *origin.source_changelist)) ||
-        (origin.engine_import_changelist &&
-         (*origin.engine_import_changelist <= 0 || !origin.engine_revision || !origin.engine_import_sha256 ||
-          !is_digest(*origin.engine_import_sha256))) ||
-        (origin.engine_import_changelist &&
-         (!origin.engine_build_changelist || *origin.engine_build_changelist < 0)) ||
-        ((origin.engine_import_sha256 || origin.engine_build_changelist) && !origin.engine_import_changelist))
-    {
-        throw std::invalid_argument("Artifact origin contains inconsistent source provenance");
-    }
-
-    if (origin.stream_changelist || origin.editor_code_changelist || origin.editor_stream_sha256 ||
-        origin.editor_inputs_sha256)
-    {
-        if (!std::holds_alternative<EditorBundle>(manifest.product) || !origin.source_changelist ||
-            !origin.stream_changelist || !origin.editor_code_changelist || !origin.engine_import_changelist ||
-            !origin.editor_stream_sha256 || !is_digest(*origin.editor_stream_sha256) ||
-            !origin.editor_inputs_sha256 || !is_digest(*origin.editor_inputs_sha256) ||
-            *origin.editor_code_changelist < *origin.engine_import_changelist ||
-            *origin.editor_code_changelist > *origin.stream_changelist ||
-            *origin.source_changelist > *origin.stream_changelist ||
-            origin.engine_build_changelist != origin.editor_code_changelist)
-        {
-            throw std::invalid_argument("Artifact origin contains inconsistent UGS version provenance");
-        }
-    }
-
-    if (origin.build)
-    {
-        const auto &identity = *origin.build;
-        const auto *game = std::get_if<GamePackage>(&manifest.product);
-        const auto expected_role =
-            game ? game->role
-                 : (std::holds_alternative<EditorBundle>(manifest.product) ? build::BuildRole::Editor
-                                                                           : build::BuildRole::Program);
-        if (identity.role != expected_role || identity.engine.empty() ||
-            (identity.target && !build::valid_target_name(*identity.target)) ||
-            identity.engine_build == std::string{})
-        {
-            throw std::invalid_argument("Invalid artifact build identity");
-        }
-
-        build::configuration_name(identity.configuration);
-        build::platform_name(identity.platform);
-        build::architecture_name(identity.architecture);
-    }
-
-    if (manifest.strict_game)
-    {
-        const auto &qualification = *manifest.strict_game;
-        const std::set<std::string_view, std::less<>> scenes(qualification.scenes.begin(),
-                                                             qualification.scenes.end());
-        if (!std::holds_alternative<GamePackage>(manifest.product) ||
-            qualification.container == PackageContainer::ProjectDefault || scenes.empty() ||
-            scenes.contains("") || scenes.size() != qualification.scenes.size() ||
-            (qualification.boot_scene && !scenes.contains(*qualification.boot_scene)) ||
-            (qualification.content_policy &&
-             (!is_digest(qualification.content_policy->report_sha256) ||
-              qualification.content_policy->explained_unexpected > qualification.content_policy->warnings)))
-        {
-            throw std::invalid_argument("Invalid strict game package qualification");
-        }
-    }
-}
-
-namespace
-{
-ContentIdentity identify_content(const Manifest &manifest)
-{
-#ifdef _WIN32
-    auto canonical = "{\"schema\":" + std::to_string(content_identity_schema) +
-                     ",\"product\":" + json_string(product_name(manifest.product));
-    if (const auto *game = std::get_if<GamePackage>(&manifest.product))
-    {
-        canonical += ",\"role\":" + json_string(build::role_name(game->role));
-    }
-
-    canonical += ",\"files\":" + files_json(manifest.files) + '}';
-    return {sha256(canonical)};
-#else
-    (void)manifest;
-    throw std::runtime_error("Artifact content hashing is unavailable on this host");
-#endif
-}
-} // namespace
-
-ContentIdentity content_identity(const Manifest &manifest)
-{
-    validate_manifest(manifest);
-    return identify_content(manifest);
-}
-
-ArchiveVersion editor_archive_version(const VerifiedEditorArchive &entry,
-                                      const std::function<void()> &checkpoint)
-{
-    const auto &manifest = entry.product.manifest();
-    if (verify_zip(entry.archive.path, manifest.files, checkpoint) != entry.archive.archive)
-    {
-        throw std::invalid_argument("UGS archive no longer matches its verified inventory");
-    }
-
-    return editor_archive_version(manifest, entry.archive);
-}
-
-ArchiveVersion editor_archive_version(const Manifest &manifest, const ZipExport &archive)
-{
-    if (!std::holds_alternative<EditorBundle>(manifest.product) || !manifest.origin.editor_code_changelist ||
-        !manifest.origin.build || !manifest.logical_name ||
-        archive.path.filename() != from_utf8(zip_filename(*manifest.logical_name)) ||
-        content_identity(manifest) != archive.content)
-    {
-        throw std::invalid_argument("UGS archive or version provenance is incomplete or conflicts");
-    }
-
-    const auto &origin = manifest.origin;
-    const auto &build = *origin.build;
-#ifdef _WIN32
-    const auto channel = json_string(*manifest.logical_name) + json_string(origin.project.value_or("")) +
-                         json_string(origin.editor_stream_sha256.value_or("")) + json_string(build.engine) +
-                         json_string(build::role_name(build.role)) +
-                         json_string(build::configuration_name(build.configuration)) +
-                         json_string(build::platform_name(build.platform)) +
-                         json_string(build::architecture_name(build.architecture)) +
-                         json_string(build.target.value_or(""));
-    return {*origin.editor_code_changelist, origin.source_changelist, sha256(channel),
-            sha256(origin.editor_inputs_sha256.value_or("") + origin.engine_import_sha256.value_or(""))};
-#else
-    (void)build;
-    throw std::runtime_error("UGS archive evidence requires Windows");
-#endif
-}
-
-EditorArchiveDecision archive_update(const ArchiveVersion &candidate,
-                                     const std::optional<ArchiveVersion> &previous)
-{
-    if (!previous)
-    {
-        return EditorArchiveDecision::Publish;
-    }
-
-    if (candidate.channel_sha256 != previous->channel_sha256 || candidate.code_change < previous->code_change)
-    {
-        throw std::invalid_argument("UGS archive belongs to a different channel or would downgrade it");
-    }
-
-    if (candidate.code_change > previous->code_change)
-    {
-        return !candidate.project_change && candidate.inputs_sha256 == previous->inputs_sha256
-                   ? EditorArchiveDecision::Reuse
-                   : EditorArchiveDecision::Publish;
-    }
-
-    if (candidate.inputs_sha256 != previous->inputs_sha256)
-    {
-        throw std::invalid_argument("UGS archives disagree about inputs for the same code changelist");
-    }
-
-    return EditorArchiveDecision::Reuse;
-}
-
-EditorArchiveDecision editor_archive_update(const VerifiedEditorArchive &candidate,
-                                            const std::optional<VerifiedEditorArchive> &previous,
-                                            const std::function<void()> &checkpoint)
-{
-    const auto next = editor_archive_version(candidate, checkpoint);
-    return archive_update(next, previous ? std::optional(editor_archive_version(*previous, checkpoint))
-                                         : std::nullopt);
-}
-
-std::string editor_bundle_receipt(const VerifiedProduct &product, const ZipExport &archive)
-{
-#ifdef _WIN32
-    const auto &manifest = product.manifest();
-    if (!std::holds_alternative<EditorBundle>(manifest.product) || !manifest.origin.editor_code_changelist ||
-        !manifest.logical_name || !manifest.origin.build || archive.content != content_identity(manifest))
-    {
-        throw std::invalid_argument("UGS receipt requires a matching verified Editor bundle and ZIP");
-    }
-
-    return "{\"schema\":1,\"product\":\"editor_bundle\",\"format\":\"ugs\",\"name\":" +
-           json_string(*manifest.logical_name) + ",\"identity\":" + identity_json(*manifest.origin.build) +
-           provenance_json(manifest.origin) +
-           ",\"archive\":{\"name\":" + json_string(zip_filename(*manifest.logical_name)) +
-           ",\"bytes\":" + std::to_string(archive.archive.bytes) +
-           ",\"sha256\":" + json_string(archive.archive.sha256) +
-           "},\"content_sha256\":" + json_string(archive.content.sha256) +
-           ",\"files\":" + files_json(manifest.files) + "}\n";
-#else
-    static_cast<void>(product);
-    static_cast<void>(archive);
-    throw std::runtime_error("UGS editor bundles require Windows");
-#endif
-}
-
-VerifiedProduct::VerifiedProduct(Manifest manifest, fs::path stage, bool legacy_schema1,
-                                 fs::path content_report)
-    : evidence(std::move(manifest)), stage_path(std::move(stage)), content_report(std::move(content_report)),
-      legacy_schema1(legacy_schema1)
-{
-}
-
-const Manifest &VerifiedProduct::manifest() const
-{
-    return evidence;
-}
-
-const fs::path &VerifiedProduct::stage() const
-{
-    return stage_path;
-}
-
-void VerifiedProduct::verify_content_report(const std::function<void()> &checkpoint) const
-{
-    if (evidence.strict_game && evidence.strict_game->content_policy &&
-        (content_report.empty() ||
-         measure(content_report, checkpoint).sha256 != evidence.strict_game->content_policy->report_sha256))
-    {
-        throw std::runtime_error("Content report does not match the verified package evidence");
-    }
-}
-
 FileEvidence verify_zip(const fs::path &path, const FileInventory &inventory,
                         const std::function<void()> &checkpoint)
 {
 #ifdef _WIN32
-    validate_files(inventory);
+    validate_inventory_paths(inventory);
     check_zip_name_lengths(inventory);
     const auto absolute = fs::absolute(path).make_preferred();
     validate_path_component(utf8(absolute.filename()));
@@ -1982,7 +1350,8 @@ ZipExport export_zip(const VerifiedProduct &product, const fs::path &directory,
     const auto content = identify_content(manifest);
     // Keep the incomplete file beside the export directory, on the same pinned volume.
     PrivateZip archive(output.parent_path());
-    write_zip(archive.file, archive.path, stage, inventory, checkpoint);
+    OpenZipOutput target(archive.file, archive.path);
+    generate_zip(target, NativeZipSources(stage), inventory, checkpoint);
     const File reopened(archive.path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                         OPEN_EXISTING);
     const auto evidence = read_zip(reopened, archive.path, inventory, checkpoint);
@@ -2005,62 +1374,6 @@ ZipExport export_zip(const VerifiedProduct &product, const fs::path &directory,
 #endif
 }
 
-Receipt publish_verified(PublicationProvider &provider, const PublicationRequest &request,
-                         const VerifiedProduct &product, const std::function<void()> &checkpoint)
-{
-    const auto &manifest = product.manifest();
-    validate_manifest(manifest);
-    if (request.store.empty() || product.stage().empty())
-    {
-        throw std::invalid_argument("Incomplete artifact publication request");
-    }
-
-    if (request.logical_name)
-    {
-        validate_logical_name(*request.logical_name);
-    }
-
-    if (manifest.logical_name && manifest.logical_name != request.logical_name)
-    {
-        throw std::invalid_argument("Verified product name does not match the planned publication");
-    }
-
-    if (manifest.product != request.product || !manifest.origin.build ||
-        !manifest.origin.build->matches(request.planned_build))
-    {
-        throw std::runtime_error("Verified product identity does not match the planned publication");
-    }
-
-    if (const auto *game = std::get_if<GamePackage>(&manifest.product))
-    {
-        const auto &identity = *manifest.origin.build;
-        if (game->role != build::BuildRole::Game || identity.platform != build::TargetPlatform::Windows ||
-            identity.architecture != build::Architecture::X64 ||
-            (identity.configuration != build::BuildConfiguration::Development &&
-             identity.configuration != build::BuildConfiguration::DebugGame &&
-             identity.configuration != build::BuildConfiguration::Shipping) ||
-            !identity.engine_build || !manifest.strict_game)
-        {
-            throw std::invalid_argument("Publication requires a qualified strict game package");
-        }
-    }
-    else
-    {
-        throw std::invalid_argument("No publication verifier is available for " +
-                                    std::string(product_name(manifest.product)));
-    }
-
-    product.verify_content_report(checkpoint);
-#ifdef _WIN32
-    if (request.archive && manifest.strict_game->content_policy)
-    {
-        verify_tree(fs::absolute(product.stage()), {}, manifest.files, checkpoint);
-    }
-#endif
-    auto content = identify_content(manifest);
-    return {std::move(content), provider.commit(request, product, checkpoint)};
-}
-
 PublicationLocation DirectoryProvider::commit(const PublicationRequest &request,
                                               const VerifiedProduct &product,
                                               const std::function<void()> &checkpoint)
@@ -2073,18 +1386,7 @@ PublicationLocation DirectoryProvider::commit(const PublicationRequest &request,
 
     const auto &manifest = product.manifest();
     const auto &files = manifest.files;
-    const auto contents = directory_manifest(request.store, manifest, DirectorySchema::ResolvedBuild);
-    if (contents.size() >= std::numeric_limits<DWORD>::max() - 256)
-    {
-        throw std::invalid_argument("Artifact manifest exceeds the supported size");
-    }
-
-    const auto key = sha256(contents);
-    const auto receipt_text = [](std::string_view product_key, std::string_view product_manifest) {
-        return "{\"key\":" + json_string(product_key) + ",\"manifest\":" + std::string(product_manifest) +
-               "}\n";
-    };
-    const auto receipt = receipt_text(key, contents);
+    const auto [key, receipt] = raw_drop_receipt(request.store, manifest, false);
     const auto root = fs::absolute(destination);
     check_directories(root, false);
     DirectoryPins pins(root);
@@ -2125,9 +1427,8 @@ PublicationLocation DirectoryProvider::commit(const PublicationRequest &request,
 
     if (product.legacy_schema1 && !manifest.strict_game->content_policy)
     {
-        const auto old_manifest = directory_manifest(request.store, manifest, DirectorySchema::Legacy);
-        const auto old_key = sha256(old_manifest);
-        if (auto committed = replay(old_key, receipt_text(old_key, old_manifest)))
+        const auto legacy = raw_drop_receipt(request.store, manifest, true);
+        if (auto committed = replay(legacy.key, legacy.text))
         {
             return std::move(*committed);
         }
@@ -2150,7 +1451,7 @@ PublicationLocation DirectoryProvider::commit(const PublicationRequest &request,
         {
             const File file(marker, GENERIC_WRITE, 0, CREATE_NEW);
             write_bytes(file, receipt.data(), static_cast<DWORD>(receipt.size()), marker);
-            flush(file, marker);
+            flush_file(file, marker);
         }
 
         if (checkpoint)
@@ -2246,19 +1547,8 @@ PublicationLocation DirectoryProvider::commit_archive(const PublicationRequest &
     pins.pin(staging);
     recover_staging(staging);
 
-    const auto build_manifest = directory_manifest(request.store, manifest, DirectorySchema::ResolvedBuild);
-    const auto key = sha256(build_manifest);
-    const auto manifest_text = build_manifest + '\n';
-    const auto receipt_prefix =
-        "{\"schema\":1,\"key\":" + json_string(key) + ",\"content_sha256\":" + json_string(content.sha256) +
-        ",\"manifest_sha256\":" + json_string(sha256(manifest_text)) +
-        ",\"archive\":{\"path\":" + json_string(name) +
-        ",\"bytes\":" + std::to_string(archive->archive.bytes) +
-        ",\"sha256\":" + json_string(archive->archive.sha256) + '}' +
-        (archive->content_policy
-             ? ",\"content_policy\":" + content_qualification_json(*archive->content_policy)
-             : "") +
-        ",\"previous_latest_sha256\":";
+    const auto receipt = archive_drop_receipt(request, manifest, *archive, name);
+    const auto &[key, manifest_text, receipt_prefix] = receipt;
     if (manifest_text.size() >= std::numeric_limits<DWORD>::max() ||
         receipt_prefix.size() > latest_record_limit * 4)
     {
@@ -2280,8 +1570,7 @@ PublicationLocation DirectoryProvider::commit_archive(const PublicationRequest &
     }
 
     const auto verify = [&](const fs::path &directory) {
-        return verify_archive_drop(directory, filename, archive->archive, manifest_text, receipt_prefix,
-                                   checkpoint);
+        return verify_archive_drop(directory, filename, archive->archive, receipt, checkpoint);
     };
     std::optional<ArchiveScratch> work;
     if (!replay)
@@ -2302,7 +1591,7 @@ PublicationLocation DirectoryProvider::commit_archive(const PublicationRequest &
         }
 
         write_document(drop / archive_manifest_filename, manifest_text);
-        write_document(drop / receipt_filename, receipt_prefix + predecessor + "}\n");
+        write_document(drop / receipt_filename, receipt.serialize(predecessor));
         verify(drop);
         if (checkpoint)
         {
@@ -2772,25 +2061,9 @@ PublicationLocation HttpProvider::commit(const PublicationRequest &request, cons
         throw std::invalid_argument("HTTP publication requires the verified ZIP for the package");
     }
 
-    const auto policy_evidence =
-        archive.content_policy ? content_qualification_json(*archive.content_policy) : std::string{};
-    const auto filename =
-        zip_filename(request.logical_name.value_or(default_logical_name(manifest.product, manifest.origin)));
+    const auto [key, filename, summary] =
+        http_publication_receipt(request, manifest, archive, options, settings.metadata);
     const auto &evidence = archive.archive;
-    const auto destination = sha256(options.endpoint);
-    const auto method = options.method == HttpMethod::Post ? "post" : "put";
-    std::string header_identity;
-    for (const auto &[name, value] : options.headers)
-    {
-        header_identity += json_string(name) + ':' + json_string(value) + '\n';
-    }
-
-    const auto key =
-        sha256("darkhephy-http-v1\n" + destination + '\n' + method + '\n' +
-               identity_json(*manifest.origin.build) + '\n' + content.sha256 + '\n' + evidence.sha256 + '\n' +
-               filename + '\n' + options.file_field + '\n' + options.metadata_field + '\n' +
-               (options.json ? "json\n" : "binary\n") + header_identity + settings.metadata +
-               (policy_evidence.empty() ? "" : "\n" + policy_evidence) + provenance_json(manifest.origin));
     const auto root = fs::absolute(settings.receipt_root).lexically_normal();
     if (GetDriveTypeW(root.root_path().c_str()) != DRIVE_FIXED)
     {
@@ -2803,14 +2076,6 @@ PublicationLocation HttpProvider::commit(const PublicationRequest &request, cons
     const auto blocked = root / (key + ".blocked");
     const auto receipt = root / (key + ".json");
     const auto confirming = root / (key + ".confirming");
-    const auto summary =
-        "{\"schema\":1,\"provider\":\"http\",\"key\":" + json_string(key) +
-        ",\"destination_sha256\":" + json_string(destination) + ",\"method\":" + json_string(method) +
-        ",\"content_sha256\":" + json_string(content.sha256) +
-        ",\"archive\":{\"name\":" + json_string(filename) + ",\"bytes\":" + std::to_string(evidence.bytes) +
-        ",\"sha256\":" + json_string(evidence.sha256) + '}' +
-        (policy_evidence.empty() ? "" : ",\"content_policy\":" + policy_evidence) +
-        provenance_json(manifest.origin) + "}\n";
     const auto verify_replay_source = [&] {
         if (archive.content_policy && measure(archive.path, checkpoint) != evidence)
         {
@@ -2820,10 +2085,8 @@ PublicationLocation HttpProvider::commit(const PublicationRequest &request, cons
     const PublicationLocation location{key, path_utf8(receipt)};
     if (inspect_path(receipt) != PathKind::Missing)
     {
-        if (read_document(receipt, summary.size()) != summary)
-        {
-            throw std::runtime_error("HTTP publication receipt conflicts with verified evidence");
-        }
+        require_receipt_match(read_document(receipt, summary.size()), summary,
+                              "HTTP publication receipt conflicts with verified evidence");
 
         verify_replay_source();
         return location;
@@ -2831,10 +2094,8 @@ PublicationLocation HttpProvider::commit(const PublicationRequest &request, cons
 
     if (inspect_path(confirming) != PathKind::Missing)
     {
-        if (read_document(confirming, summary.size()) != summary)
-        {
-            throw std::runtime_error("Incomplete HTTP receipt requires operator reconciliation");
-        }
+        require_receipt_match(read_document(confirming, summary.size()), summary,
+                              "Incomplete HTTP receipt requires operator reconciliation");
 
         verify_replay_source();
         rename_exclusive(confirming, receipt);

@@ -129,7 +129,8 @@ void WorkflowRun::publish_http(const PublishEffect &effect, [[maybe_unused]] con
                                       http_metadata(http.body, verified.manifest(), unreal_package_naming),
                                       grant.idempotency},
                                      archive, std::move(bearer));
-    const auto receipt = artifacts::publish_verified(*provider, effect.request, verified, stop_if_cancelled);
+    const auto receipt = artifacts::publish_verified(*provider, effect.request, verified, stop_if_cancelled,
+                                                     stop_if_cancelled);
     o.report.path({application::RunPathKind::OperationOutput,
                    from_utf8(receipt.location.reference).make_preferred(), Operation::Publish});
 }
@@ -169,7 +170,8 @@ int WorkflowRun::perform_publish(execution::Step &current_step)
 
     const auto publish = [&](const fs::path &destination) {
         auto provider = o.providers.directory(destination, archive);
-        return artifacts::publish_verified(*provider, effect.request, *verified, stop_if_cancelled);
+        return artifacts::publish_verified(*provider, effect.request, *verified, stop_if_cancelled,
+                                           stop_if_cancelled);
     };
     const auto receipt = [&] {
         if (!effect.credential)

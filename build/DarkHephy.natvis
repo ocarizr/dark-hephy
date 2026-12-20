@@ -191,6 +191,11 @@
     <DisplayString>{operation}</DisplayString>
     <Expand><Item Name="Operation">operation</Item><Item Name="Required Capabilities">required_capabilities</Item><Item Name="Build">build</Item><Item Name="Package">package</Item><Item Name="Publication">publish</Item><Item Name="Secret Binding">secret</Item></Expand>
   </Type>
+  <Type Name="dh::artifacts::ArchiveDropReceipt">
+    <DisplayString Condition="key.empty()">Empty archive receipt</DisplayString>
+    <DisplayString>Archive receipt {key}</DisplayString>
+    <Expand><Item Name="Key">key</Item></Expand>
+  </Type>
   <Type Name="dh::artifacts::ZipExport">
     <DisplayString>{path}</DisplayString>
     <Expand><Item Name="Path">path</Item><Item Name="Archive Evidence">archive</Item><Item Name="Content Identity">content</Item><Item Name="Content Policy">content_policy</Item><Item Name="File Identity">file_identity</Item></Expand>

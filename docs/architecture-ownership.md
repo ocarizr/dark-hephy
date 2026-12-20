@@ -68,6 +68,29 @@ test DLL. The existing UGS and HTTP binding cases run through the production pol
 artifact integration DLL. ENG-04 uses the same reviewed captures, including command output, diagnostic
 locations and receipt shapes.
 
+## ADP-01 artifact ownership
+
+The Artifacts static library owns the [verified product](../src/artifacts/public/darkhephy/artifacts/verified_product.hpp),
+[verified archive](../src/artifacts/public/darkhephy/artifacts/verified_archive.hpp), and
+[publication port](../src/artifacts/public/darkhephy/artifacts/publication_provider.hpp).
+Build specification, content qualification, and source observations enter through the typed manifest.
+Artifacts owns inventory and manifest policy, canonical receipt bytes, and ZIP and ZIP64 record layout.
+The ZIP reader checks records and entry bytes against the manifest inventory using pinned handles.
+File evidence counts and hashes streamed bytes, including during a verified copy.
+
+Application authorizes publication during check, plan, and run. Workflow binds the product and expected build
+identity to the publish step. Execution dispatches that step to the
+[production publication bridge](../src/darkhephy/private/production/workflow_run_publication.cpp).
+The bridge revalidates grants, accesses secrets, and checks destinations. Artifact publication checks the product,
+planned identity, and qualification evidence before calling the selected provider. Directory archive replay checks
+the receipt, entry names, manifest, and archive evidence through readback callbacks before the provider can advance
+latest or clean up a moved export. UGS uses the scoped verified Editor archive and changelist policy.
+
+ADP-02 owns the concrete directory and SMB handles, locking, interruption recovery, atomic commits, pointer
+promotion, HTTP wire encoding, confirmation, idempotent retry, and marker effects. Live requalification covers
+encrypted SMB copy and move, HTTPS transfer and confirmation with operator-scoped credentials, and UGS
+submission and sync through Perforce.
+
 ## CORE-06 ownership
 
 [Environment](../src/environment/public/darkhephy/environment/environment.hpp) resolves the selected recipe and evaluates ordered worker and engine
