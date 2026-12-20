@@ -62,6 +62,19 @@ observations. It owns operation execution and package evidence collection. ADP-0
 workflow and recipe MSTest cases retain their assertions and method names in the directory integration target,
 which already links Unreal, Language, and Workflow.
 
+## ADP-05 Unreal build and package ownership
+
+[Unreal operations](../src/unreal/private/unreal_operations.cpp) lower from capability and prerequisite
+observations and execute the bound build target through platform process services. Command builders own UBT,
+UAT, and Editor arguments. Compilation collects manifests and target receipts. Ordinary packaging checks
+stage and archive products. Selected packaging revalidates the supported engine fingerprint before creating
+an invocation-local project. It inspects the actual Pak or IoStore stage and verifies target, scene, boot,
+and content evidence before offering a strict product to publication. Execution sequences operations and
+stops downstream work on failure.
+
+DIST-02 should rerun supported Launcher and pinned source Win64 builds and packages, including Pak,
+IoStore with companion Pak, selected maps, boot proof, content alert and block, and downstream publication.
+
 ## CORE-05 ownership
 
 [Workflow](../src/workflow/public/darkhephy/workflow/workflow.hpp) selects and orders steps, checks capability requirements, binds a strict

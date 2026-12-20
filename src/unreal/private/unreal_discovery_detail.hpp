@@ -47,6 +47,7 @@ struct ProjectEvidence
 };
 
 std::string lower_ascii(std::string text);
+UnrealProjectKind project_descriptor_kind(const std::filesystem::path &project);
 ProjectEvidence inspect_project(const std::filesystem::path &project);
 UnrealEngineLifecycle inspect_engine_lifecycle(const std::filesystem::path &root, HostTarget host,
                                                const NativePlatform &platform,

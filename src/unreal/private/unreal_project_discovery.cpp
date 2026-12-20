@@ -172,24 +172,51 @@ void check_descriptor_version(const metadata::Fields &descriptor)
     }
 }
 
+std::string read_project_descriptor(const fs::path &project)
+{
+    if (project.extension() != unreal_project_extension || !fs::is_regular_file(project))
+    {
+        throw std::runtime_error("Supply an existing .uproject descriptor");
+    }
+
+    return metadata::read(project);
+}
+
+metadata::Fields parse_project_descriptor(std::string_view text)
+{
+    auto descriptor = metadata::json_fields(text);
+    check_descriptor_version(descriptor);
+    return descriptor;
+}
+
+UnrealProjectKind descriptor_kind(const metadata::Fields &descriptor)
+{
+    return populated(descriptor, "Modules") ? UnrealProjectKind::Native : UnrealProjectKind::ContentOnly;
+}
+
 } // namespace
+
+UnrealProjectKind project_descriptor_kind(const fs::path &project)
+{
+    try
+    {
+        const auto text = read_project_descriptor(project);
+        return descriptor_kind(parse_project_descriptor(text));
+    }
+    catch (const std::runtime_error &)
+    {
+        return UnrealProjectKind::Unknown;
+    }
+}
 
 ProjectEvidence inspect_project(const fs::path &project)
 {
     ProjectEvidence evidence;
     try
     {
-        if (project.extension() != unreal_project_extension || !fs::is_regular_file(project))
-        {
-            throw std::runtime_error("Supply an existing .uproject descriptor");
-        }
-
-        const auto text = metadata::read(project);
-        const auto descriptor = metadata::json_fields(text);
-        check_descriptor_version(descriptor);
-
-        evidence.kind =
-            populated(descriptor, "Modules") ? UnrealProjectKind::Native : UnrealProjectKind::ContentOnly;
+        const auto text = read_project_descriptor(project);
+        const auto descriptor = parse_project_descriptor(text);
+        evidence.kind = descriptor_kind(descriptor);
         const auto directory = project.parent_path();
         scan_source(directory / "Source", evidence);
         for (const auto extension : {"Platforms", "Restricted"})

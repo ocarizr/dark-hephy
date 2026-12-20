@@ -1,7 +1,5 @@
 #include "darkhephy/models/legacy/host_target.hpp"
 #include "unreal_detail.hpp"
-#include <charconv>
-#include <fstream>
 
 namespace fs = std::filesystem;
 
@@ -139,55 +137,11 @@ engine::LoweredOperation lower_editor(const UnrealTools &tools, const engine::Lo
         return {status};
     }
 
-    auto args = std::vector<std::string>{utf8(request.project)};
-    if (smoke)
-    {
-        args.insert(args.end(), {"-ExecCmds=Automation RunFilter Smoke; Quit",
-                                 "-ReportExportPath=" + utf8(request.output),
-                                 "-abslog=" + utf8(request.output / "automation.log"), "-unattended", "-nop4",
-                                 "-NullRHI", "-nosplash"});
-    }
-    else
-    {
-        args.insert(args.end(), {"-run=DataValidation", "-unattended", "-nop4", "-NullRHI", "-stdout"});
-    }
-
     return {Status::Ready,
-            {Invocation{tools.editor, std::move(args)}},
+            {unreal_detail::editor_command(tools, request, smoke)},
             {Effect::RunTool, Effect::WriteOutput},
             {request.output, request.project.parent_path(), tools.root},
             smoke ? EvidenceKind::Smoke : EvidenceKind::ToolCompletion};
-}
-
-engine::CompletedOperation read_smoke_evidence(int exit_code, const fs::path &output)
-{
-    const auto report = output / "index.json";
-    const auto log = output / "automation.log";
-    if (exit_code != 0 || !fs::is_regular_file(report))
-    {
-        return {exit_code};
-    }
-
-    std::ifstream evidence(log);
-    constexpr std::string_view marker = "LogAutomationCommandLine: Display: Running ";
-    std::string line;
-    while (std::getline(evidence, line))
-    {
-        auto start = line.find(marker);
-        if (start != std::string::npos)
-        {
-            unsigned count = 0;
-            auto result =
-                std::from_chars(line.data() + start + marker.size(), line.data() + line.size(), count);
-            if (result.ec == std::errc{} && count > 0 &&
-                std::string_view(result.ptr).starts_with(" Automation Tests"))
-            {
-                return {exit_code, engine::SmokeEvidence{report, log, count}};
-            }
-        }
-    }
-
-    return {exit_code};
 }
 
 } // namespace
@@ -252,7 +206,7 @@ engine::CompletedOperation UnrealOperationPorts::run(const engine::LowerRequest 
         switch (step.operation)
         {
         case Operation::Test:
-            return read_smoke_evidence(status, output);
+            return unreal_detail::read_smoke_evidence(status, output);
         case Operation::Package:
             return unreal_detail::legacy_package_result(status, request);
         default:

@@ -301,6 +301,17 @@
     <NativeHeader Include="../tests/provisioning_test/private/provisioning_managed_support.hpp" Owner="provisioning_test" />
     <NativeSource Include="../tests/provisioning_worker_fixture/private/provisioning_worker_fixture.cpp" Owner="provisioning_worker_fixture" />
     <NativeSource Include="../src/unreal/private/unreal_operations.cpp" Owner="unreal" />
+    <NativeSource Include="../src/unreal/private/unreal_build_binding.cpp" Owner="unreal" />
+    <NativeSource Include="../src/unreal/private/unreal_build_evidence.cpp" Owner="unreal" />
+    <NativeSource Include="../src/unreal/private/unreal_build_report.cpp" Owner="unreal" />
+    <NativeSource Include="../src/unreal/private/unreal_commands.cpp" Owner="unreal" />
+    <NativeSource Include="../src/unreal/private/unreal_editor_evidence.cpp" Owner="unreal" />
+    <NativeSource Include="../src/unreal/private/unreal_package_ordinary.cpp" Owner="unreal" />
+    <NativeSource Include="../src/unreal/private/unreal_package_inventory_windows.cpp" Owner="unreal" Host="windows-x64" Reason="Qualified Windows stage and evidence layout" />
+    <NativeSource Include="../src/unreal/private/unreal_package_project_windows.cpp" Owner="unreal" Host="windows-x64" Reason="Qualified Windows stage and evidence layout" />
+    <NativeSource Include="../src/unreal/private/unreal_package_report_windows.cpp" Owner="unreal" Host="windows-x64" Reason="Qualified Windows stage and evidence layout" />
+    <NativeSource Include="../src/unreal/private/unreal_package_target_windows.cpp" Owner="unreal" Host="windows-x64" Reason="Qualified Windows stage and evidence layout" />
+    <NativeSource Include="../src/unreal/private/unreal_package_tools_windows.cpp" Owner="unreal" Host="windows-x64" Reason="Qualified Windows stage and evidence layout" />
     <NativeSource Include="../src/unreal/private/unreal.cpp" Owner="unreal" />
     <NativeSource Include="../src/unreal/private/unreal_reports.cpp" Owner="unreal" />
     <NativeSource Include="../src/unreal/private/unreal_build.cpp" Owner="unreal" />
@@ -388,6 +399,8 @@
     <NativeHeader Include="../src/engine_contracts/public/darkhephy/engine_contracts/engine.hpp" Owner="engine_contracts" Public="true" />
     <NativeHeader Include="../src/unreal/public/darkhephy/unreal/unreal_ugs.hpp" Owner="unreal" Public="true" />
     <NativeHeader Include="../src/unreal/public/darkhephy/unreal/unreal.hpp" Owner="unreal" Public="true" />
+    <NativeHeader Include="../src/unreal/private/unreal_build_evidence.hpp" Owner="unreal" />
+    <NativeHeader Include="../src/unreal/private/unreal_selected_package.hpp" Owner="unreal" Host="windows-x64" Reason="Qualified Windows stage and evidence layout" />
     <NativeHeader Include="../src/unreal/private/unreal_detail.hpp" Owner="unreal" />
     <NativeHeader Include="../src/unreal/public/darkhephy/unreal/unreal_environment.hpp" Owner="unreal" Public="true" />
     <NativeHeader Include="../src/unreal/public/darkhephy/unreal/unreal_package.hpp" Owner="unreal" Public="true" />
