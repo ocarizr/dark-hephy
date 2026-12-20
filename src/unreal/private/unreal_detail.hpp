@@ -28,6 +28,11 @@ engine::CompletedOperation compile(const UnrealTools &tools, const engine::Bound
 std::vector<std::filesystem::path> bundled_dotnet_hosts(const std::filesystem::path &root, HostTarget host);
 using platform::ProcessOutput;
 
+engine::Invocation editor_command(const UnrealTools &tools, const engine::LowerRequest &request, bool smoke);
+engine::CompletedOperation read_smoke_evidence(int exit_code, const std::filesystem::path &output);
+void prefix_uat_arguments(const UnrealTools &tools, const std::filesystem::path &saved,
+                          const std::filesystem::path &logs, std::vector<std::string> &args);
+
 void check_package_variant(const build::BuildSpecification &spec, const ResolvedPackageOptions &options);
 engine::CompletedOperation run_package_variant(const UnrealTools &tools, const ResolvedBuild &variant,
                                                const ResolvedPackageOptions &options, HostTarget host,

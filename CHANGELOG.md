@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.18
+
+### Changed
+
+- Separate Unreal tool commands from build receipts, ordinary package outputs, and strict package inventory and boot verification.
+
 ## 0.6.17
 
 ### Changed

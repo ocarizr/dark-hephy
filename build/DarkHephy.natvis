@@ -559,4 +559,20 @@
       <Item Name="HTTP Stores">publication.http_stores</Item>
     </Expand>
   </Type>
+  <Type Name="dh::unreal_detail::StageInventory">
+    <DisplayString>Strict package inventory</DisplayString>
+    <Expand>
+      <Item Name="Container">mode</Item>
+      <Item Name="Staged packages">packages</Item>
+      <Item Name="Staged files">files</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::unreal_detail::BuildReport">
+    <DisplayString>Unreal build {outcome}</DisplayString>
+    <Expand>
+      <Item Name="Native exit code">exit_code</Item>
+      <Item Name="Verified evidence">evidence</Item>
+      <Item Name="Diagnostic">error</Item>
+    </Expand>
+  </Type>
 </AutoVisualizer>
