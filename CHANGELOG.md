@@ -2,6 +2,11 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.10
+
+- Route all six CLI commands through Application use cases. Preserve command output, exit codes, and receipts.
+- Add isolated native command tests for validation, planning, authorization, execution handoff, and file writes.
+
 ## 0.6.9
 
 ### Changed

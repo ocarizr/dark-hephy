@@ -90,6 +90,20 @@
     <DisplayString>{provider}</DisplayString>
     <Expand><Item Name="Provider">provider</Item><Item Name="Capabilities">capabilities</Item></Expand>
   </Type>
+  <Type Name="dh::application::CheckReport">
+    <DisplayString>Definition valid</DisplayString>
+    <Expand>
+      <Item Name="Content policies">content_policies</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::application::WorkflowReport">
+    <DisplayString>{outcome}</DisplayString>
+    <Expand>
+      <Item Name="Plan">plan</Item>
+      <Item Name="Source evidence">source</Item>
+      <Item Name="Outcome">outcome</Item>
+    </Expand>
+  </Type>
   <Type Name="dh::ResolvedPlan">
     <DisplayString>{workflow_name} via {engine_resource.provider} on {build_host}</DisplayString>
     <Expand>

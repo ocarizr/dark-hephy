@@ -1,3 +1,4 @@
+#include "application.hpp"
 #include "cli_publication.hpp"
 #include "cli_secret.hpp"
 #include "dependency_inspection.hpp"
@@ -74,7 +75,6 @@ constexpr auto step_directory_prefix = "step-";
 constexpr auto ugs_resume_receipt = "DARKHEPHY_UGS_RESUME_RECEIPT";
 constexpr auto ugs_resume_sha256 = "DARKHEPHY_UGS_RESUME_SHA256";
 #endif
-constexpr dh::EngineAdapter adapters[]{dh::unreal_adapter};
 
 struct Options
 {
@@ -314,78 +314,6 @@ Options options(int argc, char **argv)
 
     o.file = fs::absolute(o.file);
     return o;
-}
-
-void init(const Options &o)
-{
-    if (fs::exists(o.file))
-    {
-        throw std::invalid_argument("Definition already exists");
-    }
-
-    auto project = o.project;
-    if (project.empty())
-    {
-        for (auto it = fs::recursive_directory_iterator(o.file.parent_path());
-             it != fs::recursive_directory_iterator(); ++it)
-        {
-            auto name = it->path().filename().string();
-            if (it->is_directory() && (name.starts_with(".") || name == "Saved" || name == "Intermediate" ||
-                                       name == "Plugins" || name == "out" || name == "Binaries"))
-            {
-                it.disable_recursion_pending();
-                continue;
-            }
-
-            if (it->is_regular_file() && it->path().extension() == dh::unreal_project_extension)
-            {
-                if (!project.empty())
-                {
-                    throw std::invalid_argument("Multiple projects; select " + option_usage(project_option));
-                }
-
-                project = it->path();
-            }
-        }
-    }
-
-    if (project.extension() != dh::unreal_project_extension || !fs::is_regular_file(project))
-    {
-        throw std::invalid_argument("Select an existing " + std::string(dh::unreal_project_extension) +
-                                    " with " + option_usage(project_option));
-    }
-
-    auto bytes = fs::relative(project, o.file.parent_path()).generic_u8string();
-    std::ostringstream quoted_path;
-    quoted_path << std::quoted(std::string(bytes.begin(), bytes.end()));
-    auto project_literal = quoted_path.str();
-    for (auto marker = project_literal.find("${"); marker != std::string::npos;
-         marker = project_literal.find("${", marker + 3))
-    {
-        project_literal.insert(marker, 1, '\\');
-    }
-
-    std::ostringstream definition;
-    definition << "format 2\nengine " << dh::unreal_provider << " { project = " << project_literal << " }\n";
-    auto data = definition.str();
-    dh::parse(data);
-#ifdef _WIN32
-    FILE *out = _wfopen(o.file.c_str(), L"wbx");
-#else
-    FILE *out = std::fopen(o.file.c_str(), "wbx");
-#endif
-    if (!out)
-    {
-        throw std::runtime_error("Cannot create definition");
-    }
-
-    auto count = std::fwrite(data.data(), 1, data.size(), out);
-    if (std::fclose(out) != 0 || count != data.size())
-    {
-        throw std::runtime_error("Incomplete definition write");
-    }
-
-    std::cout << o.file << '\n';
 }
 
 void print_scene(const dh::ResolvedScene &scene)
@@ -1369,21 +1297,16 @@ EnvironmentInspection inspect_workflow_environment(const Options &o, const Defin
 constexpr auto unsatisfied_dependencies = 3;
 constexpr auto restart_required_exit = 4;
 
-bool environment_unready(const EnvironmentPlan &environment)
-{
-    return environment.status == EnvironmentPlanStatus::Blocked ||
-           environment.status == EnvironmentPlanStatus::Unknown;
-}
+using application::environment_unready;
 
-int doctor_workflow(const ResolvedPlan &plan, const Destinations &destinations, bool json,
-                    const UnrealEngineLifecycle *engine, const source_control::Snapshot *source)
+void doctor_workflow(const ResolvedPlan &plan, const Destinations &destinations, bool json,
+                     const UnrealEngineLifecycle *engine, const source_control::Snapshot *source)
 {
     const auto &environment = plan.environment();
-    const auto status = environment_unready(environment) ? unsatisfied_dependencies : 0;
     if (json)
     {
         print_plan(plan, destinations, true, engine, source);
-        return status;
+        return;
     }
 
     if (engine)
@@ -1418,7 +1341,7 @@ int doctor_workflow(const ResolvedPlan &plan, const Destinations &destinations, 
             print_setup(environment, false);
         }
 
-        return status;
+        return;
     }
 
     if (!environment.reason.empty())
@@ -1448,8 +1371,6 @@ int doctor_workflow(const ResolvedPlan &plan, const Destinations &destinations, 
 
         std::cout << '\n';
     }
-
-    return status;
 }
 
 using platform::cancellation_requested;
@@ -2559,229 +2480,73 @@ std::optional<std::string> public_environment(std::string_view name)
     return platform::environment_value(name);
 }
 
-std::string read_ugs_config(const fs::path &path)
+using application::ExecutionMode;
+using application::Outcome;
+using application::WorkflowUse;
+
+struct ObservedEngine
 {
-    return platform::read_file(path, "Cannot open the UGS configuration");
-}
+    std::optional<UnrealEngineLifecycle> lifecycle;
 
-void ugs_config(const Options &o)
+    const auto *source() const
+    {
+        return supports_unreal_source_setup(current_host_target()) && lifecycle &&
+                       lifecycle->distribution == UnrealBuildDistribution::SourceBuilt
+                   ? &*lifecycle
+                   : nullptr;
+    }
+
+    const auto *report(bool explicit_engine) const
+    {
+        return lifecycle && (explicit_engine || lifecycle->distribution != UnrealBuildDistribution::Unknown)
+                   ? &*lifecycle
+                   : nullptr;
+    }
+};
+
+struct UnrealWorkflowObservations
 {
-    using namespace source_control;
-    const auto existing = o.config.empty() ? std::string{} : read_ugs_config(o.config);
-    const auto proposed =
-        configure_ugs_archive(existing, o.depot_project, o.editor_archive,
-                              o.modern ? UgsArchiveSyntax::Modern : UgsArchiveSyntax::Legacy);
-    if (o.out.empty())
-    {
-#ifdef _WIN32
-        if (_setmode(_fileno(stdout), _O_BINARY) == -1)
-        {
-            throw std::runtime_error("Cannot select binary output for the UGS configuration preview");
-        }
-#endif
-        std::cout << proposed;
-        return;
-    }
+    const Options &o;
+    const Definition &file;
+    WorkflowUse use;
+    HostTarget host;
+    ObservedEngine &observed_engine;
+    UnrealProjectSource project_source;
 
-    if (fs::is_regular_file(o.out) && read_ugs_config(o.out) == proposed)
-    {
-        return;
-    }
-
-    std::FILE *file = nullptr;
-#ifdef _WIN32
-    _wfopen_s(&file, o.out.c_str(), L"wbx");
-#else
-    file = std::fopen(o.out.c_str(), "wbx");
-#endif
-    if (!file)
-    {
-        throw std::runtime_error("Cannot create the proposed UGS configuration at a new path");
-    }
-
-    const auto written = std::fwrite(proposed.data(), 1, proposed.size(), file);
-    const auto closed = std::fclose(file);
-    if (written != proposed.size() || closed != 0)
-    {
-        throw std::runtime_error("Failed to write the proposed UGS configuration");
-    }
-}
-
-int dispatch(const Options &o)
-{
-    if (o.command == Command::UgsConfig)
-    {
-        ugs_config(o);
-        return 0;
-    }
-
-    if (o.command == Command::Init)
-    {
-        init(o);
-        return 0;
-    }
-
-    if (o.command == Command::Unknown)
-    {
-        throw std::invalid_argument("Unknown command. Run " + std::string(executable_name) + " " +
-                                    std::string(help_command.spelling));
-    }
-
-    std::ifstream stream(o.file, std::ios::binary);
-    if (!stream)
-    {
-        throw std::runtime_error("Cannot open " + o.file.string());
-    }
-
-    std::ostringstream source;
-    source << stream.rdbuf();
-    auto inputs = o.inputs;
-    inputs.environment = public_environment;
-    inputs.structural = o.command == Command::Check;
-    const auto file = dh::parse(source.str(), o.file, inputs);
-    if (file.engine.provider == unreal_provider)
-    {
-        for (const auto &[name, asset] : file.engine.scenes)
-        {
-            if (asset.source.token == SourceToken::StringTemplate ||
-                asset.source.token == SourceToken::VariableReference)
-            {
-                try
-                {
-                    require_unreal_game_map(asset.value);
-                }
-                catch (const std::runtime_error &error)
-                {
-                    throw std::invalid_argument(path_utf8(o.file) + ": " +
-                                                at_source(asset.source, error.what()));
-                }
-            }
-        }
-    }
-
-    const bool named_doctor = o.command == Command::Doctor && !o.name.empty();
-    OperatorProfile operator_profile(std::getenv(profile_environment));
-    constexpr auto host = dh::current_host_target();
-    if (o.command == Command::Check || (o.command == Command::Doctor && !named_doctor))
-    {
-        dh::validate_bindings(file, host, planning::policy);
-        if (o.command == Command::Check)
-        {
-            publication_destinations(o.file, file, operator_profile);
-        }
-
-        dh::resolve_adapter(adapters, file.engine.provider, file.engine.provider_source);
-        if (o.command == Command::Check)
-        {
-            std::cout << "Definition valid\n";
-            for (const auto &[name, pipeline] : file.pipelines)
-            {
-                size_t index = 0;
-                for (const auto &step : pipeline.steps)
-                {
-                    ++index;
-                    const auto &reference = step.package.content_policy;
-                    if (!reference)
-                    {
-                        continue;
-                    }
-
-                    std::cout << name << " package step " << index << ": ";
-                    if (const auto policy = dh::resolve_content_policy(file, reference))
-                    {
-                        print_content_policy(*policy, step.package.scenes.has_value(), false);
-                    }
-                    else
-                    {
-                        std::cout << "content_policy requires a runtime input";
-                    }
-
-                    std::cout << '\n';
-                }
-            }
-        }
-        else
-        {
-            const auto project = unreal_project(o, file.engine);
-            if (project.extension() != unreal_project_extension || !fs::is_regular_file(project))
-            {
-                throw std::runtime_error("Missing Unreal project: " + project.string());
-            }
-
-            const auto engine = inspect_unreal_engine(require_engine_root(o), host);
-            const auto project_source = inspect_unreal_project_source(project);
-            std::cout << "Project " << project << '\n';
-            print_engine_lifecycle(engine, false);
-            if (project_source.perforce)
-            {
-                print_project_source(*project_source.perforce, false);
-            }
-
-            return engine.metadata_blocker.empty() && engine.package_blocker.empty()
-                       ? 0
-                       : unsatisfied_dependencies;
-        }
-
-        return 0;
-    }
-
-    if (o.command == Command::Run)
-    {
-        dh::require_content_policy_execution_supported(file, o.name);
-    }
-
-    const auto selected = file.pipelines.find(o.name);
-    if (selected != file.pipelines.end() && !selected->second.steps.empty() &&
-        selected->second.steps.front().ugs_update)
-    {
-        const auto plan =
-            dh::plan(file, o.name, std::span(&unreal_adapter, 1), host, {.policy = planning::policy});
-        if (o.command == Command::Run)
-        {
-            return run_ugs_application(o, plan);
-        }
-
-        if (named_doctor)
-        {
-            return doctor_workflow(plan, {}, o.json, nullptr, nullptr);
-        }
-
-        print_plan(plan, {}, o.json, nullptr, nullptr);
-        return 0;
-    }
-
-    const auto adapter = workflow_adapter(o, file, host);
-    const auto project_source = inspect_unreal_project_source(unreal_project(o, file.engine));
-    const auto *source_report = project_source.perforce ? &*project_source.perforce : nullptr;
-    std::optional<UnrealEngineLifecycle> engine;
-    const auto pipeline = file.pipelines.find(o.name);
-    const bool ugs_requested =
+    decltype(file.pipelines)::const_iterator pipeline = file.pipelines.find(o.name);
+    bool ugs_requested =
         pipeline != file.pipelines.end() && std::ranges::any_of(pipeline->second.steps, [](const auto &step) {
             return step.operation == Operation::EditorBundle;
         });
-    const bool source_setup_requested = supports_unreal_source_setup(host) &&
-                                        pipeline != file.pipelines.end() && !pipeline->second.steps.empty() &&
-                                        pipeline->second.steps.front().operation == Operation::Setup;
-    // A preview can inspect target rules before the tools required to execute them exist.
-    const auto recipe = pipeline == file.pipelines.end() ? environment::engine_default_recipe
-                                                         : pipeline->second.selected_environment();
-    const bool inspect_source_recipe = supports_unreal_source_setup(host) && !engine_root(o).empty();
-    const auto source_recipe_engine = [&]() -> const UnrealEngineLifecycle * {
+    bool source_setup_requested = supports_unreal_source_setup(host) && pipeline != file.pipelines.end() &&
+                                  !pipeline->second.steps.empty() &&
+                                  pipeline->second.steps.front().operation == Operation::Setup;
+    std::string_view recipe = pipeline == file.pipelines.end() ? environment::engine_default_recipe
+                                                               : pipeline->second.selected_environment();
+    bool inspect_source_recipe = supports_unreal_source_setup(host) && !engine_root(o).empty();
+    std::optional<source_control::EditorSource> editor_source{};
+    QualifyBuildTarget discovery{};
+
+    const UnrealEngineLifecycle *source_recipe_engine()
+    {
         if (!inspect_source_recipe ||
             !environment::uses_engine_environment(environment_recipes(file), recipe))
         {
             return nullptr;
         }
 
-        if (!engine)
+        if (!observed_engine.lifecycle)
         {
-            engine = inspect_unreal_engine(require_engine_root(o), host);
+            observed_engine.lifecycle = inspect_unreal_engine(require_engine_root(o), host);
         }
 
-        return engine->distribution == UnrealBuildDistribution::SourceBuilt ? &*engine : nullptr;
-    };
-    std::optional<source_control::EditorSource> editor_source;
-    const auto verified_editor_source = [&]() -> const source_control::EditorSource & {
+        return observed_engine.lifecycle->distribution == UnrealBuildDistribution::SourceBuilt
+                   ? &*observed_engine.lifecycle
+                   : nullptr;
+    }
+
+    const source_control::EditorSource &verified_editor_source()
+    {
         if (!editor_source)
         {
             editor_source =
@@ -2789,23 +2554,25 @@ int dispatch(const Options &o)
         }
 
         return *editor_source;
-    };
-    QualifyBuildTarget discovery;
-    const auto qualify = [&](const build::BuildSpecification &spec, const ResolvedPackageOptions &package) {
+    }
+
+    std::string qualify(const build::BuildSpecification &spec, const ResolvedPackageOptions &package)
+    {
         if (!discovery)
         {
             discovery = unreal_build_target_resolver(
                 require_engine_root(o), unreal_project(o, file.engine), host,
                 source_setup_requested || ugs_requested ||
-                    (o.command != Command::Run && source_recipe_engine() != nullptr),
-                ugs_requested ? &engine : nullptr,
+                    (use != WorkflowUse::Run && source_recipe_engine() != nullptr),
+                ugs_requested ? &observed_engine.lifecycle : nullptr,
                 ugs_requested ? std::optional{verified_editor_source().engine} : std::nullopt);
         }
 
         return discovery(spec, package);
-    };
-    const InspectEnvironment inspect =
-        [&](const WorkflowEnvironment &selected) -> std::optional<EnvironmentInspection> {
+    }
+
+    void require_unambiguous_legacy_target(const WorkflowEnvironment &selected)
+    {
         const auto legacy_package = std::ranges::find_if(selected.steps, [](const auto &step) {
             return step.operation == Operation::Package && step.build && !step.build->target;
         });
@@ -2814,72 +2581,90 @@ int dispatch(const Options &o)
             const auto metadata =
                 discover_unreal_targets(require_engine_root(o), unreal_project(o, file.engine), selected.host,
                                         source_setup_requested || ugs_requested ||
-                                            (o.command != Command::Run && source_recipe_engine() != nullptr));
+                                            (use != WorkflowUse::Run && source_recipe_engine() != nullptr));
             const auto decision = metadata.qualify(legacy_package->build->specification);
             if (decision.eligibility == UnrealTargetEligibility::Ambiguous)
             {
                 throw std::invalid_argument("Unreal target ambiguous: " + decision.diagnostic);
             }
         }
+    }
 
+    std::optional<EnvironmentInspection> inspect_engine_environment(const WorkflowEnvironment &selected,
+                                                                    bool legacy)
+    {
+        const auto *source = source_recipe_engine();
+        const bool legacy_source_run =
+            use == WorkflowUse::Run && legacy && source && !matches_unreal_source_recipe(*source);
+        if (source && !source_setup_requested && !legacy_source_run)
+        {
+            return inspect_workflow_environment(o, file, selected, true, false, source);
+        }
+
+        if (!observed_engine.lifecycle)
+        {
+            observed_engine.lifecycle = inspect_unreal_engine(require_engine_root(o), host);
+        }
+
+        if (use != WorkflowUse::Run && !o.engine.empty() &&
+            !observed_engine.lifecycle->metadata_blocker.empty())
+        {
+            return EnvironmentInspection{.requirements = {},
+                                         .unresolved_recipe = observed_engine.lifecycle->metadata_blocker};
+        }
+
+        if (source_setup_requested &&
+            observed_engine.lifecycle->distribution == UnrealBuildDistribution::SourceBuilt)
+        {
+            auto preparation = inspect_unreal_source_setup(*observed_engine.lifecycle, host, selected.steps);
+            auto evidence =
+                inspect_workflow_environment(o, file, selected, true, !source, source, preparation.actions);
+            if (source)
+            {
+                evidence.checkout_blocker = std::move(preparation.blocker);
+            }
+            else
+            {
+                evidence.unresolved_recipe = std::move(preparation.blocker);
+            }
+
+            evidence.engine_setup = std::move(preparation.actions);
+            return evidence;
+        }
+
+        const auto blocker = source_operation_blocker(*observed_engine.lifecycle, selected.steps);
+        if (!blocker.empty())
+        {
+            return EnvironmentInspection{.requirements = {}, .unresolved_recipe = blocker};
+        }
+
+        return std::nullopt;
+    }
+
+    std::optional<EnvironmentInspection> inspect(const WorkflowEnvironment &selected)
+    {
+        require_unambiguous_legacy_target(selected);
         const bool qualified_build = has_qualified_build(selected.steps);
         const bool legacy =
             !qualified_build && !selected.setup && selected.recipe == environment::engine_default_recipe;
         if (!engine_root(o).empty() && !selected.capabilities.empty())
         {
-            const auto *source = source_recipe_engine();
-            const bool legacy_source_run =
-                o.command == Command::Run && legacy && source && !matches_unreal_source_recipe(*source);
-            if (source && !source_setup_requested && !legacy_source_run)
+            if (auto evidence = inspect_engine_environment(selected, legacy))
             {
-                return inspect_workflow_environment(o, file, selected, true, false, source);
-            }
-
-            if (!engine)
-            {
-                engine = inspect_unreal_engine(require_engine_root(o), host);
-            }
-
-            if (o.command != Command::Run && !o.engine.empty() && !engine->metadata_blocker.empty())
-            {
-                return EnvironmentInspection{.requirements = {},
-                                             .unresolved_recipe = engine->metadata_blocker};
-            }
-
-            if (source_setup_requested && engine->distribution == UnrealBuildDistribution::SourceBuilt)
-            {
-                auto preparation = inspect_unreal_source_setup(*engine, host, selected.steps);
-                auto evidence = inspect_workflow_environment(o, file, selected, true, !source, source,
-                                                             preparation.actions);
-                if (source)
-                {
-                    evidence.checkout_blocker = std::move(preparation.blocker);
-                }
-                else
-                {
-                    evidence.unresolved_recipe = std::move(preparation.blocker);
-                }
-
-                evidence.engine_setup = std::move(preparation.actions);
                 return evidence;
-            }
-
-            const auto blocker = source_operation_blocker(*engine, selected.steps);
-            if (!blocker.empty())
-            {
-                return EnvironmentInspection{.requirements = {}, .unresolved_recipe = blocker};
             }
         }
 
-        if (named_doctor)
+        if (use == WorkflowUse::Doctor)
         {
             return inspect_workflow_environment(
                 o, file, selected,
                 o.json || qualified_build ||
-                    (engine && engine->distribution == UnrealBuildDistribution::SourceBuilt));
+                    (observed_engine.lifecycle &&
+                     observed_engine.lifecycle->distribution == UnrealBuildDistribution::SourceBuilt));
         }
 
-        if (legacy && (o.command == Command::Run || engine_root(o).empty()))
+        if (legacy && (use == WorkflowUse::Run || engine_root(o).empty()))
         {
             return std::nullopt;
         }
@@ -2891,33 +2676,35 @@ int dispatch(const Options &o)
         }
 
         return evidence;
-    };
+    }
 
-    const auto package_naming = [&](const ResolvedBuild &build, std::span<const ContextInterpolation> parts) {
+    PackageNamingEvidence package_naming(const ResolvedBuild &build,
+                                         std::span<const ContextInterpolation> parts)
+    {
         const auto needs = [&](BuildContextVariable key) {
             return std::ranges::find(parts, key, &ContextInterpolation::key) != parts.end();
         };
         auto evidence = package_source_naming(project_source, needs(BuildContextVariable::Revision));
         if (needs(BuildContextVariable::EngineVersion) && !engine_root(o).empty())
         {
-            if (!engine)
+            if (!observed_engine.lifecycle)
             {
-                engine = inspect_unreal_engine(require_engine_root(o), host);
+                observed_engine.lifecycle = inspect_unreal_engine(require_engine_root(o), host);
             }
 
-            if (engine->version)
+            if (observed_engine.lifecycle->version)
             {
-                evidence.engine_version = environment::version_text(*engine->version);
+                evidence.engine_version = environment::version_text(*observed_engine.lifecycle->version);
             }
         }
 
         if (needs(BuildContextVariable::Target) && !build.target && !engine_root(o).empty())
         {
-            const auto discovery =
+            const auto targets =
                 discover_unreal_targets(require_engine_root(o), unreal_project(o, file.engine), host,
                                         source_setup_requested || ugs_requested ||
-                                            (o.command != Command::Run && source_recipe_engine() != nullptr));
-            const auto selected = discovery.qualify(build.specification);
+                                            (use != WorkflowUse::Run && source_recipe_engine() != nullptr));
+            const auto selected = targets.qualify(build.specification);
             if (selected.target)
             {
                 evidence.target = selected.target->name;
@@ -2925,93 +2712,153 @@ int dispatch(const Options &o)
         }
 
         return evidence;
-    };
+    }
+};
 
-    PlanningOptions planning{
-        .inspect = inspect,
-        .qualify_build = qualify,
+application::OutputWrite create_command_file(const fs::path &path, std::string_view bytes)
+{
+#ifdef _WIN32
+    auto *file = _wfopen(path.c_str(), L"wbx");
+#else
+    auto *file = std::fopen(path.c_str(), "wbx");
+#endif
+    if (!file)
+    {
+        return application::OutputWrite::CannotCreate;
+    }
+
+    const auto written = std::fwrite(bytes.data(), 1, bytes.size(), file);
+    const auto closed = std::fclose(file);
+    return written == bytes.size() && closed == 0 ? application::OutputWrite::Complete
+                                                  : application::OutputWrite::Incomplete;
+}
+
+void render_ugs_config(std::string_view bytes)
+{
+#ifdef _WIN32
+    if (_setmode(_fileno(stdout), _O_BINARY) == -1)
+    {
+        throw std::runtime_error("Cannot select binary output for the UGS configuration preview");
+    }
+#endif
+    std::cout << bytes;
+}
+
+std::string configure_archive(std::string_view existing, const application::UgsConfigRequest &request)
+{
+    using namespace source_control;
+    return configure_ugs_archive(existing, request.depot_project, request.editor_archive,
+                                 request.modern ? UgsArchiveSyntax::Modern : UgsArchiveSyntax::Legacy);
+}
+
+Outcome execution_outcome(int status);
+
+struct CommandServices
+{
+    const Options &o;
+    OperatorProfile operator_profile{std::getenv(profile_environment)};
+    ObservedEngine engine{};
+    std::optional<SourceSnapshot> source{};
+    Destinations destinations{};
+
+    application::WorkflowPlanning observe(const Definition &file, WorkflowUse use);
+    application::ProjectReport inspect_project(const Definition &file);
+    Outcome require_worker() const;
+    Outcome execute(const Definition &file, const ResolvedPlan &plan, ExecutionMode mode);
+};
+
+application::WorkflowPlanning CommandServices::observe(const Definition &file, WorkflowUse use)
+{
+    constexpr auto host = current_host_target();
+    auto adapter = workflow_adapter(o, file, host);
+    auto observed = std::make_shared<UnrealWorkflowObservations>(UnrealWorkflowObservations{
+        o,
+        file,
+        use,
+        host,
+        engine,
+        inspect_unreal_project_source(unreal_project(o, file.engine)),
+    });
+    source = observed->project_source.perforce;
+
+    PlanningOptions options{
+        .inspect = [observed](const auto &selected) { return observed->inspect(selected); },
+        .qualify_build = [observed](const auto &spec,
+                                    const auto &package) { return observed->qualify(spec, package); },
         .find_machine_installation =
-            [&](auto component, const auto &required) {
+            [this](auto component, const auto &required) {
                 const provisioning::MachineInstallPolicy no_policy;
                 const auto *profile = operator_profile.get();
                 return provisioning::preview_machine_install(component, required,
                                                              profile ? profile->machine_install : no_policy);
             },
-        .inspect_package_naming = package_naming,
-        .inspect_editor_source = [&] { return editor_source_stamp(verified_editor_source()); },
-        .policy = planning::policy};
-    if (named_doctor)
+        .inspect_package_naming = [observed](const auto &build,
+                                             auto parts) { return observed->package_naming(build, parts); },
+        .inspect_editor_source =
+            [observed] { return editor_source_stamp(observed->verified_editor_source()); }};
+    if (use != WorkflowUse::Doctor)
     {
-        planning.scope = PlanningScope::Workflow;
-    }
-    else
-    {
-        planning.find_preparation = preparation_preview(operator_profile);
+        options.find_preparation = preparation_preview(operator_profile);
     }
 
-    const auto plan = dh::plan(file, o.name, std::span(&adapter, 1), host, planning);
-    const bool source_required =
-        source_report && source_report->state != source_control::State::Verified &&
-        std::ranges::any_of(plan.steps(), [](const auto &step) {
-            return step.operation == Operation::Package && step.package.strict.value_or(false);
-        });
-    const auto *source_engine = supports_unreal_source_setup(host) && engine &&
-                                        engine->distribution == UnrealBuildDistribution::SourceBuilt
-                                    ? &*engine
-                                    : nullptr;
-    if (o.command == Command::Run)
+    return {std::move(adapter), std::move(options), source};
+}
+
+application::ProjectReport CommandServices::inspect_project(const Definition &file)
+{
+    const auto project = unreal_project(o, file.engine);
+    if (project.extension() != unreal_project_extension || !fs::is_regular_file(project))
     {
-        if (source_required)
-        {
-            throw std::runtime_error(source_report->diagnostic);
-        }
+        throw std::runtime_error("Missing Unreal project: " + project.string());
+    }
 
-        if (o.managed_setup_only || !plan.environment().machine_installs.empty())
-        {
-            return run_machine_setup(o, file, plan, operator_profile, source_engine);
-        }
+    engine.lifecycle = inspect_unreal_engine(require_engine_root(o), current_host_target());
+    const auto project_source = inspect_unreal_project_source(project);
+    const auto blocked =
+        !engine.lifecycle->metadata_blocker.empty() || !engine.lifecycle->package_blocker.empty();
+    return {project, project_source.perforce, blocked ? Outcome::Blocked : Outcome::Complete};
+}
 
-        if (source_engine)
-        {
-            require_machine_recovery_clear();
-        }
-
-        if (source_engine && provisioning::has_machine_install_authority())
+Outcome CommandServices::require_worker() const
+{
+    if (engine.source())
+    {
+        require_machine_recovery_clear();
+        if (provisioning::has_machine_install_authority())
         {
             std::cerr << "Run Unreal source workflows from a standard worker. "
                          "Use --managed-setup-only for the administrator phase.\n";
-            return unsatisfied_dependencies;
+            return Outcome::Blocked;
         }
     }
 
-    const auto *report =
-        engine && (!o.engine.empty() || engine->distribution != UnrealBuildDistribution::Unknown) ? &*engine
-                                                                                                  : nullptr;
-    const auto destinations =
-        named_doctor && file.edition == DefinitionEdition::Format1
-            ? Destinations{}
-            : publication_destinations(o.file, file, operator_profile, &plan, o.command == Command::Run);
-    if (named_doctor)
+    return Outcome::Complete;
+}
+
+Outcome CommandServices::execute(const Definition &file, const ResolvedPlan &plan, ExecutionMode mode)
+{
+    if (mode == ExecutionMode::IndependentArchive)
     {
-        const auto result = doctor_workflow(plan, destinations, o.json, report, source_report);
-        return source_required ? unsatisfied_dependencies : result;
+        return execution_outcome(run_ugs_application(o, plan));
     }
 
-    if (o.command == Command::Plan)
+    if (mode == ExecutionMode::ManagedSetup)
     {
-        print_plan(plan, destinations, o.json, report, source_report);
-        return environment_unready(plan.environment()) || source_required ? unsatisfied_dependencies : 0;
+        return execution_outcome(run_machine_setup(o, file, plan, operator_profile, engine.source()));
     }
 
     watch_cancellation();
-    if (source_report)
+    if (source)
     {
-        print_project_source(*source_report, false);
+        print_project_source(*source, false);
     }
 
-    return run(o, file, plan, destinations, operator_profile, source_engine);
+    return execution_outcome(run(o, file, plan, destinations, operator_profile, engine.source()));
 }
+
 } // namespace dh::cli
+
+#include "cli_command_adapters.hpp"
 
 #ifdef _WIN32
 int wmain(int argc, wchar_t **wide_argv)

@@ -82,6 +82,22 @@ verification spanning the planned machine requirements before recovery can compl
 the token checks, payload pinning, installer process and durable boot journal. Portable handoff rules
 consume observations and report typed installer outcomes back to CLI rendering.
 
+## APP-02 ownership
+
+[Application](../src/application.hpp) owns the entry points for init, check, doctor, plan, run and
+UGS config. It binds definitions through Language and resolves selected workflows through Workflow.
+Typed reports carry check results, project and source observations, workflow plans and readiness
+outcomes. Workflow entry points receive adapter descriptors, observation callbacks and publication
+authorization through ports. Init and UGS config share an exclusive-write result contract, and
+UGS config delegates syntax changes to the existing source adapter.
+
+[CLI composition](../src/cli_command_adapters.hpp) binds the production ports to the observers and
+runtime adapters in the existing [entry translation unit](../src/main.cpp). It retains engine
+lifecycle facts for existing rendering. The execution boundary
+distinguishes independent archive workflows, managed setup and ordinary execution. Existing
+execution handles step sequencing, cancellation and receipts until APP-03. APP-04 owns final
+composition and presentation cleanup. Application tests substitute fakes at these boundaries.
+
 ## Target matrix
 
 An arrow goes from the consumer to its direct dependency. Each row lists the allowed internal dependencies exhaustively, including link-only edges. An owner may export contracts separately from implementation with the same ownership. A dependency marked “contracts” grants only that surface. Self-dependencies within a library are implicit. Standard library and approved external dependencies are outside this internal matrix and subject to the platform and visibility rules below.

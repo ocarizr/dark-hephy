@@ -82,58 +82,6 @@ bool same_component(const fs::path &left, const fs::path &right)
 #endif
 }
 
-bool reserved_device(std::string_view component)
-{
-    auto stem = std::string(component.substr(0, component.find('.')));
-    while (stem.ends_with(' '))
-    {
-        stem.pop_back();
-    }
-
-    for (auto &c : stem)
-    {
-        if (c >= 'a' && c <= 'z')
-        {
-            c = static_cast<char>(c - 'a' + 'A');
-        }
-    }
-
-    if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" || stem == "CONIN$" ||
-        stem == "CONOUT$")
-    {
-        return true;
-    }
-
-    if (!stem.starts_with("COM") && !stem.starts_with("LPT"))
-    {
-        return false;
-    }
-
-    const auto suffix = std::string_view(stem).substr(3);
-    return (suffix.size() == 1 && suffix.front() >= '0' && suffix.front() <= '9') || suffix == "\xc2\xb9" ||
-           suffix == "\xc2\xb2" || suffix == "\xc2\xb3";
-}
-
-void require_component(std::string_view name)
-{
-    if (name.empty() || name == "." || name == ".." || name.ends_with('.') || name.ends_with(' ') ||
-        name.find_first_of("<>:\"/\\|?*") != std::string_view::npos ||
-        std::ranges::any_of(name, [](unsigned char c) { return c < 32 || c == 127; }) ||
-        reserved_device(name))
-    {
-        throw std::invalid_argument("Unsafe artifact path component: " + std::string(name));
-    }
-
-#ifdef _WIN32
-    if (name.size() > static_cast<size_t>(std::numeric_limits<int>::max()) ||
-        !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name.data(), static_cast<int>(name.size()),
-                             nullptr, 0))
-    {
-        throw std::invalid_argument("Invalid UTF-8 artifact path");
-    }
-#endif
-}
-
 enum class PathKind
 {
     Missing,
@@ -207,7 +155,7 @@ void check_directories(const fs::path &path, bool must_exist)
     auto current = path.root_path();
     for (const auto &component : path.relative_path())
     {
-        require_component(utf8(component));
+        validate_path_component(utf8(component));
         current /= component;
         // GetFileAttributes does not handle bare UNC share roots.
         if (is_share_root(current))
@@ -247,7 +195,7 @@ class DirectoryPins
             auto current = root.root_path();
             for (const auto &component : root.relative_path())
             {
-                require_component(utf8(component));
+                validate_path_component(utf8(component));
                 current /= component;
                 if (create && !is_share_root(current) && inspect_path(current) == PathKind::Missing)
                 {
@@ -529,7 +477,7 @@ void validate_files(const FileInventory &files)
         {
             const auto slash = rest.find('/');
             const auto component = rest.substr(0, slash);
-            require_component(component);
+            validate_path_component(component);
             prefix /= from_utf8(component);
             const bool file = slash == std::string_view::npos;
             const auto [entry, fresh] = entries.emplace(prefix, file);
@@ -1651,7 +1599,7 @@ fs::path authorize_destination(const fs::path &base, const fs::path &root, std::
 
     for (const auto &component : path.relative_path())
     {
-        require_component(utf8(component));
+        validate_path_component(utf8(component));
     }
 
     const auto destination = (base / path).make_preferred();
@@ -1679,11 +1627,6 @@ fs::path resolve_destination(const fs::path &base, const fs::path &root, std::st
     }
 
     return resolved;
-}
-
-void validate_path_component(std::string_view component)
-{
-    require_component(component);
 }
 
 #ifdef _WIN32
@@ -1751,38 +1694,6 @@ std::string_view source_provider_name(SourceProvider provider)
     }
 
     throw std::invalid_argument("Invalid artifact source provider");
-}
-
-void validate_logical_name(std::string_view name)
-{
-    try
-    {
-        require_component(name);
-    }
-    catch (const std::invalid_argument &)
-    {
-        throw std::invalid_argument("Unsafe artifact name: expected a single portable filename stem");
-    }
-
-    if (invalid_utf8(name))
-    {
-        throw std::invalid_argument("Invalid UTF-8 in artifact name");
-    }
-
-    // UTF-8 encodes C1 control characters as C2 80 through C2 9F.
-    for (size_t byte = name.find('\xc2'); byte != name.npos; byte = name.find('\xc2', byte + 1))
-    {
-        const auto next = static_cast<unsigned char>(name[byte + 1]);
-        if (next >= 0x80 && next <= 0x9f)
-        {
-            throw std::invalid_argument("Control character in artifact name");
-        }
-    }
-
-    if (name.find("${") != name.npos)
-    {
-        throw std::invalid_argument("Unresolved interpolation in artifact name");
-    }
 }
 
 void validate_manifest(const Manifest &manifest)
@@ -2033,12 +1944,6 @@ void VerifiedProduct::verify_content_report(const std::function<void()> &checkpo
     }
 }
 
-std::string zip_filename(std::string_view stem)
-{
-    validate_logical_name(stem);
-    return std::string(stem) + ".zip";
-}
-
 FileEvidence verify_zip(const fs::path &path, const FileInventory &inventory,
                         const std::function<void()> &checkpoint)
 {
@@ -2046,7 +1951,7 @@ FileEvidence verify_zip(const fs::path &path, const FileInventory &inventory,
     validate_files(inventory);
     check_zip_name_lengths(inventory);
     const auto absolute = fs::absolute(path).make_preferred();
-    require_component(utf8(absolute.filename()));
+    validate_path_component(utf8(absolute.filename()));
     const DirectoryPins pins(absolute.parent_path(), false);
     const File file(absolute, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING);
     return read_zip(file, absolute, inventory, checkpoint);
@@ -2071,7 +1976,7 @@ ZipExport verify_zip_export(const fs::path &path, const Manifest &manifest, cons
     const auto identity = content_identity(manifest);
     check_zip_name_lengths(manifest.files);
     const auto absolute = fs::absolute(path).make_preferred();
-    require_component(utf8(absolute.filename()));
+    validate_path_component(utf8(absolute.filename()));
     const DirectoryPins pins(absolute.parent_path(), false);
     const File file(absolute, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING);
     if (read_zip(file, absolute, manifest.files, checkpoint) != expected)

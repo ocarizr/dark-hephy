@@ -184,6 +184,7 @@
     "src/content_policy.hpp": "content_policy",
     "src/content_policy_definition.hpp": "content_policy",
     "src/artifact_products.cpp": "artifacts",
+    "src/artifact_names.cpp": "artifacts",
     "src/artifacts.cpp": "artifacts",
     "src/artifacts.hpp": "artifacts",
     "src/artifact_options.hpp": "artifacts",
@@ -216,6 +217,10 @@
     "src/workflow_detail.hpp": "workflow",
     "src/workflow.cpp": "workflow",
     "src/workflow.hpp": "workflow",
+    "src/application.cpp": "application",
+    "src/application.hpp": "application",
+    "src/application_files.cpp": "application",
+    "src/cli_command_adapters.hpp": "cli",
     "src/main.cpp": "cli",
     "src/cli_publication.hpp": "cli",
     "src/cli_secret.hpp": "cli",
@@ -251,6 +256,7 @@
     "workflow": "workflow"
   },
   "legacy_public": [
+    "src/application.hpp",
     "src/definition.hpp",
     "src/host_target.hpp",
     "src/version.hpp",
@@ -280,6 +286,7 @@
     "src/artifact_products.hpp"
   ],
   "test_subjects": {
+    "application_test": "application",
     "artifact_archive_delivery_test": "artifacts",
     "artifact_directory_test": "artifacts",
     "artifact_product_test": "artifacts",
