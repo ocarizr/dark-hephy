@@ -1,7 +1,7 @@
 #pragma once
 
 #include "darkhephy/unreal/unreal_targets.hpp"
-#include <map>
+#include <darkhephy/models/json_fields.hpp>
 #include <optional>
 #include <set>
 #include <string_view>
@@ -40,8 +40,8 @@ std::optional<TargetRules> target_rules(std::string_view text, std::string_view 
 std::vector<InstalledVariant> installed_variants(std::string_view ini, std::string_view platform);
 bool has_installed_override(std::string_view ini);
 
-using Fields = std::map<std::string_view, std::string_view, std::less<>>;
-Fields json_fields(std::string_view text);
-std::vector<Fields> json_objects(std::string_view text);
+using json::Fields;
+using json::json_fields;
+using json::json_objects;
 std::optional<std::string_view> json_string(const Fields &fields, std::string_view key);
 } // namespace dh::unreal_target_metadata

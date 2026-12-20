@@ -1,4 +1,5 @@
 #include "darkhephy/application/publication_planning.hpp"
+#include "darkhephy/perforce/perforce_source.hpp"
 #include "darkhephy/unreal/unreal_environment.hpp"
 #include "workflow_observations.hpp"
 #include "workflow_runtime.hpp"
@@ -118,6 +119,7 @@ struct CommandServices
     OperatorProfile operator_profile{std::getenv(profile_environment)};
     ObservedEngine engine{};
     std::optional<SourceSnapshot> source{};
+    std::optional<source_control::GitWorkspace> git_workspace{};
     Destinations destinations{};
 
     application::WorkflowPlanning observe(const Definition &file, WorkflowUse use);
@@ -130,6 +132,7 @@ application::WorkflowPlanning CommandServices::observe(const Definition &file, W
 {
     auto planning = observe_unreal_workflow(o, file, use, engine, operator_profile);
     source = planning.source;
+    git_workspace = planning.git_workspace;
     return planning;
 }
 
@@ -141,11 +144,14 @@ application::ProjectReport CommandServices::inspect_project(const Definition &fi
         throw std::runtime_error("Missing Unreal project: " + project.string());
     }
 
-    engine.lifecycle = inspect_unreal_engine(require_engine_root(o), current_host_target());
-    const auto project_source = inspect_unreal_project_source(project);
+    engine.lifecycle =
+        inspect_unreal_engine(require_engine_root(o), current_host_target(), o.providers.engine_source);
+    const auto project_source =
+        o.providers.project_source({project, source_control::ProjectInspection::Workspace});
     const auto blocked =
         !engine.lifecycle->metadata_blocker.empty() || !engine.lifecycle->package_blocker.empty();
-    return {project, project_source.perforce, blocked ? Outcome::Blocked : Outcome::Complete};
+    return {project, project_source.perforce, blocked ? Outcome::Blocked : Outcome::Complete,
+            project_source.workspace};
 }
 
 Outcome CommandServices::require_worker() const
@@ -181,7 +187,9 @@ Outcome CommandServices::execute(const Definition &file, const ResolvedPlan &pla
         o.report.source(*source);
     }
 
-    return run(o, file, plan, destinations, operator_profile, engine.source());
+    auto request = o;
+    request.git_workspace = git_workspace;
+    return run(request, file, plan, destinations, operator_profile, engine.source());
 }
 
 namespace

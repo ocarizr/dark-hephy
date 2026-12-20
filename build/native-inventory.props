@@ -78,8 +78,42 @@
     <NativeGuid_workflow>{670D0A84-F70C-4538-8279-7BE71EB83202}</NativeGuid_workflow>
     <NativeKind_workflow_test>DynamicLibrary</NativeKind_workflow_test>
     <NativeGuid_workflow_test>{670D0A84-F70C-4538-8279-7BE71EB83205}</NativeGuid_workflow_test>
+    <NativeKind_git>StaticLibrary</NativeKind_git>
+    <NativeGuid_git>{A06F0A09-AA21-4B99-A06F-75EC33C1B817}</NativeGuid_git>
+    <NativeKind_perforce>StaticLibrary</NativeKind_perforce>
+    <NativeGuid_perforce>{F79339B8-DA14-4706-AF18-7B07B7657923}</NativeGuid_perforce>
+    <NativeKind_git_test>DynamicLibrary</NativeKind_git_test>
+    <NativeGuid_git_test>{E06AA398-C475-438D-9E51-18C4C37DA73E}</NativeGuid_git_test>
+    <NativeKind_perforce_test>DynamicLibrary</NativeKind_perforce_test>
+    <NativeGuid_perforce_test>{53D26F62-58B1-414E-B0CF-4C577BF620A1}</NativeGuid_perforce_test>
   </PropertyGroup>
   <ItemGroup>
+    <NativeHeader Include="../src/platform_contracts/public/darkhephy/platform_contracts/bounded_metadata.hpp" Owner="platform_contracts" Public="true" />
+    <NativeHeader Include="../src/unreal/private/unreal_package_product.hpp" Owner="unreal" Host="windows-x64" Reason="Windows packaging and receipt contracts" />
+    <NativeTarget Include="git" Kind="$(NativeKind_git)" Guid="$(NativeGuid_git)" />
+    <NativeTarget Include="perforce" Kind="$(NativeKind_perforce)" Guid="$(NativeGuid_perforce)" />
+    <NativeTarget Include="git_test" Kind="$(NativeKind_git_test)" Guid="$(NativeGuid_git_test)" Host="windows-x64" Reason="Visual Studio native adapter tests" />
+    <NativeTarget Include="perforce_test" Kind="$(NativeKind_perforce_test)" Guid="$(NativeGuid_perforce_test)" Host="windows-x64" Reason="Visual Studio native adapter tests" />
+    <NativeSource Include="../src/git/private/git_metadata.cpp" Owner="git" />
+    <NativeHeader Include="../src/git/private/git_metadata.hpp" Owner="git" />
+    <NativeSource Include="../src/git/private/git_workspace.cpp" Owner="git" />
+    <NativeHeader Include="../src/git/public/darkhephy/git/git_source.hpp" Owner="git" Public="true" />
+    <NativeSource Include="../tests/git_test/private/git_test.cpp" Owner="git_test" />
+    <NativeSource Include="../src/perforce/private/perforce_archive.cpp" Owner="perforce" />
+    <NativeSource Include="../src/perforce/private/perforce_archive_windows.cpp" Owner="perforce" Host="windows-x64" Reason="Uses Windows source and publication effects" />
+    <NativeSource Include="../src/perforce/private/perforce_client.cpp" Owner="perforce" />
+    <NativeSource Include="../src/perforce/private/perforce_client_windows.cpp" Owner="perforce" Host="windows-x64" Reason="Uses Windows source and publication effects" />
+    <NativeHeader Include="../src/perforce/private/perforce_detail.hpp" Owner="perforce" Host="windows-x64" Reason="Windows Perforce process and filesystem effects" />
+    <NativeHeader Include="../src/perforce/private/perforce_binding.hpp" Owner="perforce" />
+    <NativeSource Include="../src/perforce/private/perforce_posix.cpp" Owner="perforce" Host="posix" Reason="Reports unsupported Perforce operations" />
+    <NativeSource Include="../src/perforce/private/perforce_import_windows.cpp" Owner="perforce" Host="windows-x64" Reason="Uses Windows source and publication effects" />
+    <NativeSource Include="../src/perforce/private/perforce_snapshot.cpp" Owner="perforce" />
+    <NativeSource Include="../src/perforce/private/perforce_snapshot_windows.cpp" Owner="perforce" Host="windows-x64" Reason="Uses Windows source and publication effects" />
+    <NativeSource Include="../src/perforce/private/ugs_config.cpp" Owner="perforce" />
+    <NativeHeader Include="../src/perforce/public/darkhephy/perforce/perforce_source.hpp" Owner="perforce" Public="true" />
+    <NativeSource Include="../tests/perforce_test/private/perforce_test.cpp" Owner="perforce_test" />
+    <NativeHeader Include="../src/models/public/darkhephy/models/json_fields.hpp" Owner="models" Public="true" />
+    <NativeHeader Include="../src/source_evidence/public/darkhephy/source_evidence/source_query.hpp" Owner="source_evidence" Public="true" />
     <NativeTarget Include="platform_services" Kind="$(NativeKind_platform_services)" Guid="$(NativeGuid_platform_services)" />
     <NativeTarget Include="platform_fixture" Kind="$(NativeKind_platform_fixture)" Guid="$(NativeGuid_platform_fixture)" />
     <NativeTarget Include="platform_services_test" Kind="$(NativeKind_platform_services_test)" Guid="$(NativeGuid_platform_services_test)" Host="windows-x64" Reason="Visual Studio native unit tests" />
@@ -266,9 +300,9 @@
     <NativeHeader Include="../tests/provisioning_test/private/provisioning_worker_support.hpp" Owner="provisioning_test" />
     <NativeHeader Include="../tests/provisioning_test/private/provisioning_managed_support.hpp" Owner="provisioning_test" />
     <NativeSource Include="../tests/provisioning_worker_fixture/private/provisioning_worker_fixture.cpp" Owner="provisioning_worker_fixture" />
-    <NativeSource Include="../src/unreal/private/perforce_source.cpp" Owner="unreal" />
     <NativeSource Include="../src/unreal/private/unreal_operations.cpp" Owner="unreal" />
     <NativeSource Include="../src/unreal/private/unreal.cpp" Owner="unreal" />
+    <NativeSource Include="../src/unreal/private/unreal_reports.cpp" Owner="unreal" />
     <NativeSource Include="../src/unreal/private/unreal_build.cpp" Owner="unreal" />
     <NativeSource Include="../src/unreal/private/unreal_editor_bundle_windows.cpp" Owner="unreal" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
     <NativeSource Include="../src/unreal/private/unreal_environment.cpp" Owner="unreal" />
@@ -337,7 +371,6 @@
     <NativeHeader Include="../src/provisioning/public/darkhephy/provisioning/provisioning.hpp" Owner="provisioning" Public="true" />
     <NativeHeader Include="../src/provisioning/private/provisioning_detail.hpp" Owner="provisioning" />
     <NativeHeader Include="../src/provisioning/public/darkhephy/provisioning/provisioning_types.hpp" Owner="provisioning" Public="true" />
-    <NativeHeader Include="../src/unreal/public/darkhephy/unreal/perforce_source.hpp" Owner="unreal" Public="true" />
     <NativeHeader Include="../src/models/public/darkhephy/models/host_target.hpp" Owner="models" Public="true" />
     <NativeHeader Include="../src/build_specification/public/darkhephy/build_specification/build.hpp" Owner="build_specification" Public="true" />
     <NativeHeader Include="../src/content_policy/public/darkhephy/content_policy/contracts/policy.hpp" Owner="content_policy" Public="true" />
@@ -357,6 +390,20 @@
     <NativeHeader Include="../src/workflow/public/darkhephy/workflow/workflow.hpp" Owner="workflow" Public="true" />
   </ItemGroup>
   <ItemGroup>
+    <NativeEdge Include="models.vcxproj" Owner="git" Project="$(NativeGuid_models)" />
+    <NativeEdge Include="source_evidence.vcxproj" Owner="git" Project="$(NativeGuid_source_evidence)" />
+    <NativeEdge Include="platform_contracts.vcxproj" Owner="git" Project="$(NativeGuid_platform_contracts)" />
+    <NativeEdge Include="models.vcxproj" Owner="perforce" Project="$(NativeGuid_models)" />
+    <NativeEdge Include="source_evidence.vcxproj" Owner="perforce" Project="$(NativeGuid_source_evidence)" />
+    <NativeEdge Include="platform_contracts.vcxproj" Owner="perforce" Project="$(NativeGuid_platform_contracts)" />
+    <NativeEdge Include="artifacts.vcxproj" Owner="perforce" Project="$(NativeGuid_artifacts)" />
+    <NativeEdge Include="git.vcxproj" Owner="darkhephy" Project="$(NativeGuid_git)" />
+    <NativeEdge Include="perforce.vcxproj" Owner="darkhephy" Project="$(NativeGuid_perforce)" />
+    <NativeEdge Include="perforce.vcxproj" Owner="unreal_test" Project="$(NativeGuid_perforce)" />
+    <NativeEdge Include="git.vcxproj" Owner="git_test" Project="$(NativeGuid_git)" />
+    <NativeEdge Include="platform_services.vcxproj" Owner="git_test" Project="$(NativeGuid_platform_services)" />
+    <NativeEdge Include="perforce.vcxproj" Owner="perforce_test" Project="$(NativeGuid_perforce)" />
+    <NativeEdge Include="platform_services.vcxproj" Owner="perforce_test" Project="$(NativeGuid_platform_services)" />
     <NativeEdge Include="unreal.vcxproj" Owner="directory_test" Project="$(NativeGuid_unreal)" />
     <NativeEdge Include="workflow.vcxproj" Owner="directory_test" Project="$(NativeGuid_workflow)" />
     <NativeEdge Include="language.vcxproj" Owner="directory_test" Project="$(NativeGuid_language)" />

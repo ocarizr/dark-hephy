@@ -16,7 +16,7 @@ using windows::own_handle;
 
 std::wstring child_environment(const ProcessContext &context)
 {
-    if (context.environment.empty())
+    if (context.environment.empty() && context.inherit_environment)
     {
         return {};
     }
@@ -29,7 +29,7 @@ std::wstring child_environment(const ProcessContext &context)
     }
 
     std::vector<std::wstring> entries;
-    for (const auto *entry = inherited.get(); *entry;)
+    for (const auto *entry = inherited.get(); context.inherit_environment && *entry;)
     {
         const std::wstring_view value(entry);
         entries.emplace_back(value);
@@ -55,6 +55,11 @@ std::wstring child_environment(const ProcessContext &context)
     {
         block += entry;
         block += L'\0';
+    }
+
+    if (block.empty())
+    {
+        block.push_back(L'\0');
     }
 
     return block;

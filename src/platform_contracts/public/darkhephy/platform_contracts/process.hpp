@@ -15,6 +15,7 @@ struct ProcessContext
 {
     std::map<std::string, std::filesystem::path, std::less<>> environment;
     std::function<bool()> cancelled;
+    bool inherit_environment = true;
 };
 
 enum class ProcessOutput

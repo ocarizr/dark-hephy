@@ -25,6 +25,7 @@ std::string utf8(const fs::path &path)
 {
     return dh::path_utf8(path);
 }
+
 } // namespace dh::unreal_detail
 
 namespace
@@ -62,13 +63,13 @@ using unreal_detail::launch;
 using unreal_detail::utf8;
 
 #ifndef _WIN32
-EngineAdapter unreal_package_adapter(const fs::path &, HostTarget)
+EngineAdapter unreal_package_adapter(const fs::path &, HostTarget, source_control::InspectEngine)
 {
     return unreal_adapter;
 }
 
 engine::CompletedOperation unreal_detail::package_selected(
-    const fs::path &, HostTarget, const ResolvedBuild &, const ResolvedPackageOptions &, const fs::path &,
+    const UnrealTools &, HostTarget, const ResolvedBuild &, const ResolvedPackageOptions &, const fs::path &,
     const fs::path &, std::optional<artifacts::VerifiedProduct> *, const UnrealProcessContext &)
 {
     throw std::invalid_argument("Unreal selected packaging requires a qualified installation and mode");
@@ -414,10 +415,12 @@ engine::CompletedOperation package_variant(const UnrealTools &tools, const Resol
 QualifyBuildTarget unreal_build_target_resolver(fs::path root, fs::path project, HostTarget host,
                                                 bool source_setup,
                                                 std::optional<UnrealEngineLifecycle> *inspected_engine,
-                                                std::optional<source_control::EngineImport> verified_import)
+                                                std::optional<source_control::EngineImport> verified_import,
+                                                source_control::InspectEngine inspect_source)
 {
     return [root = std::move(root), project = std::move(project), host, source_setup, inspected_engine,
-            verified_import = std::move(verified_import), discovery = std::optional<UnrealTargetDiscovery>{}](
+            verified_import = std::move(verified_import), inspect_source,
+            discovery = std::optional<UnrealTargetDiscovery>{}](
                const build::BuildSpecification &spec, const ResolvedPackageOptions &package) mutable {
         if (spec.operation == build::BuildOperation::Package)
         {
@@ -426,8 +429,9 @@ QualifyBuildTarget unreal_build_target_resolver(fs::path root, fs::path project,
 
         if (!discovery)
         {
-            discovery = discover_unreal_targets(root, project, host, source_setup,
-                                                verified_import ? &*verified_import : nullptr);
+            discovery =
+                discover_unreal_targets(root, project, host, source_setup,
+                                        verified_import ? &*verified_import : nullptr, inspect_source);
             if (inspected_engine)
             {
                 *inspected_engine = discovery->engine;

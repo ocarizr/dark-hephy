@@ -298,93 +298,6 @@ void check_installed_overrides(const fs::path &root, const NativePlatform &platf
     }
 }
 
-std::string read_line(const fs::path &path)
-{
-    std::ifstream input(path, std::ios::binary);
-    std::string line;
-    std::getline(input, line);
-    if (line.ends_with('\r'))
-    {
-        line.pop_back();
-    }
-
-    return line;
-}
-
-bool is_git_object_id(std::string_view text)
-{
-    constexpr auto hex = "0123456789abcdef"sv;
-    return (text.size() == 40 || text.size() == 64) && text.find_first_not_of(hex) == text.npos &&
-           text.find_first_not_of('0') != text.npos;
-}
-
-std::optional<std::string> git_head_revision(const fs::path &root)
-{
-    auto git = root / ".git";
-    constexpr auto gitdir = "gitdir: "sv;
-    constexpr auto ref = "ref: "sv;
-    if (fs::is_regular_file(git))
-    {
-        const auto link = read_line(git);
-        if (!link.starts_with(gitdir) || link.size() == gitdir.size())
-        {
-            return {};
-        }
-
-        git = root / from_utf8(std::string_view(link).substr(gitdir.size()));
-    }
-
-    const auto head = read_line(git / "HEAD");
-    if (is_git_object_id(head))
-    {
-        return head;
-    }
-
-    if (!head.starts_with("ref: refs/") || head.find_first_of("\\: \t", ref.size()) != head.npos)
-    {
-        return {};
-    }
-
-    const auto name = std::string_view(head).substr(ref.size());
-    const auto relative = from_utf8(name);
-    if (std::ranges::find(relative, fs::path("..")) != relative.end())
-    {
-        return {};
-    }
-
-    const auto common_link = read_line(git / "commondir");
-    const auto common = common_link.empty() ? git : git / from_utf8(common_link);
-    const auto loose = read_line(common / relative);
-    if (is_git_object_id(loose))
-    {
-        return loose;
-    }
-
-    if (fs::exists(common / relative))
-    {
-        return {};
-    }
-
-    std::optional<std::string> revision;
-    std::ifstream packed(common / "packed-refs");
-    for (std::string line; std::getline(packed, line);)
-    {
-        std::istringstream row(line);
-        std::string hash, entry;
-        if (row >> hash >> entry && entry == name)
-        {
-            if (revision || !is_git_object_id(hash))
-            {
-                return {};
-            }
-
-            revision = hash;
-        }
-    }
-
-    return revision;
-}
-
 std::optional<unsigned> version_component(const metadata::Fields &fields, std::string_view name)
 {
     const auto component = fields.find(std::string(name));
@@ -418,11 +331,8 @@ std::string missing_tools(const std::vector<std::string> &missing)
     return result;
 }
 
-UnrealEngineLifecycle inspect_lifecycle(const fs::path &root, HostTarget host, const NativePlatform &platform,
-                                        const source_control::EngineImport *verified_import = nullptr)
+bool inspect_distribution(UnrealEngineLifecycle &evidence, const fs::path &root)
 {
-    UnrealEngineLifecycle evidence;
-    evidence.root = root;
     try
     {
         const auto version = metadata::read(root / build_version);
@@ -470,29 +380,26 @@ UnrealEngineLifecycle inspect_lifecycle(const fs::path &root, HostTarget host, c
     {
         evidence.metadata_blocker =
             "Inspect Unreal engine metadata in " + path_utf8(root) + ": " + error.what();
-        return evidence;
+        return false;
     }
 
-    const bool source = evidence.distribution == UnrealBuildDistribution::SourceBuilt;
-    if (source && verified_import)
+    return true;
+}
+
+void observe_source(UnrealEngineLifecycle &evidence, const source_control::EngineImport *verified_import)
+{
+    if (verified_import)
     {
         evidence.perforce_import = *verified_import;
         evidence.source_revision = verified_import->revision;
     }
-    else if (source)
+    else if (evidence.inspect_source)
     {
         try
         {
-            const auto git = fs::exists(fs::symlink_status(root / ".git"));
-            if (source_control::perforce_selected(root, git, true))
-            {
-                evidence.perforce_import = unreal_detail::inspect_p4_engine(root);
-                evidence.source_revision = evidence.perforce_import->revision;
-            }
-            else if (git)
-            {
-                evidence.source_revision = git_head_revision(root);
-            }
+            auto observed = evidence.inspect_source({evidence.root, unreal_detail::pinned_revision()});
+            evidence.source_revision = std::move(observed.revision);
+            evidence.perforce_import = std::move(observed.perforce_import);
         }
         catch (const fs::filesystem_error &)
         {
@@ -503,7 +410,29 @@ UnrealEngineLifecycle inspect_lifecycle(const fs::path &root, HostTarget host, c
             evidence.source_blocker = error.what();
         }
     }
+}
 
+void inspect_editor_module(UnrealEngineLifecycle &evidence, const fs::path &modules)
+{
+    if (fs::is_regular_file(modules))
+    {
+        try
+        {
+            const auto manifest = metadata::read(modules);
+            const auto fields = metadata::json_fields(manifest);
+            evidence.editor_build_id = metadata::json_string(fields, "BuildId");
+        }
+        catch (const std::runtime_error &)
+        {
+            // Module identity is optional for lifecycle inspection. Recipe matching checks its fingerprint.
+        }
+    }
+}
+
+void inspect_tool_paths(UnrealEngineLifecycle &evidence, const NativePlatform &platform, HostTarget host,
+                        bool source)
+{
+    const auto &root = evidence.root;
     if (source)
     {
         const auto generated = host == HostTarget::Windows ? root / source_solution
@@ -530,20 +459,7 @@ UnrealEngineLifecycle inspect_lifecycle(const fs::path &root, HostTarget host, c
             "Inspect bundled .NET in the selected engine. " + std::string(error.what());
     }
 
-    const auto modules = root / "Engine/Binaries" / platform.name / "UnrealEditor.modules";
-    if (fs::is_regular_file(modules))
-    {
-        try
-        {
-            const auto manifest = metadata::read(modules);
-            const auto fields = metadata::json_fields(manifest);
-            evidence.editor_build_id = metadata::json_string(fields, "BuildId");
-        }
-        catch (const std::runtime_error &)
-        {
-            // Module identity is optional for lifecycle inspection. Recipe matching checks its fingerprint.
-        }
-    }
+    inspect_editor_module(evidence, root / "Engine/Binaries" / platform.name / "UnrealEditor.modules");
 
     std::ranges::sort(evidence.dotnet_hosts);
 
@@ -560,7 +476,12 @@ UnrealEngineLifecycle inspect_lifecycle(const fs::path &root, HostTarget host, c
     {
         evidence.state = UnrealEngineState::PartiallyPrepared;
     }
+}
 
+void diagnose_tools(UnrealEngineLifecycle &evidence, const NativePlatform &platform, HostTarget host,
+                    bool source)
+{
+    const auto &root = evidence.root;
     std::vector<std::string> compile;
     std::vector<std::string> package;
     if (evidence.build_tool.empty())
@@ -611,16 +532,38 @@ UnrealEngineLifecycle inspect_lifecycle(const fs::path &root, HostTarget host, c
     }
 
     evidence.compile_blocker = missing_tools(compile);
-
     evidence.package_blocker = missing_tools(package);
+}
+
+UnrealEngineLifecycle inspect_lifecycle(const fs::path &root, HostTarget host, const NativePlatform &platform,
+                                        const source_control::EngineImport *verified_import,
+                                        source_control::InspectEngine inspect_source)
+{
+    UnrealEngineLifecycle evidence;
+    evidence.root = root;
+    evidence.inspect_source = inspect_source;
+    if (!inspect_distribution(evidence, root))
+    {
+        return evidence;
+    }
+
+    const bool source = evidence.distribution == UnrealBuildDistribution::SourceBuilt;
+    if (source)
+    {
+        observe_source(evidence, verified_import);
+    }
+
+    inspect_tool_paths(evidence, platform, host, source);
+    diagnose_tools(evidence, platform, host, source);
     return evidence;
 }
 
 EngineEvidence inspect_engine(const fs::path &root, HostTarget host, const NativePlatform &platform,
-                              const source_control::EngineImport *verified_import)
+                              const source_control::EngineImport *verified_import,
+                              source_control::InspectEngine inspect_source)
 {
     EngineEvidence evidence;
-    evidence.lifecycle = inspect_lifecycle(root, host, platform, verified_import);
+    evidence.lifecycle = inspect_lifecycle(root, host, platform, verified_import, inspect_source);
     evidence.blocker = evidence.lifecycle.metadata_blocker;
     if (evidence.lifecycle.distribution == UnrealBuildDistribution::Installed)
     {
@@ -1030,75 +973,10 @@ std::string describe(const BuildSpecification &spec)
 }
 } // namespace
 
-UnrealEngineLifecycle inspect_unreal_engine(const fs::path &root, HostTarget host)
+UnrealEngineLifecycle inspect_unreal_engine(const fs::path &root, HostTarget host,
+                                            source_control::InspectEngine inspect_source)
 {
-    return inspect_lifecycle(root, host, native_platform(host));
-}
-
-std::optional<std::string> UnrealProjectSource::revision() const
-{
-    return perforce ? perforce->revision() : git_revision;
-}
-
-UnrealProjectSource inspect_unreal_project_source(const fs::path &project)
-{
-    fs::path git;
-    try
-    {
-        if (!fs::is_regular_file(project))
-        {
-            if (source_control::perforce_selected(project, false))
-            {
-                return {.perforce =
-                            source_control::Snapshot{.diagnostic = "Perforce project descriptor is missing"}};
-            }
-
-            return {};
-        }
-
-        auto directory = fs::canonical(project).parent_path();
-        for (;;)
-        {
-            if (fs::exists(fs::symlink_status(directory / ".git")))
-            {
-                git = directory;
-                break;
-            }
-
-            const auto parent = directory.parent_path();
-            if (parent == directory || parent.empty())
-            {
-                break;
-            }
-
-            directory = parent;
-        }
-    }
-    catch (const fs::filesystem_error &)
-    {
-        return {};
-    }
-
-    if (source_control::perforce_selected(project, !git.empty()))
-    {
-        return {.perforce = source_control::inspect_perforce_project(project)};
-    }
-
-    if (const auto *binding = std::getenv("DARKHEPHY_SOURCE");
-        binding && std::string_view(binding) == "directory")
-    {
-        return {};
-    }
-
-    try
-    {
-        return git.empty() ? UnrealProjectSource{}
-                           : UnrealProjectSource{.git_revision = git_head_revision(git)};
-    }
-    catch (const std::runtime_error &)
-    {
-        return {};
-    }
+    return inspect_lifecycle(root, host, native_platform(host), nullptr, inspect_source);
 }
 
 std::string_view unreal_distribution_name(UnrealBuildDistribution distribution)
@@ -1135,11 +1013,12 @@ std::string_view unreal_engine_state_name(UnrealEngineState state)
 
 UnrealTargetDiscovery discover_unreal_targets(const fs::path &engine_root, const fs::path &project,
                                               HostTarget host, bool source_setup,
-                                              const source_control::EngineImport *verified_import)
+                                              const source_control::EngineImport *verified_import,
+                                              source_control::InspectEngine inspect_source)
 {
     const auto platform = native_platform(host);
     const auto target_platform = resolve(BuildOperation::Build, {}, host).platform;
-    auto engine = inspect_engine(engine_root, host, platform, verified_import);
+    auto engine = inspect_engine(engine_root, host, platform, verified_import, inspect_source);
     const auto project_evidence = inspect_project(project);
     UnrealTargetDiscovery discovery{
         host, engine.lifecycle.distribution, project_evidence.kind, {}, {}, engine.lifecycle};

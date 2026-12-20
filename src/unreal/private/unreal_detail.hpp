@@ -9,9 +9,10 @@
 namespace dh::unreal_detail
 {
 source_control::GitRevisionView pinned_revision();
-std::optional<source_control::EngineImport> inspect_p4_engine(const std::filesystem::path &root);
 std::string source_package_label();
 std::string utf8(const std::filesystem::path &path);
+std::string build_graph_attribute(std::string_view value);
+void write_git_workspace(std::ostream &report, const std::optional<source_control::GitWorkspace> &workspace);
 std::filesystem::path editor_path(const std::filesystem::path &root, HostTarget host);
 std::filesystem::path editor_command_path(const std::filesystem::path &root, HostTarget host);
 std::filesystem::path automation_tool_path(const std::filesystem::path &root);
@@ -45,7 +46,7 @@ std::vector<std::string> package_variant_arguments(const ResolvedBuild &build, H
                                                    const std::filesystem::path &project,
                                                    const std::filesystem::path &stage,
                                                    const std::filesystem::path &archive = {});
-engine::CompletedOperation package_selected(const std::filesystem::path &engine_root, HostTarget target,
+engine::CompletedOperation package_selected(const UnrealTools &selected_tools, HostTarget target,
                                             const ResolvedBuild &variant,
                                             const ResolvedPackageOptions &options,
                                             const std::filesystem::path &source,

@@ -2,15 +2,107 @@
 #include "darkhephy/directory/directory_provider.hpp"
 #include "darkhephy/http/http_provider.hpp"
 #include "production/commands.hpp"
+#include <cstdlib>
+#include <darkhephy/git/git_source.hpp>
+#include <darkhephy/perforce/perforce_source.hpp>
 #include <darkhephy/platform_contracts/effects.hpp>
 #include <darkhephy/platform_contracts/paths.hpp>
+#include <darkhephy/platform_contracts/process.hpp>
 #include <iostream>
 #include <vector>
 
 namespace
 {
+namespace fs = std::filesystem;
+
+dh::source_control::ProjectSource project_source(dh::source_control::ProjectQuery query)
+{
+    using namespace dh::source_control;
+    const auto &project = query.descriptor;
+    fs::path git;
+    try
+    {
+        if (!fs::is_regular_file(project))
+        {
+            if (dh::source_control::perforce_selected(project, false))
+            {
+                return {.perforce = dh::source_control::Snapshot{
+                            .diagnostic = "Perforce project descriptor is missing"}};
+            }
+
+            return {};
+        }
+
+        git = git_project_root(project);
+    }
+    catch (const fs::filesystem_error &)
+    {
+        return {};
+    }
+
+    if (dh::source_control::perforce_selected(project, !git.empty()))
+    {
+        return {.perforce = dh::source_control::inspect_perforce_project(project)};
+    }
+
+    if (const auto *binding = std::getenv("DARKHEPHY_SOURCE");
+        binding && std::string_view(binding) == "directory")
+    {
+        return {};
+    }
+
+    try
+    {
+        if (git.empty())
+        {
+            return {};
+        }
+
+        if (query.inspection == ProjectInspection::Revision)
+        {
+            return {.git_revision = git_head_revision(git)};
+        }
+
+        const auto configured = dh::platform::environment_value("DARKHEPHY_GIT");
+        auto evidence = inspect_git_workspace(git, configured ? dh::from_utf8(*configured) : fs::path{});
+        return {.git_revision = evidence.revision, .workspace = std::move(evidence)};
+    }
+    catch (const std::runtime_error &)
+    {
+        return {};
+    }
+}
+
+dh::source_control::EngineSource engine_source(dh::source_control::EngineQuery query)
+{
+    using namespace dh::source_control;
+    const auto git = fs::exists(fs::symlink_status(query.root / ".git"));
+    if (perforce_selected(query.root, git, true))
+    {
+        auto imported = inspect_perforce_engine(query.root, query.pinned_revision);
+        return {imported->revision, std::move(imported)};
+    }
+
+    return {git ? git_head_revision(query.root) : std::nullopt};
+}
+
 const dh::production::Providers providers{
-    [](dh::UnrealTools tools) { return dh::UnrealOperationPorts(std::move(tools)); },
+    [](dh::UnrealTools tools) {
+        tools.project_source = project_source;
+        tools.engine_source = engine_source;
+        return dh::UnrealOperationPorts(std::move(tools));
+    },
+    project_source,
+    engine_source,
+    [](dh::source_control::EditorQuery query) {
+        return dh::source_control::inspect_ugs_source(query.project, query.root, query.pinned_revision);
+    },
+    [](dh::source_control::UgsApplicationQuery query) {
+        return dh::source_control::materialize_ugs_application(query.root, query.pinned_revision, query.work,
+                                                               query.checkpoint);
+    },
+    dh::source_control::validate_archive_publication_grant,
+    dh::source_control::publish_archive,
     [](std::filesystem::path destination,
        const dh::artifacts::ZipExport *archive) -> std::unique_ptr<dh::artifacts::PublicationProvider> {
         return std::make_unique<dh::artifacts::DirectoryProvider>(std::move(destination), archive);

@@ -66,11 +66,12 @@ inline std::optional<source_control::Snapshot> package_snapshot(const ResolvedPa
     return std::nullopt;
 }
 
-inline void verify_package_source(const std::filesystem::path &project, const ResolvedPackageOptions &package)
+inline void verify_package_source(const std::filesystem::path &project, const ResolvedPackageOptions &package,
+                                  source_control::InspectProject inspect)
 {
     if (package.source_revision || package.source_proof)
     {
-        const auto current = inspect_unreal_project_source(project);
+        const auto current = inspect({project});
         if (current.revision() != package.source_revision || current.perforce != package_snapshot(package))
         {
             throw std::runtime_error("Project source changed after planning the package");
@@ -89,6 +90,9 @@ using UnrealProcessContext = platform::ProcessContext;
 struct UnrealTools
 {
     std::filesystem::path editor, dotnet, automation, root;
+    std::optional<source_control::GitWorkspace> git_workspace{};
+    source_control::InspectProject project_source{};
+    source_control::InspectEngine engine_source{};
 };
 
 #ifdef _WIN32
@@ -98,21 +102,23 @@ std::pair<artifacts::ZipExport, artifacts::ArchiveVersion> resume_ugs_editor(
     const std::filesystem::path &source_root, const std::filesystem::path &project,
     const ResolvedBuild &editor, const ResolvedEditorBundle &bundle, const std::filesystem::path &output,
     const std::filesystem::path &receipt, std::string_view receipt_pin,
-    const std::function<void()> &checkpoint);
+    const std::function<void()> &checkpoint, source_control::InspectEditor inspect);
 
 artifacts::VerifiedProduct build_ugs_editor(const std::filesystem::path &source_root,
                                             const std::filesystem::path &project, const ResolvedBuild &editor,
                                             const ResolvedEditorBundle &bundle,
                                             const std::filesystem::path &output,
                                             const UnrealProcessContext &process,
-                                            const std::function<void()> &checkpoint);
+                                            const std::function<void()> &checkpoint,
+                                            source_control::InspectEditor inspect);
 } // namespace unreal_detail
 #endif
 
 QualifyBuildTarget unreal_build_target_resolver(
     std::filesystem::path root, std::filesystem::path project, HostTarget host, bool source_setup = false,
     std::optional<UnrealEngineLifecycle> *inspected_engine = nullptr,
-    std::optional<source_control::EngineImport> verified_import = {});
+    std::optional<source_control::EngineImport> verified_import = {},
+    source_control::InspectEngine inspect_source = nullptr);
 
 struct UnrealSourcePreparation
 {
@@ -154,7 +160,8 @@ class UnrealOperationPorts final : public engine::DescribePort,
     UnrealTools tools;
 };
 
-EngineAdapter unreal_package_adapter(const std::filesystem::path &root, HostTarget target);
+EngineAdapter unreal_package_adapter(const std::filesystem::path &root, HostTarget target,
+                                     source_control::InspectEngine inspect_source = nullptr);
 void validate_unreal_package_output(const std::filesystem::path &project,
                                     const std::filesystem::path &output);
 UnrealTools locate(const std::filesystem::path &root, HostTarget target);

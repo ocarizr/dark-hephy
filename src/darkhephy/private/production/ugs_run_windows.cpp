@@ -7,12 +7,13 @@
 
 namespace dh::production
 {
-void record_perforce_publication(const ArchiveBinding &effect, const artifacts::ZipExport &archive,
+void record_perforce_publication(const Providers &providers, const ArchiveBinding &effect,
+                                 const artifacts::ZipExport &archive,
                                  const artifacts::ArchiveVersion &version, const fs::path &output,
                                  const application::RunReports &reports)
 {
     const auto receipt =
-        source_control::publish_archive(effect.destination, archive, version, output, stop_if_cancelled);
+        providers.publish_ugs_archive(effect.destination, archive, version, output, stop_if_cancelled);
     const auto pending = output / "receipt.pending";
     std::ofstream stream(pending, std::ios::binary);
     stream.exceptions(std::ios::badbit | std::ios::failbit);
@@ -43,7 +44,7 @@ application::Outcome run_ugs_application(const WorkflowOptions &o, const Resolve
     const auto steps = plan.steps();
     if (steps.size() == 2)
     {
-        source_control::validate_archive_publication_grant(steps.back().archive_publish->destination, output);
+        o.providers.validate_ugs_archive(steps.back().archive_publish->destination, output);
     }
 
     require_machine_recovery_clear();
@@ -65,14 +66,15 @@ application::Outcome run_ugs_application(const WorkflowOptions &o, const Resolve
     const auto channel = *steps.front().ugs_update;
     const auto step_output = output / (step_directory_prefix + std::to_string(1));
     const auto [archive, version] =
-        resume_receipt
-            ? unreal_detail::resume_ugs_application(engine, channel, step_output, from_utf8(*resume_receipt),
-                                                    *resume_pin, stop_if_cancelled)
-            : unreal_detail::build_ugs_application(engine, channel, step_output, process, stop_if_cancelled);
+        resume_receipt ? unreal_detail::resume_ugs_application(engine, channel, step_output,
+                                                               from_utf8(*resume_receipt), *resume_pin,
+                                                               stop_if_cancelled, o.providers.ugs_application)
+                       : unreal_detail::build_ugs_application(engine, channel, step_output, process,
+                                                              stop_if_cancelled, o.providers.ugs_application);
     o.report.path({application::RunPathKind::UgsArchive, archive.path, Operation::UgsUpdate});
     if (steps.size() == 2)
     {
-        record_perforce_publication(*steps.back().archive_publish, archive, version,
+        record_perforce_publication(o.providers, *steps.back().archive_publish, archive, version,
                                     output / (step_directory_prefix + std::to_string(2)), o.report);
     }
 

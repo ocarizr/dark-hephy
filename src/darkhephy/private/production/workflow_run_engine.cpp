@@ -27,12 +27,14 @@ int WorkflowRun::perform_engine(execution::Step &current)
         qualify_step(step);
     }
 
-    verify_package_source(installed->project, step.package);
+    verify_package_source(installed->project, step.package, o.providers.project_source);
     const auto requested = publication_products.find(index);
     std::optional<artifacts::VerifiedProduct> verified;
     auto *capture = requested != publication_products.end() || step.package.archive ? &verified : nullptr;
     o.report.path({application::RunPathKind::OperationOutput, product, step.operation});
-    const auto ports = o.providers.unreal(installed->tools);
+    auto tools = installed->tools;
+    tools.git_workspace = o.git_workspace;
+    const auto ports = o.providers.unreal(std::move(tools));
     const bool selected =
         !step.package.scenes.empty() || step.package.boot || step.package.strict.value_or(false);
     const auto observed = ports.probe({installed->tools.root, plan.host(), selected});

@@ -125,7 +125,7 @@ InstalledUnreal locate_unreal(const WorkflowOptions &o, const dh::EngineResource
     }
 
     const auto root = require_engine_root(o);
-    const auto engine = inspect_unreal_engine(root, host);
+    const auto engine = inspect_unreal_engine(root, host, o.providers.engine_source);
     if (engine.distribution == UnrealBuildDistribution::SourceBuilt)
     {
         const auto blocker = source_operation_blocker(engine, steps);

@@ -17,6 +17,7 @@ struct WorkflowOptions
     bool detailed_environment = false;
     bool managed_setup_only = false;
     application::RunReports report{};
+    std::optional<source_control::GitWorkspace> git_workspace{};
     Providers providers{};
 };
 
@@ -48,7 +49,7 @@ EnvironmentInspection inspect_source_handoff(const WorkflowOptions &, const Defi
                                              const ResolvedPlan &, const UnrealEngineLifecycle &);
 inline constexpr auto ugs_resume_receipt = "DARKHEPHY_UGS_RESUME_RECEIPT";
 inline constexpr auto ugs_resume_sha256 = "DARKHEPHY_UGS_RESUME_SHA256";
-void record_perforce_publication(const ArchiveBinding &, const artifacts::ZipExport &,
+void record_perforce_publication(const Providers &, const ArchiveBinding &, const artifacts::ZipExport &,
                                  const artifacts::ArchiveVersion &, const fs::path &,
                                  const application::RunReports &);
 inline constexpr auto step_directory_prefix = "step-";

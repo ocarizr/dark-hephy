@@ -1,6 +1,7 @@
 #include "unreal_target_metadata.hpp"
 #include <algorithm>
 #include <array>
+#include <darkhephy/platform_contracts/bounded_metadata.hpp>
 #include <fstream>
 #include <ranges>
 #include <sstream>
@@ -47,7 +48,6 @@ std::optional<Enum> named(std::string_view name,
 }
 
 constexpr auto whitespace = " \t\r\n"sv;
-constexpr auto digits = "0123456789"sv;
 constexpr auto letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_"sv;
 constexpr auto word = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789"sv;
 
@@ -372,256 +372,6 @@ TargetRules read_rules(std::string_view text, std::string_view target)
     return result;
 }
 
-// Field views refer to the input. Nested values can be read separately.
-class JsonReader
-{
-    std::string_view text_;
-    size_t offset_ = 0;
-    static constexpr auto max_depth = 64u;
-
-    [[noreturn]] static void invalid()
-    {
-        throw std::runtime_error("Invalid or unsupported Unreal JSON metadata");
-    }
-
-    char peek()
-    {
-        while (offset_ < text_.size() && whitespace.find(text_[offset_]) != whitespace.npos)
-        {
-            ++offset_;
-        }
-
-        return offset_ < text_.size() ? text_[offset_] : '\0';
-    }
-
-    bool take(char c)
-    {
-        if (peek() != c)
-        {
-            return false;
-        }
-
-        ++offset_;
-        return true;
-    }
-
-    void expect(char c)
-    {
-        if (!take(c))
-        {
-            invalid();
-        }
-    }
-
-    std::string_view string()
-    {
-        expect('"');
-        const auto start = offset_;
-        while (offset_ < text_.size())
-        {
-            const auto c = text_[offset_++];
-            if (c == '"')
-            {
-                return text_.substr(start, offset_ - start - 1);
-            }
-
-            if (static_cast<unsigned char>(c) < ' ')
-            {
-                invalid();
-            }
-
-            if (c == '\\')
-            {
-                constexpr auto escapes = "\"\\/bfnrtu"sv;
-                if (offset_ == text_.size() || escapes.find(text_[offset_]) == escapes.npos)
-                {
-                    invalid();
-                }
-
-                if (text_[offset_++] == 'u')
-                {
-                    constexpr auto hex = "0123456789abcdefABCDEF"sv;
-                    constexpr auto hex_width = 4u;
-                    const auto code = text_.substr(offset_, hex_width);
-                    if (code.size() != hex_width || code.find_first_not_of(hex) != code.npos)
-                    {
-                        invalid();
-                    }
-
-                    offset_ += hex_width;
-                }
-            }
-        }
-
-        invalid();
-    }
-
-    void digit_run()
-    {
-        const auto start = offset_;
-        while (offset_ < text_.size() && digits.find(text_[offset_]) != digits.npos)
-        {
-            ++offset_;
-        }
-
-        if (offset_ == start)
-        {
-            invalid();
-        }
-    }
-
-    void number()
-    {
-        if (text_[offset_] == '-')
-        {
-            ++offset_;
-        }
-
-        if (offset_ < text_.size() && text_[offset_] == '0')
-        {
-            ++offset_;
-        }
-        else
-        {
-            digit_run();
-        }
-
-        if (offset_ < text_.size() && text_[offset_] == '.')
-        {
-            ++offset_;
-            digit_run();
-        }
-
-        if (offset_ < text_.size() && (text_[offset_] == 'e' || text_[offset_] == 'E'))
-        {
-            ++offset_;
-            if (offset_ < text_.size() && (text_[offset_] == '+' || text_[offset_] == '-'))
-            {
-                ++offset_;
-            }
-
-            digit_run();
-        }
-    }
-
-    void value(unsigned depth)
-    {
-        if (depth >= max_depth)
-        {
-            invalid();
-        }
-
-        const auto c = peek();
-        switch (c)
-        {
-        case '{':
-            object(depth + 1);
-            return;
-        case '[':
-            ++offset_;
-            if (!take(']'))
-            {
-                do
-                {
-                    value(depth + 1);
-                } while (take(','));
-
-                expect(']');
-            }
-
-            return;
-        case '"':
-            string();
-            return;
-        default:
-            break;
-        }
-
-        if (c == '-' || digits.find(c) != digits.npos)
-        {
-            number();
-            return;
-        }
-
-        for (const auto literal : {"true"sv, "false"sv, "null"sv})
-        {
-            if (text_.substr(offset_).starts_with(literal))
-            {
-                offset_ += literal.size();
-                return;
-            }
-        }
-
-        invalid();
-    }
-
-    void object(unsigned depth, Fields *fields = nullptr)
-    {
-        expect('{');
-        if (take('}'))
-        {
-            return;
-        }
-
-        do
-        {
-            const auto key = string();
-            expect(':');
-            peek();
-            const auto start = offset_;
-            value(depth);
-            if (fields && (key.find('\\') != key.npos ||
-                           !fields->emplace(key, text_.substr(start, offset_ - start)).second))
-            {
-                invalid();
-            }
-        } while (take(','));
-
-        expect('}');
-    }
-
-  public:
-    explicit JsonReader(std::string_view text) : text_(text)
-    {
-    }
-
-    Fields fields()
-    {
-        Fields result;
-        object(0, &result);
-        peek();
-        if (offset_ != text_.size())
-        {
-            invalid();
-        }
-
-        return result;
-    }
-
-    std::vector<Fields> objects()
-    {
-        expect('[');
-        std::vector<Fields> result;
-        if (!take(']'))
-        {
-            do
-            {
-                object(0, &result.emplace_back());
-            } while (take(','));
-
-            expect(']');
-        }
-
-        peek();
-        if (offset_ != text_.size())
-        {
-            invalid();
-        }
-
-        return result;
-    }
-};
-
 constexpr auto installed_section = "[InstalledPlatforms]"sv;
 constexpr auto installed_switch = "HasInstalledPlatformInfo"sv;
 constexpr auto installed_array = "InstalledPlatformConfigurations"sv;
@@ -676,27 +426,7 @@ Fields row_fields(std::string_view text)
 
 std::string read(const std::filesystem::path &path)
 {
-    constexpr auto max_metadata_size = 16u * 1024u * 1024u;
-    const auto size = std::filesystem::file_size(path);
-    if (size > max_metadata_size)
-    {
-        throw std::runtime_error("Unreal metadata exceeds the read limit");
-    }
-
-    std::ifstream input(path, std::ios::binary);
-    std::string text(static_cast<size_t>(size), '\0');
-    if (!input.read(text.data(), static_cast<std::streamsize>(text.size())) ||
-        input.peek() != std::char_traits<char>::eof() || input.bad())
-    {
-        throw std::runtime_error("Cannot read stable Unreal metadata");
-    }
-
-    if (text.starts_with("\xEF\xBB\xBF"))
-    {
-        text.erase(0, 3);
-    }
-
-    return text;
+    return platform::read_metadata(path);
 }
 
 std::optional<BuildRole> role(std::string_view name)
@@ -817,28 +547,8 @@ bool has_installed_override(std::string_view ini)
     return false;
 }
 
-Fields json_fields(std::string_view text)
-{
-    return JsonReader(text).fields();
-}
-
-std::vector<Fields> json_objects(std::string_view text)
-{
-    return JsonReader(text).objects();
-}
-
 std::optional<std::string_view> json_string(const Fields &fields, std::string_view key)
 {
-    const auto field = fields.find(key);
-    if (field != fields.end() && field->second.starts_with('"'))
-    {
-        const auto value = unquoted(field->second);
-        if (value.find('\\') == value.npos)
-        {
-            return value;
-        }
-    }
-
-    return std::nullopt;
+    return json::string_field(fields, key);
 }
 } // namespace dh::unreal_target_metadata

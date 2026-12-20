@@ -8,7 +8,7 @@ namespace dh::production
 int WorkflowRun::publish_editor_archive(const ArchiveBinding &effect, size_t index)
 {
     const auto &[archive, version] = editor_archives.at(effect.producer_step);
-    record_perforce_publication(effect, archive, version,
+    record_perforce_publication(o.providers, effect, archive, version,
                                 out / (step_directory_prefix + std::to_string(index)), o.report);
     return 0;
 }
@@ -24,15 +24,15 @@ int WorkflowRun::perform_editor(execution::Step &current)
         const auto &build = plan.steps()[bundle->build_step - 1].build;
         auto reused = unreal_detail::resume_ugs_editor(
             require_engine_root(o), unreal_project(o, plan.engine()), *build, *bundle, product,
-            from_utf8(*resume_receipt), *resume_pin, stop_if_cancelled);
+            from_utf8(*resume_receipt), *resume_pin, stop_if_cancelled, o.providers.editor_source);
         o.report.path({application::RunPathKind::OperationOutput, reused.first.path, step.operation});
         editor_archives.emplace(index, std::move(reused));
         return 0;
     }
 
     if (!bundle->source ||
-        unreal_detail::inspect_ugs_source(unreal_project(o, plan.engine()), require_engine_root(o)) !=
-            dh::editor_source(*bundle))
+        unreal_detail::inspect_ugs_source(unreal_project(o, plan.engine()), require_engine_root(o),
+                                          o.providers.editor_source) != dh::editor_source(*bundle))
     {
         throw std::runtime_error("UGS source changed after the editor build");
     }
@@ -70,9 +70,10 @@ std::optional<int> WorkflowRun::perform_editor_build(execution::Step &current)
         }
 
         o.report.path({application::RunPathKind::OperationOutput, product, step.operation});
-        editor_builds.emplace(index, unreal_detail::build_ugs_editor(
-                                         require_engine_root(o), unreal_project(o, plan.engine()),
-                                         *step.build, *bundle, product, process, stop_if_cancelled));
+        editor_builds.emplace(
+            index, unreal_detail::build_ugs_editor(require_engine_root(o), unreal_project(o, plan.engine()),
+                                                   *step.build, *bundle, product, process, stop_if_cancelled,
+                                                   o.providers.editor_source));
         return 0;
     }
 

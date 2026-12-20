@@ -299,6 +299,7 @@ void write_report(const fs::path &output, const UnrealTools &tools, const fs::pa
            << ",\"role\":" << json_string(build::role_name(spec.role))
            << ",\"configuration\":" << json_string(build::configuration_name(spec.configuration))
            << ",\"platform\":" << json_string(build::platform_name(spec.platform));
+    write_git_workspace(stream, tools.git_workspace);
     auto identity = build.identity(unreal_provider);
     if (report.evidence)
     {

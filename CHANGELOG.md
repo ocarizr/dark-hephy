@@ -2,6 +2,16 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.16
+
+### Added
+
+- Report Git project workspace cleanliness in doctor, plan, and local build and selected package receipts.
+
+### Changed
+
+- Isolate Git source observations and Perforce source and scoped UGS archive effects in separate native adapters.
+
 ## 0.6.15
 
 ### Changed

@@ -30,6 +30,9 @@ PRIVATE = "private"
 PUBLIC = "public"
 CONTRACT = "contract"
 PLATFORM = "platform_services"
+CONTRACT_PROJECTS = (
+    "platform_contracts engine_contracts source_evidence models artifacts"
+).split()
 CORE = set(
     """
     models syntax language workflow execution application cli engine_contracts
@@ -140,12 +143,7 @@ def project_surface(path, policy):
 
     owner = policy["legacy_projects"].get(stem, stem)
     if owner in policy["dependencies"]:
-        visibility = (
-            CONTRACT
-            if owner
-            in {"platform_contracts", "engine_contracts", "source_evidence", "models"}
-            else PUBLIC
-        )
+        visibility = CONTRACT if owner in CONTRACT_PROJECTS else PUBLIC
         return Surface(owner, visibility)
 
     if stem.endswith("_contracts") and stem[:-10] in policy["dependencies"]:
