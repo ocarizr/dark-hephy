@@ -269,7 +269,7 @@ Result execute(const ResolvedPlan &plan, const Effects &effects)
             break;
         }
 
-        auto &record = result.steps.emplace_back(result.steps.size() + 1, resolved.operation);
+        auto &record = result.steps.emplace_back(StepResult{result.steps.size() + 1, resolved.operation});
         if (resolved.operation == Operation::Setup)
         {
             continue;

@@ -405,7 +405,8 @@ def test_worker_preserves_preflight_failure_without_starting_run(
         env=environment,
         capture_output=True,
         text=True,
-        timeout=30,
+        # Allow a cold Windows PowerShell start under the standard CI account.
+        timeout=60,
     )
     reports = tmp_path / "reports/typed-qa"
     assert not (reports / "run").exists()
