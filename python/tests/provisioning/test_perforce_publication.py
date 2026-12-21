@@ -89,6 +89,57 @@ def test_perforce_publication_rejects_ambiguous_effects(binary, tmp_path, defini
     assert result.returncode != 0
 
 
+@pytest.mark.parametrize("modern", [False, True])
+def test_ugs_config_cli_proposes_and_exclusively_writes(binary, tmp_path, modern):
+    source = tmp_path / "UnrealGameSync.ini"
+    original = b"; existing settings\r\n[Options]\r\nTheme=Dark\r\n"
+    source.write_bytes(original)
+    output = tmp_path / "proposed.ini"
+    project = "//Depot/Game/Game.uproject"
+    path = "//Binaries/Editor.zip"
+    args = [
+        str(binary),
+        "ugs-config",
+        "--depot-project",
+        project,
+        "--editor-archive",
+        path,
+        "--config",
+        str(source),
+        "--out",
+        str(output),
+    ]
+    if modern:
+        args.append("--modern")
+
+    result = subprocess.run(args, capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+    entry = (
+        f'+Archives=(Name="Editor", Type="Editor", DepotPath="{path}")'
+        if modern
+        else f"ZippedBinariesPath={path}"
+    )
+    assert output.read_bytes() == original + f"[{project}]\r\n{entry}\r\n".encode()
+    assert source.read_bytes() == original
+
+    existing = output.read_bytes()
+    repeated = subprocess.run(args, capture_output=True, text=True, check=False)
+    assert repeated.returncode == 0, repeated.stdout + repeated.stderr
+    assert output.read_bytes() == existing
+
+    output.write_bytes(b"; independently edited\r\n")
+    conflict = subprocess.run(args, capture_output=True, text=True, check=False)
+    assert conflict.returncode != 0
+    assert output.read_bytes() == b"; independently edited\r\n"
+
+    args[args.index(path)] = "//Binaries/.../Editor.zip"
+    rejected_output = tmp_path / "rejected.ini"
+    args[args.index(str(output))] = str(rejected_output)
+    rejected = subprocess.run(args, capture_output=True, text=True, check=False)
+    assert rejected.returncode != 0
+    assert not rejected_output.exists()
+
+
 @pytest.mark.parametrize(
     "relative", ["Editor.zip", "App/Release.zip", "App/UnstableRelease.zip"]
 )

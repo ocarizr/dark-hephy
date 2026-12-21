@@ -1,11 +1,53 @@
 #include "artifact_manifest.hpp"
 #include "darkhephy/platform_contracts/legacy/paths.hpp"
-#include <darkhephy/artifacts/verified_archive.hpp>
+#include <darkhephy/artifacts/artifacts.hpp>
 #include <darkhephy/models/json.hpp>
 #include <stdexcept>
 
 namespace dh::artifacts
 {
+class ToolBundleStage
+{
+  public:
+    static VerifiedProduct qualify(Manifest manifest, const std::filesystem::path &stage)
+    {
+        if (!std::holds_alternative<ToolBundle>(manifest.product))
+        {
+            throw std::invalid_argument("A tool archive requires a ToolBundle manifest");
+        }
+
+        validate_manifest(manifest);
+        return VerifiedProduct(std::move(manifest), stage, false, {});
+    }
+};
+
+ZipExport export_tool_zip(Manifest manifest, const std::filesystem::path &stage,
+                          const std::filesystem::path &directory, const std::function<void()> &checkpoint)
+{
+    return export_zip(ToolBundleStage::qualify(std::move(manifest), stage), directory, checkpoint);
+}
+
+Origin editor_origin(const std::filesystem::path &relative, build::Identity identity,
+                     const EditorSourceEvidence &source, std::optional<std::string> revision,
+                     std::optional<std::int64_t> change, std::optional<std::int64_t> code,
+                     std::int64_t stream)
+{
+    return {.project = path_utf8(relative.stem()),
+            .build = std::move(identity),
+            .engine_revision = source.engine.revision,
+            .source_provider = artifacts::SourceProvider::Perforce,
+            .source_revision = std::move(revision),
+            .source_changelist = change,
+            .source_code_changelist = code,
+            .engine_import_changelist = source.engine.change,
+            .engine_import_sha256 = source.engine.attestation_sha256,
+            .engine_build_changelist = source.code_change,
+            .stream_changelist = stream,
+            .editor_code_changelist = source.code_change,
+            .editor_stream_sha256 = artifacts::sha256(source.branch),
+            .editor_inputs_sha256 = source.build_inputs_sha256};
+}
+
 ArchiveVersion editor_archive_version(const VerifiedEditorArchive &entry,
                                       const std::function<void()> &checkpoint)
 {

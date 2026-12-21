@@ -1,5 +1,5 @@
 #include "darkhephy/application/publication_planning.hpp"
-#include "darkhephy/perforce/perforce_source.hpp"
+#include "darkhephy/ugs/config.hpp"
 #include "darkhephy/unreal/unreal_environment.hpp"
 #include "workflow_observations.hpp"
 #include "workflow_runtime.hpp"
@@ -40,7 +40,7 @@ application::OutputWrite create_command_file(const fs::path &path, std::string_v
 
 std::string configure_archive(std::string_view existing, const application::UgsConfigRequest &request)
 {
-    using namespace source_control;
+    using namespace ugs;
     return configure_ugs_archive(existing, request.depot_project, request.editor_archive,
                                  request.modern ? UgsArchiveSyntax::Modern : UgsArchiveSyntax::Legacy);
 }

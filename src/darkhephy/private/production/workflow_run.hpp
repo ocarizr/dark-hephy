@@ -54,7 +54,7 @@ class WorkflowRun
     std::map<size_t, artifacts::ZipExport> publication_exports;
     UnrealProcessContext process;
     std::map<size_t, artifacts::VerifiedProduct> editor_builds;
-    std::map<size_t, std::pair<artifacts::ZipExport, artifacts::ArchiveVersion>> editor_archives;
+    std::map<size_t, ugs::Archive> editor_archives;
     std::optional<std::string> resume_receipt;
     std::optional<std::string> resume_pin;
 };

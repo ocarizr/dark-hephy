@@ -81,13 +81,6 @@ struct UgsApplicationSource
     bool operator==(const UgsApplicationSource &) const = default;
 };
 
-struct EditorQuery
-{
-    const std::filesystem::path &project;
-    const std::filesystem::path &root;
-    GitRevisionView pinned_revision;
-};
-
 struct UgsApplicationQuery
 {
     const std::filesystem::path &root;
@@ -96,7 +89,8 @@ struct UgsApplicationQuery
     const std::function<void()> &checkpoint;
 };
 
-using InspectEditor = EditorSource (*)(EditorQuery);
+using InspectBoundEditor = EditorSource (*)(const std::filesystem::path &project,
+                                            const std::filesystem::path &root);
 using MaterializeUgsApplication = UgsApplicationSource (*)(UgsApplicationQuery);
 using InspectEngine = EngineSource (*)(EngineQuery);
 using InspectProject = ProjectSource (*)(ProjectQuery);

@@ -2,6 +2,10 @@
 
 namespace dh::production
 {
+void wire_ugs_engine(ugs::EditorPorts &, ugs::ApplicationPorts &)
+{
+}
+
 int WorkflowRun::publish_editor_archive(const ArchiveBinding &, size_t)
 {
     throw std::logic_error("Perforce archive publication requires Windows");

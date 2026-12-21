@@ -270,13 +270,6 @@ source_control::GitRevisionView unreal_detail::pinned_revision()
     return ue590_source.source_revision;
 }
 
-source_control::EditorSource unreal_detail::inspect_ugs_source(const std::filesystem::path &project,
-                                                               const std::filesystem::path &root,
-                                                               source_control::InspectEditor inspect)
-{
-    return inspect({project, root, pinned_revision()});
-}
-
 std::string unreal_detail::source_package_label()
 {
     const auto &version = ue590_source.version;

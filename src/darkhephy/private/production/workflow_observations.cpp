@@ -1,6 +1,5 @@
 #include "workflow_observations.hpp"
 #include "darkhephy/unreal/unreal_environment.hpp"
-#include "darkhephy/unreal/unreal_ugs.hpp"
 #include <algorithm>
 
 namespace dh::production
@@ -55,8 +54,8 @@ struct UnrealWorkflowObservations
     {
         if (!editor_source)
         {
-            editor_source = unreal_detail::inspect_ugs_source(
-                unreal_project(o, file.engine), require_engine_root(o), o.providers.editor_source);
+            editor_source = o.providers.editor_distribution.inspect(unreal_project(o, file.engine),
+                                                                    require_engine_root(o));
         }
 
         return *editor_source;

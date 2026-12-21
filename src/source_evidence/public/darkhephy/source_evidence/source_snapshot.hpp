@@ -69,6 +69,7 @@ struct EditorSource
 
 namespace dh
 {
+using EditorSourceEvidence = source_control::EditorSource;
 using SourceSnapshot = source_control::Snapshot;
 using SourceSnapshotState = source_control::State;
 } // namespace dh
