@@ -358,6 +358,7 @@
     "artifact_archive_delivery_test": "directory",
     "artifact_directory_test": "directory",
     "unreal_workflow_environment_test": "directory",
+    "workflow_publication_integration_test": "directory",
     "directory_fixture": "directory",
     "directory_worker_test_windows": "directory",
     "directory_logon_test_windows": "directory",

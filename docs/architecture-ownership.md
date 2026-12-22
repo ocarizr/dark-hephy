@@ -238,6 +238,20 @@ An arrow goes from the consumer to its direct dependency. Each row lists the all
 
 Adapter collaboration passes through owning ports and injected implementations. For example UGS consumes an engine bundle capability and scoped archive publication port. Unreal produces verified product inputs and delegates source queries to the source port. Workflow orders a publication step without importing a transport. The composition root wires these implementations. Tests may wire fakes in their own test-only roots. Native test projects typically depend on the subject and its public dependencies. A domain's unit tests may privately include that domain's implementation headers. Integration tests use public entry points and explicit fixture libraries.
 
+## QA-03 ownership review
+
+The publication policy integration cases link the public composition seams through the
+existing directory integration target. The Workflow unit cases select a caller-supplied
+descriptor without importing Unreal. The Unreal adapter owns source registry and CookList
+interpretation in `unreal_package_source.cpp`, and validates the staged Pak and IoStore
+listings in `unreal_package.cpp`.
+
+Composition still calls Workflow for the environment recipe projection. Language uses
+Environment version parsing and Content Policy normalization. Unreal and Workflow link
+Environment to resolve recipes. These implementation-archive edges remain in the engineering
+baseline. The unresolved native effects and test ceilings remain visible alongside these edges.
+[QA-03 evidence and remaining work](milestone-7-qa03-quality.md)
+
 ## Public surface and enforcement
 
 Use `src/<project>/public/darkhephy/<project>/` for exported headers and `src/<project>/private/` for implementation and private headers. Use the owning Visual Studio project stem. Place native test and fixture implementations under `tests/<project>/private/`. Build projects export only public include paths to consumers. Keep construction headers public at adapter boundaries for composition. Bind schemas through public contracts and make stable DTOs explicit. Keep platform macros, headers, native handles and process APIs in platform implementation files. Place provider semantics in the adapter and use injected portable platform contracts for native effects.

@@ -1,16 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <AutoVisualizer xmlns="http://schemas.microsoft.com/vstudio/debugger/natvis/2010">
   <Type Name="dh::source_control::Snapshot">
-    <DisplayString>{state}</DisplayString>
-    <Expand>
+    <DisplayString>Source snapshot ({state})</DisplayString>
+    <Expand HideRawView="true">
       <Item Name="Project change">change</Item>
       <Item Name="Project code change">code_change</Item>
-      <Item Name="Diagnostic">diagnostic</Item>
     </Expand>
   </Type>
   <Type Name="dh::source_control::EditorSource">
     <DisplayString>Code CL {code_change} at stream CL {stream_change}</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Project">project</Item>
       <Item Name="Engine import">engine</Item>
       <Item Name="Build inputs SHA-256">build_inputs_sha256</Item>
@@ -18,7 +17,7 @@
   </Type>
   <Type Name="dh::ArchiveBinding">
     <DisplayString>{store}: {destination} from step {producer_step}</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Store">store</Item>
       <Item Name="Depot path">destination</Item>
       <Item Name="Producer step">producer_step</Item>
@@ -29,76 +28,112 @@
   </Type>
   <Type Name="dh::ResolvedEditorBundle">
     <DisplayString>{name}.zip from build step {build_step}</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Game target">game_target</Item>
       <Item Name="Source">source</Item>
     </Expand>
   </Type>
   <Type Name="dh::source_control::EngineImport">
     <DisplayString>Import CL {change}</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Epic revision">revision</Item>
       <Item Name="Attestation SHA-256">attestation_sha256</Item>
     </Expand>
   </Type>
-  <Type Name="dh::Definition"><DisplayString>{engine.provider} project {engine.project}</DisplayString><Expand><Item Name="Edition">edition</Item><Item Name="Engine">engine</Item><Item Name="Pipelines">pipelines</Item><Item Name="Stores">stores</Item><Item Name="Content Policies">content_policies</Item><Item Name="Environments">environments</Item><Item Name="Secret Stores">secret_stores</Item><Item Name="Secret Inputs">secret_inputs</Item><Item Name="Globals">globals</Item><Item Name="Modules">modules</Item></Expand></Type>
+  <Type Name="dh::Definition">
+    <DisplayString>{edition} definition</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Engine">engine</Item>
+      <Item Name="Workflows">pipelines</Item>
+      <Item Name="Stores">stores</Item>
+      <Item Name="Content policies">content_policies</Item>
+      <Item Name="Environments">environments</Item>
+      <Item Name="Unbound inputs">has_unbound_inputs</Item>
+    </Expand>
+  </Type>
   <Type Name="dh::ResolvedContentPolicy">
     <DisplayString>@{name} at byte {source.byte}</DisplayString>
-    <Expand><Item Name="Policy">policy</Item><Item Name="Source">source</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Policy">policy</Item>
+      <Item Name="Source">source</Item>
+    </Expand>
   </Type>
   <Type Name="dh::content::Finding">
     <DisplayString>{kind} {severity} at {path}</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Reason">reason</Item>
     </Expand>
   </Type>
   <Type Name="dh::content::Policy">
-    <Expand><Item Name="Editor Content">editor_content</Item><Item Name="Restricted Content">restricted_content</Item><Item Name="Unlisted Maps">unlisted_maps</Item><Item Name="Restricted Paths">restricted_paths</Item><Item Name="Allowed Paths">allowed_paths</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Editor Content">editor_content</Item>
+      <Item Name="Restricted Content">restricted_content</Item>
+      <Item Name="Unlisted Maps">unlisted_maps</Item>
+      <Item Name="Restricted Paths">restricted_paths</Item>
+      <Item Name="Allowed Paths">allowed_paths</Item>
+    </Expand>
   </Type>
   <Type Name="dh::Pipeline">
-    <Expand><Item Name="Environment Selection">environment</Item><Item Name="Steps">steps</Item><Item Name="Variables">variables</Item></Expand>
+    <DisplayString>Workflow with {(steps._Mypair._Myval2._Mylast == steps._Mypair._Myval2._Myfirst ? 0 : steps._Mypair._Myval2._Mylast - steps._Mypair._Myval2._Myfirst)} steps</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Environment selection">environment</Item>
+      <Item Name="Steps">steps</Item>
+    </Expand>
   </Type>
   <Type Name="dh::Variable">
-    <DisplayString>{value} at {source}</DisplayString>
-    <Expand>
-      <Item Name="Value">value</Item>
+    <DisplayString>Variable at {source.span}</DisplayString>
+    <Expand HideRawView="true">
       <Item Name="Source">source</Item>
-      <Item Name="Reference">reference</Item>
-      <Item Name="String Template">string_template</Item>
       <Item Name="Exported">exported</Item>
-      <Item Name="Declared Type">declared_type</Item>
-      <Item Name="Environment Source">environment_source</Item>
+      <Item Name="Declared type">declared_type</Item>
     </Expand>
   </Type>
   <Type Name="dh::ResourceValue">
     <DisplayString>{kind} @{name}</DisplayString>
-    <Expand><Item Name="Kind">kind</Item><Item Name="Name">name</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Kind">kind</Item>
+      <Item Name="Name">name</Item>
+    </Expand>
   </Type>
   <Type Name="dh::VariableSource">
-    <DisplayString>{file}, byte {span.byte}</DisplayString>
-    <Expand><Item Name="File">file</Item><Item Name="Span">span</Item></Expand>
+    <DisplayString>{span}</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Encoded source file">file</Item>
+      <Item Name="Span">span</Item>
+    </Expand>
   </Type>
   <Type Name="dh::EnvironmentDeclaration">
     <DisplayString>Environment at byte {source.byte}</DisplayString>
-    <Expand><Item Name="Source">source</Item><Item Name="Parent">parent</Item><Item Name="Requirements">requirements</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Source">source</Item>
+      <Item Name="Parent">parent</Item>
+      <Item Name="Requirements">requirements</Item>
+    </Expand>
   </Type>
   <Type Name="dh::EnvironmentRequirement">
     <DisplayString>{version.value} at byte {source.byte}</DisplayString>
-    <Expand><Item Name="Source">source</Item><Item Name="Version">version.value</Item><Item Name="Version Source">version.source</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Source">source</Item>
+      <Item Name="Version">version.value</Item>
+      <Item Name="Version Source">version.source</Item>
+    </Expand>
   </Type>
   <Type Name="dh::EngineAdapter">
     <DisplayString>{provider}</DisplayString>
-    <Expand><Item Name="Provider">provider</Item><Item Name="Capabilities">capabilities</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Provider">provider</Item>
+      <Item Name="Capabilities">capabilities</Item>
+    </Expand>
   </Type>
   <Type Name="dh::application::CheckReport">
     <DisplayString>Definition valid</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Content policies">content_policies</Item>
     </Expand>
   </Type>
   <Type Name="dh::application::WorkflowReport">
     <DisplayString>{outcome}</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Plan">plan</Item>
       <Item Name="Source evidence">source</Item>
       <Item Name="Outcome">outcome</Item>
@@ -106,7 +141,7 @@
   </Type>
   <Type Name="dh::ResolvedPlan">
     <DisplayString>{workflow_name} via {engine_resource.provider} on {build_host}</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Workflow">workflow_name</Item>
       <Item Name="Engine">engine_resource</Item>
       <Item Name="Host">build_host</Item>
@@ -116,43 +151,52 @@
   </Type>
   <Type Name="dh::EnvironmentPlan">
     <DisplayString>{recipe} ({status})</DisplayString>
-    <Expand><Item Name="Reason">reason</Item><Item Name="Requirements">requirements</Item><Item Name="Worker Preparation">actions</Item><Item Name="Checkout Setup">engine_setup</Item><Item Name="Machine Installs">machine_installs</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Reason">reason</Item>
+      <Item Name="Requirements">requirements</Item>
+      <Item Name="Worker Preparation">actions</Item>
+      <Item Name="Checkout Setup">engine_setup</Item>
+      <Item Name="Machine Installs">machine_installs</Item>
+    </Expand>
   </Type>
-  <Type Name="dh::cli::EnvironmentRunReport">
-    <Expand><Item Name="Preparation">preparation</Item><Item Name="Verification">verification</Item></Expand>
-  </Type>
-  <Type Name="dh::cli::PreparationRecord">
-    <DisplayString>{*action}</DisplayString>
-    <Expand><Item Name="Action">*action</Item><Item Name="Result">result</Item></Expand>
+  <Type Name="dh::production::EnvironmentRunReport">
+    <DisplayString>Environment run with {(preparation._Mypair._Myval2._Mylast == preparation._Mypair._Myval2._Myfirst ? 0 : preparation._Mypair._Myval2._Mylast - preparation._Mypair._Myval2._Myfirst)} preparation results</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Preparation">preparation</Item>
+      <Item Name="Verification">verification</Item>
+    </Expand>
   </Type>
   <Type Name="dh::environment::Readiness">
     <DisplayString Condition="unresolved_recipe._Mypair._Myval2._Mysize != 0">Unresolved recipe</DisplayString>
-    <DisplayString Condition="requirements._Mypair._Myval2._Mylast == requirements._Mypair._Myval2._Myfirst">No requirements</DisplayString>
-    <DisplayString>{requirements._Mypair._Myval2._Mylast - requirements._Mypair._Myval2._Myfirst} requirements</DisplayString>
-    <Expand>
+    <DisplayString>{(requirements._Mypair._Myval2._Mylast == requirements._Mypair._Myval2._Myfirst ? 0 : requirements._Mypair._Myval2._Mylast - requirements._Mypair._Myval2._Myfirst)} requirements</DisplayString>
+    <Expand HideRawView="true">
       <Item Name="Requirements">requirements</Item>
-      <Item Name="Unresolved Recipe">unresolved_recipe</Item>
-      <Item Name="Recipe Version">recipe_version</Item>
+      <Item Name="Recipe version">recipe_version</Item>
     </Expand>
   </Type>
   <Type Name="dh::provisioning::PreparationRecord">
-    <DisplayString Condition="action == nullptr">No action</DisplayString>
-    <DisplayString>{action->id.name} ({action->provider})</DisplayString>
-    <Expand HideRawView="true"><Item Name="Result">result</Item></Expand>
+    <DisplayString Condition="action == nullptr">No preparation action</DisplayString>
+    <DisplayString>Preparation record</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Result">result</Item>
+    </Expand>
   </Type>
   <Type Name="dh::EnvironmentInspection">
-    <Expand><Item Name="Requirements">requirements</Item><Item Name="Unresolved Recipe">unresolved_recipe</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Requirements">requirements</Item>
+      <Item Name="Unresolved Recipe">unresolved_recipe</Item>
+    </Expand>
   </Type>
-  <Type Name="dh::unreal_detail::`anonymous namespace'::BuildReport">
-    <DisplayString>{outcome} (exit {exit_code})</DisplayString>
-    <Expand><Item Name="Arguments">arguments</Item><Item Name="Exit Code">exit_code</Item><Item Name="Evidence">evidence</Item><Item Name="Reason">error</Item></Expand>
-  </Type>
-  <Type Name="dh::unreal_detail::`anonymous namespace'::BuildEvidence">
+  <Type Name="dh::unreal_detail::BuildEvidence">
     <DisplayString>{target}</DisplayString>
-    <Expand><Item Name="Receipt">receipt</Item><Item Name="Project Binaries">binaries</Item><Item Name="Engine Executable">engine_launch</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Receipt">receipt</Item>
+      <Item Name="Project Binaries">binaries</Item>
+      <Item Name="Engine Executable">engine_launch</Item>
+    </Expand>
   </Type>
   <Type Name="dh::platform::ProcessRequest">
-    <DisplayString>{output} (timeout {timeout})</DisplayString>
+    <DisplayString>Child process ({output})</DisplayString>
     <Expand HideRawView="true">
       <Item Name="Output mode">output</Item>
       <Item Name="Timeout">timeout</Item>
@@ -161,63 +205,94 @@
   <Type Name="dh::platform::ProcessContext">
     <DisplayString>Child process context</DisplayString>
     <Expand HideRawView="true">
-      <Item Name="Environment override count">environment._Mypair._Myval2._Myval2._Mysize</Item>
+      <Item Name="Inherit environment">inherit_environment</Item>
     </Expand>
   </Type>
   <Type Name="dh::PlannedDependency">
     <DisplayString>{dependency.id} ({disposition})</DisplayString>
-    <Expand><Item Name="Inspection">dependency.inspection</Item><Item Name="From Engine">dependency.from_engine</Item><Item Name="Scope">dependency.scope</Item><Item Name="Reason">reason</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Inspection">dependency.inspection</Item>
+      <Item Name="From Engine">dependency.from_engine</Item>
+      <Item Name="Scope">dependency.scope</Item>
+      <Item Name="Reason">reason</Item>
+    </Expand>
   </Type>
   <Type Name="dh::provisioning::Action">
     <DisplayString>{id} {version} ({provider})</DisplayString>
-    <Expand><Item Name="Source">source</Item><Item Name="Payload Identity">identity</Item><Item Name="Destination">destination</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Source">source</Item>
+      <Item Name="Payload Identity">identity</Item>
+      <Item Name="Destination">destination</Item>
+    </Expand>
   </Type>
   <Type Name="dh::provisioning::MachineInstallAction">
-    <DisplayString>{recipe} ({install.scope.component}, {install.scope.platform}, revision {install.scope.revision})</DisplayString>
-    <Expand><Item Name="Version">install.version</Item><Item Name="Required Version">required</Item><Item Name="Payload">install.payload</Item><Item Name="Arguments">install.arguments</Item></Expand>
+    <DisplayString>Machine install (revision {install.scope.revision})</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Version">install.version</Item>
+      <Item Name="Required version">required</Item>
+      <Item Name="Component">install.scope.component</Item>
+      <Item Name="Platform">install.scope.platform</Item>
+    </Expand>
   </Type>
   <Type Name="dh::provisioning::MachineInstallResult">
     <DisplayString>{outcome}</DisplayString>
-    <Expand><Item Name="Exit Code">exit_code</Item><Item Name="Reason">reason</Item><Item Name="Diagnostics">diagnostics</Item><Item Name="Verification">verified</Item><Item Name="Recovery State">recovery</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Exit code">exit_code</Item>
+      <Item Name="Verification">verified</Item>
+      <Item Name="Recovery state">recovery</Item>
+    </Expand>
   </Type>
   <Type Name="dh::provisioning::detail::MachineRecovery">
     <DisplayString>{state}</DisplayString>
-    <Expand><Item Name="Boot Identifier">boot</Item><Item Name="Boot Sequence">boot_sequence</Item><Item Name="Restart Code">restart_code</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Boot Identifier">boot</Item>
+      <Item Name="Boot Sequence">boot_sequence</Item>
+      <Item Name="Restart Code">restart_code</Item>
+    </Expand>
   </Type>
   <Type Name="dh::HostProfile">
-    <Expand><Item Name="Effects">effects</Item><Item Name="Allowed Store Roots">allowed_roots</Item><Item Name="Preparation Grants">preparation</Item><Item Name="Machine Install Policy">machine_install</Item></Expand>
+    <DisplayString>Host policy</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Effects">effects</Item>
+      <Item Name="Allowed store roots">allowed_roots</Item>
+    </Expand>
   </Type>
   <Type Name="dh::ResolvedStep">
     <DisplayString>{operation}</DisplayString>
-    <Expand><Item Name="Operation">operation</Item><Item Name="Required Capabilities">required_capabilities</Item><Item Name="Build">build</Item><Item Name="Package">package</Item><Item Name="Publication">publish</Item><Item Name="Secret Binding">secret</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Operation">operation</Item>
+      <Item Name="Required Capabilities">required_capabilities</Item>
+      <Item Name="Build">build</Item>
+      <Item Name="Package">package</Item>
+      <Item Name="Publication">publish</Item>
+      <Item Name="Secret Binding">secret</Item>
+    </Expand>
   </Type>
   <Type Name="dh::artifacts::ArchiveDropReceipt">
-    <DisplayString Condition="key.empty()">Empty archive receipt</DisplayString>
-    <DisplayString>Archive receipt {key}</DisplayString>
-    <Expand><Item Name="Key">key</Item></Expand>
-  </Type>
-  <Type Name="dh::artifacts::ZipExport">
-    <DisplayString>{path}</DisplayString>
-    <Expand><Item Name="Path">path</Item><Item Name="Archive Evidence">archive</Item><Item Name="Content Identity">content</Item><Item Name="Content Policy">content_policy</Item><Item Name="File Identity">file_identity</Item></Expand>
-  </Type>
-  <Type Name="dh::artifacts::ContentQualification">
-    <DisplayString>{warnings} warning(s), {explained_unexpected} explained extra package(s)</DisplayString>
-    <Expand><Item Name="Report SHA-256">report_sha256</Item></Expand>
-  </Type>
-  <Type Name="dh::artifacts::PublicationRequest">
-    <DisplayString>{store}</DisplayString>
-    <Expand><Item Name="Store">store</Item><Item Name="Product">product</Item><Item Name="Build">planned_build</Item><Item Name="Logical Name">logical_name</Item><Item Name="Archive Publication">archive</Item></Expand>
+    <DisplayString Condition="key._Mypair._Myval2._Mysize == 0">Empty archive receipt</DisplayString>
+    <DisplayString>Archive receipt</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Key length">key._Mypair._Myval2._Mysize</Item>
+    </Expand>
   </Type>
   <Type Name="dh::ResolvedBuild">
     <DisplayString>{specification}</DisplayString>
-    <Expand><Item Name="Specification">specification</Item><Item Name="Discovered Target">target</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Specification">specification</Item>
+      <Item Name="Discovered Target">target</Item>
+    </Expand>
   </Type>
   <Type Name="dh::Step">
     <DisplayString>{operation}</DisplayString>
-    <Expand><Item Name="Operation">operation</Item><Item Name="Build Request">build</Item><Item Name="Package">package</Item><Item Name="Source">source</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Operation">operation</Item>
+      <Item Name="Build Request">build</Item>
+      <Item Name="Package">package</Item>
+      <Item Name="Source">source</Item>
+    </Expand>
   </Type>
   <Type Name="dh::BuildRequest">
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Role">role</Item>
       <Item Name="Configuration">configuration</Item>
       <Item Name="Platform">platform</Item>
@@ -225,40 +300,80 @@
     </Expand>
   </Type>
   <Type Name="dh::PackageOptions">
-    <Expand><Item Name="Scenes">scenes</Item><Item Name="Boot">boot</Item><Item Name="Strict">strict</Item><Item Name="Container">container</Item><Item Name="Name">name</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Scenes">scenes</Item>
+      <Item Name="Boot">boot</Item>
+      <Item Name="Strict">strict</Item>
+      <Item Name="Container">container</Item>
+      <Item Name="Name">name</Item>
+    </Expand>
   </Type>
   <Type Name="dh::PackageName">
-    <DisplayString>{literal}</DisplayString>
-    <Expand><Item Name="Literal">literal</Item><Item Name="Context Reads">interpolations</Item></Expand>
+    <DisplayString>Package name</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Context reads">interpolations</Item>
+    </Expand>
   </Type>
   <Type Name="dh::ContextInterpolation">
     <DisplayString>{key} at byte {source.byte}</DisplayString>
-    <Expand><Item Name="Key">key</Item><Item Name="Literal Offset">literal_offset</Item><Item Name="Source">source</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Key">key</Item>
+      <Item Name="Literal Offset">literal_offset</Item>
+      <Item Name="Source">source</Item>
+    </Expand>
   </Type>
   <Type Name="dh::ResolvedPackageOptions">
-    <Expand><Item Name="Scenes">scenes</Item><Item Name="Boot">boot</Item><Item Name="Strict">strict</Item><Item Name="Container">container</Item><Item Name="Name">name</Item><Item Name="Project Revision">source_revision</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Scenes">scenes</Item>
+      <Item Name="Boot">boot</Item>
+      <Item Name="Strict">strict</Item>
+      <Item Name="Container">container</Item>
+      <Item Name="Name">name</Item>
+      <Item Name="Project Revision">source_revision</Item>
+    </Expand>
   </Type>
   <Type Name="dh::ResolvedScene">
     <DisplayString>{name} = {asset_id}</DisplayString>
-    <Expand><Item Name="Name">name</Item><Item Name="Asset ID">asset_id</Item><Item Name="Source">source</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Name">name</Item>
+      <Item Name="Asset ID">asset_id</Item>
+      <Item Name="Source">source</Item>
+    </Expand>
   </Type>
   <Type Name="dh::Located&lt;*&gt;">
-    <DisplayString>{value} at {source}</DisplayString>
-    <Expand><Item Name="Value">value</Item><Item Name="Source">source</Item></Expand>
+    <DisplayString>{source}</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Source">source</Item>
+    </Expand>
   </Type>
-  <Type Name="dh::SceneId"><DisplayString>{name}</DisplayString></Type>
-  <Type Name="dh::source_control::GitRevisionView"><DisplayString>{hex}</DisplayString></Type>
+  <Type Name="dh::SceneId">
+    <DisplayString>{name}</DisplayString>
+  </Type>
+  <Type Name="dh::source_control::GitRevisionView">
+    <DisplayString>{hex}</DisplayString>
+  </Type>
   <Type Name="dh::SourceLocation">
-    <DisplayString Condition="length != 0">Byte {byte}, {length} bytes ({token})</DisplayString>
-    <DisplayString>Byte {byte}</DisplayString>
+    <DisplayString Condition="byte == 0">Source unavailable</DisplayString>
+    <DisplayString>Byte {byte} ({length} bytes)</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Byte">byte</Item>
+      <Item Name="Length">length</Item>
+      <Item Name="Token kind">token</Item>
+    </Expand>
   </Type>
   <Type Name="dh::UnrealBuildIdentity">
     <DisplayString>{distribution} Unreal {version} CL {changelist} / BuildId {build_id}</DisplayString>
-    <Expand><Item Name="Distribution">distribution</Item><Item Name="Version">version</Item><Item Name="Changelist">changelist</Item><Item Name="BuildId">build_id</Item><Item Name="Preview">preview</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Distribution">distribution</Item>
+      <Item Name="Version">version</Item>
+      <Item Name="Changelist">changelist</Item>
+      <Item Name="BuildId">build_id</Item>
+      <Item Name="Preview">preview</Item>
+    </Expand>
   </Type>
   <Type Name="dh::UnrealEnvironmentRequest">
     <DisplayString>Unreal recipe {recipe}, target {target}</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Target">target</Item>
       <Item Name="Recipe">recipe</Item>
       <Item Name="Capabilities">capabilities</Item>
@@ -267,42 +382,76 @@
   </Type>
   <Type Name="dh::UnrealEnvironmentResolution">
     <DisplayString>Unreal environment recipe v{recipe_version}</DisplayString>
-    <Expand><Item Name="Recipe Version">recipe_version</Item><Item Name=".NET Inspection Scope">dotnet_scope</Item><Item Name="Requirements">requirements</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Recipe Version">recipe_version</Item>
+      <Item Name=".NET Inspection Scope">dotnet_scope</Item>
+      <Item Name="Requirements">requirements</Item>
+    </Expand>
   </Type>
-  <Type Name="dh::UnrealTools"><DisplayString>UE editor {editor}</DisplayString><Expand><Item Name="Editor">editor</Item><Item Name="Automation Tool">automation</Item><Item Name="Runtime">dotnet</Item></Expand></Type>
-  <Type Name="dh::cli::Options"><DisplayString>{command} {name}</DisplayString><Expand><Item Name="Workflow">name</Item><Item Name="Definition">file</Item><Item Name="Project">project</Item><Item Name="Engine">engine</Item><Item Name="Output">out</Item><Item Name="JSON">json</Item></Expand></Type>
+  <Type Name="dh::UnrealTools">
+    <DisplayString>UE editor {editor}</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Editor">editor</Item>
+      <Item Name="Automation Tool">automation</Item>
+      <Item Name="Runtime">dotnet</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::cli::Options">
+    <DisplayString>{command} {name}</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Workflow">name</Item>
+      <Item Name="Definition">file</Item>
+      <Item Name="Project">project</Item>
+      <Item Name="Engine">engine</Item>
+      <Item Name="Output">out</Item>
+      <Item Name="JSON">json</Item>
+    </Expand>
+  </Type>
   <Type Name="dh::syntax::Lexer">
     <DisplayString>{edition} cursor at byte {offset + 1}</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Edition">edition</Item>
       <Item Name="Byte">offset + 1</Item>
     </Expand>
   </Type>
   <Type Name="dh::EngineResource">
     <DisplayString>{provider} {project}</DisplayString>
-    <Expand><Item Name="Provider">provider</Item><Item Name="Project">project</Item><Item Name="Scenes">scenes</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Provider">provider</Item>
+      <Item Name="Project">project</Item>
+      <Item Name="Scenes">scenes</Item>
+    </Expand>
   </Type>
   <Type Name="dh::PublishEffect">
     <DisplayString>Package step {package_step} to {request.store}</DisplayString>
-    <Expand><Item Name="Request">request</Item><Item Name="Configured Path">path</Item><Item Name="Package Step">package_step</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Request">request</Item>
+      <Item Name="Configured Path">path</Item>
+      <Item Name="Package Step">package_step</Item>
+    </Expand>
   </Type>
-  <Type Name="dh::artifacts::ContentIdentity"><DisplayString>{sha256}</DisplayString></Type>
+  <Type Name="dh::artifacts::ContentIdentity">
+    <DisplayString>{sha256}</DisplayString>
+  </Type>
   <Type Name="dh::artifacts::ContentQualification">
     <DisplayString>{warnings} warning(s), {explained_unexpected} explained extra package(s)</DisplayString>
-    <Expand><Item Name="Report SHA-256">report_sha256</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Report SHA-256">report_sha256</Item>
+    </Expand>
   </Type>
   <Type Name="dh::artifacts::PublicationRequest">
-    <DisplayString>{product} to {store}</DisplayString>
-    <Expand>
+    <DisplayString>Publication request</DisplayString>
+    <Expand HideRawView="true">
       <Item Name="Product">product</Item>
-      <Item Name="Store">store</Item>
-      <Item Name="Logical Name">logical_name</Item>
-      <Item Name="Planned Build">planned_build</Item>
+      <Item Name="Planned build">planned_build</Item>
+      <Item Name="Archive publication">archive</Item>
     </Expand>
   </Type>
   <Type Name="dh::artifacts::Receipt">
-    <DisplayString>{location.key} at {location.reference}</DisplayString>
-    <Expand><Item Name="Content Identity">content</Item><Item Name="Provider Location">location</Item></Expand>
+    <DisplayString>Publication receipt</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Content identity">content</Item>
+    </Expand>
   </Type>
   <Type Name="dh::environment::RequirementId">
     <DisplayString>{kind} {name}</DisplayString>
@@ -311,46 +460,82 @@
     <DisplayString>{major}.{minor}.{patch}.{revision}</DisplayString>
   </Type>
   <Type Name="dh::environment::VersionConstraint">
-    <Expand><Item Name="Inclusive minimum">minimum_</Item><Item Name="Inclusive maximum">maximum_</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Inclusive minimum">minimum_</Item>
+      <Item Name="Inclusive maximum">maximum_</Item>
+    </Expand>
   </Type>
   <Type Name="dh::WorkflowEnvironment">
     <DisplayString>{recipe}</DisplayString>
-    <Expand><Item Name="Host">host</Item><Item Name="Steps">steps</Item><Item Name="Capabilities">capabilities</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Host">host</Item>
+      <Item Name="Steps">steps</Item>
+      <Item Name="Capabilities">capabilities</Item>
+    </Expand>
   </Type>
   <Type Name="dh::environment::Observation">
-    <DisplayString>{state} {detail}</DisplayString>
-    <Expand><Item Name="Detected Version">version</Item></Expand>
+    <DisplayString>{state}</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Detected version">version</Item>
+    </Expand>
   </Type>
   <Type Name="dh::environment::Inspection">
     <DisplayString>{state}</DisplayString>
-    <Expand><Item Name="Required">required</Item><Item Name="Detected">detected</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Required">required</Item>
+      <Item Name="Detected">detected</Item>
+    </Expand>
   </Type>
-  <Type Name="dh::environment::RecipeId"><DisplayString>{name}</DisplayString></Type>
+  <Type Name="dh::environment::RecipeId">
+    <DisplayString>{name}</DisplayString>
+  </Type>
   <Type Name="dh::environment::Recipe">
     <DisplayString>{id}</DisplayString>
-    <Expand><Item Name="Parent">parent</Item><Item Name="Includes">includes</Item><Item Name="Requirements">requirements</Item><Item Name="Overrides">overrides</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Parent">parent</Item>
+      <Item Name="Includes">includes</Item>
+      <Item Name="Requirements">requirements</Item>
+      <Item Name="Overrides">overrides</Item>
+    </Expand>
   </Type>
   <Type Name="dh::environment::ConstraintSource">
     <DisplayString>{recipe} ({declaration})</DisplayString>
-    <Expand><Item Name="Recipe">recipe</Item><Item Name="Declaration">declaration</Item><Item Name="Versions">versions</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Recipe">recipe</Item>
+      <Item Name="Declaration">declaration</Item>
+      <Item Name="Versions">versions</Item>
+    </Expand>
   </Type>
   <Type Name="dh::environment::ResolvedRequirement">
-    <Expand><Item Name="Versions">versions</Item><Item Name="Sources">sources</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Versions">versions</Item>
+      <Item Name="Sources">sources</Item>
+    </Expand>
   </Type>
   <Type Name="dh::environment::VersionConflict">
     <DisplayString>Incompatible constraints for {id}</DisplayString>
-    <Expand><Item Name="Requirement">id</Item><Item Name="First declaration">first</Item><Item Name="Second declaration">second</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Requirement">id</Item>
+      <Item Name="First declaration">first</Item>
+      <Item Name="Second declaration">second</Item>
+    </Expand>
   </Type>
   <Type Name="dh::environment::RecipeConflict">
     <DisplayString>{issue}</DisplayString>
-    <Expand><Item Name="Issue">issue</Item><Item Name="Path">path</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Issue">issue</Item>
+      <Item Name="Path">path</Item>
+    </Expand>
   </Type>
   <Type Name="dh::environment::UnknownOverride">
     <DisplayString>{recipe} overrides undeclared {id}</DisplayString>
-    <Expand><Item Name="Recipe">recipe</Item><Item Name="Requirement">id</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Recipe">recipe</Item>
+      <Item Name="Requirement">id</Item>
+    </Expand>
   </Type>
   <Type Name="dh::build::BuildOptions">
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Role">role</Item>
       <Item Name="Configuration">configuration</Item>
       <Item Name="Target Platform">platform</Item>
@@ -359,7 +544,7 @@
   </Type>
   <Type Name="dh::build::BuildSpecification">
     <DisplayString>{operation} {role} {configuration} for {platform}</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Operation">operation</Item>
       <Item Name="Role">role</Item>
       <Item Name="Configuration">configuration</Item>
@@ -369,31 +554,31 @@
   </Type>
   <Type Name="dh::build::Identity">
     <DisplayString>{engine} {role} {configuration} for {platform} ({architecture})</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Target">target</Item>
       <Item Name="Engine Build">engine_build</Item>
     </Expand>
   </Type>
   <Type Name="dh::artifacts::VerifiedProduct">
     <DisplayString>{evidence.product} at {stage_path}</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Manifest">evidence</Item>
       <Item Name="Stage">stage_path</Item>
       <Item Name="Legacy Schema 1 Replay">legacy_schema1</Item>
     </Expand>
   </Type>
   <Type Name="dh::artifacts::Manifest">
-    <DisplayString>{product} with {files}</DisplayString>
-    <Expand>
+    <DisplayString>Manifest with {files._Mypair._Myval2._Myval2._Mysize} files</DisplayString>
+    <Expand HideRawView="true">
       <Item Name="Product">product</Item>
       <Item Name="Origin">origin</Item>
       <Item Name="Files">files</Item>
-      <Item Name="Strict Game Qualification">strict_game</Item>
+      <Item Name="Strict game qualification">strict_game</Item>
     </Expand>
   </Type>
   <Type Name="dh::UnrealEngineLifecycle">
     <DisplayString>{distribution} {state} at {root}</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Changelist">changelist</Item>
       <Item Name="Source Revision">source_revision</Item>
       <Item Name="Editor BuildId">editor_build_id</Item>
@@ -411,7 +596,7 @@
   </Type>
   <Type Name="dh::UnrealTargetDiscovery">
     <DisplayString>{project_kind} on {distribution}, host {host}</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Engine">engine</Item>
       <Item Name="Targets">targets</Item>
       <Item Name="Capabilities">capabilities</Item>
@@ -419,27 +604,31 @@
   </Type>
   <Type Name="dh::unreal_detail::NetFxRegistration">
     <DisplayString>{location} {root}</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Registry Location">location</Item>
       <Item Name="SDK Root">root</Item>
     </Expand>
   </Type>
   <Type Name="dh::UnrealTargetCapability">
     <DisplayString>{specification} ({eligibility})</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Target">target</Item>
       <Item Name="Diagnostic">diagnostic</Item>
     </Expand>
   </Type>
   <Type Name="dh::UnrealDiscoveredTarget">
     <DisplayString>{name} ({role})</DisplayString>
-    <Expand><Item Name="Evidence">evidence</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Evidence">evidence</Item>
+    </Expand>
   </Type>
   <Type Name="dh::artifacts::ZipExport">
-    <DisplayString>{path} ({archive.bytes} bytes)</DisplayString>
-    <Expand>
+    <DisplayString Condition="path._Text._Mypair._Myval2._Mysize == 0">ZIP export unavailable</DisplayString>
+    <DisplayString>ZIP export ({archive.bytes} bytes)</DisplayString>
+    <Expand HideRawView="true">
       <Item Name="Path">path</Item>
       <Item Name="Archive evidence">archive</Item>
+      <Item Name="File identity">file_identity</Item>
       <Item Name="Content identity">content</Item>
       <Item Name="Content policy">content_policy</Item>
     </Expand>
@@ -447,18 +636,20 @@
   <Type Name="dh::artifacts::DirectoryProvider">
     <DisplayString Condition="archive == 0">Directory publication (tree)</DisplayString>
     <DisplayString>Directory publication (ZIP)</DisplayString>
-    <Expand><Item Name="Destination">destination</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Destination">destination</Item>
+    </Expand>
   </Type>
   <Type Name="dh::artifacts::HttpProvider">
     <DisplayString>HTTP publication ({settings.options.method})</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Method">settings.options.method</Item>
       <Item Name="Idempotency">settings.idempotency</Item>
     </Expand>
   </Type>
   <Type Name="dh::artifacts::HttpPublication">
     <DisplayString>{options.method}, idempotency={idempotency}</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Method">options.method</Item>
       <Item Name="File field">options.file_field</Item>
       <Item Name="Digest response header">options.digest_header</Item>
@@ -468,39 +659,45 @@
   </Type>
   <Type Name="dh::syntax::DeclarationHead">
     <DisplayString>{kind} at byte {source.byte}</DisplayString>
-    <Expand><Item Name="Source">source</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Source">source</Item>
+    </Expand>
   </Type>
   <Type Name="dh::syntax::VariableDeclaration">
     <DisplayString Condition="exported">Export at byte {name.source.byte}</DisplayString>
     <DisplayString>Variable at byte {name.source.byte}</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Name span">name.source</Item>
       <Item Name="Initializer span">initializer.source</Item>
     </Expand>
   </Type>
   <Type Name="dh::syntax::ImportDeclaration">
     <DisplayString>Import at byte {path.source.byte}</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Path span">path.source</Item>
       <Item Name="Alias span">alias.source</Item>
     </Expand>
   </Type>
   <Type Name="dh::syntax::Entry">
-    <DisplayString>Definition syntax ({edition})</DisplayString>
-    <Expand><Item Name="Declarations">declarations</Item></Expand>
+    <DisplayString>{edition} syntax with {(declarations._Mypair._Myval2._Mylast == declarations._Mypair._Myval2._Myfirst ? 0 : declarations._Mypair._Myval2._Mylast - declarations._Mypair._Myval2._Myfirst)} declarations</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Declarations">declarations</Item>
+    </Expand>
   </Type>
   <Type Name="dh::syntax::EntryNode">
     <DisplayString Condition="extent.length != 0">{kind} at byte {source.byte} ({extent.length} bytes)</DisplayString>
     <DisplayString>{kind} at byte {source.byte}</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Source">source</Item>
       <Item Name="Extent" Condition="extent.length != 0">extent</Item>
       <Item Name="Children">children</Item>
     </Expand>
   </Type>
   <Type Name="dh::engine::ProbeResult">
-    <DisplayString>{adapter.provider} ({identity.installation})</DisplayString>
-    <Expand>
+    <DisplayString Condition="identity.installation._Text._Mypair._Myval2._Mysize == 0">Engine installation unavailable</DisplayString>
+    <DisplayString>Engine probe with {(blockers._Mypair._Myval2._Mylast == blockers._Mypair._Myval2._Myfirst ? 0 : blockers._Mypair._Myval2._Mylast - blockers._Mypair._Myval2._Myfirst)} blockers</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Identity">identity</Item>
       <Item Name="Capabilities">adapter.capabilities</Item>
       <Item Name="Blockers">blockers</Item>
       <Item Name="Requirements">requirements</Item>
@@ -509,87 +706,251 @@
   </Type>
   <Type Name="dh::engine::LoweredOperation">
     <DisplayString>{status}, expects {expected}</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Work">work</Item>
       <Item Name="Effects">effects</Item>
-      <Item Name="Writable locations">writable</Item>
-      <Item Name="Diagnostic">diagnostic</Item>
+      <Item Name="Writable location count">(writable._Mypair._Myval2._Mylast == writable._Mypair._Myval2._Myfirst ? 0 : writable._Mypair._Myval2._Mylast - writable._Mypair._Myval2._Myfirst)</Item>
     </Expand>
   </Type>
   <Type Name="dh::engine::Collection">
     <DisplayString>{status}</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Product">product</Item>
-      <Item Name="Diagnostic">diagnostic</Item>
     </Expand>
   </Type>
   <Type Name="dh::execution::Result">
     <DisplayString>{workflow} ({host}) {status}</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Exit code">exit_code</Item>
       <Item Name="Steps">steps</Item>
     </Expand>
   </Type>
   <Type Name="dh::execution::StepResult">
     <DisplayString>Step {index} {operation} {status}</DisplayString>
-    <Expand><Item Name="Engine outcome">engine</Item></Expand>
+    <Expand HideRawView="true">
+      <Item Name="Engine outcome">engine</Item>
+    </Expand>
   </Type>
   <Type Name="dh::engine::SmokeEvidence">
-    <DisplayString Condition="outcome == dh::engine::SmokeOutcome::Passed &amp;&amp; count != 0">{count} passed</DisplayString>
-    <DisplayString>Unverified Smoke evidence</DisplayString>
-    <Expand>
+    <DisplayString Condition="outcome == dh::engine::SmokeOutcome::Unverified">Unverified Smoke evidence</DisplayString>
+    <DisplayString Condition="outcome == dh::engine::SmokeOutcome::Passed &amp;&amp; count != 0 &amp;&amp; !(report._Text._Mypair._Myval2._Mysize == 0) &amp;&amp; !(log._Text._Mypair._Myval2._Mysize == 0)">{count} passed</DisplayString>
+    <DisplayString>Invalid Smoke evidence</DisplayString>
+    <Expand HideRawView="true">
       <Item Name="Outcome">outcome</Item>
-      <Item Name="Passed tests">count</Item>
-      <Item Name="Report">report</Item>
-      <Item Name="Log">log</Item>
+      <Item Name="Executed tests">count</Item>
+      <Item Name="Report path">report</Item>
+      <Item Name="Log path">log</Item>
     </Expand>
   </Type>
   <Type Name="dh::execution::EngineResult">
     <DisplayString>{status} ({expected})</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Native exit code">native_exit_code</Item>
       <Item Name="Evidence">evidence</Item>
     </Expand>
   </Type>
   <Type Name="dh::source_control::GitWorkspace">
     <DisplayString>Git workspace ({cleanliness})</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Revision">revision</Item>
       <Item Name="Workspace cleanliness">cleanliness</Item>
     </Expand>
   </Type>
   <Type Name="dh::application::WorkflowPresentation">
     <DisplayString>Workflow report ({report.outcome})</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Plan">report.plan</Item>
       <Item Name="Source">report.source</Item>
       <Item Name="Git workspace">report.git_workspace</Item>
       <Item Name="Engine">engine</Item>
-      <Item Name="Directory Destinations">publication.directories</Item>
-      <Item Name="HTTP Stores">publication.http_stores</Item>
     </Expand>
   </Type>
   <Type Name="dh::unreal_detail::StageInventory">
-    <DisplayString>Strict package inventory</DisplayString>
-    <Expand>
-      <Item Name="Container">mode</Item>
+    <DisplayString>{mode} inventory</DisplayString>
+    <Expand HideRawView="true">
       <Item Name="Staged packages">packages</Item>
       <Item Name="Staged files">files</Item>
     </Expand>
   </Type>
   <Type Name="dh::unreal_detail::BuildReport">
     <DisplayString>Unreal build {outcome}</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Native exit code">exit_code</Item>
       <Item Name="Verified evidence">evidence</Item>
-      <Item Name="Diagnostic">error</Item>
     </Expand>
   </Type>
   <Type Name="dh::ugs::Archive">
     <DisplayString>UGS archive at code CL {version.code_change}</DisplayString>
-    <Expand>
+    <Expand HideRawView="true">
       <Item Name="Archive">zip</Item>
       <Item Name="Version evidence">version</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::StringTemplate">
+    <DisplayString>Template</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Interpolation count">(interpolations._Mypair._Myval2._Mylast == interpolations._Mypair._Myval2._Myfirst ? 0 : interpolations._Mypair._Myval2._Mylast - interpolations._Mypair._Myval2._Myfirst)</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::EngineSetupAction">
+    <DisplayString>Engine setup action</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Provided capabilities">provides</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::StoreResource">
+    <DisplayString>Store resource</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Provider source">provider.source</Item>
+      <Item Name="Location source">path.source</Item>
+      <Item Name="Archive">archive</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::HttpStore">
+    <DisplayString>HTTP store ({options.method})</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Method">options.method</Item>
+      <Item Name="Metadata fields">body._Mypair._Myval2._Myval2._Mysize</Item>
+      <Item Name="Authorization configured">authorization._Has_value</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::SecretBinding">
+    <DisplayString>Secret binding ({provider})</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Provider">provider</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::SecretGrant">
+    <DisplayString>Secret grant</DisplayString>
+    <Expand HideRawView="true">
+      <Synthetic Name="Payload">
+        <DisplayString>Hidden</DisplayString>
+      </Synthetic>
+    </Expand>
+  </Type>
+  <Type Name="dh::ApprovedSecretStore">
+    <DisplayString>Approved secret store ({provider})</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Provider">provider</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::HttpGrant">
+    <DisplayString>HTTP publication grant</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Idempotency">idempotency</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::SecretAccess">
+    <DisplayString>Secret access policy</DisplayString>
+    <Expand HideRawView="true">
+      <Synthetic Name="Payload">
+        <DisplayString>Hidden</DisplayString>
+      </Synthetic>
+    </Expand>
+  </Type>
+  <Type Name="dh::production::SecretInvocation">
+    <DisplayString>Secret worker invocation</DisplayString>
+    <Expand HideRawView="true">
+      <Synthetic Name="Payload">
+        <DisplayString>Hidden</DisplayString>
+      </Synthetic>
+    </Expand>
+  </Type>
+  <Type Name="dh::production::PrivateCredentialResponse">
+    <DisplayString>Protected credential response</DisplayString>
+    <Expand HideRawView="true">
+      <Synthetic Name="Payload">
+        <DisplayString>Hidden</DisplayString>
+      </Synthetic>
+    </Expand>
+  </Type>
+  <Type Name="dh::artifacts::RawDropReceipt">
+    <DisplayString Condition="key._Mypair._Myval2._Mysize == 0">Empty directory receipt</DisplayString>
+    <DisplayString>Directory receipt</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Key length">key._Mypair._Myval2._Mysize</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::artifacts::HttpPublicationReceipt">
+    <DisplayString Condition="key._Mypair._Myval2._Mysize == 0">Empty HTTP receipt</DisplayString>
+    <DisplayString>HTTP receipt</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Key length">key._Mypair._Myval2._Mysize</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::artifacts::HttpOptions">
+    <DisplayString>HTTP settings ({method})</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Method">method</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::engine::EngineIdentity">
+    <DisplayString Condition="installation._Text._Mypair._Myval2._Mysize == 0">Engine installation unavailable</DisplayString>
+    <DisplayString>Engine identity</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Installation">installation</Item>
+      <Item Name="Version">version</Item>
+      <Item Name="Build ID">build_id</Item>
+      <Item Name="Revision">revision</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::engine::BuildVariant">
+    <DisplayString>{status}: {specification}</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Status">status</Item>
+      <Item Name="Build specification">specification</Item>
+      <Item Name="Target">target</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::engine::CapabilityBlocker">
+    <DisplayString>{capability} blocked</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Capability">capability</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::engine::BoundOperation">
+    <DisplayString>{operation}</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Build">build</Item>
+      <Item Name="Package">package</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::engine::BuildEvidence">
+    <DisplayString Condition="receipt._Text._Mypair._Myval2._Mysize == 0">Build receipt unavailable</DisplayString>
+    <DisplayString>Build evidence</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Receipt">receipt</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::engine::PackageEvidence">
+    <DisplayString Condition="archive._Text._Mypair._Myval2._Mysize == 0">Package archive unavailable</DisplayString>
+    <DisplayString>Package evidence (inventory verified: {inventory_verified})</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Archive">archive</Item>
+      <Item Name="Inventory verified">inventory_verified</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::engine::Invocation">
+    <DisplayString>Tool invocation</DisplayString>
+    <Expand HideRawView="true">
+      <Synthetic Name="Payload">
+        <DisplayString>Hidden</DisplayString>
+      </Synthetic>
+    </Expand>
+  </Type>
+  <Type Name="dh::engine::CompletedOperation">
+    <DisplayString>Completed operation (exit {exit_code})</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Exit code">exit_code</Item>
+      <Item Name="Product">product</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::provisioning::Unavailable">
+    <DisplayString>Preparation unavailable</DisplayString>
+    <Expand HideRawView="true">
+      <Synthetic Name="Payload">
+        <DisplayString>Hidden</DisplayString>
+      </Synthetic>
     </Expand>
   </Type>
 </AutoVisualizer>

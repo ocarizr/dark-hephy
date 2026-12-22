@@ -151,34 +151,11 @@ class Receiver(BaseHTTPRequestHandler):
         self.do_POST()
 
     def do_POST(self):
-        route = self.path
-        if route not in ("/raw", "/multipart", "/json", "/retry", "/bad-confirmation"):
-            self.reply(HTTPStatus.NOT_FOUND)
+        upload = self.validate_upload()
+        if upload is None:
             return
 
-        expected_method = "POST" if route == "/multipart" else "PUT"
-        if (
-            self.command != expected_method
-            or self.headers.get("X-Artifact-Channel") != CHANNEL
-        ):
-            self.reply(HTTPStatus.BAD_REQUEST)
-            return
-
-        if not self.authorized():
-            self.reply(HTTPStatus.UNAUTHORIZED)
-            return
-
-        key = self.headers.get("Idempotency-Key", "")
-        size = self.headers.get("Content-Length", "")
-        if not KEY_PATTERN.fullmatch(key) or not re.fullmatch(r"[0-9]{1,12}", size):
-            self.reply(HTTPStatus.BAD_REQUEST)
-            return
-
-        size = int(size)
-        if size == 0 or 2 * size + self.server.stored_bytes > self.server.budget:
-            self.reply(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
-            return
-
+        route, key, size = upload
         self.connection.settimeout(30)
         try:
             record, replay = self.store(key, size)
@@ -204,6 +181,37 @@ class Receiver(BaseHTTPRequestHandler):
                 (prefix + "-Size", confirmed_size),
             ),
         )
+
+    def validate_upload(self):
+        route = self.path
+        if route not in ("/raw", "/multipart", "/json", "/retry", "/bad-confirmation"):
+            self.reply(HTTPStatus.NOT_FOUND)
+            return None
+
+        expected_method = "POST" if route == "/multipart" else "PUT"
+        if (
+            self.command != expected_method
+            or self.headers.get("X-Artifact-Channel") != CHANNEL
+        ):
+            self.reply(HTTPStatus.BAD_REQUEST)
+            return None
+
+        if not self.authorized():
+            self.reply(HTTPStatus.UNAUTHORIZED)
+            return None
+
+        key = self.headers.get("Idempotency-Key", "")
+        size = self.headers.get("Content-Length", "")
+        if not KEY_PATTERN.fullmatch(key) or not re.fullmatch(r"[0-9]{1,12}", size):
+            self.reply(HTTPStatus.BAD_REQUEST)
+            return None
+
+        size = int(size)
+        if size == 0 or 2 * size + self.server.stored_bytes > self.server.budget:
+            self.reply(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+            return None
+
+        return route, key, size
 
     def store(self, key, size):
         target = self.server.root / key

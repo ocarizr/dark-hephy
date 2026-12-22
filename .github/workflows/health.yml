@@ -105,6 +105,24 @@ jobs:
       - name: Install current pytest
         shell: pwsh
         run: python -m pip install --upgrade -r python/testing/requirements-test.txt
+      - name: Validate Natvis schema
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $locator = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+          $install = & $locator -latest -version '[18.0,19.0)' -property installationPath
+          $schema = "$install/Common7/Packages/Debugger/natvis.xsd"
+          $settings = [System.Xml.XmlReaderSettings]::new()
+          $settings.ValidationType = [System.Xml.ValidationType]::Schema
+          $settings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
+          $null = $settings.Schemas.Add('http://schemas.microsoft.com/vstudio/debugger/natvis/2010', $schema)
+          $reader = [System.Xml.XmlReader]::Create((Resolve-Path 'build/DarkHephy.natvis').Path, $settings)
+          try {
+            while ($reader.Read()) { }
+          } finally {
+            $reader.Dispose()
+          }
+
       - name: Validate native build parity
         shell: pwsh
         env:
@@ -171,7 +189,7 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           python -m pytest --version
-          python -m pytest python/tests/engineering_checks/test_engineering_quality.py python/tests/build_checks/test_build_parity.py
+          python -m pytest python/tests/engineering_checks/test_engineering_quality.py python/tests/build_checks
           flags=()
           if [[ -n "$VERSION" && ! "$VERSION" =~ ^0\.[0-6]\. ]]; then
             flags+=(--release)

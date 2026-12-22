@@ -1,4 +1,3 @@
-#include "darkhephy/unreal/unreal.hpp"
 #include "workflow_contract_fixture.hpp"
 
 namespace tests
@@ -7,11 +6,16 @@ constexpr dh::Capability studio_capabilities[]{
     dh::Capability::AssetValidation,  dh::Capability::Packaging,     dh::Capability::PackageSceneSelection,
     dh::Capability::PackageBootScene, dh::Capability::StrictPackage, dh::Capability::PackageContentPolicy};
 constexpr dh::EngineAdapter studio_adapter{"studio", studio_capabilities};
-const dh::EngineAdapter adapters[]{dh::unreal_adapter, studio_adapter};
+// These tests exercise planning against capabilities declared by the caller.
+constexpr dh::Capability unreal_fixture_capabilities[]{
+    dh::Capability::EditorBuild, dh::Capability::AssetValidation, dh::Capability::AutomationTests,
+    dh::Capability::Compilation, dh::Capability::Packaging};
+constexpr dh::EngineAdapter unreal_fixture_adapter{"unreal", unreal_fixture_capabilities};
+constexpr dh::EngineAdapter adapters[]{unreal_fixture_adapter, studio_adapter};
 
 dh::Definition qa_definition()
 {
-    return {{std::string(dh::unreal_adapter.provider), "Game.uproject"},
+    return {{std::string(unreal_fixture_adapter.provider), "Game.uproject"},
             {{"qa", {{{dh::Operation::Validate}, {dh::Operation::Package}}}}}};
 }
 
@@ -74,7 +78,7 @@ TEST_CLASS(WorkflowTests)
             dh::Capability::Compilation,           dh::Capability::Packaging,
             dh::Capability::PackageSceneSelection, dh::Capability::PackageBootScene,
             dh::Capability::StrictPackage,         dh::Capability::PackageContentPolicy};
-        const dh::EngineAdapter harbor_adapter{dh::unreal_provider, capabilities};
+        const dh::EngineAdapter harbor_adapter{unreal_fixture_adapter.provider, capabilities};
         constexpr std::string_view resources = R"(
 engine unreal {
     project = "HarborGame/HarborGame.uproject"
@@ -278,7 +282,7 @@ engine unreal { project = "Game.uproject" scenes = { harbor = "/Game/Maps/Harbor
              dh::ResolvedBuild{{dh::build::BuildOperation::Package, dh::build::BuildRole::Game,
                                 dh::build::BuildConfiguration::Development,
                                 dh::build::TargetPlatform::Windows}}}};
-        Assert::IsTrue(unreal.engine().provider == dh::unreal_adapter.provider);
+        Assert::IsTrue(unreal.engine().provider == unreal_fixture_adapter.provider);
         Assert::IsTrue(studio.engine().provider == studio_adapter.provider);
         Assert::IsTrue(unreal.steps() == expected);
         Assert::IsTrue(studio.steps() == unreal.steps());

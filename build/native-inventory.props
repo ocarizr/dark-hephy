@@ -272,7 +272,7 @@
     <NativeHeader Include="../src/artifacts/private/artifact_publication_stage.hpp" Owner="artifacts" />
     <NativeHeader Include="../src/artifacts/private/artifact_zip_records.hpp" Owner="artifacts" />
     <NativeSource Include="../src/artifacts/private/artifact_names.cpp" Owner="artifacts" />
-    <NativeSource Include="../tests/artifacts_test/private/artifacts_test.cpp" Owner="artifacts_test" />
+    <NativeSource Include="../tests/directory_test/private/workflow_publication_integration_test.cpp" Owner="directory_test" />
     <NativeSource Include="../tests/artifacts_test/private/artifact_product_test.cpp" Owner="artifacts_test" />
     <NativeSource Include="../tests/artifacts_test/private/artifact_publication_policy_test.cpp" Owner="artifacts_test" />
     <NativeSource Include="../tests/artifacts_test/private/artifact_zip_test.cpp" Owner="artifacts_test" />
@@ -345,6 +345,7 @@
     <NativeSource Include="../src/unreal/private/unreal_environment.cpp" Owner="unreal" />
     <NativeSource Include="../src/unreal/private/unreal_environment_windows.cpp" Owner="unreal" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
     <NativeSource Include="../src/unreal/private/unreal_package.cpp" Owner="unreal" />
+    <NativeSource Include="../src/unreal/private/unreal_package_source.cpp" Owner="unreal" />
     <NativeSource Include="../src/unreal/private/unreal_package_windows.cpp" Owner="unreal" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
     <NativeSource Include="../src/unreal/private/unreal_source_setup.cpp" Owner="unreal" />
     <NativeSource Include="../src/unreal/private/unreal_engine_discovery.cpp" Owner="unreal" />
@@ -498,14 +499,9 @@
     <NativeEdge Include="platform_services.vcxproj" Owner="workflow_test" Project="$(NativeGuid_platform_services)" />
     <NativeEdge Include="build_specification.vcxproj" Owner="artifacts" Project="$(NativeGuid_build_specification)" />
     <NativeEdge Include="artifacts.vcxproj" Owner="artifacts_test" Project="$(NativeGuid_artifacts)" />
-    <NativeEdge Include="language.vcxproj" Owner="artifacts_test" Project="$(NativeGuid_language)" />
-    <NativeEdge Include="unreal.vcxproj" Owner="artifacts_test" Project="$(NativeGuid_unreal)" />
-    <NativeEdge Include="workflow.vcxproj" Owner="artifacts_test" Project="$(NativeGuid_workflow)" />
     <NativeEdge Include="build_specification.vcxproj" Owner="build_test" Project="$(NativeGuid_build_specification)" />
     <NativeEdge Include="content_policy.vcxproj" Owner="content_policy_test" Project="$(NativeGuid_content_policy)" />
     <NativeEdge Include="artifacts.vcxproj" Owner="darkhephy" Project="$(NativeGuid_artifacts)" />
-    <NativeEdge Include="content_policy.vcxproj" Owner="darkhephy" Project="$(NativeGuid_content_policy)" />
-    <NativeEdge Include="language.vcxproj" Owner="darkhephy" Project="$(NativeGuid_language)" />
     <NativeEdge Include="provisioning.vcxproj" Owner="darkhephy" Project="$(NativeGuid_provisioning)" />
     <NativeEdge Include="unreal.vcxproj" Owner="darkhephy" Project="$(NativeGuid_unreal)" />
     <NativeEdge Include="execution.vcxproj" Owner="application" Project="$(NativeGuid_execution)" />

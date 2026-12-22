@@ -149,6 +149,10 @@ def worker_command(entry, inputs, work, environment, *, build_graph=True):
         environment.update(zip((FLAVOR, BRANCH, NUMBER), inputs, strict=True))
         return [os.environ["ComSpec"], "/d", "/c", body]
 
+    return circleci_worker_command(inputs, environment)
+
+
+def circleci_worker_command(inputs, environment):
     config = yaml.safe_load((CI / "circleci/config.yml").read_text(encoding="utf-8"))
     trigger = dict(
         zip(
@@ -172,29 +176,11 @@ def worker_command(entry, inputs, work, environment, *, build_graph=True):
         if isinstance(step, dict) and "run" in step and "when" not in step["run"]
     )
     assert step["shell"].lower() == powershell().name.lower()
-    return [*shell, "-Command", step["command"]]
+    return [powershell(), "-NoProfile", "-NonInteractive", "-Command", step["command"]]
 
 
-def verify_result(work, engine, inputs, result):
+def verify_workflow_reports(work, reports, inputs, build, publication):
     flavor, branch, number = inputs
-    configuration = "development" if flavor == "default" else flavor
-    reports = work / "reports/typed-qa"
-    stage_step = reports / "run/step-1"
-    destination = work / "typed-qa/qa" / branch / number
-    build = dict(
-        role="game",
-        configuration=configuration,
-        platform="windows",
-        target="HarborGame",
-    )
-    publication = dict(
-        effect="write",
-        provider="directory",
-        to="qa",
-        path=destination.as_posix(),
-        package_step=1,
-        archive="zip",
-    )
     for operation in ("doctor", "plan"):
         report = read_json(reports / f"{operation}.json")
         assert report["workflow"] == "harbor_qa"
@@ -225,6 +211,8 @@ def verify_result(work, engine, inputs, result):
         assert Path(invocation["argv"][3]) == work / "typed-qa/Build.dh"
         assert invocation["argv"][4 : 4 + len(public_args)] == public_args
 
+
+def verify_package_reports(engine, stage_step, configuration, build):
     inventory = read_json(stage_step / "inventory.json")
     identity = dict(
         engine="unreal", engine_build=UE59.label, architecture="x64", **build
@@ -268,6 +256,35 @@ def verify_result(work, engine, inputs, result):
             "BuildId",
         )
     ) == (5, 9, 0, 61469031, "61469031")
+
+    return inventory, target, executable
+
+
+def verify_result(work, engine, inputs, result):
+    flavor, branch, number = inputs
+    configuration = "development" if flavor == "default" else flavor
+    reports = work / "reports/typed-qa"
+    stage_step = reports / "run/step-1"
+    destination = work / "typed-qa/qa" / branch / number
+    build = dict(
+        role="game",
+        configuration=configuration,
+        platform="windows",
+        target="HarborGame",
+    )
+    publication = dict(
+        effect="write",
+        provider="directory",
+        to="qa",
+        path=destination.as_posix(),
+        package_step=1,
+        archive="zip",
+    )
+    verify_workflow_reports(work, reports, inputs, build, publication)
+
+    inventory, target, executable = verify_package_reports(
+        engine, stage_step, configuration, build
+    )
 
     (first,) = (
         Path(json.loads(line.removeprefix("publish -> ")))

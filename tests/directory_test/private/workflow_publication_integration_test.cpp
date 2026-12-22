@@ -1,17 +1,9 @@
-#include "artifact_fixture.hpp"
 #include "darkhephy/application/publication_planning.hpp"
 #include "darkhephy/application/publication_policy.hpp"
-#include "darkhephy/application/secret_access.hpp"
+#include "darkhephy/language/language.hpp"
+#include "tests/artifacts_test/private/artifact_fixture.hpp"
 #include <CppUnitTest.h>
-#include <Windows.h>
-#include <algorithm>
-#include <atomic>
-#include <chrono>
-#include <cstdlib>
-#include <fstream>
-#include <future>
 #include <stdexcept>
-#include <thread>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 

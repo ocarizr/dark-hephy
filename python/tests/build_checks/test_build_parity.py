@@ -11,12 +11,31 @@ from build_parity import (
     check_coverage,
     check_projection,
     object_name,
+    validate_windows_natvis,
 )
 from native_inventory import Declaration, ROOT, discover, project
 
 WINDOWS = "windows-x64"
 LINUX = "linux"
 SOURCES = ("../src/one/item.cpp", "../src/two/item.cpp")
+
+
+@pytest.mark.parametrize(
+    ("paths", "valid"),
+    [
+        (["DarkHephy.natvis"], True),
+        ([], False),
+        (["Other.natvis"], False),
+        (["DarkHephy.natvis", "DarkHephy.natvis"], False),
+    ],
+)
+def test_windows_requires_one_shared_natvis_registration(paths, valid):
+    items = [{"FullPath": str(ROOT / "build" / path)} for path in paths]
+    if valid:
+        validate_windows_natvis(items, "darkhephy")
+    else:
+        with pytest.raises(ValueError, match="Natvis registration"):
+            validate_windows_natvis(items, "darkhephy")
 
 
 @pytest.mark.parametrize(

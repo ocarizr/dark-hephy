@@ -68,6 +68,20 @@ def vendor_binaries():
     return p4, p4d
 
 
+def wait_for_fixture_server(daemon, port):
+    for _ in range(100):
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                break
+        except OSError:
+            if daemon.poll() is not None:
+                pytest.fail("Disposable P4D exited on startup")
+
+        time.sleep(0.1)
+    else:
+        pytest.fail("Disposable P4D did not start on loopback")
+
+
 @pytest.fixture
 def server(tmp_path):
     p4, p4d = vendor_binaries()
@@ -123,18 +137,7 @@ def server(tmp_path):
         stderr=subprocess.DEVNULL,
     ) as daemon:
         try:
-            for _ in range(100):
-                try:
-                    with socket.create_connection(("127.0.0.1", port), timeout=0.2):
-                        break
-                except OSError:
-                    if daemon.poll() is not None:
-                        pytest.fail("Disposable P4D exited on startup")
-
-                time.sleep(0.1)
-            else:
-                pytest.fail("Disposable P4D did not start on loopback")
-
+            wait_for_fixture_server(daemon, port)
             run("info")
             run("passwd", form=password * 2)
             run("login", form=password)
