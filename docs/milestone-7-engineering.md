@@ -30,13 +30,39 @@ Target 0.7.0. The [engineering constitution](engineering-constitution.md) sets t
 | QA-01 Smoke correctness | QA and Unreal owners | Exercise completed passing nonzero results and rejection of zero, absent, malformed, incomplete or failed results, including process exit zero. |
 | [QA-02 Synthetic substitution](milestone-7-qa02-conformance.md) | QA and Engine contract owners | Exercise the same workflow body by replacing only its engine resource. Prove positive and negative conformance in a test build with no Unreal linkage. |
 | [QA-03 Natvis and quality remediation](milestone-7-qa03-quality.md) | QA and Engineering owners | Verify representative debugger summaries and expansions, resolve baseline findings and exceptions, and obtain clean required checks and domain review. |
+
+## Phase F · C++ conventions, RTTI and explicit errors
+
+Start from the QA-03 merge and retain its evidence and required gates. Each task keeps its review and verification handoff. Compiler exceptions stay enabled throughout Phase F.
+
+| Task | Owner | Acceptance and handoff |
+| --- | --- | --- |
+| CPP-01 [Conventions and inventory](naming-and-includes.md) | Engineering maintainer | Approve the naming, directory and include rules. Reconcile the [migration inventory](cpp-01-migration-inventory.md) with the QA-03 base and give CPP-02 the staged path and include map. |
+| CPP-02 Public layout and logical includes | Build and Engineering owners | Flatten public directories and migrate includes on the intermediate paths. Verify the generated build map, IDE setup, standalone headers, architecture checks and all-host parity. Preserve per-revision version lookup. |
+| CPP-03 Production filenames | Domain and Build owners | Apply final native production names and update inventory, includes, commands and live references. Preserve host selections and archive boundaries. Compare parity, architecture and behavior evidence. |
+| CPP-04 Test and Python filenames | QA and Engineering owners | Apply the purpose-based paths and add automated naming, layout and include checks with negative fixtures. Reconcile MSTest and pytest discovery, import resolution, CI and release entry points. |
+| CPP-05 RTTI audit | Engineering and domain owners | Inventory production RTTI uses, dependencies and build settings by host. Trace each use to its behavior and record test and replacement owners. |
+| CPP-06 Typed RTTI replacements | Domain owners | Replace production type inspection with typed alternatives at the owning boundaries. Keep required virtual interfaces and selection behavior. Verify positive and negative cases from CPP-05. |
+| CPP-07 Disable production RTTI | Build and Engineering owners | Disable RTTI for production on MSVC and Clang. Keep virtual interfaces and verify host builds, ABI-facing dependencies, isolation and gates. Keep compiler exceptions enabled. |
+| CPP-08 Shared result and error contract | Core and QA owners | Establish one shared C++20 header-only result target with `dh::Result<T>`, `dh::Result<void>` and `dh::Error` in `src/result/public/result.hpp`, included as `<result/result.hpp>`. Use typed errors and `[[nodiscard]]` results without duplicate aliases. Verify success, failure and void in MSTest and compact/expanded Natvis. Inventory exception sites, owning seams and justified dependency catches. |
+| CPP-09 Core result migration | Core owners | Migrate model and build policy, syntax, language and workflow to explicit results at fallible seams. Preserve diagnostics, formats and deterministic plans through characterization. |
+| CPP-10 Platform and dependency result migration | Platform, Environment, Provisioning and Source owners | Migrate platform, environment, provisioning and source control, including repository-owned I/O. Translate throwing dependencies at their boundaries while preserving setup, recovery and source evidence. |
+| CPP-11 Artifact and adapter result migration | Artifacts, Storage, Unreal and UGS owners | Migrate artifact verification and storage providers, Unreal and UGS. Verify typed failure, receipts, stop behavior and publication or replay verification. |
+| CPP-12 Application, execution and CLI result migration | Application, Execution and CLI owners | Propagate explicit errors through command use cases, effect sequencing and rendering. Preserve exit codes, diagnostics and linked adapter isolation. |
+| CPP-13 Explicit error enforcement | Engineering and domain owners | Enforce explicit results for fallible internal operations including own I/O. Check `noexcept` only where guaranteed safe, and justify catches that translate throwing dependencies at the boundary. Add checks and negative fixtures, retaining compiler exception support. |
+| CPP-14 Phase F audit | Engineering and QA owners | Reconcile final paths, RTTI, explicit errors, exceptions, Natvis and all regression evidence against the scorecard. Carry the candidate evidence and remaining live qualification into Phase G. |
+
+## Phase G · Qualification and release
+
+| Task | Owner | Acceptance and handoff |
+| --- | --- | --- |
 | DIST-02 Qualification, audit and 0.7.0 | Release maintainer | Complete every scorecard row, audit the candidate and prepare the milestone release through the contribution and release policy. Record blockers if any gate cannot close. |
 
 ## Acceptance scorecard
 
 All rows start **pending** for 0.7.0. Record green only after the owner and reviewer link reproducible evidence for the release candidate. Log the candidate SHA, commands and fixtures, host/tool versions, expected and observed results, limitations and reviewer. Use immutable CI artifacts, reports or retained live receipts where available. A red or blocked required row prevents milestone sign-off.
 
-QA-03 records zero local debt and exceptions, representative compact and expanded views in Visual Studio, and the Windows verification results. Required hosted checks and domain review remain open for Phase E sign-off. The release-candidate and live qualification rows remain pending for DIST-02. [QA-03 evidence](milestone-7-qa03-quality.md)
+QA-03 records zero local debt and exceptions, representative compact and expanded views in Visual Studio, and the Windows verification results. The QA-03 evidence records the status of hosted checks and domain review at the time of that audit. Phase F adds the CPP-14 audit. The release-candidate and live qualification rows remain pending for Phase G's DIST-02. [QA-03 evidence](milestone-7-qa03-quality.md)
 
 | Gate | 0.6.0 baseline or gap | Green requires | Evidence owner |
 | --- | --- | --- | --- |

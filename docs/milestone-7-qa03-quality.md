@@ -121,8 +121,8 @@ for native Linux execution.
 
 ## DIST-02 handoff
 
-After Phase E has clean required hosted checks and domain review, DIST-02 owns the
-released-candidate comparison, real Harbor completed Smoke, Launcher and pinned-source
+Following the [Phase F audit](milestone-7-engineering.md#phase-f--c-conventions-rtti-and-explicit-errors),
+Phase G's DIST-02 owns the release-candidate comparison, real Harbor completed Smoke, Launcher and pinned-source
 strict package and content evidence, live source and publication readback, performance
 sign-off and the 0.7.0 version decision.
 [QA-02 handoff](milestone-7-qa02-conformance.md#dist-02-handoff)
