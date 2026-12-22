@@ -3,20 +3,55 @@
 #include <build_specification/legacy/build.hpp>
 #include <cstdint>
 #include <optional>
-#include <source_evidence/proof.hpp>
 #include <source_evidence/snapshot.hpp>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 
 namespace dh
 {
-struct EditorSourceStamp
+class EditorSourceStamp
 {
-    std::int64_t stream_change;
-    std::int64_t code_change;
-    SourceProof proof{};
+  public:
+    static EditorSourceStamp from_summary(std::int64_t stream_change, std::int64_t code_change)
+    {
+        return EditorSourceStamp(Summary{stream_change, code_change});
+    }
+
+    std::int64_t stream_change() const
+    {
+        return std::visit([](const auto &source) { return source.stream_change; }, observation);
+    }
+
+    std::int64_t code_change() const
+    {
+        return std::visit([](const auto &source) { return source.code_change; }, observation);
+    }
+
+    const EditorSourceEvidence *full_source() const &
+    {
+        return std::get_if<EditorSourceEvidence>(&observation);
+    }
+
+    const EditorSourceEvidence *full_source() const && = delete;
     bool operator==(const EditorSourceStamp &) const = default;
+
+  private:
+    struct Summary
+    {
+        std::int64_t stream_change;
+        std::int64_t code_change;
+        bool operator==(const Summary &) const = default;
+    };
+
+    explicit EditorSourceStamp(std::variant<Summary, EditorSourceEvidence> source)
+        : observation(std::move(source))
+    {
+    }
+
+    friend EditorSourceStamp editor_source_stamp(EditorSourceEvidence source);
+    std::variant<Summary, EditorSourceEvidence> observation;
 };
 
 struct ResolvedEditorBundle
@@ -25,17 +60,19 @@ struct ResolvedEditorBundle
     size_t build_step;
     std::optional<std::string> game_target{};
     std::optional<EditorSourceStamp> source{};
+
+    const EditorSourceEvidence *full_source() const &
+    {
+        return source ? source->full_source() : nullptr;
+    }
+
+    const EditorSourceEvidence *full_source() const && = delete;
     bool operator==(const ResolvedEditorBundle &) const = default;
 };
 
-inline const EditorSourceEvidence &editor_source(const ResolvedEditorBundle &bundle)
+inline EditorSourceStamp editor_source_stamp(EditorSourceEvidence source)
 {
-    return bundle.source.value().proof.value<EditorSourceEvidence>();
-}
-
-inline EditorSourceStamp editor_source_stamp(const EditorSourceEvidence &source)
-{
-    return {source.stream_change, source.code_change, SourceProof::capture(source)};
+    return EditorSourceStamp(std::move(source));
 }
 
 } // namespace dh

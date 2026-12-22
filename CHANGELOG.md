@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.26
+
+### Changed
+
+- Package plans own typed project snapshots. Editor plans carry either changelists for display or the full source evidence required to build, resume, and export a UGS bundle. Native callers can use the typed `project_snapshot` field and construct Editor stamps with `EditorSourceStamp::from_summary` or `editor_source_stamp`.
+
 ## 0.6.25
 
 ### Changed

@@ -118,7 +118,7 @@ static void print_text_plan(std::ostream &out, const dh::ResolvedPlan &plan,
                 << artifacts::zip_filename(bundle->name);
             if (bundle->source)
             {
-                out << " (code CL " << bundle->source->code_change << ')';
+                out << " (code CL " << bundle->source->code_change() << ')';
             }
         }
 
@@ -203,8 +203,8 @@ static void print_ugs_step(std::ostream &out, const ResolvedStep &step)
             << ",\"filename\":" << dh::json_string(artifacts::zip_filename(bundle->name));
         if (bundle->source)
         {
-            out << ",\"stream_changelist\":" << bundle->source->stream_change
-                << ",\"code_changelist\":" << bundle->source->code_change;
+            out << ",\"stream_changelist\":" << bundle->source->stream_change()
+                << ",\"code_changelist\":" << bundle->source->code_change();
         }
 
         out << '}';

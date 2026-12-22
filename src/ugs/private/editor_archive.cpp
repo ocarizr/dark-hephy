@@ -99,14 +99,13 @@ Archive resume_editor(const fs::path &source_root, const fs::path &project, cons
                       const EditorPorts &ports)
 {
     const auto root = fs::canonical(source_root);
-    if (!bundle.source || !editor.target || !bundle.game_target ||
-        editor.editor_code_changelist != editor_source(bundle).code_change ||
-        ports.inspect(project, root) != editor_source(bundle))
+    const auto *source = bundle.full_source();
+    if (!source || !editor.target || !bundle.game_target ||
+        editor.editor_code_changelist != source->code_change || ports.inspect(project, root) != *source)
     {
         throw std::runtime_error("UGS resume requires the verified planned Editor source");
     }
 
-    const auto &source = editor_source(bundle);
     const auto text = pinned_receipt(root, output, receipt, receipt_pin);
     const auto fields = json::json_fields(text);
     const auto build = json::json_fields(fields.at("identity"));
@@ -114,12 +113,12 @@ Archive resume_editor(const fs::path &source_root, const fs::path &project, cons
     const auto filename = artifacts::zip_filename(bundle.name);
     const auto relative = fs::canonical(project).lexically_relative(root);
     const auto project_dir = relative.parent_path();
-    const auto stream_hash = artifacts::sha256(source.branch);
-    auto build_identity = ports.identity(editor, source.code_change);
+    const auto stream_hash = artifacts::sha256(source->branch);
+    auto build_identity = ports.identity(editor, source->code_change);
     const auto stream_cl = receipt_number(fields, "stream_changelist");
     const auto project_cl = receipt_number(fields, "source_changelist");
-    if (!matches_editor_project(fields, source, bundle.name, project_cl, stream_cl) ||
-        !matches_editor_import(fields, source, stream_hash) ||
+    if (!matches_editor_project(fields, *source, bundle.name, project_cl, stream_cl) ||
+        !matches_editor_import(fields, *source, stream_hash) ||
         !matches_editor_variant(build, *build_identity.target, *build_identity.engine_build,
                                 build_identity.engine) ||
         required_string(zip, "name") != filename)
@@ -129,7 +128,7 @@ Archive resume_editor(const fs::path &source_root, const fs::path &project, cons
 
     auto files = retained_editor_files(fields, root, project_dir, checkpoint, ports.eligible);
     const artifacts::Manifest manifest{artifacts::EditorBundle{},
-                                       artifacts::editor_origin(relative, std::move(build_identity), source,
+                                       artifacts::editor_origin(relative, std::move(build_identity), *source,
                                                                 std::to_string(project_cl),
                                                                 static_cast<std::int64_t>(project_cl), {},
                                                                 static_cast<std::int64_t>(stream_cl)),
@@ -140,7 +139,7 @@ Archive resume_editor(const fs::path &source_root, const fs::path &project, cons
         receipt.parent_path() / artifacts::zip_export_directory / from_utf8(filename), manifest,
         {receipt_number(zip, "bytes"), std::string(required_string(zip, "sha256"))}, checkpoint);
     if (archive.content.sha256 != required_string(fields, "content_sha256") ||
-        ports.inspect(project, root) != source)
+        ports.inspect(project, root) != *source)
     {
         throw std::invalid_argument("UGS Editor archive provenance changed during resume");
     }
@@ -161,7 +160,8 @@ EditorExport export_editor(const fs::path &root, const fs::path &project, const 
                            bool prepare_publication, const Checkpoint &checkpoint,
                            source_control::InspectBoundEditor inspect)
 {
-    if (!bundle.source || inspect(project, root) != editor_source(bundle))
+    const auto *source = bundle.full_source();
+    if (!source || inspect(project, root) != *source)
     {
         throw std::runtime_error("UGS source changed after the editor build");
     }

@@ -1,15 +1,66 @@
 #include <CppUnitTest.h>
+#include <artifacts/models/products.hpp>
 #include <future>
 #include <test_support/artifacts_test/archive_fixture.hpp>
 #include <thread>
+#include <type_traits>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 
 namespace tests
 {
+static_assert(!std::is_constructible_v<dh::EditorSourceStamp, dh::SourceSnapshot>);
+static_assert(!std::is_constructible_v<dh::EditorSourceStamp, std::string>);
+static_assert(!std::is_invocable_v<decltype(dh::editor_source_stamp), dh::SourceSnapshot>);
+
 TEST_CLASS(ArtifactProductTests)
 {
   public:
+    TEST_METHOD(EditorSourceFormsCompareByValueAndOnlyFullEvidenceAuthorizesWork)
+    {
+        using namespace dh;
+        const EditorSourceEvidence expected{44,
+                                            41,
+                                            "//Depot/Main",
+                                            {SourceSnapshotState::Verified, 43, 41, "observed"},
+                                            {"engine", 40, "import digest"},
+                                            "inputs digest"};
+        const ResolvedEditorBundle absent{"Editor", 1, "Game"};
+        Assert::IsTrue(absent == ResolvedEditorBundle{"Editor", 1, "Game"});
+        Assert::IsTrue(absent.full_source() == nullptr);
+        const ResolvedEditorBundle summary{"Editor", 1, "Game", EditorSourceStamp::from_summary(44, 41)};
+        Assert::IsTrue(summary.source == EditorSourceStamp::from_summary(44, 41));
+        Assert::IsFalse(summary.source == EditorSourceStamp::from_summary(44, 40));
+        Assert::IsTrue(summary.full_source() == nullptr);
+        Assert::IsFalse(absent == summary);
+
+        auto copied = [&] {
+            auto captured = expected;
+            const ResolvedEditorBundle original{"Editor", 1, "Game", editor_source_stamp(captured)};
+            captured.branch = "//Depot/Other";
+            return ResolvedEditorBundle{original};
+        }();
+        const auto retained = std::move(copied);
+        Assert::IsTrue(retained.source == editor_source_stamp(expected));
+        Assert::IsFalse(summary == retained);
+        Assert::IsTrue(retained.source->stream_change() == summary.source->stream_change());
+        Assert::IsTrue(retained.source->code_change() == summary.source->code_change());
+        Assert::IsTrue(retained.full_source() && *retained.full_source() == expected);
+
+        auto changed = expected;
+        changed.project.change = 42;
+        Assert::IsFalse(retained.source == editor_source_stamp(changed));
+        changed = expected;
+        changed.branch = "//Depot/Other";
+        Assert::IsFalse(retained.source == editor_source_stamp(changed));
+        changed = expected;
+        changed.engine.attestation_sha256 = "other import digest";
+        Assert::IsFalse(retained.source == editor_source_stamp(changed));
+        changed = expected;
+        changed.build_inputs_sha256 = "other inputs digest";
+        Assert::IsFalse(retained.source == editor_source_stamp(changed));
+    }
+
     TEST_METHOD(IdentifiesContentIndependentOfOriginAndRejectsInvalidProductRoles)
     {
         Fixture fixture;

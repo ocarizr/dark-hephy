@@ -423,7 +423,6 @@
     <NativeHeader Include="../src/models/public/source_location.hpp" Owner="models" Public="true" />
     <NativeHeader Include="../src/source_evidence/public/git_revision.hpp" Owner="source_evidence" Public="true" />
     <NativeHeader Include="../src/source_evidence/public/snapshot.hpp" Owner="source_evidence" Public="true" />
-    <NativeHeader Include="../src/source_evidence/public/proof.hpp" Owner="source_evidence" Public="true" />
     <NativeHeader Include="../src/models/public/version.hpp" Owner="models" Public="true" />
     <NativeHeader Include="../src/platform_contracts/public/legacy/paths.hpp" Owner="platform_contracts" Public="true" />
     <NativeHeader Include="../src/provisioning/public/preparation.hpp" Owner="provisioning" Public="true" />

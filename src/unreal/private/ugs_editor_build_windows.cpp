@@ -33,12 +33,12 @@ void write_ugs_editor_text(const fs::path &path, std::string_view data)
 
 namespace
 {
-std::string graph(const ResolvedBuild &editor, const ResolvedEditorBundle &bundle, const fs::path &relative,
-                  const fs::path &stage)
+std::string graph(const ResolvedBuild &editor, const ResolvedEditorBundle &bundle,
+                  const EditorSourceEvidence &source, const fs::path &relative, const fs::path &stage)
 {
-    auto branch = editor_source(bundle).branch;
+    auto branch = source.branch;
     std::ranges::replace(branch, '/', '+');
-    const auto change = std::to_string(editor_source(bundle).code_change);
+    const auto change = std::to_string(source.code_change);
     const auto project = build_graph_attribute(generic_path_utf8(relative));
     std::string result = "<BuildGraph xmlns=\"http://www.epicgames.com/BuildGraph\">"
                          "<Agent Name=\"Windows producer\" Type=\"Win64\"><Node Name=\"Build UGS payload\">"
@@ -100,9 +100,10 @@ artifacts::VerifiedProduct build_ugs_editor(const fs::path &source_root, const f
                                             source_control::InspectBoundEditor inspect)
 {
     const auto root = fs::canonical(source_root);
-    if (!bundle.source || !editor.target || !bundle.game_target ||
-        editor.editor_code_changelist != editor_source(bundle).code_change ||
-        inspect(project, root) != editor_source(bundle))
+    const auto *planned_source = bundle.full_source();
+    if (!planned_source || !editor.target || !bundle.game_target ||
+        editor.editor_code_changelist != planned_source->code_change ||
+        inspect(project, root) != *planned_source)
     {
         throw std::runtime_error("UGS build source changed after planning");
     }
@@ -135,14 +136,14 @@ artifacts::VerifiedProduct build_ugs_editor(const fs::path &source_root, const f
         }
     }
 
-    if (inspect(project, root) != editor_source(bundle))
+    if (inspect(project, root) != *planned_source)
     {
         throw std::runtime_error("UGS source changed while materializing the build directory");
     }
 
     const auto relative = fs::canonical(project).lexically_relative(root);
     const auto graph_path = output / "editor.xml";
-    write_ugs_editor_text(graph_path, graph(editor, bundle, relative, stage));
+    write_ugs_editor_text(graph_path, graph(editor, bundle, *planned_source, relative, stage));
     prepare_ugs_dependencies(root, work, output / "gitdependencies.log", process);
     const auto hosts = bundled_dotnet_hosts(work, HostTarget::Windows);
     if (hosts.size() != 1)
@@ -174,7 +175,7 @@ artifacts::VerifiedProduct build_ugs_editor(const fs::path &source_root, const f
              {utf8(automation_tool_path(work)), "BuildGraph", "-Script=" + utf8(graph_path),
               "-Target=Build UGS payload", "-NoP4", "-Unattended"},
              work, output / "buildgraph.log", scoped);
-    return verify_editor_stage(root, work, stage, relative, editor, bundle,
+    return verify_editor_stage(root, work, stage, relative, editor, bundle, *planned_source,
                                hosts.front().lexically_relative(work), checkpoint);
 }
 

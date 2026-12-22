@@ -17,17 +17,18 @@ def test_all_public_paths_and_keys_match_the_audit():
     audit = (ROOT / "docs/cpp-01-migration-inventory.md").read_text(encoding="utf-8")
     column = r"\x60(src/[^\x60]+)\x60<br>\x60([^\x60]+)\x60"
     rows = re.findall(rf"^\| {column} \| {column} \| {column}", audit, re.MULTILINE)
-    assert len(rows) == 74
+    assert len(rows) == 73
     assert all(
-        len({value.casefold() for value in column}) == 74 for column in zip(*rows)
+        len({value.casefold() for value in column}) == 73 for column in zip(*rows)
     )
+    assert not (ROOT / "src/source_evidence/public/proof.hpp").exists()
     headers = {
         declaration.identity[3:]: public_key(declaration.identity)
         for declaration in parse_inventory(ROOT)
         if declaration.kind == "header" and declaration.detail == "true"
     }
     assert headers == {path: key for _, _, _, _, path, key in rows}
-    assert sum(intermediate != path for _, _, intermediate, _, path, _ in rows) == 29
+    assert sum(intermediate != path for _, _, intermediate, _, path, _ in rows) == 28
     for old, old_key, intermediate, intermediate_key, path, _ in rows:
         assert old_key == f"darkhephy/{intermediate_key}"
         assert Path(old).name == Path(intermediate).name

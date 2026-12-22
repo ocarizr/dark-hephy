@@ -434,10 +434,10 @@ class EditorBundleVerification
     static artifacts::VerifiedProduct verify(const fs::path &root, const fs::path &work,
                                              const fs::path &stage, const fs::path &relative,
                                              const ResolvedBuild &editor, const ResolvedEditorBundle &bundle,
-                                             const fs::path &dotnet, const std::function<void()> &checkpoint)
+                                             const EditorSourceEvidence &source, const fs::path &dotnet,
+                                             const std::function<void()> &checkpoint)
     {
         const auto project_dir = relative.parent_path();
-        const auto &source = editor_source(bundle);
         collect_runtime(root, work, stage, project_dir, *editor.target, source.code_change, checkpoint);
         collect_runtime(root, work, stage, project_dir, *bundle.game_target, source.code_change, checkpoint);
         for (const auto tool : artist_tools)
@@ -528,9 +528,11 @@ class EditorBundleVerification
 artifacts::VerifiedProduct verify_editor_stage(const fs::path &root, const fs::path &work,
                                                const fs::path &stage, const fs::path &relative,
                                                const ResolvedBuild &editor,
-                                               const ResolvedEditorBundle &bundle, const fs::path &dotnet,
+                                               const ResolvedEditorBundle &bundle,
+                                               const EditorSourceEvidence &source, const fs::path &dotnet,
                                                const std::function<void()> &checkpoint)
 {
-    return EditorBundleVerification::verify(root, work, stage, relative, editor, bundle, dotnet, checkpoint);
+    return EditorBundleVerification::verify(root, work, stage, relative, editor, bundle, source, dotnet,
+                                            checkpoint);
 }
 } // namespace dh::unreal_detail

@@ -139,8 +139,18 @@ def server(tmp_path):
         try:
             wait_for_fixture_server(daemon, port)
             run("info")
+            run(
+                "user",
+                "-i",
+                form="User: fixture\nEmail: fixture@example.invalid\nFullName: Fixture Operator\n",
+            )
             run("passwd", form=password * 2)
             run("login", form=password)
+            run(
+                "protect",
+                "-i",
+                form="Protections:\n\tsuper user fixture 127.0.0.1 //...\n",
+            )
             run(
                 "depot",
                 "-i",

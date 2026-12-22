@@ -99,7 +99,7 @@ source_control::EditorSource editor_observation(const fs::path &, const fs::path
             "//Depot/Main",
             {source_control::State::Verified, 43, change},
             {"fixture-import", 40, artifacts::sha256("engine")},
-            artifacts::sha256("editor inputs")};
+            artifacts::sha256(fs::exists(root / "inputs-changed") ? "changed inputs" : "editor inputs")};
 }
 
 build::Identity editor_identity(const ResolvedBuild &variant, std::int64_t code_change)
@@ -128,7 +128,9 @@ artifacts::VerifiedProduct editor_stage(const fs::path &stage, const fs::path &r
         files.emplace(name, artifacts::measure(path, checkpoint));
     }
 
-    const auto &source = editor_source(bundle);
+    const auto *observed = bundle.full_source();
+    Assert::IsNotNull(observed);
+    const auto &source = *observed;
     auto origin = artifacts::editor_origin(relative, editor_identity(build, source.code_change), source,
                                            std::to_string(42), 42, source.code_change, 42);
     return artifacts::testing::ProductFixture::verified(
@@ -234,6 +236,13 @@ TEST_CLASS(UgsDistribution)
         Assert::IsTrue(resumed.version == *original.version);
         Assert::IsTrue(resumed.version.code_change == 41 && resumed.version.project_change == 42);
         Assert::IsTrue(fs::exists(run / "reuse/archive-reuse.json"));
+        const auto change_during_resume = [&] { write(source / "inputs-changed", ""); };
+        Assert::ExpectException<std::invalid_argument>([&] {
+            resume_editor(source, project, build, bundle, run / "late-change", receipt, pin,
+                          change_during_resume, ports);
+        });
+        Assert::IsFalse(fs::exists(run / "late-change"));
+        fs::remove(source / "inputs-changed");
 
         const auto collision = source / "Game/Binaries/Win64/Game.dll";
         fs::create_directories(collision.parent_path());
@@ -247,6 +256,67 @@ TEST_CLASS(UgsDistribution)
             resume_editor(source, project, build, bundle, run / "changed", receipt, pin, checkpoint, ports);
         });
         Assert::IsFalse(fs::exists(run / "changed"));
+        fs::remove(source / "code-changed");
+        fs::remove(collision);
+        std::ofstream(receipt, std::ios::app) << ' ';
+        Assert::ExpectException<std::invalid_argument>([&] {
+            resume_editor(source, project, build, bundle, run / "tampered-receipt", receipt, pin, checkpoint,
+                          ports);
+        });
+        Assert::IsFalse(fs::exists(run / "tampered-receipt"));
+        std::ofstream(original.archive.path, std::ios::binary | std::ios::app) << 'x';
+        const auto new_pin = artifacts::measure(receipt).sha256;
+        Assert::ExpectException<std::runtime_error>([&] {
+            resume_editor(source, project, build, bundle, run / "tampered-zip", receipt, new_pin, checkpoint,
+                          ports);
+        });
+        Assert::IsFalse(fs::exists(run / "tampered-zip"));
+    }
+
+    TEST_METHOD(EditorResumeAndExportRequireFullFreshSourceBeforeWriting)
+    {
+        Scratch scratch;
+        const auto source = scratch.root / "source";
+        const fs::path relative = "Game/Game.uproject";
+        const auto project = source / relative;
+        fs::create_directories(project.parent_path());
+        write(project, "{}");
+        const auto output = scratch.root / "output";
+        fs::create_directory(output);
+        const ResolvedBuild build{{build::BuildOperation::Build, build::BuildRole::Editor,
+                                   build::BuildConfiguration::Development, build::TargetPlatform::Windows},
+                                  "GameEditor",
+                                  41};
+        const auto observed = editor_observation(project, source);
+        ResolvedEditorBundle bundle{"Editor", 1, "Game", editor_source_stamp(observed)};
+        const Checkpoint checkpoint = [] {};
+        const auto staged = editor_stage(scratch.root / "stage", relative, build, bundle, checkpoint);
+        const EditorPorts ports{editor_observation, editor_payload, editor_identity, nullptr};
+        const auto resume = [&] {
+            resume_editor(source, project, build, bundle, output / "replay", {}, {}, checkpoint, ports);
+        };
+        const auto export_bundle = [&] {
+            export_editor(source, project, bundle, output, staged, true, checkpoint, editor_observation);
+        };
+
+        bundle.source.reset();
+        Assert::ExpectException<std::runtime_error>(resume);
+        Assert::ExpectException<std::runtime_error>(export_bundle);
+        bundle.source = EditorSourceStamp::from_summary(observed.stream_change, observed.code_change);
+        Assert::ExpectException<std::runtime_error>(resume);
+        Assert::ExpectException<std::runtime_error>(export_bundle);
+        bundle.source = editor_source_stamp(observed);
+        write(source / "inputs-changed", "");
+        Assert::ExpectException<std::runtime_error>(resume);
+        Assert::ExpectException<std::runtime_error>(export_bundle);
+        fs::remove(source / "inputs-changed");
+        auto mismatched_build = build;
+        mismatched_build.editor_code_changelist = 40;
+        Assert::ExpectException<std::runtime_error>([&] {
+            resume_editor(source, project, mismatched_build, bundle, output / "replay", {}, {}, checkpoint,
+                          ports);
+        });
+        Assert::IsTrue(fs::is_empty(output));
     }
 
     TEST_METHOD(PublisherFailureCannotCommitALocalReceipt)

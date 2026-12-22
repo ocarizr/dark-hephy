@@ -15,7 +15,7 @@ Audit base `474cb7ae634fb41d8a4be06b3fe7c1c9dcd99246` (QA-03, PR #100). Paths ar
 | `tests` | 49 | 5 | 0 | 44 |
 | Total | 590 | 306 | 74 | 239 |
 
-The 74 public headers include 29 that also move in CPP-03; 284 distinct tracked paths move across the two stages and CPP-04. Recompute both stage and distinct totals when rebasing the inventory. CPP-08's new `src/result/public/result.hpp` is outside this base inventory.
+The 74 public headers include 29 that also move in CPP-03; 284 distinct tracked paths move across the two stages and CPP-04. Recompute both stage and distinct totals when rebasing the inventory. CPP-06 retired the Source Proof export, leaving 73 active public headers. CPP-08's new `src/result/public/result.hpp` is outside this base inventory.
 
 ## Public headers
 
@@ -164,7 +164,7 @@ Columns list the physical path and canonical logical include at each stage. Exis
 | Current path and include | CPP-02 path and include | Final path and include | Reason |
 | --- | --- | --- | --- |
 | `src/source_evidence/public/darkhephy/source_evidence/git_revision.hpp`<br>`darkhephy/source_evidence/git_revision.hpp` | `src/source_evidence/public/git_revision.hpp`<br>`source_evidence/git_revision.hpp` | `src/source_evidence/public/git_revision.hpp`<br>`source_evidence/git_revision.hpp` | Flatten the export path and retain the contract name. |
-| `src/source_evidence/public/darkhephy/source_evidence/source_proof.hpp`<br>`darkhephy/source_evidence/source_proof.hpp` | `src/source_evidence/public/source_proof.hpp`<br>`source_evidence/source_proof.hpp` | `src/source_evidence/public/proof.hpp`<br>`source_evidence/proof.hpp` | Identify the proof export. |
+| `src/source_evidence/public/darkhephy/source_evidence/source_proof.hpp`<br>`darkhephy/source_evidence/source_proof.hpp` | `src/source_evidence/public/source_proof.hpp`<br>`source_evidence/source_proof.hpp` | Retired in CPP-06 | Formerly `src/source_evidence/public/proof.hpp` with the key `source_evidence/proof.hpp`. |
 | `src/source_evidence/public/darkhephy/source_evidence/source_query.hpp`<br>`darkhephy/source_evidence/source_query.hpp` | `src/source_evidence/public/source_query.hpp`<br>`source_evidence/source_query.hpp` | `src/source_evidence/public/query.hpp`<br>`source_evidence/query.hpp` | Identify the query export. |
 | `src/source_evidence/public/darkhephy/source_evidence/source_snapshot.hpp`<br>`darkhephy/source_evidence/source_snapshot.hpp` | `src/source_evidence/public/source_snapshot.hpp`<br>`source_evidence/source_snapshot.hpp` | `src/source_evidence/public/snapshot.hpp`<br>`source_evidence/snapshot.hpp` | Identify the snapshot export. |
 
