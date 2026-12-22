@@ -1,6 +1,6 @@
 #include <CppUnitTest.h>
 #include <concepts>
-#include <engine_contracts/engine.hpp>
+#include <engine_contracts/adapter.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 

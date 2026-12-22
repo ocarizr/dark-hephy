@@ -143,7 +143,7 @@ def test_native_rebuild_drops_removed_member(tmp_path):
         "../src/support/public/value.hpp": "#pragma once\nint support();",
         SOURCES[1]: "int spare() { return 2; }",
         "../src/support.cpp": "int support() { return 1; }",
-        "../src/darkhephy/private/main.cpp": "int one(); int main() { return one() != 1; }",
+        "../src/darkhephy/private/startup.cpp": "int one(); int main() { return one() != 1; }",
     }.items():
         path = build / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -156,7 +156,7 @@ def test_native_rebuild_drops_removed_member(tmp_path):
     <NativeTarget Include="darkhephy" Kind="Application" />
     <NativeTarget Include="example" Kind="StaticLibrary" />
     <NativeTarget Include="support" Kind="StaticLibrary" />
-    <NativeSource Include="../src/darkhephy/private/main.cpp" Owner="darkhephy" />
+    <NativeSource Include="../src/darkhephy/private/startup.cpp" Owner="darkhephy" />
     <NativeSource Include="../src/one/item.cpp" Owner="example" />
     <NativeSource Include="../src/two/item.cpp" Owner="example" />
     <NativeSource Include="../src/support.cpp" Owner="support" />

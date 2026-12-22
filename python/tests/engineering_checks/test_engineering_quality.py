@@ -149,14 +149,14 @@ def test_allowed_architecture():
 
 def test_workflow_test_can_exercise_execution_without_a_reverse_production_edge():
     files = {
-        "src/execution/public/execution.hpp": "struct Result {};",
-        "tests/workflow_test/private/workflow_contract_fixture.hpp": "#include <execution/execution.hpp>\n",
-        "src/workflow/private/workflow.cpp": "#include <execution/execution.hpp>\n",
+        "src/execution/public/step_execution.hpp": "struct Result {};",
+        "tests/workflow_test/private/workflow_contract_fixture.hpp": "#include <execution/step_execution.hpp>\n",
+        "src/workflow/private/planning.cpp": "#include <execution/step_execution.hpp>\n",
     }
 
     findings = architecture(files, architecture_policy())
     assert [(item.rule, item.path) for item in findings] == [
-        (Rule.INCLUDE, "src/workflow/private/workflow.cpp")
+        (Rule.INCLUDE, "src/workflow/private/planning.cpp")
     ]
 
 
@@ -245,7 +245,7 @@ def test_archive_membership_keeps_provider_out_of_unreal():
 def test_native_provisioning_effect_requires_verified_private_windows_membership(
     host, inventory_path, registered_owner, permitted
 ):
-    unit = "src/provisioning/private/provisioning_installer_windows.cpp"
+    unit = "src/provisioning/private/installer_windows.cpp"
     files = {
         unit: "#include <windows.h>\nHANDLE installer;\n",
         "build/provisioning.vcxproj": "<Project />",
@@ -264,10 +264,10 @@ def test_native_provisioning_effect_requires_verified_private_windows_membership
 
 
 def test_mixed_host_provisioning_cannot_include_the_native_security_backend():
-    header = "src/provisioning/private/provisioning_machine_security_windows.hpp"
+    header = "src/provisioning/private/machine_security_windows.hpp"
     files = {
         header: "#include <windows.h>\n",
-        "src/provisioning/private/provisioning.cpp": '#include "provisioning_machine_security_windows.hpp"\n',
+        "src/provisioning/private/preparation_preview.cpp": '#include "machine_security_windows.hpp"\n',
         "build/provisioning.vcxproj": "<Project />",
         "build/native-inventory.props": (
             f'<Project><NativeHeader Include="../{header}" Owner="provisioning" '
@@ -275,7 +275,7 @@ def test_mixed_host_provisioning_cannot_include_the_native_security_backend():
         ),
     }
     assert [(f.rule, f.path) for f in architecture(files, architecture_policy())] == [
-        (Rule.OS, "src/provisioning/private/provisioning.cpp")
+        (Rule.OS, "src/provisioning/private/preparation_preview.cpp")
     ]
 
 
@@ -345,7 +345,7 @@ def test_unix_link_and_msbuild_private_include_directory():
         ),
         "build/darkhephy.vcxproj": "<Project />",
         "build/workflow.vcxproj": "<Project />",
-        "src/workflow/private/workflow.cpp": "",
+        "src/workflow/private/planning.cpp": "",
         "build/nested/models.vcxproj": (
             "<Project><ItemDefinitionGroup><ClCompile>"
             "<AdditionalIncludeDirectories>../../src/unreal/private;"

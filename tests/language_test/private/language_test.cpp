@@ -1,7 +1,7 @@
 #include <CppUnitTest.h>
 #include <chrono>
 #include <fstream>
-#include <language/language.hpp>
+#include <language/definition_binding.hpp>
 #include <limits>
 #include <stdexcept>
 #include <type_traits>

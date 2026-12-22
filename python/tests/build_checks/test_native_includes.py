@@ -1,4 +1,4 @@
-"""Exercise the shared generator and audit the CPP-02 intermediate header map."""
+"""Exercise the shared generator and audit the production header map."""
 
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -13,13 +13,10 @@ import pytest
 from native_inventory import ROOT, parse_inventory, public_key
 
 
-def test_all_cpp02_paths_and_keys_match_the_audit():
+def test_all_public_paths_and_keys_match_the_audit():
     audit = (ROOT / "docs/cpp-01-migration-inventory.md").read_text(encoding="utf-8")
-    rows = re.findall(
-        r"^\| \x60(src/[^\x60]+)\x60<br>\x60([^\x60]+)\x60 \| \x60(src/[^\x60]+)\x60<br>\x60([^\x60]+)\x60",
-        audit,
-        re.MULTILINE,
-    )
+    column = r"\x60(src/[^\x60]+)\x60<br>\x60([^\x60]+)\x60"
+    rows = re.findall(rf"^\| {column} \| {column} \| {column}", audit, re.MULTILINE)
     assert len(rows) == 74
     assert all(
         len({value.casefold() for value in column}) == 74 for column in zip(*rows)
@@ -29,12 +26,14 @@ def test_all_cpp02_paths_and_keys_match_the_audit():
         for declaration in parse_inventory(ROOT)
         if declaration.kind == "header" and declaration.detail == "true"
     }
-    assert headers == {path: key for _, _, path, key in rows}
-    for old, old_key, path, key in rows:
-        assert old_key == f"darkhephy/{key}"
-        assert Path(old).name == Path(path).name
+    assert headers == {path: key for _, _, _, _, path, key in rows}
+    assert sum(intermediate != path for _, _, intermediate, _, path, _ in rows) == 29
+    for old, old_key, intermediate, intermediate_key, path, _ in rows:
+        assert old_key == f"darkhephy/{intermediate_key}"
+        assert Path(old).name == Path(intermediate).name
         assert (ROOT / path).is_file()
         assert not (ROOT / old).exists()
+        assert intermediate == path or not (ROOT / intermediate).exists()
 
 
 @pytest.fixture

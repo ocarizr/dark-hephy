@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.24
+
+### Changed
+
+- Name native production files by responsibility within their owning projects. Native contributors can use the [migration inventory](docs/cpp-01-migration-inventory.md) to update renamed public includes, such as `<workflow/planning.hpp>`.
+
 ## 0.6.23
 
 ### Changed

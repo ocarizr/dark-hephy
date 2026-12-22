@@ -6,8 +6,8 @@
 #include <fstream>
 #include <models/path_text.hpp>
 #include <platform_contracts/effects.hpp>
-#include <unreal/unreal_environment.hpp>
-#include <unreal/unreal_package.hpp>
+#include <unreal/environment.hpp>
+#include <unreal/package_evidence.hpp>
 
 namespace dh::production
 {

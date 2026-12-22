@@ -1,5 +1,5 @@
 #include <CppUnitTest.h>
-#include <git/git_source.hpp>
+#include <git/source.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 

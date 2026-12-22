@@ -1,6 +1,6 @@
 # Source naming and includes
 
-Milestone 7 approved these conventions for Phase F. The [migration inventory](cpp-01-migration-inventory.md) records current, CPP-02 and final paths. The [architecture matrix](architecture-ownership.md) governs ownership and dependency direction. CPP-02 implements the intermediate paths and logical keys. CPP-03 and CPP-04 cover the later filename changes.
+Milestone 7 approved these conventions for Phase F. The [migration inventory](cpp-01-migration-inventory.md) records current, CPP-02 and final paths. The [architecture matrix](architecture-ownership.md) governs ownership and dependency direction. CPP-02 established the intermediate paths and project-scoped logical includes. CPP-03 applies the final production names and keys. CPP-04 covers native test and Python filenames.
 
 ## Files and ownership
 
@@ -15,7 +15,7 @@ Use angle brackets for exported production headers. The first segment is the phy
 
 Use quotes for a private header and spell its path relative to the owning private root, such as `"production/commands.hpp"` in the composition project. Avoid ambiguous sibling shadowing and include a meaningful subdirectory when needed. Source includes the declarations it directly uses. Exported headers use their own public or allowed external dependencies and must compile independently. Keep private directories out of exported include settings.
 
-Production only sees its own private root. An owning unit test or registered fixture may see the subject's private root for explicit white-box cases. Integration tests use public entry points and declared test support. The artifact fixture used by Artifacts, Directory and HTTP has an existing checker rule. Give that file the test-only key `<test_support/artifacts_test/artifact_fixture.hpp>` in CPP-02, then move it to the inventory's support path and use `<test_support/artifacts_test/archive_fixture.hpp>` in CPP-04. Register exactly those consumers. Reject cross-domain private includes, `src/` and `tests/` path spelling, path escapes and quoted public aliases in handwritten source.
+Production only sees its own private root. An owning unit test or registered fixture may see the subject's private root for explicit white-box cases. Integration tests use public entry points and declared test support. The artifact fixture used by Artifacts, Directory and HTTP has an existing checker rule. CPP-02 assigned that file the test-only key `<test_support/artifacts_test/artifact_fixture.hpp>`. In CPP-04, move the file to the inventory's support path and use `<test_support/artifacts_test/archive_fixture.hpp>`. Register exactly those consumers. Reject cross-domain private includes, `src/` and `tests/` path spelling, path escapes and quoted public aliases in handwritten source.
 
 ## CPP-02 build handoff
 

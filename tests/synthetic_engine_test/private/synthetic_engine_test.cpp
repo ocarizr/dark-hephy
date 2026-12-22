@@ -1,6 +1,6 @@
 #include "synthetic_engine.hpp"
 #include <CppUnitTest.h>
-#include <application/application.hpp>
+#include <application/workflow_use_cases.hpp>
 #include <chrono>
 #include <fstream>
 

@@ -2,10 +2,10 @@
 
 #include <CppUnitTest.h>
 #include <algorithm>
-#include <execution/execution.hpp>
-#include <language/language.hpp>
+#include <execution/step_execution.hpp>
+#include <language/definition_binding.hpp>
 #include <stdexcept>
-#include <workflow/workflow.hpp>
+#include <workflow/planning.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 

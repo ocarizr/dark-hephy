@@ -1,5 +1,5 @@
 #include "distribution_detail.hpp"
-#include <artifacts/artifacts.hpp>
+#include <artifacts/publication_compatibility.hpp>
 #include <fstream>
 #include <platform_contracts/bounded_metadata.hpp>
 

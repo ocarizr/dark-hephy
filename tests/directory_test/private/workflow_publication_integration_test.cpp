@@ -1,7 +1,7 @@
 #include <CppUnitTest.h>
 #include <application/publication_planning.hpp>
 #include <application/publication_policy.hpp>
-#include <language/language.hpp>
+#include <language/definition_binding.hpp>
 #include <stdexcept>
 #include <test_support/artifacts_test/artifact_fixture.hpp>
 

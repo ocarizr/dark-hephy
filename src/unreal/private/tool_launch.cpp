@@ -1,0 +1,23 @@
+#include "adapter_internals.hpp"
+#include <platform_contracts/legacy/paths.hpp>
+
+namespace fs = std::filesystem;
+
+namespace dh::unreal_detail
+{
+int launch(const fs::path &exe, const std::vector<std::string> &args, const UnrealProcessContext &context,
+           const fs::path &log, unsigned timeout_ms, const fs::path &working_directory,
+           std::string_view windows_command_tail, ProcessOutput output, std::span<std::byte> private_response,
+           bool allow_empty_response, const fs::path &private_input)
+{
+    return platform::run_process({exe, args, context, log, working_directory,
+                                  std::chrono::milliseconds(timeout_ms), windows_command_tail, output,
+                                  private_response, allow_empty_response, private_input});
+}
+
+std::string utf8(const fs::path &path)
+{
+    return dh::path_utf8(path);
+}
+
+} // namespace dh::unreal_detail

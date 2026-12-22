@@ -1,6 +1,6 @@
 #include <CppUnitTest.h>
-#include <execution/execution.hpp>
-#include <workflow/workflow.hpp>
+#include <execution/step_execution.hpp>
+#include <workflow/planning.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 

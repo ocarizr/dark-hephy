@@ -1,10 +1,10 @@
 #pragma once
 
-#include <artifacts/artifact_options.hpp>
+#include <artifacts/models/publication_options.hpp>
 #include <artifacts/verified_archive.hpp>
 #include <engine_contracts/binding.hpp>
 #include <platform_contracts/process.hpp>
-#include <source_evidence/source_query.hpp>
+#include <source_evidence/query.hpp>
 
 namespace dh::ugs
 {

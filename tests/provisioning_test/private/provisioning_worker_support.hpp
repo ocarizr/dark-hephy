@@ -1,8 +1,8 @@
 #pragma once
 
-#include "provisioning_detail.hpp"
+#include "setup_internals.hpp"
 #include <CppUnitTest.h>
-#include <artifacts/artifacts.hpp>
+#include <artifacts/publication_compatibility.hpp>
 #include <chrono>
 #include <environment/dependency_inspection.hpp>
 #include <fstream>

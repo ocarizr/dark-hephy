@@ -1,7 +1,7 @@
 #include "distribution_detail.hpp"
 #include <algorithm>
 #include <array>
-#include <artifacts/artifacts.hpp>
+#include <artifacts/publication_compatibility.hpp>
 #include <fstream>
 #include <models/path_text.hpp>
 #include <platform_contracts/paths.hpp>

@@ -1,6 +1,6 @@
 #include <CppUnitTest.h>
 #include <array>
-#include <artifacts/artifacts.hpp>
+#include <artifacts/publication_compatibility.hpp>
 #include <chrono>
 #include <fstream>
 #include <ugs/distribution.hpp>

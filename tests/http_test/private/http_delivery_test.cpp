@@ -1,6 +1,6 @@
 #include <CppUnitTest.h>
 #include <fstream>
-#include <http/http_provider.hpp>
+#include <http/provider.hpp>
 #include <test_support/artifacts_test/artifact_fixture.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;

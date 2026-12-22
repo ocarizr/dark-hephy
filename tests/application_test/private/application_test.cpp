@@ -1,5 +1,5 @@
 #include <CppUnitTest.h>
-#include <application/application.hpp>
+#include <application/workflow_use_cases.hpp>
 #include <stdexcept>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;

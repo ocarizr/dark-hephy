@@ -1,5 +1,5 @@
 #include <CppUnitTest.h>
-#include <perforce/perforce_source.hpp>
+#include <perforce/source.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 

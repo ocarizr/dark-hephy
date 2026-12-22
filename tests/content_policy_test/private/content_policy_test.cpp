@@ -1,5 +1,5 @@
 #include <CppUnitTest.h>
-#include <content_policy/content_policy.hpp>
+#include <content_policy/evaluation.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 

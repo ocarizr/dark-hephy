@@ -1,7 +1,7 @@
 #pragma once
 
-#include <artifacts/artifact_file_evidence.hpp>
-#include <artifacts/artifact_products.hpp>
+#include <artifacts/models/file_evidence.hpp>
+#include <artifacts/models/products.hpp>
 #include <vector>
 
 namespace dh::unreal_detail

@@ -1,10 +1,10 @@
 #pragma once
-#include <artifacts/artifact_options.hpp>
+#include <artifacts/models/publication_options.hpp>
 #include <build_specification/legacy/build.hpp>
-#include <content_policy/content_policy_definition.hpp>
+#include <content_policy/definition.hpp>
 #include <cstddef>
 #include <cstdint>
-#include <environment/environment_identity.hpp>
+#include <environment/recipe_identity.hpp>
 #include <filesystem>
 #include <map>
 #include <models/operation.hpp>

@@ -1,8 +1,8 @@
-#include "unreal_detail.hpp"
+#include "adapter_internals.hpp"
 #include <CppUnitTest.h>
 #include <chrono>
 #include <fstream>
-#include <unreal/unreal.hpp>
+#include <unreal/adapter.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 

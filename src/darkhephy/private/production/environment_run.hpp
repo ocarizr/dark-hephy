@@ -1,7 +1,7 @@
 #pragma once
 
 #include <application/publication_policy.hpp>
-#include <provisioning/provisioning.hpp>
+#include <provisioning/preparation.hpp>
 
 namespace dh::production
 {
