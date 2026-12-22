@@ -141,8 +141,24 @@ def test_release_version_across_header_move(release_commits):
     assert release_version.release_version(base, candidate) == "0.6.13"
 
 
+@pytest.mark.parametrize(
+    "candidate_path",
+    [release_version.VERSION_HEADER, release_version.GROUPED_VERSION_HEADER],
+)
+def test_release_version_from_qa03_layout(release_commits, candidate_path):
+    old = release_version.QA03_VERSION_HEADER
+    write_version("0.6.22", old)
+    base = release_commits()
+    Path(old).unlink()
+    write_version("0.6.23", candidate_path)
+    candidate = release_commits()
+    assert release_version.release_version(base, candidate) == "0.6.23"
+
+
 def test_current_header_takes_precedence_even_when_invalid(release_commits):
-    write_version("0.6.12", release_version.LEGACY_VERSION_HEADER)
+    write_version("0.6.10", release_version.LEGACY_VERSION_HEADER)
+    write_version("0.6.11", release_version.QA03_VERSION_HEADER)
+    write_version("0.6.12", release_version.GROUPED_VERSION_HEADER)
     write_version("0.6.13")
     Path(release_version.VERSION_HEADER).write_text("invalid", encoding="utf-8")
     candidate = release_commits()

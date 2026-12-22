@@ -6,9 +6,11 @@ from xml.etree import ElementTree
 
 from python.engineering.engineering_architecture import (
     architecture_policy,
-    include_path,
     source_surface,
 )
+
+from python.build.native_inventory import INVENTORY
+from python.engineering.engineering_includes import IncludeInventory, SETTINGS
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -55,15 +57,26 @@ def test_cli_includes_only_application_models_and_its_own_headers():
     members = inventory("Source") + inventory("Header")
     paths = [row["Include"].removeprefix("../") for row in members]
     surfaces = {path: source_surface(path, policy) for path in paths}
+    declarations = {
+        name: (ROOT / name).read_text(encoding="utf-8")
+        for name in (INVENTORY, SETTINGS)
+    }
+    findings = []
+    includes = IncludeInventory(declarations, surfaces, findings)
+    assert not findings
     for row in members:
         if row["Owner"] != "cli":
             continue
 
         path = row["Include"].removeprefix("../")
         text = (ROOT / path).read_text(encoding="utf-8")
-        for include in re.findall(r'^\s*#\s*include\s*"([^"]+)"', text, re.MULTILINE):
-            target = include_path(path, include, surfaces)
-            assert target and surfaces[target].owner in {"cli", "application", "models"}
+        for operand in re.findall(
+            r'^\s*#\s*include\s*("[^"]+"|<[^>]+>)', text, re.MULTILINE
+        ):
+            target, issue = includes.resolve(path, operand)
+            assert issue is None, (path, operand, issue)
+            if target:
+                assert surfaces[target].owner in {"cli", "application", "models"}
 
 
 def test_command_adapter_construction_is_at_startup():

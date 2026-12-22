@@ -1,9 +1,14 @@
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <Import Project="native-objects.props" />
+  <Import Project="native-include-map.targets" />
+  <Target Name="CleanNativeIncludes" BeforeTargets="Clean">
+    <RemoveDir Directories="$(NativeViewStore)/$(MSBuildProjectName)" />
+  </Target>
   <ItemGroup>
     <WindowsSource Include="@(NativeSource->WithMetadataValue('Host', ''));@(NativeSource->WithMetadataValue('Host', 'windows-x64'))" />
     <ClCompile Include="@(WindowsSource->WithMetadataValue('Owner', '$(MSBuildProjectName)'))" />
     <ClCompile Update="@(ClCompile)">
+      <AdditionalIncludeDirectories Condition="'@(NativeWhiteBoxDirectory)' != ''">@(NativeWhiteBoxDirectory->'$(NativeCheckout)/%(Identity)');%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <ObjectFileName>$(IntDir)%(ObjectStem).obj</ObjectFileName>
     </ClCompile>
     <ClInclude Include="@(NativeHeader->WithMetadataValue('Owner', '$(MSBuildProjectName)'))" />

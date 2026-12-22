@@ -1,11 +1,11 @@
-#include "darkhephy/platform_contracts/legacy/paths.hpp"
 #include "language_binding.hpp"
-#include <darkhephy/syntax/grammar.hpp>
 #include <deque>
 #include <fstream>
+#include <platform_contracts/legacy/paths.hpp>
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <syntax/grammar.hpp>
 #include <utility>
 
 namespace dh::language

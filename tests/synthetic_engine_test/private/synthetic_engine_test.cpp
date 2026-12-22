@@ -1,7 +1,7 @@
 #include "synthetic_engine.hpp"
 #include <CppUnitTest.h>
+#include <application/application.hpp>
 #include <chrono>
-#include <darkhephy/application/application.hpp>
 #include <fstream>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;

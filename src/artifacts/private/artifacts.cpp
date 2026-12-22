@@ -1,8 +1,8 @@
-#include "darkhephy/artifacts/artifacts.hpp"
 #include "artifact_manifest.hpp"
-#include <darkhephy/platform_contracts/legacy/paths.hpp>
-#include <darkhephy/platform_contracts/publication_paths.hpp>
+#include <artifacts/artifacts.hpp>
 #include <map>
+#include <platform_contracts/legacy/paths.hpp>
+#include <platform_contracts/publication_paths.hpp>
 
 namespace fs = std::filesystem;
 

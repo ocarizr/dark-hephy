@@ -1,7 +1,7 @@
-#include "darkhephy/http/http_provider.hpp"
-#include "tests/artifacts_test/private/artifact_fixture.hpp"
 #include <CppUnitTest.h>
 #include <fstream>
+#include <http/http_provider.hpp>
+#include <test_support/artifacts_test/artifact_fixture.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 

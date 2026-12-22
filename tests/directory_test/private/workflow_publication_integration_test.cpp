@@ -1,9 +1,9 @@
-#include "darkhephy/application/publication_planning.hpp"
-#include "darkhephy/application/publication_policy.hpp"
-#include "darkhephy/language/language.hpp"
-#include "tests/artifacts_test/private/artifact_fixture.hpp"
 #include <CppUnitTest.h>
+#include <application/publication_planning.hpp>
+#include <application/publication_policy.hpp>
+#include <language/language.hpp>
 #include <stdexcept>
+#include <test_support/artifacts_test/artifact_fixture.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 

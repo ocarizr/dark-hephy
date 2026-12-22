@@ -1,10 +1,10 @@
 #include "distribution_detail.hpp"
 #include <algorithm>
 #include <array>
-#include <darkhephy/artifacts/artifacts.hpp>
-#include <darkhephy/models/path_text.hpp>
-#include <darkhephy/platform_contracts/paths.hpp>
+#include <artifacts/artifacts.hpp>
 #include <fstream>
+#include <models/path_text.hpp>
+#include <platform_contracts/paths.hpp>
 
 namespace dh::ugs
 {

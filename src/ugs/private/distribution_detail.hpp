@@ -1,7 +1,7 @@
 #pragma once
 
-#include "darkhephy/ugs/distribution.hpp"
-#include <darkhephy/models/json_fields.hpp>
+#include <models/json_fields.hpp>
+#include <ugs/distribution.hpp>
 
 namespace dh::ugs
 {

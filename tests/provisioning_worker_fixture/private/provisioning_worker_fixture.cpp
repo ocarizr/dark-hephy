@@ -1,8 +1,8 @@
-#include "darkhephy/artifacts/artifacts.hpp"
-#include "darkhephy/environment/dependency_inspection.hpp"
-#include "darkhephy/platform_contracts/legacy/paths.hpp"
-#include "src/provisioning/private/provisioning_detail.hpp"
+#include "provisioning_detail.hpp"
+#include <artifacts/artifacts.hpp>
+#include <environment/dependency_inspection.hpp>
 #include <fstream>
+#include <platform_contracts/legacy/paths.hpp>
 
 namespace
 {

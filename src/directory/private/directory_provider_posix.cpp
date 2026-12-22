@@ -1,4 +1,4 @@
-#include "darkhephy/directory/directory_provider.hpp"
+#include <directory/directory_provider.hpp>
 #include <stdexcept>
 
 namespace dh::artifacts

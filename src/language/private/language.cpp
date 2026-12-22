@@ -1,7 +1,7 @@
-#include "darkhephy/language/language.hpp"
-#include "darkhephy/platform_contracts/legacy/paths.hpp"
 #include "language_binding.hpp"
 #include "language_inputs.hpp"
+#include <language/language.hpp>
+#include <platform_contracts/legacy/paths.hpp>
 #include <stdexcept>
 #include <utility>
 

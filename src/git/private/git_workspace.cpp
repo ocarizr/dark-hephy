@@ -2,10 +2,10 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <darkhephy/platform_contracts/effects.hpp>
-#include <darkhephy/platform_contracts/files.hpp>
-#include <darkhephy/platform_contracts/paths.hpp>
-#include <darkhephy/platform_contracts/process.hpp>
+#include <platform_contracts/effects.hpp>
+#include <platform_contracts/files.hpp>
+#include <platform_contracts/paths.hpp>
+#include <platform_contracts/process.hpp>
 #include <random>
 #include <set>
 #include <vector>

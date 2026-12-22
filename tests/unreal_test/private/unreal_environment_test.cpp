@@ -1,11 +1,11 @@
-#include "darkhephy/unreal/unreal.hpp"
-#include "darkhephy/unreal/unreal_environment.hpp"
-#include "src/unreal/private/unreal_detail.hpp"
+#include "unreal_detail.hpp"
 #include <CppUnitTest.h>
 #include <chrono>
 #include <fstream>
 #include <stdexcept>
 #include <type_traits>
+#include <unreal/unreal.hpp>
+#include <unreal/unreal_environment.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 

@@ -1,8 +1,8 @@
 #include <cerrno>
 #include <csignal>
-#include <darkhephy/platform_contracts/effects.hpp>
-#include <darkhephy/platform_contracts/process.hpp>
 #include <fcntl.h>
+#include <platform_contracts/effects.hpp>
+#include <platform_contracts/process.hpp>
 #include <spawn.h>
 #include <stdexcept>
 #include <sys/wait.h>

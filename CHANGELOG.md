@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.23
+
+### Changed
+
+- Native contributors now include public headers by project and path, such as `<models/version.hpp>`. Project-scoped MSBuild include views resolve those names to the tracked headers.
+
 ## 0.6.22
 
 ### Changed

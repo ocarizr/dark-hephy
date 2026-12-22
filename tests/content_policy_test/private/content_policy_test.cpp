@@ -1,5 +1,5 @@
-#include "darkhephy/content_policy/content_policy.hpp"
 #include <CppUnitTest.h>
+#include <content_policy/content_policy.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 

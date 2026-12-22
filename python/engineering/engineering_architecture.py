@@ -10,6 +10,7 @@ from xml.parsers import expat
 from xml.etree import ElementTree
 
 from python.build.native_inventory import INVENTORY
+from python.engineering.engineering_includes import IncludeInventory, SETTINGS
 from python.engineering.engineering_metrics import (
     CPP_SUFFIXES,
     CPP,
@@ -98,10 +99,10 @@ def native_source_surface(parts, policy):
     if owner not in policy["dependencies"]:
         return None
 
-    if parts[2:5] != (PUBLIC, "darkhephy", project):
+    if parts[2] != PUBLIC:
         return Surface(owner, PRIVATE)
 
-    return Surface(owner, CONTRACT if parts[5:6] == ("contracts",) else PUBLIC)
+    return Surface(owner, CONTRACT if parts[3:4] == ("contracts",) else PUBLIC)
 
 
 def test_surface(path, parts, policy):
@@ -162,26 +163,6 @@ def allowed(source, target, policy):
     )
 
 
-def include_path(path, name, surfaces):
-    local = posixpath.normpath(posixpath.join(posixpath.dirname(path), name))
-    if local in surfaces:
-        return local
-
-    if name.startswith(("src/", "tests/")) and name in surfaces:
-        return name
-
-    parts = PurePosixPath(name).parts
-    if len(parts) >= 3 and parts[0] == "darkhephy":
-        candidate = f"src/{parts[1]}/public/{name}"
-        if candidate in surfaces:
-            return candidate
-
-    if path.startswith(("src/", "tests/")) and f"src/{name}" in surfaces:
-        return f"src/{name}"
-
-    return None
-
-
 def include_access(path, line, target_path, surface, target, policy):
     if not allowed(surface, target, policy):
         yield Finding(
@@ -216,7 +197,7 @@ def include_nodes(root):
             yield node.start_point.row + 1, operand.text.decode() if operand else ""
 
 
-def includes(path, root, surface, surfaces, policy, native_units):
+def includes(path, root, surface, surfaces, policy, native_units, inventory):
     for line, literal in include_nodes(root):
         if not literal.startswith(('"', "<")):
             yield Finding(
@@ -228,14 +209,11 @@ def includes(path, root, surface, surfaces, policy, native_units):
             )
             continue
 
-        name = literal[1:-1].replace(chr(92), "/")
-        if name.startswith("/") or ".." in PurePosixPath(name).parts:
+        name = literal[1:-1]
+        target_path, issue = inventory.resolve(path, literal)
+        if issue:
             yield Finding(
-                Rule.ESCAPE,
-                path,
-                line,
-                name,
-                detail="include through its exported path",
+                issue, path, line, name, detail="use a visible canonical header key"
             )
 
         if platform_include(name) and not allows_native_effects(
@@ -249,13 +227,7 @@ def includes(path, root, surface, surfaces, policy, native_units):
                 detail="native headers belong in platform implementation",
             )
 
-        target_path = include_path(path, name, surfaces)
         if target_path is None:
-            if literal.startswith('"') or name.startswith("darkhephy/"):
-                yield Finding(
-                    Rule.UNRESOLVED, path, line, name, detail="no owned header resolves"
-                )
-
             continue
 
         target = surfaces[target_path]
@@ -266,6 +238,17 @@ def includes(path, root, surface, surfaces, policy, native_units):
                 line,
                 target_path,
                 detail="native backend headers stay within the backend",
+            )
+
+        if allowed(surface, target, policy) and not inventory.declared(
+            path, target_path, surface.visibility, target.visibility == CONTRACT
+        ):
+            yield Finding(
+                Rule.INCLUDE,
+                path,
+                line,
+                target_path,
+                detail="missing direct native include edge",
             )
 
         yield from include_access(path, line, target_path, surface, target, policy)
@@ -380,14 +363,10 @@ def build_project_items(path, items):
 
 def escapes_visibility(target, project):
     parts = PurePosixPath(target).parts
-    if not parts or parts[0] != "src":
-        return False
-
-    if parts[2:3] == ("public",):
-        return False
-
     return (
-        len(parts) < 2
+        len(parts) != 3
+        or parts[0] not in {"src", "tests"}
+        or parts[2] != "private"
         or project is None
         or project.owner.removeprefix("test:") != parts[1]
     )
@@ -407,7 +386,20 @@ def project_visibility(path, source, project):
             if (
                 not value
                 or value == "%(AdditionalIncludeDirectories)"
-                or value.startswith("$(VCInstallDir)")
+                or value == "$(VCInstallDir)Auxiliary/VS/UnitTest/include"
+                or (
+                    path == "build/native-common.props"
+                    and value
+                    in {"$(NativeIncludeDirectory)", "$(NativePrivateDirectory)"}
+                )
+                or (
+                    path == "build/native-visual-studio.props"
+                    and value
+                    in {
+                        "@(NativeWhiteBoxDirectory->'$(NativeCheckout)/%(Identity)')",
+                        "%(ClCompile.AdditionalIncludeDirectories)",
+                    }
+                )
             ):
                 continue
 
@@ -418,15 +410,7 @@ def project_visibility(path, source, project):
                     path,
                     1,
                     value,
-                    detail="use a public include directory or the owning target's private directory",
-                )
-            elif "$(" in value or "@(" in value:
-                yield Finding(
-                    Rule.UNRESOLVED,
-                    path,
-                    1,
-                    value,
-                    detail="declare an inspectable native include directory",
+                    detail="use the scoped include view and registered private roots",
                 )
 
 
@@ -495,12 +479,27 @@ def owned_files(files, policy, findings):
     return sources, projects
 
 
+def include_edge_findings(inventory, policy):
+    for (owner, dependency), (scope, _, _) in inventory.edges.items():
+        consumer = project_surface(f"build/{owner}.vcxproj", policy)
+        producer = project_surface(f"build/{dependency}.vcxproj", policy)
+        visibility = CONTRACT if scope == "contracts" else PUBLIC
+        if (
+            not consumer
+            or not producer
+            or not allowed(consumer, Surface(producer.owner, visibility), policy)
+        ):
+            yield Finding(Rule.INCLUDE, SETTINGS, 1, f"{owner} -> {dependency}")
+
+
 def architecture(files, policy):
     findings = []
     include_edges = []
     project_edges = []
     physical_project_edges = []
     sources, projects = owned_files(files, policy, findings)
+    inventory = IncludeInventory(files, sources, findings)
+    findings.extend(include_edge_findings(inventory, policy))
     declarations = defaultdict(list)
     for path, source in files.items():
         if PurePosixPath(path).suffix not in XML_SUFFIXES:
@@ -520,7 +519,7 @@ def architecture(files, policy):
     for path, surface in sources.items():
         root = tree_root(CPP, cpp_source(files[path]))
         collect(
-            includes(path, root, surface, sources, policy, native_units),
+            includes(path, root, surface, sources, policy, native_units, inventory),
             findings,
             include_edges,
         )

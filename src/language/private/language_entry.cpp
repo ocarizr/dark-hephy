@@ -1,7 +1,7 @@
-#include "darkhephy/platform_contracts/legacy/paths.hpp"
 #include "language_entry_projection.hpp"
-#include <darkhephy/syntax/grammar.hpp>
+#include <platform_contracts/legacy/paths.hpp>
 #include <stdexcept>
+#include <syntax/grammar.hpp>
 #include <utility>
 
 namespace dh::language

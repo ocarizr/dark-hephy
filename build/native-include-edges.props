@@ -1,0 +1,137 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- Include-only edges. Public edges are also followed when exposing a dependency's exports. -->
+  <ItemGroup>
+    <NativeIncludeEdge Include="artifacts" Owner="application" Public="true" />
+    <NativeIncludeEdge Include="execution" Owner="application" Public="true" />
+    <NativeIncludeEdge Include="language" Owner="application" Public="true" />
+    <NativeIncludeEdge Include="platform_contracts" Owner="application" Public="true" />
+    <NativeIncludeEdge Include="provisioning" Owner="application" Public="true" />
+    <NativeIncludeEdge Include="source_evidence" Owner="application" Public="true" />
+    <NativeIncludeEdge Include="workflow" Owner="application" Public="true" />
+    <NativeIncludeEdge Include="application" Owner="application_test" />
+    <NativeIncludeEdge Include="build_specification" Owner="artifacts" Public="true" ContractPublic="true" />
+    <NativeIncludeEdge Include="models" Owner="artifacts" Public="true" />
+    <NativeIncludeEdge Include="platform_contracts" Owner="artifacts" />
+    <NativeIncludeEdge Include="source_evidence" Owner="artifacts" Public="true" ContractPublic="true" />
+    <NativeIncludeEdge Include="artifacts" Owner="artifacts_test" Public="true" />
+    <NativeIncludeEdge Include="platform_contracts" Owner="artifacts_test" Public="true" />
+    <NativeIncludeEdge Include="models" Owner="build_specification" Public="true" />
+    <NativeIncludeEdge Include="build_specification" Owner="build_test" />
+    <NativeIncludeEdge Include="application" Owner="cli" Public="true" />
+    <NativeIncludeEdge Include="models" Owner="cli" />
+    <NativeIncludeEdge Include="cli" Owner="cli_test" />
+    <NativeIncludeEdge Include="content_policy" Owner="content_policy_contracts" Scope="contracts" />
+    <NativeIncludeEdge Include="content_policy" Owner="content_policy_test" />
+    <NativeIncludeEdge Include="application" Owner="darkhephy" />
+    <NativeIncludeEdge Include="artifacts" Owner="darkhephy" />
+    <NativeIncludeEdge Include="cli" Owner="darkhephy" />
+    <NativeIncludeEdge Include="directory" Owner="darkhephy" />
+    <NativeIncludeEdge Include="environment" Owner="darkhephy" />
+    <NativeIncludeEdge Include="git" Owner="darkhephy" />
+    <NativeIncludeEdge Include="http" Owner="darkhephy" />
+    <NativeIncludeEdge Include="models" Owner="darkhephy" />
+    <NativeIncludeEdge Include="perforce" Owner="darkhephy" />
+    <NativeIncludeEdge Include="platform_contracts" Owner="darkhephy" />
+    <NativeIncludeEdge Include="provisioning" Owner="darkhephy" />
+    <NativeIncludeEdge Include="ugs" Owner="darkhephy" />
+    <NativeIncludeEdge Include="unreal" Owner="darkhephy" />
+    <NativeIncludeEdge Include="artifacts" Owner="directory" Scope="contracts" Public="true" />
+    <NativeIncludeEdge Include="models" Owner="directory" />
+    <NativeIncludeEdge Include="platform_contracts" Owner="directory" />
+    <NativeIncludeEdge Include="application" Owner="directory_test" />
+    <NativeIncludeEdge Include="directory" Owner="directory_test" />
+    <NativeIncludeEdge Include="language" Owner="directory_test" />
+    <NativeIncludeEdge Include="unreal" Owner="directory_test" />
+    <NativeIncludeEdge Include="workflow" Owner="directory_test" />
+    <NativeIncludeEdge Include="artifacts" Owner="engine_contracts" Scope="contracts" Public="true" />
+    <NativeIncludeEdge Include="build_specification" Owner="engine_contracts" Public="true" />
+    <NativeIncludeEdge Include="content_policy" Owner="engine_contracts" Scope="contracts" Public="true" />
+    <NativeIncludeEdge Include="environment" Owner="engine_contracts" Scope="contracts" Public="true" />
+    <NativeIncludeEdge Include="models" Owner="engine_contracts" Public="true" />
+    <NativeIncludeEdge Include="source_evidence" Owner="engine_contracts" Public="true" />
+    <NativeIncludeEdge Include="engine_contracts" Owner="engine_contracts_test" />
+    <NativeIncludeEdge Include="platform_contracts" Owner="environment" />
+    <NativeIncludeEdge Include="environment" Owner="environment_contracts" Scope="contracts" />
+    <NativeIncludeEdge Include="environment" Owner="environment_test" />
+    <NativeIncludeEdge Include="engine_contracts" Owner="execution" Public="true" />
+    <NativeIncludeEdge Include="workflow" Owner="execution" />
+    <NativeIncludeEdge Include="execution" Owner="execution_test" />
+    <NativeIncludeEdge Include="workflow" Owner="execution_test" />
+    <NativeIncludeEdge Include="platform_contracts" Owner="git" />
+    <NativeIncludeEdge Include="source_evidence" Owner="git" Public="true" />
+    <NativeIncludeEdge Include="git" Owner="git_test" />
+    <NativeIncludeEdge Include="artifacts" Owner="http" Scope="contracts" Public="true" />
+    <NativeIncludeEdge Include="models" Owner="http" />
+    <NativeIncludeEdge Include="platform_contracts" Owner="http" />
+    <NativeIncludeEdge Include="http" Owner="http_test" />
+    <NativeIncludeEdge Include="artifacts" Owner="language" Scope="contracts" Public="true" />
+    <NativeIncludeEdge Include="build_specification" Owner="language" Public="true" />
+    <NativeIncludeEdge Include="content_policy" Owner="language" Scope="contracts" Public="true" />
+    <NativeIncludeEdge Include="environment" Owner="language" Scope="contracts" Public="true" />
+    <NativeIncludeEdge Include="models" Owner="language" Public="true" />
+    <NativeIncludeEdge Include="platform_contracts" Owner="language" />
+    <NativeIncludeEdge Include="provisioning" Owner="language" Scope="contracts" Public="true" />
+    <NativeIncludeEdge Include="syntax" Owner="language" Public="true" />
+    <NativeIncludeEdge Include="language" Owner="language_test" />
+    <NativeIncludeEdge Include="artifacts" Owner="perforce" Scope="contracts" />
+    <NativeIncludeEdge Include="models" Owner="perforce" />
+    <NativeIncludeEdge Include="platform_contracts" Owner="perforce" />
+    <NativeIncludeEdge Include="source_evidence" Owner="perforce" Public="true" />
+    <NativeIncludeEdge Include="perforce" Owner="perforce_test" />
+    <NativeIncludeEdge Include="models" Owner="platform_contracts" Public="true" />
+    <NativeIncludeEdge Include="platform_contracts" Owner="platform_fixture" />
+    <NativeIncludeEdge Include="models" Owner="platform_services" />
+    <NativeIncludeEdge Include="platform_contracts" Owner="platform_services" />
+    <NativeIncludeEdge Include="platform_contracts" Owner="platform_services_test" />
+    <NativeIncludeEdge Include="artifacts" Owner="provisioning" />
+    <NativeIncludeEdge Include="environment" Owner="provisioning" Public="true" ContractPublic="true" />
+    <NativeIncludeEdge Include="platform_contracts" Owner="provisioning" Public="true" />
+    <NativeIncludeEdge Include="artifacts" Owner="provisioning_test" />
+    <NativeIncludeEdge Include="environment" Owner="provisioning_test" />
+    <NativeIncludeEdge Include="platform_contracts" Owner="provisioning_test" />
+    <NativeIncludeEdge Include="artifacts" Owner="provisioning_worker_fixture" />
+    <NativeIncludeEdge Include="environment" Owner="provisioning_worker_fixture" />
+    <NativeIncludeEdge Include="platform_contracts" Owner="provisioning_worker_fixture" />
+    <NativeIncludeEdge Include="models" Owner="syntax" Public="true" />
+    <NativeIncludeEdge Include="syntax" Owner="syntax_test" />
+    <NativeIncludeEdge Include="application" Owner="synthetic_engine_test" />
+    <NativeIncludeEdge Include="engine_contracts" Owner="synthetic_engine_test" />
+    <NativeIncludeEdge Include="artifacts" Owner="ugs" Public="true" />
+    <NativeIncludeEdge Include="engine_contracts" Owner="ugs" Public="true" />
+    <NativeIncludeEdge Include="models" Owner="ugs" />
+    <NativeIncludeEdge Include="platform_contracts" Owner="ugs" Public="true" />
+    <NativeIncludeEdge Include="source_evidence" Owner="ugs" Public="true" />
+    <NativeIncludeEdge Include="artifacts" Owner="ugs_test" />
+    <NativeIncludeEdge Include="ugs" Owner="ugs_test" />
+    <NativeIncludeEdge Include="artifacts" Owner="unreal" Public="true" />
+    <NativeIncludeEdge Include="build_specification" Owner="unreal" Public="true" />
+    <NativeIncludeEdge Include="content_policy" Owner="unreal" Public="true" />
+    <NativeIncludeEdge Include="engine_contracts" Owner="unreal" Public="true" />
+    <NativeIncludeEdge Include="environment" Owner="unreal" Scope="contracts" Public="true" />
+    <NativeIncludeEdge Include="models" Owner="unreal" />
+    <NativeIncludeEdge Include="platform_contracts" Owner="unreal" Public="true" />
+    <NativeIncludeEdge Include="source_evidence" Owner="unreal" Public="true" />
+    <NativeIncludeEdge Include="perforce" Owner="unreal_test" />
+    <NativeIncludeEdge Include="platform_contracts" Owner="unreal_test" />
+    <NativeIncludeEdge Include="unreal" Owner="unreal_test" />
+    <NativeIncludeEdge Include="artifacts" Owner="workflow" Scope="contracts" Public="true" />
+    <NativeIncludeEdge Include="engine_contracts" Owner="workflow" Public="true" />
+    <NativeIncludeEdge Include="environment" Owner="workflow" Scope="contracts" Public="true" />
+    <NativeIncludeEdge Include="language" Owner="workflow" Public="true" />
+    <NativeIncludeEdge Include="models" Owner="workflow" Public="true" />
+    <NativeIncludeEdge Include="provisioning" Owner="workflow" Scope="contracts" Public="true" />
+    <NativeIncludeEdge Include="source_evidence" Owner="workflow" Public="true" />
+    <NativeIncludeEdge Include="execution" Owner="workflow_test" />
+    <NativeIncludeEdge Include="language" Owner="workflow_test" />
+    <NativeIncludeEdge Include="workflow" Owner="workflow_test" />
+    <NativeIncludeEdge Include="provisioning" Owner="provisioning_test" />
+    <!-- The worker fixture's registered white-box header uses the public provisioning API. -->
+    <NativeIncludeEdge Include="provisioning" Owner="provisioning_worker_fixture" />
+  </ItemGroup>
+  <ItemGroup>
+    <NativePrivateAccess Include="src/provisioning/private" Owner="provisioning_test" />
+    <NativePrivateAccess Include="src/provisioning/private" Owner="provisioning_worker_fixture" />
+    <NativePrivateAccess Include="src/unreal/private" Owner="unreal_test" />
+    <NativeTestInclude Include="test_support/artifacts_test/artifact_fixture.hpp" Header="../tests/artifacts_test/private/artifact_fixture.hpp" Consumers="artifacts_test,directory_test,http_test" Host="windows-x64" />
+  </ItemGroup>
+</Project>

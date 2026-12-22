@@ -1,6 +1,6 @@
-#include "darkhephy/workflow/workflow.hpp"
 #include <CppUnitTest.h>
-#include <darkhephy/execution/execution.hpp>
+#include <execution/execution.hpp>
+#include <workflow/workflow.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 

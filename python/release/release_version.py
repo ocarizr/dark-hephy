@@ -6,15 +6,36 @@ import subprocess
 import sys
 
 
-VERSION_HEADER = "src/models/public/darkhephy/models/version.hpp"
+VERSION_HEADER = "src/models/public/version.hpp"
+GROUPED_VERSION_HEADER = "src/models/public/models/version.hpp"
+QA03_VERSION_HEADER = "src/models/public/darkhephy/models/version.hpp"
 LEGACY_VERSION_HEADER = "src/version.hpp"
+VERSION_HEADERS = (
+    VERSION_HEADER,
+    GROUPED_VERSION_HEADER,
+    QA03_VERSION_HEADER,
+    LEGACY_VERSION_HEADER,
+)
 
 
 def version_at(revision):
-    current = subprocess.check_output(
-        ["git", "ls-tree", "--full-tree", revision, "--", VERSION_HEADER]
+    entries = subprocess.check_output(
+        [
+            "git",
+            "ls-tree",
+            "--name-only",
+            "-z",
+            "--full-tree",
+            revision,
+            "--",
+            *VERSION_HEADERS,
+        ]
     )
-    path = VERSION_HEADER if current else LEGACY_VERSION_HEADER
+    paths = set(os.fsdecode(entries).split("\0"))
+    path = next((header for header in VERSION_HEADERS if header in paths), None)
+    if path is None:
+        raise ValueError(f"{revision}: no version header found")
+
     return subprocess.check_output(["git", "show", f"{revision}:{path}"], text=True)
 
 
@@ -25,9 +46,7 @@ def declared_version(header):
     if len(definitions) != 1 or not (
         match := re.fullmatch(r'\s*"([^"]+)"\s*', definitions[0])
     ):
-        raise ValueError(
-            "Expected one literal DARKHEPHY_VERSION in src/models/public/darkhephy/models/version.hpp"
-        )
+        raise ValueError("Expected one literal DARKHEPHY_VERSION in the version header")
 
     return match[1]
 
@@ -84,6 +103,7 @@ NON_RELEASE_FILES = {
     "python/engineering/engineering_architecture.py",
     "python/engineering/engineering_baseline.json",
     "python/engineering/engineering_debt.py",
+    "python/engineering/engineering_includes.py",
     "python/engineering/engineering_exceptions.json",
     "python/engineering/engineering_matrix.json",
     "python/engineering/layout_path_migration.json",

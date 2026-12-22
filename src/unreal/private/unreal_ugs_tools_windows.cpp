@@ -1,7 +1,7 @@
 #include "unreal_detail.hpp"
 
 #include <cstdlib>
-#include <darkhephy/platform_contracts/paths.hpp>
+#include <platform_contracts/paths.hpp>
 
 namespace dh::unreal_detail
 {

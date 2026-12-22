@@ -1,6 +1,6 @@
 #pragma once
 
-#include "darkhephy/artifacts/contracts/file_readback.hpp"
+#include <artifacts/contracts/file_readback.hpp>
 #include <span>
 
 namespace dh::artifacts

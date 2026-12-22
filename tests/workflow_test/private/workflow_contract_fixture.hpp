@@ -1,11 +1,11 @@
 #pragma once
 
-#include "darkhephy/language/language.hpp"
-#include "darkhephy/workflow/workflow.hpp"
 #include <CppUnitTest.h>
 #include <algorithm>
-#include <darkhephy/execution/execution.hpp>
+#include <execution/execution.hpp>
+#include <language/language.hpp>
 #include <stdexcept>
+#include <workflow/workflow.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 

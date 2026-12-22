@@ -1,8 +1,8 @@
-#include "darkhephy/platform_contracts/legacy/paths.hpp"
 #include "unreal_selected_package.hpp"
 #include <array>
 #include <cwctype>
 #include <fstream>
+#include <platform_contracts/legacy/paths.hpp>
 
 namespace dh::unreal_detail
 {

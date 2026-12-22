@@ -1,12 +1,12 @@
-#include "darkhephy/platform_contracts/publication_paths.hpp"
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
-#include <darkhephy/models/legacy/host_target.hpp>
-#include <darkhephy/platform_contracts/effects.hpp>
-#include <darkhephy/platform_contracts/files.hpp>
-#include <darkhephy/platform_contracts/process.hpp>
 #include <fcntl.h>
+#include <models/legacy/host_target.hpp>
+#include <platform_contracts/effects.hpp>
+#include <platform_contracts/files.hpp>
+#include <platform_contracts/process.hpp>
+#include <platform_contracts/publication_paths.hpp>
 #include <stdexcept>
 #include <sys/file.h>
 #include <unistd.h>

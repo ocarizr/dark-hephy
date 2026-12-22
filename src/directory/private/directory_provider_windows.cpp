@@ -1,11 +1,11 @@
-#include "darkhephy/artifacts/contracts/file_readback.hpp"
-#include "darkhephy/artifacts/contracts/publication_receipts.hpp"
-#include "darkhephy/directory/directory_provider.hpp"
-#include "darkhephy/models/json.hpp"
-#include "darkhephy/platform_contracts/legacy/paths.hpp"
-#include "darkhephy/platform_contracts/windows_files.hpp"
 #include "directory_store_windows.hpp"
+#include <artifacts/contracts/file_readback.hpp>
+#include <artifacts/contracts/publication_receipts.hpp>
+#include <directory/directory_provider.hpp>
 #include <limits>
+#include <models/json.hpp>
+#include <platform_contracts/legacy/paths.hpp>
+#include <platform_contracts/windows_files.hpp>
 
 namespace fs = std::filesystem;
 

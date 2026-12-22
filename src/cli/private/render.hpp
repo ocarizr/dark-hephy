@@ -1,6 +1,6 @@
 #pragma once
 
-#include "darkhephy/application/application_commands.hpp"
+#include <application/application_commands.hpp>
 #include <iosfwd>
 
 namespace dh::cli

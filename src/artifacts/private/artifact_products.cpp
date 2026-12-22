@@ -1,6 +1,6 @@
-#include "darkhephy/artifacts/artifact_products.hpp"
-#include "darkhephy/platform_contracts/legacy/paths.hpp"
 #include <algorithm>
+#include <artifacts/artifact_products.hpp>
+#include <platform_contracts/legacy/paths.hpp>
 #include <stdexcept>
 
 namespace dh::artifacts

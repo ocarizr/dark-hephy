@@ -1,8 +1,8 @@
 #include "provisioning_machine_security_windows.hpp"
+#include <artifacts/artifacts.hpp>
 #include <bcrypt.h>
-#include <darkhephy/artifacts/artifacts.hpp>
-#include <darkhephy/platform_contracts/legacy/paths.hpp>
 #include <fstream>
+#include <platform_contracts/legacy/paths.hpp>
 
 #pragma comment(lib, "bcrypt.lib")
 

@@ -1,10 +1,10 @@
-#include "darkhephy/artifacts/artifact_products.hpp"
 #include <algorithm>
 #include <array>
-#include <darkhephy/models/json.hpp>
-#include <darkhephy/models/utf8.hpp>
+#include <artifacts/artifact_products.hpp>
 #include <filesystem>
 #include <limits>
+#include <models/json.hpp>
+#include <models/utf8.hpp>
 #include <stdexcept>
 #include <type_traits>
 

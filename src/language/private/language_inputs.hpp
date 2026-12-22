@@ -1,5 +1,5 @@
 #pragma once
-#include "darkhephy/language/language.hpp"
+#include <language/language.hpp>
 
 namespace dh::language
 {

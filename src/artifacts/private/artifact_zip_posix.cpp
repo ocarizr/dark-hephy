@@ -1,5 +1,5 @@
 #include "artifact_manifest.hpp"
-#include "darkhephy/artifacts/artifacts.hpp"
+#include <artifacts/artifacts.hpp>
 #include <stdexcept>
 
 namespace fs = std::filesystem;

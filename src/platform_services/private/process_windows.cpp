@@ -1,9 +1,9 @@
 #ifdef _WIN32
 #include "windows_handle.hpp"
 #include <algorithm>
-#include <darkhephy/platform_contracts/effects.hpp>
-#include <darkhephy/platform_contracts/paths.hpp>
-#include <darkhephy/platform_contracts/process.hpp>
+#include <platform_contracts/effects.hpp>
+#include <platform_contracts/paths.hpp>
+#include <platform_contracts/process.hpp>
 #include <stdexcept>
 #include <vector>
 

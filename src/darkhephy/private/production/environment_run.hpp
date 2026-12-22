@@ -1,7 +1,7 @@
 #pragma once
 
-#include "darkhephy/application/publication_policy.hpp"
-#include "darkhephy/provisioning/provisioning.hpp"
+#include <application/publication_policy.hpp>
+#include <provisioning/provisioning.hpp>
 
 namespace dh::production
 {

@@ -1,8 +1,8 @@
-#include "darkhephy/perforce/perforce_source.hpp"
 #include "perforce_binding.hpp"
-#include <darkhephy/artifacts/artifact_file_evidence.hpp>
-#include <darkhephy/artifacts/artifact_options.hpp>
-#include <darkhephy/platform_contracts/paths.hpp>
+#include <artifacts/artifact_file_evidence.hpp>
+#include <artifacts/artifact_options.hpp>
+#include <perforce/perforce_source.hpp>
+#include <platform_contracts/paths.hpp>
 
 namespace dh::source_control
 {

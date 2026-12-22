@@ -114,6 +114,14 @@ def discover(root: Path) -> list[str]:
     )
 
 
+def public_key(header: str) -> str:
+    _, area, owner, public, remainder = header.split("/", 4)
+    if (area, public) != ("src", "public"):
+        raise ValueError(f"Expected an exported native header: {header}")
+
+    return f"{owner}/{remainder}"
+
+
 def object_name(source: str, suffix: str) -> str:
     return source.removeprefix("../").replace("/", "!") + suffix
 

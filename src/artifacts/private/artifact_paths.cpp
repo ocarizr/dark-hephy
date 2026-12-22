@@ -1,7 +1,7 @@
-#include "darkhephy/artifacts/contracts/file_readback.hpp"
-#include "darkhephy/platform_contracts/legacy/paths.hpp"
-#include "darkhephy/platform_contracts/publication_paths.hpp"
 #include <algorithm>
+#include <artifacts/contracts/file_readback.hpp>
+#include <platform_contracts/legacy/paths.hpp>
+#include <platform_contracts/publication_paths.hpp>
 #include <stdexcept>
 
 namespace fs = std::filesystem;

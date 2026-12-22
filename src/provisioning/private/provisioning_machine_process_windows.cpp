@@ -1,7 +1,7 @@
 #include "provisioning_machine_security_windows.hpp"
-#include <darkhephy/platform_contracts/effects.hpp>
-#include <darkhephy/platform_contracts/legacy/paths.hpp>
-#include <darkhephy/platform_contracts/process.hpp>
+#include <platform_contracts/effects.hpp>
+#include <platform_contracts/legacy/paths.hpp>
+#include <platform_contracts/process.hpp>
 #include <shlobj.h>
 
 #pragma comment(lib, "shell32.lib")

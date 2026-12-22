@@ -1,6 +1,6 @@
-#include <darkhephy/models/utf8.hpp>
-#include <darkhephy/syntax/lexer.hpp>
+#include <models/utf8.hpp>
 #include <stdexcept>
+#include <syntax/lexer.hpp>
 
 namespace dh::syntax
 {

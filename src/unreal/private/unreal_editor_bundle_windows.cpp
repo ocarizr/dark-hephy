@@ -1,13 +1,13 @@
-#include "darkhephy/platform_contracts/legacy/paths.hpp"
 #include "unreal_detail.hpp"
 #include "unreal_target_metadata.hpp"
 #include "unreal_ugs_editor.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdlib>
-#include <darkhephy/models/path_text.hpp>
 #include <fstream>
 #include <iterator>
+#include <models/path_text.hpp>
+#include <platform_contracts/legacy/paths.hpp>
 #include <set>
 #include <stdexcept>
 

@@ -1,5 +1,5 @@
 #include "artifact_manifest.hpp"
-#include <darkhephy/models/json.hpp>
+#include <models/json.hpp>
 
 namespace dh::artifacts
 {

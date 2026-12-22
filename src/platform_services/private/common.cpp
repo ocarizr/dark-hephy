@@ -1,7 +1,7 @@
 #include <cstdlib>
-#include <darkhephy/platform_contracts/files.hpp>
-#include <darkhephy/platform_contracts/process.hpp>
 #include <fstream>
+#include <platform_contracts/files.hpp>
+#include <platform_contracts/process.hpp>
 #include <sstream>
 #include <stdexcept>
 

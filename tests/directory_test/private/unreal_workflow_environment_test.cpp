@@ -1,8 +1,8 @@
-#include "darkhephy/language/language.hpp"
-#include "darkhephy/unreal/unreal.hpp"
-#include "darkhephy/unreal/unreal_environment.hpp"
-#include "darkhephy/workflow/workflow.hpp"
 #include <CppUnitTest.h>
+#include <language/language.hpp>
+#include <unreal/unreal.hpp>
+#include <unreal/unreal_environment.hpp>
+#include <workflow/workflow.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 

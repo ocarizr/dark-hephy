@@ -2,8 +2,8 @@
 #include "unreal_ugs_editor.hpp"
 
 #include <algorithm>
-#include <darkhephy/models/path_text.hpp>
 #include <fstream>
+#include <models/path_text.hpp>
 #include <stdexcept>
 
 namespace dh::unreal_detail

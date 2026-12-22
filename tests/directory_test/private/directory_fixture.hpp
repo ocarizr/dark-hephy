@@ -1,7 +1,7 @@
 #pragma once
 
-#include "darkhephy/directory/directory_provider.hpp"
-#include "tests/artifacts_test/private/artifact_fixture.hpp"
+#include <directory/directory_provider.hpp>
+#include <test_support/artifacts_test/artifact_fixture.hpp>
 
 namespace tests
 {

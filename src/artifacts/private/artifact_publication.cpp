@@ -1,6 +1,6 @@
 #include "artifact_manifest.hpp"
 #include "artifact_publication_stage.hpp"
-#include <darkhephy/artifacts/publication_provider.hpp>
+#include <artifacts/publication_provider.hpp>
 #include <stdexcept>
 
 namespace dh::artifacts

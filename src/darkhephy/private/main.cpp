@@ -1,16 +1,16 @@
-#include "darkhephy/cli/command_line.hpp"
-#include "darkhephy/directory/directory_provider.hpp"
-#include "darkhephy/http/http_provider.hpp"
 #include "entry.hpp"
 #include "production/commands.hpp"
+#include <cli/command_line.hpp>
 #include <cstdlib>
-#include <darkhephy/git/git_source.hpp>
-#include <darkhephy/perforce/perforce_source.hpp>
-#include <darkhephy/platform_contracts/effects.hpp>
-#include <darkhephy/platform_contracts/paths.hpp>
-#include <darkhephy/platform_contracts/process.hpp>
-#include <darkhephy/unreal/unreal_ugs.hpp>
+#include <directory/directory_provider.hpp>
+#include <git/git_source.hpp>
+#include <http/http_provider.hpp>
 #include <iostream>
+#include <perforce/perforce_source.hpp>
+#include <platform_contracts/effects.hpp>
+#include <platform_contracts/paths.hpp>
+#include <platform_contracts/process.hpp>
+#include <unreal/unreal_ugs.hpp>
 #include <vector>
 
 namespace

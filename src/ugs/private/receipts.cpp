@@ -1,7 +1,7 @@
 #include "distribution_detail.hpp"
-#include <darkhephy/artifacts/artifacts.hpp>
-#include <darkhephy/platform_contracts/bounded_metadata.hpp>
+#include <artifacts/artifacts.hpp>
 #include <fstream>
+#include <platform_contracts/bounded_metadata.hpp>
 
 namespace dh::ugs::detail
 {

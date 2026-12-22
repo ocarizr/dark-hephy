@@ -1,11 +1,11 @@
 #pragma once
 
-#include "darkhephy/artifacts/artifacts.hpp"
-#include "darkhephy/platform_contracts/legacy/paths.hpp"
+#include <artifacts/artifacts.hpp>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
+#include <platform_contracts/legacy/paths.hpp>
 #include <stdexcept>
 
 namespace fs = std::filesystem;

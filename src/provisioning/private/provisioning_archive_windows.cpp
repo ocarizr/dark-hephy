@@ -1,10 +1,10 @@
-#include "darkhephy/artifacts/artifacts.hpp"
-#include "darkhephy/platform_contracts/legacy/paths.hpp"
 #include "provisioning_detail.hpp"
 #include <algorithm>
 #include <array>
-#include <darkhephy/platform_contracts/publication_paths.hpp>
+#include <artifacts/artifacts.hpp>
 #include <fstream>
+#include <platform_contracts/legacy/paths.hpp>
+#include <platform_contracts/publication_paths.hpp>
 #include <set>
 #include <span>
 #include <vector>

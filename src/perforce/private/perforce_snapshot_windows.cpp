@@ -1,5 +1,5 @@
 #include "perforce_detail.hpp"
-#include <darkhephy/platform_contracts/bounded_metadata.hpp>
+#include <platform_contracts/bounded_metadata.hpp>
 
 namespace dh::source_control
 {

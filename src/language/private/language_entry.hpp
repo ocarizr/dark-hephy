@@ -1,6 +1,6 @@
 #pragma once
 #include "language_types.hpp"
-#include <darkhephy/syntax/entry.hpp>
+#include <syntax/entry.hpp>
 
 namespace dh::language
 {
