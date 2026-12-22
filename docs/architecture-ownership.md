@@ -7,10 +7,10 @@ Use the [engineering constitution](engineering-constitution.md) to review extrac
 | Evidence | Current gap and handoff |
 | --- | --- |
 | [Solution](../DarkHephy.sln), [CLI references](../build/darkhephy.vcxproj) and [Unix driver](../build/native.proj) | The CLI references production libraries directly. Windows defines membership and references in projects and property sheets. The Unix driver enumerates its own source and archive sets, groups Unreal discovery and Perforce source objects into the Unreal archive, and links from `main.cpp`. ENG-03 owns shared inventory and host deltas. |
-| [Language references](../build/language.vcxproj), [language header](../src/language/public/darkhephy/language/language.hpp) and former model header (`src/model.hpp`) | Language and shared declarations expose environment, provisioning, build, content and artifact concepts through broad headers. CORE-01, CORE-03 and CORE-04 own typed declarations and the syntax/binding boundary. |
-| [Workflow references](../build/workflow.vcxproj), [workflow header](../src/workflow/public/darkhephy/workflow/workflow.hpp) and former Unreal Perforce header | Workflow links build specification, environment and artifacts, and directly includes Perforce. The Perforce header in turn imports artifacts. CORE-05 and ADP-03 own the removal of provider references from planning. |
-| [Unreal references](../build/unreal.vcxproj), [Unreal targets header](../src/unreal/public/darkhephy/unreal/unreal_targets.hpp) and [Unreal package header](../src/unreal/public/darkhephy/unreal/unreal_package.hpp) | Unreal uses build, environment, content and artifact services, and its headers reach into workflow and Perforce. APP-01 and ADP-04/05 own the port boundary and removal of reverse dependencies on workflow. |
-| [CLI implementation](../src/darkhephy/private/main.cpp), [secret helper](../src/application/public/darkhephy/application/secret_access.hpp) and [Unreal process implementation](../src/unreal/private/unreal.cpp) | CLI owns command orchestration, platform calls and Unreal implementation access, including `unreal_detail.hpp`. Unreal owns Windows and POSIX process code. CORE-02 and APP-02/03/04 own the moves to platform, application and execution. |
+| [Language references](../build/language.vcxproj), [language header](../src/language/public/language.hpp) and former model header (`src/model.hpp`) | Language and shared declarations expose environment, provisioning, build, content and artifact concepts through broad headers. CORE-01, CORE-03 and CORE-04 own typed declarations and the syntax/binding boundary. |
+| [Workflow references](../build/workflow.vcxproj), [workflow header](../src/workflow/public/workflow.hpp) and former Unreal Perforce header | Workflow links build specification, environment and artifacts, and directly includes Perforce. The Perforce header in turn imports artifacts. CORE-05 and ADP-03 own the removal of provider references from planning. |
+| [Unreal references](../build/unreal.vcxproj), [Unreal targets header](../src/unreal/public/unreal_targets.hpp) and [Unreal package header](../src/unreal/public/unreal_package.hpp) | Unreal uses build, environment, content and artifact services, and its headers reach into workflow and Perforce. APP-01 and ADP-04/05 own the port boundary and removal of reverse dependencies on workflow. |
+| [CLI implementation](../src/darkhephy/private/main.cpp), [secret helper](../src/application/public/secret_access.hpp) and [Unreal process implementation](../src/unreal/private/unreal.cpp) | CLI owns command orchestration, platform calls and Unreal implementation access, including `unreal_detail.hpp`. Unreal owns Windows and POSIX process code. CORE-02 and APP-02/03/04 own the moves to platform, application and execution. |
 | [Artifacts implementation](../src/artifacts/private/artifacts.cpp), [provisioning references](../build/provisioning.vcxproj) and [inspection implementation](../src/environment/private/dependency_inspection.cpp) | Artifacts combines product and transport logic including WinHTTP. Provisioning links artifacts and environment. Inspection calls Windows APIs. CORE-02/06 and ADP-01/02 own separation of policy, platform effects and delivery. |
 
 A project reference documents a link relationship. Includes can expose additional dependencies, even where a project does not declare an edge. An archive grouping can hide coupling that would otherwise become visible as a cycle. Check all three views when reconciling the baseline.
@@ -30,13 +30,13 @@ project links Syntax and Models.
 
 ## CORE-01 ownership
 
-[Models](../src/models/public/darkhephy/models) exports source locations, located values, diagnostic formatting and operation spellings without project dependencies. Language owns the [bound definition](../src/language/public/darkhephy/language/definition.hpp) and its scene identifiers. Environment, content policy and artifact products own their recipe, policy and publication facts.
+[Models](../src/models/public) exports source locations, located values, diagnostic formatting and operation spellings without project dependencies. Language owns the [bound definition](../src/language/public/definition.hpp) and its scene identifiers. Environment, content policy and artifact products own their recipe, policy and publication facts.
 
-[Source evidence](../src/source_evidence/public/darkhephy/source_evidence) exports the snapshot data consumed by workflow and the Git object name accepted by the Perforce adapter. Unreal owns the qualified source build identity. Its callers supply the expected revision to Perforce, and package reporting renders the same identity using its existing spelling.
+[Source evidence](../src/source_evidence/public) exports the snapshot data consumed by workflow and the Git object name accepted by the Perforce adapter. Unreal owns the qualified source build identity. Its callers supply the expected revision to Perforce, and package reporting renders the same identity using its existing spelling.
 
 ## CORE-02 ownership
 
-The [portable contracts](../src/platform_contracts/public/darkhephy/platform_contracts) cover scoped process execution, environment observation and child overrides, path encoding, executable inspection, clocks, cancellation, file I/O, lock ownership and replacement. The [host library](../src/platform_services) implements those contracts. The current CLI executable and native test entry points link the host library. The combined CLI and application translation unit still invokes portable effects for its application work until APP-02 through APP-04 split it.
+The [portable contracts](../src/platform_contracts/public) cover scoped process execution, environment observation and child overrides, path encoding, executable inspection, clocks, cancellation, file I/O, lock ownership and replacement. The [host library](../src/platform_services) implements those contracts. The current CLI executable and native test entry points link the host library. The combined CLI and application translation unit still invokes portable effects for its application work until APP-02 through APP-04 split it.
 
 Unreal, source setup, Perforce and the secret worker share an argument-vector launcher. Windows supplies an explicit inherited-handle list for redirected streams and creates the child inside a kill-on-close job. POSIX starts a separate process group, polls using a monotonic clock, signals the group on cancellation or timeout, and reaps its direct child. The host's orphan reaper owns grandchildren once their parent exits. The Windows batch command tail, private response pipe, optional protected input stream and implicit log-relative working directory preserve their caller-specific semantics. POSIX retains its inherited directory by default.
 
@@ -77,7 +77,7 @@ IoStore with companion Pak, selected maps, boot proof, content alert and block, 
 
 ## ADP-06 UGS distribution ownership
 
-[UGS](../src/ugs/public/darkhephy/ugs/distribution.hpp) stages application runtime files, exports verified
+[UGS](../src/ugs/public/distribution.hpp) stages application runtime files, exports verified
 Editor and application archives, checks independently pinned receipts against fresh source evidence, and
 coordinates the scoped publisher and local receipt commit. Its parser proposes the legacy or modern INI
 change. Application retains the exclusive output contract and identical-output replay.
@@ -90,14 +90,14 @@ version comparisons. [Phase D handoff](milestone-7-adp06-ugs.md)
 
 ## CORE-05 ownership
 
-[Workflow](../src/workflow/public/darkhephy/workflow/workflow.hpp) selects and orders steps, checks capability requirements, binds a strict
+[Workflow](../src/workflow/public/workflow.hpp) selects and orders steps, checks capability requirements, binds a strict
 package to its consumer, and derives names and identities. Its artifact dependency uses the
-[product contract](../src/artifacts/public/darkhephy/artifacts/artifact_products.hpp). Package naming uses the engine's descriptor
+[product contract](../src/artifacts/public/artifact_products.hpp). Package naming uses the engine's descriptor
 for display labels and stock target rules. Source observations can travel as an immutable
-[source proof](../src/source_evidence/public/darkhephy/source_evidence/source_proof.hpp).
+[source proof](../src/source_evidence/public/source_proof.hpp).
 Workflow uses the naming fields it needs and leaves the exact snapshot comparison to the adapter.
 
-The [publication authorization bridge](../src/application/public/darkhephy/application/publication_policy.hpp) supplies archive eligibility, destination rules,
+The [publication authorization bridge](../src/application/public/publication_policy.hpp) supplies archive eligibility, destination rules,
 and credential requirements. It retains authorization, target discovery, project and editor source
 inspection, and environment and preparation observations. Workflow applies those observations to
 the selected steps and reports readiness. Execution still revalidates provider observations before
@@ -110,9 +110,9 @@ locations and receipt shapes.
 
 ## ADP-01 artifact ownership
 
-The Artifacts static library owns the [verified product](../src/artifacts/public/darkhephy/artifacts/verified_product.hpp),
-[verified archive](../src/artifacts/public/darkhephy/artifacts/verified_archive.hpp), and
-[publication port](../src/artifacts/public/darkhephy/artifacts/publication_provider.hpp).
+The Artifacts static library owns the [verified product](../src/artifacts/public/verified_product.hpp),
+[verified archive](../src/artifacts/public/verified_archive.hpp), and
+[publication port](../src/artifacts/public/publication_provider.hpp).
 Build specification, content qualification, and source observations enter through the typed manifest.
 Artifacts owns inventory and manifest policy, canonical receipt bytes, and ZIP and ZIP64 record layout.
 The ZIP reader checks records and entry bytes against the manifest inventory using pinned handles.
@@ -141,7 +141,7 @@ Windows MSTest suite. See the [DIST-02 handoff](artifact-publication-acceptance.
 
 ## ADP-03 source control ownership
 
-[Source evidence](../src/source_evidence/public/darkhephy/source_evidence/source_query.hpp) owns typed
+[Source evidence](../src/source_evidence/public/source_query.hpp) owns typed
 project, engine and UGS queries and observations. Workflow uses revision and proof data. The
 CLI composition root selects the project and engine providers and supplies the scoped UGS ports.
 Unreal owns the pinned engine identity and calls the injected queries when discovery or execution needs
@@ -153,12 +153,12 @@ See the [Git wire contract](git-source.md) and [Perforce qualification handoff](
 
 ## CORE-06 ownership
 
-[Environment](../src/environment/public/darkhephy/environment/environment.hpp) resolves the selected recipe and evaluates ordered worker and engine
+[Environment](../src/environment/public/environment.hpp) resolves the selected recipe and evaluates ordered worker and engine
 observations into typed readiness. The engine adapter supplies recipe and requirement observations. The
 CORE-05 plan interprets those facts alongside setup intent and the results of read-only preparation
 previews. The inspector does not load grants or dispatch setup.
 
-[Provisioning](../src/provisioning/public/darkhephy/provisioning/provisioning.hpp) owns preview, per-action grant reload, ordered preparation,
+[Provisioning](../src/provisioning/public/provisioning.hpp) owns preview, per-action grant reload, ordered preparation,
 and child-only activation after verification. The machine handoff rejects newly missing requirements
 before installation, shares successful launches for identical installer payloads, and requires a fresh
 verification spanning the planned machine requirements before recovery can complete. Windows owns
@@ -167,7 +167,7 @@ consume observations and report typed installer outcomes back to CLI rendering.
 
 ## APP-02 ownership
 
-[Application](../src/application/public/darkhephy/application/application.hpp) owns the entry points for init, check, doctor, plan, run and
+[Application](../src/application/public/application.hpp) owns the entry points for init, check, doctor, plan, run and
 UGS config. It binds definitions through Language and resolves selected workflows through Workflow.
 Typed reports carry check results, project and source observations, workflow plans and readiness
 outcomes. Workflow entry points receive adapter descriptors, observation callbacks and publication
@@ -181,7 +181,7 @@ distinguishes independent archive workflows, managed setup and ordinary executio
 
 ## APP-03 ownership
 
-[Execution](../src/execution/public/darkhephy/execution/execution.hpp) verifies the resolved
+[Execution](../src/execution/public/execution.hpp) verifies the resolved
 environment and runs effects in plan order, with cancellation checkpoints before dispatch and
 between lowered engine actions. It records the attempted step index, operation and typed result in
 the current run. The engine adapter lowers and interprets native results. Execution checks that
@@ -194,7 +194,7 @@ The legacy Workflow integration suite also exercises the new execution entry poi
 ## APP-04 ownership
 
 [CLI](../src/cli) translates the six public commands into typed application requests and renders
-their results. The [command port](../src/application/public/darkhephy/application/application_commands.hpp) carries displayable observations
+their results. The [command port](../src/application/public/application_commands.hpp) carries displayable observations
 without transporting authorization grants. The CLI test library substitutes the command port and
 uses the same parser, presenters and exit mappings as the executable.
 
@@ -262,7 +262,15 @@ gate and pending hosted and owner sign-off.
 
 ## Public surface and enforcement
 
-The QA-03 baseline uses `src/<project>/public/darkhephy/<project>/` for exports. CPP-02 moves exports to `src/<project>/public/<optional group>/` and gives them owner-qualified logical include paths. Implementation and private headers use `src/<project>/private/`. Follow the [Phase F conventions and staged inventory](naming-and-includes.md) for the migration. Use the owning Visual Studio project stem. Place native test and fixture implementations under `tests/<project>/private/`. Build projects export only public include paths to consumers. Keep construction headers public at adapter boundaries for composition. Bind schemas through public contracts and make stable DTOs explicit. Keep platform macros, headers, native handles and process APIs in platform implementation files. Place provider semantics in the adapter and use injected portable platform contracts for native effects.
+Exported headers use the physical owner and the path under its public directory, such as
+`<models/version.hpp>` for `src/models/public/version.hpp`. The
+[Phase F conventions and staged inventory](naming-and-includes.md) record the migration.
+Private sources and headers use `src/<project>/private/`. Native tests and fixtures use
+`tests/<project>/private/`. ([Native include settings](native-development.md#shared-msbuild-inventory))
+define target-scoped public views and register the white-box exceptions. Keep construction headers
+public at adapter boundaries for composition. Bind schemas through public contracts and make stable
+DTOs explicit. Keep platform macros, headers, native handles and process APIs in platform implementations.
+Place provider semantics in the adapter and use injected portable platform contracts for native effects.
 
 - Reject dependencies absent from the matrix, including transitive-include reliance, sibling private headers, relative path escapes and concrete adapter types in core or application. Reject cycles in the cross-domain include and build/link graphs. Inspect exported headers for leaked includes and OS types, including conditional includes.
 - ENG-02 owns automated architecture checking and the temporary violation register. ENG-03 owns graph and archive parity. Domain owners remove listed violations in their roadmap tasks. The engineering maintainer checks the matrix and validates the reusable check against deliberate negative fixtures before making it required.

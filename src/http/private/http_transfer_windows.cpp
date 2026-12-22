@@ -1,7 +1,7 @@
 #include "http_transfer_windows.hpp"
-#include "darkhephy/artifacts/contracts/file_readback.hpp"
-#include "darkhephy/models/json.hpp"
-#include "darkhephy/platform_contracts/windows_files.hpp"
+#include <artifacts/contracts/file_readback.hpp>
+#include <models/json.hpp>
+#include <platform_contracts/windows_files.hpp>
 #include <winhttp.h>
 #pragma comment(lib, "winhttp.lib")
 #include <algorithm>

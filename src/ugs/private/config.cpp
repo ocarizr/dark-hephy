@@ -1,9 +1,9 @@
-#include "darkhephy/ugs/config.hpp"
 #include <algorithm>
 #include <map>
 #include <optional>
 #include <regex>
 #include <stdexcept>
+#include <ugs/config.hpp>
 
 namespace dh::ugs
 {

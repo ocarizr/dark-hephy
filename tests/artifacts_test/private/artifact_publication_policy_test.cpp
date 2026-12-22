@@ -1,6 +1,6 @@
-#include "artifact_fixture.hpp"
-#include "darkhephy/artifacts/archive_replay.hpp"
 #include <CppUnitTest.h>
+#include <artifacts/archive_replay.hpp>
+#include <test_support/artifacts_test/artifact_fixture.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 

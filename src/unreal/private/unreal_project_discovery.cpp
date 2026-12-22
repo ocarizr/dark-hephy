@@ -1,7 +1,7 @@
-#include "darkhephy/platform_contracts/legacy/paths.hpp"
 #include "unreal_discovery_detail.hpp"
 #include <algorithm>
 #include <array>
+#include <platform_contracts/legacy/paths.hpp>
 #include <stdexcept>
 
 namespace dh::unreal_discovery

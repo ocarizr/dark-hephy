@@ -1,11 +1,11 @@
 #pragma once
 
-#include "darkhephy/application/application_commands.hpp"
-#include "darkhephy/artifacts/artifacts.hpp"
-#include "darkhephy/artifacts/contracts/http_publication.hpp"
-#include "darkhephy/unreal/unreal.hpp"
-#include <darkhephy/ugs/distribution.hpp>
+#include <application/application_commands.hpp>
+#include <artifacts/artifacts.hpp>
+#include <artifacts/contracts/http_publication.hpp>
 #include <memory>
+#include <ugs/distribution.hpp>
+#include <unreal/unreal.hpp>
 
 namespace dh::production
 {

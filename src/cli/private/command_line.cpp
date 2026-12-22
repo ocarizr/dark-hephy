@@ -1,8 +1,8 @@
-#include "darkhephy/cli/command_line.hpp"
-#include "darkhephy/models/version.hpp"
 #include "render.hpp"
 #include <algorithm>
 #include <array>
+#include <cli/command_line.hpp>
+#include <models/version.hpp>
 #include <ostream>
 #include <set>
 

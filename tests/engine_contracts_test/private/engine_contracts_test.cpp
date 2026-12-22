@@ -1,6 +1,6 @@
 #include <CppUnitTest.h>
 #include <concepts>
-#include <darkhephy/engine_contracts/engine.hpp>
+#include <engine_contracts/engine.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 

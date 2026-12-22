@@ -1,6 +1,6 @@
 #include "artifact_manifest.hpp"
-#include "darkhephy/artifacts/contracts/publication_receipts.hpp"
-#include <darkhephy/models/json.hpp>
+#include <artifacts/contracts/publication_receipts.hpp>
+#include <models/json.hpp>
 #include <stdexcept>
 
 namespace dh::artifacts

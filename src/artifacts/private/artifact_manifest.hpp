@@ -1,6 +1,6 @@
 #pragma once
 
-#include "darkhephy/artifacts/verified_product.hpp"
+#include <artifacts/verified_product.hpp>
 
 namespace dh::artifacts
 {

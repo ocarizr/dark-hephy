@@ -15,9 +15,8 @@
   </PropertyGroup>
 
   <Import Project="native-inventory.props" />
-  <PropertyGroup>
-    <Options>$(Options) -I&quot;$(MSBuildProjectDirectory)/../src/application/public&quot; -I&quot;$(MSBuildProjectDirectory)/../src/artifacts/public&quot; -I&quot;$(MSBuildProjectDirectory)/../src/directory/public&quot; -I&quot;$(MSBuildProjectDirectory)/../src/http/public&quot; -I&quot;$(MSBuildProjectDirectory)/../src/perforce/public&quot; -I&quot;$(MSBuildProjectDirectory)/../src/git/public&quot; -I&quot;$(MSBuildProjectDirectory)/../src/build_specification/public&quot; -I&quot;$(MSBuildProjectDirectory)/../src/cli/public&quot; -I&quot;$(MSBuildProjectDirectory)/../src/content_policy/public&quot; -I&quot;$(MSBuildProjectDirectory)/../src/engine_contracts/public&quot; -I&quot;$(MSBuildProjectDirectory)/../src/environment/public&quot; -I&quot;$(MSBuildProjectDirectory)/../src/execution/public&quot; -I&quot;$(MSBuildProjectDirectory)/../src/language/public&quot; -I&quot;$(MSBuildProjectDirectory)/../src/models/public&quot; -I&quot;$(MSBuildProjectDirectory)/../src/platform_contracts/public&quot; -I&quot;$(MSBuildProjectDirectory)/../src/provisioning/public&quot; -I&quot;$(MSBuildProjectDirectory)/../src/source_evidence/public&quot; -I&quot;$(MSBuildProjectDirectory)/../src/syntax/public&quot; -I&quot;$(MSBuildProjectDirectory)/../src/unreal/public&quot; -I&quot;$(MSBuildProjectDirectory)/../src/ugs/public&quot; -I&quot;$(MSBuildProjectDirectory)/../src/workflow/public&quot;</Options>
-  </PropertyGroup>
+  <Import Project="native-include-settings.props" />
+  <Import Project="native-include-map.targets" />
   <Import Project="native-objects.props" />
   <Import Project="native-link.targets" />
 
@@ -38,6 +37,10 @@
       </InactiveTarget>
       <BuildSource Include="@(HostSource)" />
       <BuildSource Remove="@(InactiveTarget)" MatchOnMetadata="Owner" />
+      <BuildSource Update="@(BuildSource)">
+        <IncludeOptions>-I&quot;$(NativeViewStore)/%(Owner)/$(NativeViewKey)&quot;</IncludeOptions>
+        <PrivateRoot>$([System.String]::Copy('%(Identity)').Substring(3).Split('/').GetValue(0))/%(Owner)/private</PrivateRoot>
+      </BuildSource>
       <BuildHeader Include="@(HostHeader)" />
       <BuildHeader Remove="@(InactiveTarget)" MatchOnMetadata="Owner" />
       <BuildEdge Include="@(HostEdge)" />
@@ -49,18 +52,18 @@
     </OrderArchives>
   </Target>
 
-  <Target Name="Analyze" DependsOnTargets="Plan">
+  <Target Name="Analyze" DependsOnTargets="Plan;PrepareNativeIncludes">
     <ItemGroup>
       <AnalysisSource Include="@(BuildSource)" Condition="$([System.String]::Copy('%(BuildSource.Identity)').StartsWith('../src/'))" />
     </ItemGroup>
     <Error Condition="'@(AnalysisSource)' == ''" Text="No native library or executable sources to analyze." />
-    <Exec Command="&quot;$(Analyzer)&quot; &quot;%(AnalysisSource.FullPath)&quot; -- $(Options)" />
+    <Exec Command="&quot;$(Analyzer)&quot; &quot;%(AnalysisSource.FullPath)&quot; -- $(Options) %(AnalysisSource.IncludeOptions) -iquote &quot;$(NativeCheckout)/%(AnalysisSource.PrivateRoot)&quot;" />
   </Target>
 
-  <Target Name="Compile" DependsOnTargets="Plan">
+  <Target Name="Compile" DependsOnTargets="Plan;PrepareNativeIncludes">
     <RemoveDir Directories="$(ObjectDir);$(ArchiveDir)" />
     <MakeDir Directories="$(ObjectDir);$(ArchiveDir)" />
-    <Exec Command="&quot;$(Compiler)&quot; $(Options) -c &quot;%(BuildSource.Identity)&quot; -o &quot;$(ObjectDir)/%(BuildSource.ObjectStem).o&quot;" />
+    <Exec Command="&quot;$(Compiler)&quot; $(Options) %(BuildSource.IncludeOptions) -iquote &quot;$(NativeCheckout)/%(BuildSource.PrivateRoot)&quot; -c &quot;%(BuildSource.Identity)&quot; -o &quot;$(ObjectDir)/%(BuildSource.ObjectStem).o&quot;" />
   </Target>
 
   <Target Name="CreateArchives" DependsOnTargets="Compile" Outputs="%(Archive.Identity)">
@@ -90,4 +93,9 @@
     </OrderArchives>
     <Exec Command="&quot;$(Compiler)&quot; $(Options) @(PlatformFixtureSource->'&quot;$(ObjectDir)/%(ObjectStem).o&quot;', ' ') @(PlatformFixtureArchive->'&quot;$(ArchiveDir)/lib%(Identity).a&quot;', ' ') -o &quot;$(OutputDir)/platform_fixture&quot;" Condition="'@(PlatformFixture)' != ''" />
   </Target>
+  <Target Name="Clean">
+    <RemoveDir Directories="$(ObjectDir);$(ArchiveDir);$(NativeViewStore)" />
+    <Delete Files="$(OutputDir)/darkhephy;$(OutputDir)/platform_fixture" />
+  </Target>
+  <Target Name="Rebuild" DependsOnTargets="Clean;Build" />
 </Project>

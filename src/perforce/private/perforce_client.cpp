@@ -1,7 +1,7 @@
 #include "perforce_binding.hpp"
-#include <darkhephy/artifacts/artifact_file_evidence.hpp>
-#include <darkhephy/platform_contracts/paths.hpp>
-#include <darkhephy/platform_contracts/process.hpp>
+#include <artifacts/artifact_file_evidence.hpp>
+#include <platform_contracts/paths.hpp>
+#include <platform_contracts/process.hpp>
 
 namespace dh::source_control
 {

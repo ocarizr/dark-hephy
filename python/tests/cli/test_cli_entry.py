@@ -9,10 +9,7 @@ from cli_support.cli_fixtures import project as project, run as run
 
 
 def test_binary_reports_checked_in_version(run):
-    header = (
-        Path(__file__).resolve().parents[3]
-        / "src/models/public/darkhephy/models/version.hpp"
-    )
+    header = Path(__file__).resolve().parents[3] / "src/models/public/version.hpp"
     assert (
         run("--version").strip() == f"darkhephy {declared_version(header.read_text())}"
     )

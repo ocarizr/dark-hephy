@@ -138,8 +138,8 @@ def test_duplicate_reports_both_locations_and_ignores_trivia():
 
 def test_allowed_architecture():
     files = {
-        "src/models/public/darkhephy/models/fact.hpp": "struct Fact {};",
-        "src/language/nested/reader.cpp": "#include <darkhephy/models/fact.hpp>\n",
+        "src/models/public/fact.hpp": "struct Fact {};",
+        "src/language/private/nested/reader.cpp": "#include <models/fact.hpp>\n",
         "src/platform_services/process.cpp": "#include <windows.h>\nHANDLE running;",
         "build/nested/models.vcxproj": "<Project/>",
         "build/nested/language.vcxproj": '<Project><ProjectReference Include="models.vcxproj"/></Project>',
@@ -149,9 +149,9 @@ def test_allowed_architecture():
 
 def test_workflow_test_can_exercise_execution_without_a_reverse_production_edge():
     files = {
-        "src/execution/public/darkhephy/execution/execution.hpp": "struct Result {};",
-        "tests/workflow_test/private/workflow_contract_fixture.hpp": "#include <darkhephy/execution/execution.hpp>\n",
-        "src/workflow/private/workflow.cpp": '#include "src/execution/public/darkhephy/execution/execution.hpp"\n',
+        "src/execution/public/execution.hpp": "struct Result {};",
+        "tests/workflow_test/private/workflow_contract_fixture.hpp": "#include <execution/execution.hpp>\n",
+        "src/workflow/private/workflow.cpp": "#include <execution/execution.hpp>\n",
     }
 
     findings = architecture(files, architecture_policy())
@@ -162,14 +162,15 @@ def test_workflow_test_can_exercise_execution_without_a_reverse_production_edge(
 
 def test_new_nested_sources_expose_architecture_violations():
     files = {
-        "src/models/public/darkhephy/models/fact.hpp": (
+        "src/models/public/fact.hpp": (
             "#if defined(_WIN32)\n#include <windows.h>\n#endif\n"
             '#include "../../../../unreal/nested/private.hpp"\n'
-            "#include <darkhephy/unreal/config.hpp>\n"
+            '#include "private.hpp"\n'
+            "#include <unreal/config.hpp>\n"
             "UnrealTools make_tools();\nHANDLE handle;\n"
         ),
-        "src/unreal/public/darkhephy/unreal/config.hpp": "#include <darkhephy/models/fact.hpp>\n",
-        "src/unreal/nested/private.hpp": "struct Private {};",
+        "src/unreal/public/config.hpp": "#include <models/fact.hpp>\n",
+        "src/unreal/private/private.hpp": "struct Private {};",
         "src/application/nested/application.cpp": "#include DEPENDENCY\n",
         "build/nested/models.vcxproj": '<Project><ProjectReference Include="unreal.vcxproj"/></Project>',
         "build/nested/unreal.vcxproj": '<Project><ProjectReference Include="models.vcxproj"/></Project>',
@@ -187,6 +188,35 @@ def test_new_nested_sources_expose_architecture_violations():
         Rule.PROVIDER,
     }
     assert any(item.rule == Rule.OS and item.line == 2 for item in findings)
+
+
+@pytest.mark.parametrize(
+    ("operand", "rule"),
+    [
+        ("<Models/fact.hpp>", Rule.UNRESOLVED),
+        ("<phantom/fact.hpp>", Rule.UNRESOLVED),
+        ("<models/fact.hpp>", Rule.INCLUDE),
+        ('"models/fact.hpp"', Rule.UNRESOLVED),
+        ('"../models/private/hidden.hpp"', Rule.ESCAPE),
+        ('"hidden.hpp"', Rule.PRIVATE),
+    ],
+)
+def test_include_resolution_uses_direct_edges_and_exact_keys(operand, rule):
+    files = {
+        "build/native-include-edges.props": (
+            '<Project><NativeIncludeEdge Include="application" Owner="cli" />'
+            '<NativeIncludeEdge Include="models" Owner="application" Public="true" />'
+            "</Project>"
+        ),
+        "src/cli/private/entry.cpp": f"#include {operand}\n",
+        "src/application/public/report.hpp": "#include <models/fact.hpp>\n",
+        "src/models/public/fact.hpp": "",
+        "src/models/private/hidden.hpp": "",
+    }
+    findings = architecture(files, architecture_policy())
+    assert [(item.rule, item.path) for item in findings] == [
+        (rule, "src/cli/private/entry.cpp")
+    ]
 
 
 def test_archive_membership_keeps_provider_out_of_unreal():
@@ -329,7 +359,7 @@ def test_unix_link_and_msbuild_private_include_directory():
     }
 
 
-def test_shared_msbuild_properties_expose_only_public_include_roots():
+def test_shared_msbuild_properties_reject_global_include_roots():
     files = {
         "build/native-common.props": (
             "<Project><ItemDefinitionGroup><ClCompile>"
@@ -340,7 +370,8 @@ def test_shared_msbuild_properties_expose_only_public_include_roots():
     }
     findings = architecture(files, architecture_policy())
     assert [(finding.rule, finding.subject) for finding in findings] == [
-        (Rule.VISIBILITY, "../src/models/private")
+        (Rule.VISIBILITY, "../src/models/public"),
+        (Rule.VISIBILITY, "../src/models/private"),
     ]
 
 

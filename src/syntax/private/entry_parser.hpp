@@ -1,8 +1,8 @@
 #pragma once
-#include <darkhephy/syntax/entry.hpp>
-#include <darkhephy/syntax/grammar.hpp>
 #include <set>
 #include <span>
+#include <syntax/entry.hpp>
+#include <syntax/grammar.hpp>
 #include <utility>
 
 namespace dh::syntax

@@ -1,11 +1,11 @@
-#include "darkhephy/perforce/perforce_source.hpp"
-#include "darkhephy/platform_contracts/legacy/paths.hpp"
-#include "src/unreal/private/unreal_detail.hpp"
+#include "unreal_detail.hpp"
 #include <CppUnitTest.h>
 #include <algorithm>
 #include <cstdlib>
-#include <darkhephy/platform_contracts/files.hpp>
 #include <fstream>
+#include <perforce/perforce_source.hpp>
+#include <platform_contracts/files.hpp>
+#include <platform_contracts/legacy/paths.hpp>
 #include <sstream>
 #include <stdexcept>
 

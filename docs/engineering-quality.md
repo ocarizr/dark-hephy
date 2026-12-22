@@ -73,7 +73,7 @@ renamed clones, cross-language duplication and duplicated policy manually.
 
 The machine-readable [matrix](../python/engineering/engineering_matrix.json) maps native sources, projects and test subjects to domain owners.
 Native sources and internal headers go in `src/<project>/private/`.
-Exported headers go in `src/<project>/public/darkhephy/<project>/`, with `contracts/` for
+Exported headers go in `src/<project>/public/`, with `contracts/` for
 contract-only access. Declare native tests with their owning subject. A domain test can use
 its subject's private headers. Integration tests use public headers.
 

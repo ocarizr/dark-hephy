@@ -1,6 +1,6 @@
 #pragma once
-#include "darkhephy/language/definition.hpp"
-#include <darkhephy/syntax/ast.hpp>
+#include <language/definition.hpp>
+#include <syntax/ast.hpp>
 
 namespace dh::language
 {

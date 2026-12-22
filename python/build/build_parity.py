@@ -19,6 +19,7 @@ from native_inventory import (
     object_name,
     parse_inventory,
     project,
+    public_key,
 )
 
 WINDOWS = "windows-x64"
@@ -156,7 +157,7 @@ def windows_projection(msbuild, configuration):
             path,
             configuration,
             "-p:Platform=x64",
-            "-getProperty:ConfigurationType,TargetPath,ProjectGuid,PlatformToolset",
+            "-getProperty:ConfigurationType,TargetPath,ProjectGuid,PlatformToolset,NativeIncludeDirectory",
             "-getItem:ClCompile,ClInclude,ProjectReference,Natvis",
         )
         properties = data["Properties"]
@@ -168,6 +169,14 @@ def windows_projection(msbuild, configuration):
         for reference in data["Items"]["ProjectReference"]:
             if guids.get(reference["Identity"]) != reference.get("Project"):
                 raise ValueError(f"{owner}: invalid GUID for {reference['Identity']}")
+
+        for source in data["Items"]["ClCompile"]:
+            includes = source.get("AdditionalIncludeDirectories", "").split(";")
+            visible = Path(properties["NativeIncludeDirectory"]).resolve()
+            if visible not in {Path(root).resolve() for root in includes if root}:
+                raise ValueError(
+                    f"{owner}: evaluated VC compiler is missing its include view"
+                )
 
         windows_project(data["Items"], owner, kind, projection)
         if kind != "Utility":
@@ -274,22 +283,31 @@ def verify_outputs(projection, outputs, host):
     return observed, errors
 
 
-def verify_headers(headers, host, compiler):
-    include_roots = sorted(
-        {
-            ROOT / "src" / owner / "public"
-            for owner, _, public in headers
-            if public == "true"
-        }
+def include_views(msbuild, configuration, *, public_only):
+    data = query(
+        msbuild,
+        "build/prepare-includes.proj",
+        configuration,
+        "-t:PrepareNativeIncludes",
+        f"-p:NativeIncludePublicOnly={str(public_only).lower()}",
+        "-getItem:NativeIncludeView",
     )
+    return {
+        item["Identity"]: Path(item["Path"])
+        for item in data["Items"]["NativeIncludeView"]
+    }
+
+
+def verify_headers(headers, host, compiler, views):
     with TemporaryDirectory(prefix="darkhephy-headers-") as directory:
         unit = Path(directory) / "header.cpp"
-        for _, header, public in sorted(headers):
+        for owner, header, public in sorted(headers):
             if public != "true":
                 continue
 
-            path = ROOT / header.removeprefix("../")
-            unit.write_text(f'#include "{path.as_posix()}"\n', encoding="utf-8")
+            key = public_key(header)
+            view = views[owner]
+            unit.write_text(f"#include <{key}>\n", encoding="utf-8")
             if host == WINDOWS:
                 run(
                     "cl.exe",
@@ -302,7 +320,7 @@ def verify_headers(headers, host, compiler):
                     "/W4",
                     "/WX",
                     "/Zs",
-                    *(f"/I{root}" for root in include_roots),
+                    f"/I{view}",
                     str(unit),
                 )
             else:
@@ -313,7 +331,7 @@ def verify_headers(headers, host, compiler):
                     "-Wextra",
                     "-Werror",
                     "-fsyntax-only",
-                    *(f"-I{root}" for root in include_roots),
+                    f"-I{view}",
                     str(unit),
                 )
 
@@ -376,13 +394,11 @@ def main():
         errors = validate_inventory(declarations)
         expected = project(declarations, host)
         if host == WINDOWS:
-            observed, outputs = windows_projection(
-                [args.msbuild or "msbuild"], args.configuration
-            )
+            msbuild = [args.msbuild or "msbuild"]
+            observed, outputs = windows_projection(msbuild, args.configuration)
         else:
-            observed, outputs = unix_projection(
-                ["dotnet", "msbuild"], args.configuration, host
-            )
+            msbuild = ["dotnet", "msbuild"]
+            observed, outputs = unix_projection(msbuild, args.configuration, host)
 
         errors.extend(check_projection(host, expected, observed))
         archives, output_errors = verify_outputs(expected, outputs, host)
@@ -390,7 +406,8 @@ def main():
         if errors:
             raise ValueError("\n".join(errors))
 
-        verify_headers(observed["header"], host, args.compiler)
+        views = include_views(msbuild, args.configuration, public_only=True)
+        verify_headers(observed["header"], host, args.compiler, views)
         if args.report:
             args.report.write_text(
                 json.dumps(

@@ -1,6 +1,6 @@
 #include "windows_handle.hpp"
 #include <algorithm>
-#include <darkhephy/platform_contracts/network_logon.hpp>
+#include <platform_contracts/network_logon.hpp>
 #include <stdexcept>
 
 namespace dh::platform

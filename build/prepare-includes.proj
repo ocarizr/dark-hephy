@@ -1,0 +1,8 @@
+<Project DefaultTargets="PrepareNativeIncludes" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <Configuration Condition="'$(Configuration)' == ''">Debug</Configuration>
+  </PropertyGroup>
+  <Import Project="native-inventory.props" />
+  <Import Project="native-include-settings.props" />
+  <Import Project="native-include-map.targets" />
+</Project>

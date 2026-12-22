@@ -1,5 +1,5 @@
 #include "unreal_selected_package.hpp"
-#include <darkhephy/platform_contracts/windows_observation.hpp>
+#include <platform_contracts/windows_observation.hpp>
 #include <ranges>
 
 namespace fs = std::filesystem;

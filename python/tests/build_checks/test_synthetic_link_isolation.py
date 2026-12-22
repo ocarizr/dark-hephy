@@ -70,8 +70,8 @@ def test_synthetic_adapter_imports_only_declared_contracts():
             if include == "synthetic_engine.hpp" or "/" not in include:
                 continue
 
-            namespace, owner, *_ = include.split("/")
-            assert namespace == "darkhephy" and owner in ADAPTER_CONTRACTS
+            owner, *_ = include.split("/")
+            assert owner in ADAPTER_CONTRACTS
 
 
 @pytest.mark.skipif(

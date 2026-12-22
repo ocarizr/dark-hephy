@@ -1,12 +1,12 @@
-#include "darkhephy/artifacts/contracts/file_readback.hpp"
-#include "darkhephy/artifacts/contracts/publication_receipts.hpp"
-#include "darkhephy/http/http_provider.hpp"
-#include "darkhephy/models/json.hpp"
-#include "darkhephy/platform_contracts/legacy/paths.hpp"
-#include "darkhephy/platform_contracts/windows_files.hpp"
 #include "http_transfer_windows.hpp"
 #include <algorithm>
+#include <artifacts/contracts/file_readback.hpp>
+#include <artifacts/contracts/publication_receipts.hpp>
+#include <http/http_provider.hpp>
 #include <limits>
+#include <models/json.hpp>
+#include <platform_contracts/legacy/paths.hpp>
+#include <platform_contracts/windows_files.hpp>
 #include <thread>
 
 namespace fs = std::filesystem;

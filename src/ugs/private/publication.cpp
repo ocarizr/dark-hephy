@@ -1,5 +1,5 @@
 #include "distribution_detail.hpp"
-#include <darkhephy/artifacts/artifacts.hpp>
+#include <artifacts/artifacts.hpp>
 
 namespace dh::ugs
 {

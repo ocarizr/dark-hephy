@@ -1,10 +1,10 @@
-#include "darkhephy/environment/dependency_inspection.hpp"
-#include "darkhephy/platform_contracts/legacy/paths.hpp"
 #include <algorithm>
 #include <cstdlib>
-#include <darkhephy/platform_contracts/effects.hpp>
-#include <darkhephy/platform_contracts/process.hpp>
+#include <environment/dependency_inspection.hpp>
 #include <fstream>
+#include <platform_contracts/effects.hpp>
+#include <platform_contracts/legacy/paths.hpp>
+#include <platform_contracts/process.hpp>
 
 namespace dh
 {

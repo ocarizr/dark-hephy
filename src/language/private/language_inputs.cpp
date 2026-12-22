@@ -1,7 +1,7 @@
 #include "language_inputs.hpp"
 #include "language_binding.hpp"
-#include <darkhephy/syntax/grammar.hpp>
 #include <stdexcept>
+#include <syntax/grammar.hpp>
 
 namespace dh::language
 {

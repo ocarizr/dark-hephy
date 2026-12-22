@@ -1,8 +1,8 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
-#include <darkhephy/syntax/lexer.hpp>
 #include <stdexcept>
+#include <syntax/lexer.hpp>
 #include <utility>
 
 namespace dh::syntax

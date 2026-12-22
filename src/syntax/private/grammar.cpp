@@ -1,4 +1,4 @@
-#include <darkhephy/syntax/grammar.hpp>
+#include <syntax/grammar.hpp>
 #include <utility>
 
 namespace dh::syntax

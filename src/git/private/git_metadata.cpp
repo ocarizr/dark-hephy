@@ -1,7 +1,7 @@
 #include "git_metadata.hpp"
 #include <algorithm>
-#include <darkhephy/platform_contracts/paths.hpp>
 #include <fstream>
+#include <platform_contracts/paths.hpp>
 #include <sstream>
 
 namespace dh::source_control

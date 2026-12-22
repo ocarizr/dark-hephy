@@ -1,9 +1,9 @@
-#include "darkhephy/application/publication_planning.hpp"
-#include "darkhephy/application/publication_policy.hpp"
 #include "directory_fixture.hpp"
 #include <CppUnitTest.h>
 #include <Windows.h>
 #include <algorithm>
+#include <application/publication_planning.hpp>
+#include <application/publication_policy.hpp>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>

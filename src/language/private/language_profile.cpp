@@ -1,10 +1,10 @@
-#include "darkhephy/environment/environment.hpp"
-#include "darkhephy/language/language.hpp"
-#include "darkhephy/platform_contracts/legacy/paths.hpp"
 #include "language_types.hpp"
 #include <algorithm>
 #include <charconv>
-#include <darkhephy/syntax/grammar.hpp>
+#include <environment/environment.hpp>
+#include <language/language.hpp>
+#include <platform_contracts/legacy/paths.hpp>
+#include <syntax/grammar.hpp>
 #include <utility>
 
 namespace dh

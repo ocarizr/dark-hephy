@@ -1,6 +1,6 @@
 #include "entry.hpp"
-#include <darkhephy/platform_contracts/paths.hpp>
 #include <iostream>
+#include <platform_contracts/paths.hpp>
 #include <vector>
 
 int wmain(int argc, wchar_t **argv)

@@ -1,7 +1,7 @@
 #include "provisioning_machine_security_windows.hpp"
 #include <bit>
 #include <cstdint>
-#include <darkhephy/platform_contracts/windows_observation.hpp>
+#include <platform_contracts/windows_observation.hpp>
 
 namespace dh::provisioning
 {

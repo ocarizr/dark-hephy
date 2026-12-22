@@ -1,4 +1,4 @@
-#include "darkhephy/artifacts/verified_product.hpp"
+#include <artifacts/verified_product.hpp>
 #include <stdexcept>
 
 namespace fs = std::filesystem;

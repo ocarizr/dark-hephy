@@ -1,5 +1,5 @@
-#include "darkhephy/content_policy/contracts/policy.hpp"
 #include <algorithm>
+#include <content_policy/contracts/policy.hpp>
 #include <stdexcept>
 #include <utility>
 

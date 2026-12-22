@@ -1,9 +1,9 @@
 #include "render.hpp"
 #include <algorithm>
 #include <array>
-#include <darkhephy/models/json.hpp>
-#include <darkhephy/models/path_text.hpp>
 #include <iomanip>
+#include <models/json.hpp>
+#include <models/path_text.hpp>
 #include <ostream>
 
 namespace dh::cli

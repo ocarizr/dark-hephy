@@ -1,14 +1,14 @@
-#include "darkhephy/unreal/unreal_targets.hpp"
-#include "darkhephy/platform_contracts/legacy/paths.hpp"
 #include "unreal_discovery_detail.hpp"
 #include <algorithm>
 #include <array>
 #include <charconv>
 #include <cstdlib>
 #include <fstream>
+#include <platform_contracts/legacy/paths.hpp>
 #include <ranges>
 #include <sstream>
 #include <stdexcept>
+#include <unreal/unreal_targets.hpp>
 
 namespace dh
 {

@@ -19,7 +19,7 @@ def section(version):
 
 
 def write_tree(repo, version, entries):
-    path = repo / "src/models/public/darkhephy/models/version.hpp"
+    path = repo / "src/models/public/version.hpp"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         f'#pragma once\n#define DARKHEPHY_VERSION "{version}"\n', encoding="utf-8"

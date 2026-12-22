@@ -1,6 +1,6 @@
-#include "artifact_fixture.hpp"
 #include <CppUnitTest.h>
 #include <future>
+#include <test_support/artifacts_test/artifact_fixture.hpp>
 #include <thread>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;

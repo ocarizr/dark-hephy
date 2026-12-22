@@ -1,8 +1,8 @@
-#include "darkhephy/unreal/unreal.hpp"
-#include "src/unreal/private/unreal_detail.hpp"
+#include "unreal_detail.hpp"
 #include <CppUnitTest.h>
 #include <chrono>
 #include <fstream>
+#include <unreal/unreal.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 

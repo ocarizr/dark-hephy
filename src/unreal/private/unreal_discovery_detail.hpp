@@ -1,9 +1,9 @@
 #pragma once
 
-#include "darkhephy/unreal/unreal_targets.hpp"
 #include "unreal_target_metadata.hpp"
 #include <array>
 #include <map>
+#include <unreal/unreal_targets.hpp>
 
 namespace dh::unreal_discovery
 {

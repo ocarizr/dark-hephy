@@ -1,8 +1,8 @@
 #include "provisioning_detail.hpp"
 #include <algorithm>
-#include <darkhephy/artifacts/artifacts.hpp>
-#include <darkhephy/platform_contracts/effects.hpp>
-#include <darkhephy/platform_contracts/legacy/paths.hpp>
+#include <artifacts/artifacts.hpp>
+#include <platform_contracts/effects.hpp>
+#include <platform_contracts/legacy/paths.hpp>
 
 namespace dh::provisioning
 {

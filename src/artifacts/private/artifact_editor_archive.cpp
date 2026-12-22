@@ -1,7 +1,7 @@
 #include "artifact_manifest.hpp"
-#include "darkhephy/platform_contracts/legacy/paths.hpp"
-#include <darkhephy/artifacts/artifacts.hpp>
-#include <darkhephy/models/json.hpp>
+#include <artifacts/artifacts.hpp>
+#include <models/json.hpp>
+#include <platform_contracts/legacy/paths.hpp>
 #include <stdexcept>
 
 namespace dh::artifacts

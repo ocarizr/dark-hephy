@@ -65,8 +65,7 @@ def allows_native_effects(path, surface, native_units):
         or surface.visibility == "private"
         and surface.owner in native
         and (surface.owner.endswith(PLATFORM) or path.endswith("_windows.cpp"))
-        or path
-        == "src/platform_contracts/public/darkhephy/platform_contracts/windows_files.hpp"
+        or path == "src/platform_contracts/public/windows_files.hpp"
     )
 
 

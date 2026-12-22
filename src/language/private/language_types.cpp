@@ -1,9 +1,9 @@
 #include "language_types.hpp"
 #include <algorithm>
 #include <cstdint>
-#include <darkhephy/syntax/lexer.hpp>
 #include <span>
 #include <stdexcept>
+#include <syntax/lexer.hpp>
 #include <type_traits>
 #include <utility>
 

@@ -1,0 +1,17 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <UsingTask TaskName="PrepareIncludeViews" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <Task>
+      <Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)native-include-map.cs" />
+    </Task>
+  </UsingTask>
+  <Target Name="PrepareNativeIncludes" BeforeTargets="PrepareForBuild;ClCompile;GetClCommandLines">
+    <Error Condition="'$(NativeIncludeHost)' != 'windows-x64' and '$(NativeIncludeHost)' != 'linux' and '$(NativeIncludeHost)' != 'macos'" Text="Native include views require Windows, Linux or macOS." />
+    <Error Condition="'$(Configuration)' != 'Debug' and '$(Configuration)' != 'Release'" Text="Native include views require Debug or Release." />
+    <PrepareIncludeViews Checkout="$(NativeCheckout)" ViewBase="$(NativeViewStore)" ViewKey="$(NativeViewKey)"
+                         Host="$(NativeIncludeHost)" Entry="$(NativeIncludeEntry)" PublicOnly="$(NativeIncludePublicOnly)"
+                         Targets="@(NativeTarget)" Headers="@(NativeHeader)" Edges="@(NativeIncludeEdge)"
+                         TestHeaders="@(NativeTestInclude)" PrivateAccess="@(NativePrivateAccess)">
+      <Output TaskParameter="Views" ItemName="NativeIncludeView" />
+    </PrepareIncludeViews>
+  </Target>
+</Project>

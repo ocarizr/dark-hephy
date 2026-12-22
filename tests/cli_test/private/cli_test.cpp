@@ -1,5 +1,5 @@
-#include "darkhephy/cli/command_line.hpp"
 #include <CppUnitTest.h>
+#include <cli/command_line.hpp>
 #include <sstream>
 
 namespace dh::cli::tests

@@ -121,11 +121,26 @@ def test_native_rebuild_drops_removed_member(tmp_path):
 
     build = tmp_path / "build"
     build.mkdir()
-    for filename in ("native.proj", "native-link.targets", "native-objects.props"):
+    for filename in (
+        "native.proj",
+        "native-include-map.cs",
+        "native-include-map.targets",
+        "native-include-settings.props",
+        "native-link.targets",
+        "native-objects.props",
+    ):
         shutil.copyfile(ROOT / "build" / filename, build / filename)
 
+    (build / "native-include-edges.props").write_text(
+        """<Project><ItemGroup>
+    <NativeIncludeEdge Include="support" Owner="example" />
+    </ItemGroup></Project>""",
+        encoding="utf-8",
+    )
+
     for name, source in {
-        SOURCES[0]: "int support(); int one() { return support(); }",
+        SOURCES[0]: "#include <support/value.hpp>\nint one() { return support(); }",
+        "../src/support/public/value.hpp": "#pragma once\nint support();",
         SOURCES[1]: "int spare() { return 2; }",
         "../src/support.cpp": "int support() { return 1; }",
         "../src/darkhephy/private/main.cpp": "int one(); int main() { return one() != 1; }",
@@ -145,6 +160,7 @@ def test_native_rebuild_drops_removed_member(tmp_path):
     <NativeSource Include="../src/one/item.cpp" Owner="example" />
     <NativeSource Include="../src/two/item.cpp" Owner="example" />
     <NativeSource Include="../src/support.cpp" Owner="support" />
+    <NativeHeader Include="../src/support/public/value.hpp" Owner="support" Public="true" />
     <NativeEdge Include="example.vcxproj" Owner="darkhephy" />
     <NativeEdge Include="support.vcxproj" Owner="example" />
   </ItemGroup>

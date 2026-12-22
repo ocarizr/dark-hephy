@@ -1,10 +1,10 @@
 #pragma once
 
-#include "darkhephy/unreal/unreal_targets.hpp"
-#include <darkhephy/models/json_fields.hpp>
+#include <models/json_fields.hpp>
 #include <optional>
 #include <set>
 #include <string_view>
+#include <unreal/unreal_targets.hpp>
 
 namespace dh::unreal_target_metadata
 {

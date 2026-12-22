@@ -1,8 +1,8 @@
 #include "unreal_build_evidence.hpp"
-#include "darkhephy/platform_contracts/legacy/paths.hpp"
 #include "unreal_target_metadata.hpp"
 #include <algorithm>
 #include <fstream>
+#include <platform_contracts/legacy/paths.hpp>
 #include <set>
 #include <stdexcept>
 

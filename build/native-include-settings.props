@@ -1,0 +1,17 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="native-include-edges.props" />
+  <PropertyGroup>
+    <NativeIncludePublicOnly Condition="'$(NativeIncludePublicOnly)' == ''">false</NativeIncludePublicOnly>
+    <NativeCheckout>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))</NativeCheckout>
+    <NativeIncludeHost>$(Host)</NativeIncludeHost>
+    <NativeIncludeHost Condition="'$(NativeIncludeHost)' == '' and $([MSBuild]::IsOSPlatform('Windows'))">windows-x64</NativeIncludeHost>
+    <NativeIncludeHost Condition="'$(NativeIncludeHost)' == '' and $([MSBuild]::IsOSPlatform('Linux'))">linux</NativeIncludeHost>
+    <NativeIncludeHost Condition="'$(NativeIncludeHost)' == '' and $([MSBuild]::IsOSPlatform('OSX'))">macos</NativeIncludeHost>
+    <NativeViewStore>$(NativeCheckout)/out/$(NativeIncludeHost)/$(Configuration)/includes</NativeViewStore>
+    <!-- Evaluated for IntelliSense. The task verifies the full evaluated mapping before use. -->
+    <NativeInventoryKey>$([MSBuild]::StableStringHash($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)native-inventory.props'))))</NativeInventoryKey>
+    <NativeEdgeKey>$([MSBuild]::StableStringHash($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)native-include-edges.props'))))</NativeEdgeKey>
+    <NativeGeneratorKey>$([MSBuild]::StableStringHash($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)native-include-map.cs'))))</NativeGeneratorKey>
+    <NativeViewKey>$(NativeInventoryKey)_$(NativeEdgeKey)_$(NativeGeneratorKey)</NativeViewKey>
+  </PropertyGroup>
+</Project>

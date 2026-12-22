@@ -1,6 +1,6 @@
 #include <CppUnitTest.h>
-#include <darkhephy/ugs/config.hpp>
 #include <stdexcept>
+#include <ugs/config.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 

@@ -1,8 +1,8 @@
 #include "unreal_target_metadata.hpp"
 #include <algorithm>
 #include <array>
-#include <darkhephy/platform_contracts/bounded_metadata.hpp>
 #include <fstream>
+#include <platform_contracts/bounded_metadata.hpp>
 #include <ranges>
 #include <sstream>
 #include <stdexcept>

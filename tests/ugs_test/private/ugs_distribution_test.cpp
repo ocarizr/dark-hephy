@@ -1,9 +1,9 @@
 #include <CppUnitTest.h>
 #include <array>
+#include <artifacts/artifacts.hpp>
 #include <chrono>
-#include <darkhephy/artifacts/artifacts.hpp>
-#include <darkhephy/ugs/distribution.hpp>
 #include <fstream>
+#include <ugs/distribution.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 

@@ -1,6 +1,6 @@
 # Source naming and includes
 
-Milestone 7 approved these conventions for Phase F. The [migration inventory](cpp-01-migration-inventory.md) records current, CPP-02 and final paths. The [architecture matrix](architecture-ownership.md) governs ownership and dependency direction. Current builds still use the QA-03 layout until the relevant migration task lands.
+Milestone 7 approved these conventions for Phase F. The [migration inventory](cpp-01-migration-inventory.md) records current, CPP-02 and final paths. The [architecture matrix](architecture-ownership.md) governs ownership and dependency direction. CPP-02 implements the intermediate paths and logical keys. CPP-03 and CPP-04 cover the later filename changes.
 
 ## Files and ownership
 
@@ -11,7 +11,7 @@ Milestone 7 approved these conventions for Phase F. The [migration inventory](cp
 
 ## Include spelling
 
-Use angle brackets for exported production headers. The first segment is the physical owning project, followed by the path under its public root. For example, `<artifacts/models/manifest.hpp>` would map to `src/artifacts/public/models/manifest.hpp`. The manifest currently lives in `verified_product.hpp`, whose proposed include is `<artifacts/verified_product.hpp>`. This example adds no manifest export. Every current export and logical key is listed in the inventory. A separately linked contract archive can implement declarations whose headers retain their physical owner's include key. The approved build graph still decides which archive a consumer links.
+Use angle brackets for exported production headers. The first segment is the physical owning project, followed by the path under its public root. For example, `<artifacts/models/manifest.hpp>` would map to `src/artifacts/public/models/manifest.hpp`. The manifest currently lives in `verified_product.hpp`, whose include is `<artifacts/verified_product.hpp>`. This example adds no manifest export. Every current export and logical key is listed in the inventory. A separately linked contract archive can implement declarations whose headers retain their physical owner's include key. The approved build graph still decides which archive a consumer links.
 
 Use quotes for a private header and spell its path relative to the owning private root, such as `"production/commands.hpp"` in the composition project. Avoid ambiguous sibling shadowing and include a meaningful subdirectory when needed. Source includes the declarations it directly uses. Exported headers use their own public or allowed external dependencies and must compile independently. Keep private directories out of exported include settings.
 
@@ -29,7 +29,7 @@ Production only sees its own private root. An owning unit test or registered fix
 | Surface | Required review |
 | --- | --- |
 | Native build and engineering | Update inventory paths, compiler and IDE settings, object and archive names, link-isolation checks, engineering matrix maps, unit fixtures and architecture/parser logic. Keep Host, Reason, Public, owner and link metadata. Preserve ENG-02's empty debt and exceptions. Review the path migration lookup for historical comparisons. |
-| Release and CI | Review both workflows, script arguments/imports and the change classifier's path exemptions. In CPP-02 resolve the version header as it existed in each Git revision. Support `src/models/public/models/version.hpp`, `src/models/public/darkhephy/models/version.hpp` and `src/version.hpp`. Prefer the current path when present and retain failure on malformed declarations there. Exercise old/base and new/candidate combinations and tag publishing. Apply the existing release rules to each migration PR. |
+| Release and CI | Review both workflows, script arguments/imports and the change classifier's path exemptions. In CPP-02 resolve the version header as it existed in each Git revision. Use the CPP-02 inventory path `src/models/public/version.hpp`. Also recognize `src/models/public/models/version.hpp`, `src/models/public/darkhephy/models/version.hpp` and `src/version.hpp` when reading revisions. Prefer the current path when present and retain failure on malformed declarations there. Exercise old/base and new/candidate combinations and tag publishing. Apply the existing release rules to each migration PR. |
 | Python and tests | Review pytest search roots, namespace imports, dynamic file loads, subprocess paths, requirements paths and hard-coded fixture paths. Review script entry points in CI and docs, release exemption exact paths, and characterization fixtures. Keep dependency and evidence semantics. |
 | Guides and evidence | Update executable commands and links in the developer guide, CONTRIBUTING, CI, characterization, parity, qualification and QA docs when they describe current paths. Keep recorded commands and results attributed to their original SHA. Check examples, retained QA-02 archive isolation and the registered QA-03 Windows provisioning boundaries. |
 

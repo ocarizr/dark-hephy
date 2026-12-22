@@ -1,7 +1,7 @@
 #include <CppUnitTest.h>
-#include <darkhephy/syntax/entry.hpp>
-#include <darkhephy/syntax/grammar.hpp>
 #include <stdexcept>
+#include <syntax/entry.hpp>
+#include <syntax/grammar.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 

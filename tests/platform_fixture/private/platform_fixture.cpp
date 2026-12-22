@@ -1,11 +1,11 @@
 #include <chrono>
-#include <darkhephy/platform_contracts/effects.hpp>
-#include <darkhephy/platform_contracts/files.hpp>
-#include <darkhephy/platform_contracts/paths.hpp>
-#include <darkhephy/platform_contracts/process.hpp>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <platform_contracts/effects.hpp>
+#include <platform_contracts/files.hpp>
+#include <platform_contracts/paths.hpp>
+#include <platform_contracts/process.hpp>
 #include <stdexcept>
 #include <thread>
 

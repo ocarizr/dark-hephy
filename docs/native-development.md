@@ -4,6 +4,19 @@ Open [DarkHephy.sln](../DarkHephy.sln) in Visual Studio 2026 on Windows. The che
 
 ## Build the CLI and domain tests
 
+Prepare the Debug include views before opening the solution for the first time. From a
+Visual Studio Developer PowerShell at the repository root, run the following command. Use
+`Release` for that configuration. Rerun the preparation after changing the native include
+inventory or cleaning the configuration if you plan to open the solution before building.
+
+```powershell
+msbuild build/prepare-includes.proj /t:PrepareNativeIncludes /p:Configuration=Debug
+```
+
+Solution Explorer lists the tracked public headers. IntelliSense uses the same evaluated
+target view as MSVC. When navigating through a forwarding include, follow its relative
+include to edit the tracked header.
+
 From a Visual Studio Developer PowerShell at the repository root:
 
 ```powershell
@@ -32,6 +45,15 @@ and duplicate entries. Use the [Phase F conventions and CPP-02 handoff](naming-a
 when preparing layout or include changes. Add a Visual Studio project shell and register it in the solution when
 adding a Windows target. Mark exported headers with the Public metadata.
 
+The [include edges](../build/native-include-edges.props) govern header visibility independently of
+the project references that govern linkage. Use the physical header owner for each logical key.
+An exported header's dependencies are marked public for transitive visibility. A contract edge
+exposes the contract declarations and the headers they require. Declare a direct edge when a
+source adds a direct include from another project. Use quotes relative to the private root for
+private headers. The generated views live under `out/<host>/<configuration>/includes`.
+MSBuild prepares them before compilation and checks existing forwarders against the evaluated
+mapping. Run Clean and rebuild if the generated files were modified.
+
 Windows uses MSVC project references and Clang uses the same direct edges to order the
 archives at link time. Each compiled production target produces one static archive. The
 UGS library builds on each host. The live Editor and application producers and the concrete
@@ -51,7 +73,7 @@ python -m pytest python/tests/build_checks/test_build_parity.py python/tests/eng
 
 PR and main health compare the actual MSBuild evaluation with the expected inventory for each
 host, inspect archive member lists and syntax-check each exported header in its own translation
-unit. Reports retain target, header, source, dependency and archive evidence from each runner.
+unit with its public-only view and compiler system headers. Reports retain target, header, source, dependency and archive evidence from each runner.
 
 ## Development checks
 

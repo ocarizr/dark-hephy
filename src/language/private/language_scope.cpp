@@ -1,8 +1,8 @@
 #include "language_binding.hpp"
 #include <algorithm>
-#include <darkhephy/syntax/lexer.hpp>
 #include <set>
 #include <stdexcept>
+#include <syntax/lexer.hpp>
 #include <utility>
 
 namespace dh::language

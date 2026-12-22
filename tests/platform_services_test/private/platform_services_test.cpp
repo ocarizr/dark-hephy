@@ -1,7 +1,7 @@
 #include <CppUnitTest.h>
-#include <darkhephy/platform_contracts/effects.hpp>
-#include <darkhephy/platform_contracts/files.hpp>
 #include <fstream>
+#include <platform_contracts/effects.hpp>
+#include <platform_contracts/files.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 
