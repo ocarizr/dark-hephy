@@ -1,13 +1,13 @@
 #pragma once
 
 #include <artifacts/contracts/package_options.hpp>
-#include <build_specification/build.hpp>
+#include <build_specification/specification.hpp>
 #include <content_policy/contracts/policy.hpp>
 #include <filesystem>
 #include <functional>
 #include <models/operation.hpp>
 #include <models/source_location.hpp>
-#include <source_evidence/source_proof.hpp>
+#include <source_evidence/proof.hpp>
 #include <span>
 #include <stdexcept>
 #include <vector>

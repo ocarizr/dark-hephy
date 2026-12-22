@@ -1,8 +1,8 @@
 #include <CppUnitTest.h>
-#include <language/language.hpp>
-#include <unreal/unreal.hpp>
-#include <unreal/unreal_environment.hpp>
-#include <workflow/workflow.hpp>
+#include <language/definition_binding.hpp>
+#include <unreal/adapter.hpp>
+#include <unreal/environment.hpp>
+#include <workflow/planning.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 

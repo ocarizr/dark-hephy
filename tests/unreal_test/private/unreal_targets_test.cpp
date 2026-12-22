@@ -4,8 +4,8 @@
 #include <cstdlib>
 #include <fstream>
 #include <map>
-#include <unreal/unreal_environment.hpp>
-#include <unreal/unreal_targets.hpp>
+#include <unreal/environment.hpp>
+#include <unreal/targets.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 

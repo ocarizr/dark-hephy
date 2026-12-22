@@ -1,6 +1,6 @@
 #pragma once
 
-#include <engine_contracts/engine.hpp>
+#include <engine_contracts/adapter.hpp>
 
 namespace dh::conformance
 {

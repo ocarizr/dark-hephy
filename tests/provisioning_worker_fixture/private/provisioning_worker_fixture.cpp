@@ -1,5 +1,5 @@
-#include "provisioning_detail.hpp"
-#include <artifacts/artifacts.hpp>
+#include "setup_internals.hpp"
+#include <artifacts/publication_compatibility.hpp>
 #include <environment/dependency_inspection.hpp>
 #include <fstream>
 #include <platform_contracts/legacy/paths.hpp>

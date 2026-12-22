@@ -1,9 +1,9 @@
-#include "unreal_detail.hpp"
+#include "adapter_internals.hpp"
 #include <CppUnitTest.h>
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
-#include <perforce/perforce_source.hpp>
+#include <perforce/source.hpp>
 #include <platform_contracts/files.hpp>
 #include <platform_contracts/legacy/paths.hpp>
 #include <sstream>

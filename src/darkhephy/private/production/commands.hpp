@@ -1,11 +1,11 @@
 #pragma once
 
-#include <application/application_commands.hpp>
-#include <artifacts/artifacts.hpp>
+#include <application/command_ports.hpp>
 #include <artifacts/contracts/http_publication.hpp>
+#include <artifacts/publication_compatibility.hpp>
 #include <memory>
 #include <ugs/distribution.hpp>
-#include <unreal/unreal.hpp>
+#include <unreal/adapter.hpp>
 
 namespace dh::production
 {

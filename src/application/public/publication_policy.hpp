@@ -1,14 +1,14 @@
 #pragma once
 #include <algorithm>
-#include <artifacts/artifacts.hpp>
+#include <artifacts/publication_compatibility.hpp>
 #include <fstream>
 #include <iterator>
-#include <language/language.hpp>
+#include <language/definition_binding.hpp>
 #include <platform_contracts/legacy/paths.hpp>
-#include <provisioning/provisioning.hpp>
+#include <provisioning/preparation.hpp>
 #include <set>
 #include <stdexcept>
-#include <workflow/workflow.hpp>
+#include <workflow/planning.hpp>
 
 namespace dh::production
 {

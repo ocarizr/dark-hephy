@@ -1,6 +1,6 @@
 #pragma once
 
-#include <application/application_commands.hpp>
+#include <application/command_ports.hpp>
 #include <application/publication_policy.hpp>
 
 namespace dh::production

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <artifacts/artifacts.hpp>
+#include <artifacts/publication_compatibility.hpp>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>

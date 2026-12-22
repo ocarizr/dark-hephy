@@ -1,6 +1,6 @@
 #pragma once
 
-#include <artifacts/artifact_options.hpp>
+#include <artifacts/models/publication_options.hpp>
 #include <filesystem>
 #include <functional>
 

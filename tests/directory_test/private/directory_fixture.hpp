@@ -1,6 +1,6 @@
 #pragma once
 
-#include <directory/directory_provider.hpp>
+#include <directory/provider.hpp>
 #include <test_support/artifacts_test/artifact_fixture.hpp>
 
 namespace tests

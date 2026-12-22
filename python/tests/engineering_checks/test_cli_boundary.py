@@ -87,7 +87,7 @@ def test_command_adapter_construction_is_at_startup():
 
         path = source["Include"].removeprefix("../")
         text = (ROOT / path).read_text(encoding="utf-8")
-        if path == "src/darkhephy/private/main.cpp":
+        if path == "src/darkhephy/private/startup.cpp":
             assert "unreal_adapter" in text
             assert "make_unique<dh::artifacts::DirectoryProvider>" in text
             assert "make_unique<dh::artifacts::HttpProvider>" in text
