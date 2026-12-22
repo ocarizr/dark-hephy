@@ -1,23 +1,25 @@
 #include "darkhephy/unreal/unreal_environment.hpp"
 #include "unreal_detail.hpp"
 #include <darkhephy/models/legacy/host_target.hpp>
+#include <filesystem>
 #include <stdexcept>
 
 namespace dh
 {
-EngineAdapter unreal_package_adapter(const fs::path &, HostTarget, source_control::InspectEngine)
+EngineAdapter unreal_package_adapter(const std::filesystem::path &, HostTarget, source_control::InspectEngine)
 {
     return unreal_adapter;
 }
 
 engine::CompletedOperation unreal_detail::package_selected(
-    const UnrealTools &, HostTarget, const ResolvedBuild &, const ResolvedPackageOptions &, const fs::path &,
-    const fs::path &, std::optional<artifacts::VerifiedProduct> *, const UnrealProcessContext &)
+    const UnrealTools &, HostTarget, const ResolvedBuild &, const ResolvedPackageOptions &,
+    const std::filesystem::path &, const std::filesystem::path &, std::optional<artifacts::VerifiedProduct> *,
+    const UnrealProcessContext &)
 {
     throw std::invalid_argument("Unreal selected packaging requires a qualified installation and mode");
 }
 
-void validate_unreal_package_output(const fs::path &, const fs::path &)
+void validate_unreal_package_output(const std::filesystem::path &, const std::filesystem::path &)
 {
 }
 
