@@ -1,7 +1,6 @@
 #include "unreal_selected_package.hpp"
-#ifdef _WIN32
+#include <darkhephy/platform_contracts/windows_observation.hpp>
 #include <ranges>
-#include <windows.h>
 
 namespace fs = std::filesystem;
 
@@ -39,8 +38,7 @@ using unreal_discovery::supports_io_store;
 
 void require_plain_path(const fs::path &path)
 {
-    const auto attributes = GetFileAttributesW(path.c_str());
-    if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+    if (!platform::readable_windows_path_without_reparse_point(path))
     {
         throw std::runtime_error("Unreadable or linked package input or evidence: " + path.string());
     }
@@ -338,4 +336,3 @@ engine::CompletedOperation package_selected(const UnrealTools &selected_tools, H
     return {0, engine::package_evidence(ok, products.stage, strict)};
 }
 } // namespace dh::unreal_detail
-#endif

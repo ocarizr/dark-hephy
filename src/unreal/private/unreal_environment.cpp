@@ -294,39 +294,6 @@ UnrealBuildIdentity qualified_unreal_identity(QualifiedUnrealBuild build)
     return found->identity;
 }
 
-#ifndef _WIN32
-UnrealEnvironmentPlatform current_unreal_environment_platform()
-{
-#if defined(__APPLE__)
-    return UnrealEnvironmentPlatform::MacOS;
-#elif defined(__linux__)
-    return UnrealEnvironmentPlatform::Linux;
-#else
-    return UnrealEnvironmentPlatform::Unknown;
-#endif
-}
-
-UnrealBuildIdentity identify_unreal_environment(const std::filesystem::path &)
-{
-    throw std::runtime_error("Unreal engine.default requires a Windows x64 host and Win64 target");
-}
-
-environment::Observation observe_unreal_requirement(const std::filesystem::path &,
-                                                    const environment::RequirementId &,
-                                                    const environment::VersionConstraint &, UnrealDotnetScope)
-{
-    return {environment::ObservationState::undetectable, {}, "Use a Windows x64 host"};
-}
-
-environment::Observation observe_unreal_source_requirement(const UnrealEngineLifecycle &,
-                                                           const environment::RequirementId &,
-                                                           const environment::VersionConstraint &,
-                                                           UnrealSourceProbeScope)
-{
-    return {environment::ObservationState::undetectable, {}, "Use a Windows x64 host"};
-}
-#endif
-
 UnrealEnvironmentResolution resolve_unreal_environment(const UnrealBuildIdentity &build,
                                                        UnrealEnvironmentPlatform host,
                                                        UnrealEnvironmentPlatform target,

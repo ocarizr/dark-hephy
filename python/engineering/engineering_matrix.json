@@ -170,6 +170,16 @@
     "test:perforce": ["platform_services"],
     "test:unreal": ["perforce"]
   },
+  "windows_native_boundaries": {
+    "src/provisioning/private/provisioning_installer_windows.cpp": {"project": "provisioning", "purpose": "Token-constrained child launch and its inherited streams"},
+    "src/provisioning/private/provisioning_windows.cpp": {"project": "provisioning", "purpose": "Handle-pinned staging, lock exclusion and protected writes"},
+    "src/provisioning/private/provisioning_machine_journal_windows.cpp": {"project": "provisioning", "purpose": "Protected machine recovery journal, token checks and boot identity"},
+    "src/provisioning/private/provisioning_machine_inputs_windows.cpp": {"project": "provisioning", "purpose": "Handle-pinned protected inputs and private installer scratch"},
+    "src/provisioning/private/provisioning_machine_process_windows.cpp": {"project": "provisioning", "purpose": "Managed installer job supervision and bounded diagnostic capture"},
+    "src/provisioning/private/provisioning_machine_security_windows.hpp": {"project": "provisioning", "purpose": "Private ACL and handle checks shared by the machine backends"},
+    "tests/provisioning_test/private/provisioning_fixture_windows.cpp": {"project": "provisioning_test", "purpose": "Fixture process lifetime, standard token and opt-in recovery record verification"},
+    "tests/provisioning_fixture/private/provisioning_fixture_host_windows.cpp": {"project": "provisioning_fixture", "purpose": "Native managed-installer child fixture and process identity"}
+  },
   "legacy_sources": {
     "src/language/public/darkhephy/language/definition.hpp": "language",
     "src/models/public/darkhephy/models/legacy/host_target.hpp": "models",

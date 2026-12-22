@@ -9,7 +9,10 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <functional>
+#include <limits>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <thread>
@@ -148,6 +151,55 @@ class File
   private:
     HANDLE handle;
 };
+
+inline std::uint64_t file_position(const File &file, const fs::path &path,
+                                   std::optional<std::uint64_t> offset = {})
+{
+    LARGE_INTEGER result{};
+    const auto distance = offset.value_or(0);
+    if (distance > static_cast<std::uint64_t>(std::numeric_limits<LONGLONG>::max()) ||
+        !SetFilePointerEx(file.get(), LARGE_INTEGER{.QuadPart = static_cast<LONGLONG>(distance)}, &result,
+                          offset ? FILE_BEGIN : FILE_CURRENT))
+    {
+        windows_error("Cannot seek ZIP file", path);
+    }
+
+    return static_cast<std::uint64_t>(result.QuadPart);
+}
+
+inline std::uint32_t read_zip_bytes(const File &file, const fs::path &path, std::span<unsigned char> bytes)
+{
+    DWORD count = 0;
+    if (!ReadFile(file.get(), bytes.data(), static_cast<DWORD>(bytes.size()), &count, nullptr))
+    {
+        windows_error("Cannot read ZIP data", path);
+    }
+
+    return count;
+}
+
+inline void discard_open_file(const File &file) noexcept
+{
+    FILE_DISPOSITION_INFO remove{TRUE};
+    SetFileInformationByHandle(file.get(), FileDispositionInfo, &remove, sizeof(remove));
+}
+
+inline void rename_open_file_exclusive(const File &file, const fs::path &destination)
+{
+    const auto target = platform::native_path_for_io(destination).native();
+    const auto bytes = target.size() * sizeof(wchar_t);
+    std::vector<unsigned char> storage(sizeof(FILE_RENAME_INFO) + bytes);
+    auto *rename = reinterpret_cast<FILE_RENAME_INFO *>(storage.data());
+    rename->ReplaceIfExists = FALSE;
+    rename->RootDirectory = nullptr;
+    rename->FileNameLength = static_cast<DWORD>(bytes);
+    std::memcpy(rename->FileName, target.data(), bytes);
+
+    if (!SetFileInformationByHandle(file.get(), FileRenameInfo, rename, static_cast<DWORD>(storage.size())))
+    {
+        windows_error("Cannot commit ZIP export without replacement", destination);
+    }
+}
 
 inline std::uint32_t read_bytes(const File &file, const fs::path &path, std::span<unsigned char> bytes)
 {

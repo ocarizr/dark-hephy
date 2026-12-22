@@ -1,6 +1,7 @@
 #include "darkhephy/cli/command_line.hpp"
 #include "darkhephy/directory/directory_provider.hpp"
 #include "darkhephy/http/http_provider.hpp"
+#include "entry.hpp"
 #include "production/commands.hpp"
 #include <cstdlib>
 #include <darkhephy/git/git_source.hpp>
@@ -134,46 +135,11 @@ dh::production::Providers make_providers()
     return providers;
 }
 
-int start(std::span<const std::string> arguments)
+} // namespace
+
+int dh::production::start(std::span<const std::string> arguments)
 {
     constexpr dh::EngineAdapter engines[]{dh::unreal_adapter};
     return dh::cli::command_line(arguments, dh::production::commands(engines, make_providers()), std::cout,
                                  std::cerr, dh::platform::binary_stdout);
 }
-
-template <class Character> int start(int argc, Character **argv)
-{
-    try
-    {
-        std::vector<std::string> arguments;
-        arguments.reserve(static_cast<size_t>(argc));
-        for (int i = 0; i < argc; ++i)
-        {
-#ifdef _WIN32
-            arguments.push_back(dh::path_utf8(argv[i]));
-#else
-            arguments.emplace_back(argv[i]);
-#endif
-        }
-
-        return start(arguments);
-    }
-    catch (const std::exception &error)
-    {
-        std::cerr << error.what() << '\n';
-        return 3;
-    }
-}
-} // namespace
-
-#ifdef _WIN32
-int wmain(int argc, wchar_t **argv)
-{
-    return start(argc, argv);
-}
-#else
-int main(int argc, char **argv)
-{
-    return start(argc, argv);
-}
-#endif

@@ -4,8 +4,9 @@ ENG-02 implements the [engineering constitution](engineering-constitution.md) an
 [ownership matrix](architecture-ownership.md). The existing **quality** job runs the gate in
 PR health and in the reusable workflow called by a main push. It uses the base already validated
 by **Release version**. For a PR that is the current main parent of the tested merge commit.
-For a main push it is the recorded previous main commit of the squash. Release candidates
-beginning with 0.7.0 use the zero-debt gate before publication.
+For a main push it is the recorded previous main commit of the squash. QA-03 reaches zero
+migration debt and activates the zero-debt check in PR and main health. Release candidates
+also use it before publication.
 
 ## Reproduce locally
 
@@ -21,8 +22,7 @@ python -m python.formatting.check_format
 ```
 
 Add `--revision HEAD` to measure the committed candidate as CI does. Add `--release` to require
-zero ceiling, architecture and duplication findings and an empty exceptions register. That
-command currently fails on the migration debt. A regular successful run prints all preferred-limit
+zero ceiling, architecture and duplication findings and an empty exceptions register. A successful run prints all preferred-limit
 advisories with file, line, callable, value and threshold. The bottom line summarizes the findings.
 CI outputs these diagnostics in the job log.
 
@@ -83,9 +83,14 @@ includes, and checks direct edges against the matrix. It reports edges participa
 cross-domain include cycles and physical or cross-domain project-reference cycles.
 It reads literal reference declarations in tracked MSBuild XML, including nested projects,
 and checks ownership and direct dependencies in the shared inventory against the same policy.
-Native
-headers, OS identifiers and concrete-provider identifiers are checked against explicit
-inventories. Conditional includes are checked without choosing a host.
+Native headers, OS identifiers and concrete-provider identifiers are checked against explicit
+inventories. Conditional includes are checked without choosing a host. The matrix lists
+the private native units for the managed Windows installer and its fixtures. A listed
+file must have one matching private source or header registration under its exact owning
+project, with the Windows x64 host and a stated reason. Portable or other provider sources
+cannot include those private native headers. Compiled contract targets receive only the
+owner's contract dependencies, and portable consumers cannot link an implementation
+archive where the matrix grants contracts.
 
 Review compiled include visibility, transitive reliance, new SDK or provider identifiers,
 actual composition wiring, generated references, external headers, and MSBuild conditions,

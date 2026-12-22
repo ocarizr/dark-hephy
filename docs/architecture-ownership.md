@@ -246,11 +246,19 @@ descriptor without importing Unreal. The Unreal adapter owns source registry and
 interpretation in `unreal_package_source.cpp`, and validates the staged Pak and IoStore
 listings in `unreal_package.cpp`.
 
-Composition still calls Workflow for the environment recipe projection. Language uses
-Environment version parsing and Content Policy normalization. Unreal and Workflow link
-Environment to resolve recipes. These implementation-archive edges remain in the engineering
-baseline. The unresolved native effects and test ceilings remain visible alongside these edges.
-[QA-03 evidence and remaining work](milestone-7-qa03-quality.md)
+Application exposes the environment recipe projection used by composition. The Environment
+and Content Policy owners publish separate portable contract archives for recipe/version
+resolution and policy normalization. Language and Workflow use those archives, and the Unreal
+adapter uses the Environment contract archive. Runtime inspection and content scoring stay in
+the corresponding implementation archives.
+
+Platform Services owns generic Windows registry, PE, execution host and session-lock effects.
+The Provisioning owner retains the managed install trust boundary, including the authority
+journal, protected input validation, installer job and token constraints. The Windows-only
+implementation and disposable fixture units are named in the matrix and checked against the
+private owning project and host inventory. Shared provisioning decisions consume portable
+types. The [QA-03 evidence](milestone-7-qa03-quality.md#debt-review) records the zero-debt
+gate and pending hosted and owner sign-off.
 
 ## Public surface and enforcement
 

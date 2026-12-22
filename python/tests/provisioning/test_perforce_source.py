@@ -166,14 +166,236 @@ def server(tmp_path):
             daemon.terminate()
 
 
-def test_perforce_plan_and_engine_attestation(server, tmp_path):
-    workspace, env, p4, executable = server
-    binary = Path(os.environ["DARKHEPHY_BINARY"]).resolve()
-    env.update(
-        DARKHEPHY_SOURCE="perforce",
-        DARKHEPHY_P4_ROOT=str(workspace),
-        DARKHEPHY_P4_EXE=str(executable),
+def verify_initial_import(
+    report, env, workspace, tmp_path, engine_paths, imported_change, expected_project
+):
+    project_change = expected_project["changelist"]
+    unsigned = report()
+    assert unsigned["project_source"] == expected_project
+    assert unsigned["engine_lifecycle"]["changelist"] == 0
+    assert "source_revision" not in unsigned["engine_lifecycle"]
+    manifest = tmp_path / "engine-import.tsv"
+    content = f"{SCHEMA}\n{REVISION}\n{env['P4PORT']}\n//Fixture/Main/Engine/\n{imported_change}\n"
+    for relative, payload in sorted(engine_paths.items()):
+        content += f"{hashlib.sha256(payload).hexdigest()}\t-\t{relative}\n"
+
+    manifest.write_bytes(content.encode())
+    pin = hashlib.sha256(manifest.read_bytes()).hexdigest()
+    env.update(DARKHEPHY_P4_IMPORT=str(manifest), DARKHEPHY_P4_IMPORT_SHA256=pin)
+    signed = report("doctor")
+    assert signed["engine_lifecycle"].get("source_revision") == REVISION, signed[
+        "engine_lifecycle"
+    ]["blockers"]
+    assert signed["engine_lifecycle"]["import_changelist"] == imported_change
+    assert signed["engine_lifecycle"]["attestation_sha256"] == pin
+    assert not (workspace / ".git").exists()
+    assert f"test-{project_change}-{project_change}" in json.dumps(
+        report(pipeline="named")
     )
+
+    manifest.write_bytes(manifest.read_bytes() + b"tamper\n")
+    assert "source_revision" not in report()["engine_lifecycle"]
+    manifest.write_bytes(content.encode())
+
+    self_asserted = workspace / "self-asserted.tsv"
+    self_asserted.write_bytes(manifest.read_bytes())
+    env["DARKHEPHY_P4_IMPORT"] = str(self_asserted)
+    assert "source_revision" not in report()["engine_lifecycle"]
+    env["DARKHEPHY_P4_IMPORT"] = str(manifest)
+    self_asserted.unlink()
+
+    return manifest
+
+
+def verify_project_source(
+    p4, latest, report, invoke, env, game, descriptor, imported_change, expected_project
+):
+    project_change = expected_project["changelist"]
+    code = expected_project["code_changelist"]
+    project_scope = "//Fixture/Main/Game/..."
+    p4("edit", str(descriptor))
+    descriptor.write_bytes(b'{"FileVersion":3}\n')
+    p4("submit", "-d", "Newer code revision of the same file")
+    newer_code = latest(project_scope)
+    assert newer_code > imported_change
+    assert report()["project_source"]["code_changelist"] == newer_code
+
+    p4("sync", f"//fixture-work/Game/...@{project_change}")
+    assert report()["project_source"] == expected_project
+    p4("sync", f"//fixture-work/Game/...@{code}")
+    earlier = report()
+    assert earlier["project_source"]["changelist"] == code
+    assert earlier["project_source"]["code_changelist"] == code
+    p4("sync", f"//fixture-work/Game/...@{project_change}")
+
+    git_marker = game / ".git"
+    git_marker.mkdir()
+    (git_marker / "HEAD").write_text("a" * 40 + "\n", encoding="ascii")
+    env.pop("DARKHEPHY_SOURCE")
+    assert "Both Git and Perforce were detected" in invoke().stderr
+    env["DARKHEPHY_SOURCE"] = "perforce"
+    (git_marker / "HEAD").unlink()
+    git_marker.rmdir()
+
+    extra = game / "Untracked.txt"
+    extra.write_bytes(b"untracked")
+    assert report()["project_source"]["state"] == "modified"
+    assert invoke(pipeline="named").returncode == 2
+    extra.unlink()
+
+    p4("edit", str(descriptor))
+    assert report()["project_source"]["state"] == "modified"
+    p4("revert", str(descriptor))
+    descriptor.chmod(0o600)
+    original_stat = descriptor.stat()
+    original_bytes = descriptor.read_bytes()
+    replacement = original_bytes.replace(b'"FileVersion":3', b'"FileVersion":4')
+    assert replacement != original_bytes and len(replacement) == len(original_bytes)
+    descriptor.write_bytes(replacement)
+    os.utime(descriptor, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+    outside_edit = report()["project_source"]
+    assert outside_edit["state"] == "modified", outside_edit
+    p4("sync", "-f", str(descriptor))
+
+    missing = game / "Map.umap"
+    missing.chmod(0o600)
+    missing.unlink()
+    assert report()["project_source"]["state"] == "modified"
+    p4("sync", "//fixture-work/Game/Map.umap#none")
+    env["DARKHEPHY_P4_PROJECT_CHANGE"] = str(project_change)
+    assert report()["project_source"]["state"] == "inconsistent"
+    env.pop("DARKHEPHY_P4_PROJECT_CHANGE")
+    p4("sync", "//fixture-work/Game/...")
+
+    return newer_code
+
+
+def verify_editor_source(
+    p4, latest, report, invoke, workspace, game, runtime, newer_code, imported_change
+):
+    project_scope = "//Fixture/Main/Game/..."
+
+    def editor_bundle():
+        return report(pipeline="artists")["steps"][-1]["editor_bundle"]
+
+    original = editor_bundle()
+    assert original["stream_changelist"] == newer_code
+    assert original["code_changelist"] == newer_code
+    assert original["filename"] == "Editor.zip"
+
+    texture = game / "Texture.uasset"
+    texture.write_bytes(b"Blueprint and texture update")
+    p4("add", "-t", "binary", str(texture))
+    p4("submit", "-d", "Content-only update")
+    assert editor_bundle()["code_changelist"] == newer_code
+
+    config = game / "Build" / "UnrealGameSync.ini"
+    config.parent.mkdir()
+    config.write_text(
+        "[Options]\nUseFastModularVersioningV2=1\n"
+        "[//Fixture/Main/Game/Game.uproject]\nZippedBinariesPath=//Fixture/Binaries/Editor.zip\n",
+        encoding="utf-8",
+    )
+    p4("add", "-t", "binary", str(config))
+    p4("submit", "-d", "Configure archive discovery")
+    assert editor_bundle()["code_changelist"] == newer_code
+
+    p4("edit", str(runtime))
+    runtime.write_text("// Changed runtime module\n", encoding="utf-8")
+    p4("submit", "-d", "Game runtime C++")
+    runtime_code = latest(project_scope)
+    assert editor_bundle()["code_changelist"] == runtime_code
+
+    tools = workspace / "Tools"
+    tools.mkdir()
+    helper = tools / "EditorTool.cs"
+    helper.write_text("// Build tool\n", encoding="utf-8")
+    p4("add", "-t", "binary", str(helper))
+    p4("submit", "-d", "Stream-wide editor tool")
+    assert editor_bundle()["code_changelist"] == latest("//Fixture/Main/...")
+    assert editor_bundle()["filename"] == original["filename"]
+
+    p4("sync", f"//fixture-work/...@{imported_change}")
+    older = editor_bundle()
+    assert older["stream_changelist"] == imported_change
+    assert older["code_changelist"] == imported_change
+    assert older["filename"] == original["filename"]
+    p4("sync", "//fixture-work/Tools/...")
+    mixed = invoke(pipeline="artists")
+    assert mixed.returncode == 3
+    assert "complete, clean submitted stream snapshot" in mixed.stderr
+    p4("sync", f"//fixture-work/...@{imported_change}")
+
+    return editor_bundle
+
+
+def verify_supplemental_import(
+    p4,
+    latest,
+    report,
+    invoke,
+    editor_bundle,
+    workspace,
+    env,
+    manifest,
+    engine_paths,
+    imported_change,
+):
+    p4("sync", "//fixture-work/...")
+    supplement = "Source/Developer/DerivedDataCache/DerivedDataCache.Build.cs"
+    supplement_bytes = b"// Restored pinned code\n"
+    restored = workspace / "Engine" / supplement
+    restored.parent.mkdir(parents=True)
+    restored.write_bytes(supplement_bytes)
+    p4("add", "-t", "binary", str(restored))
+    p4("submit", "-d", "Additional pinned Engine source")
+    restored_change = latest("//Fixture/Main/Engine/...")
+    assert "source_revision" not in report()["engine_lifecycle"]
+
+    def bind_import(bytes_):
+        manifest.write_bytes(bytes_)
+        env["DARKHEPHY_P4_IMPORT_SHA256"] = hashlib.sha256(bytes_).hexdigest()
+
+    combined = (
+        f"darkhephy-engine-import-v2\n{REVISION}\n{env['P4PORT']}\n"
+        f"//Fixture/Main/Engine/\n{restored_change}\n"
+    )
+    for relative, payload in sorted(
+        (engine_paths | {supplement: supplement_bytes}).items()
+    ):
+        change = restored_change if relative == supplement else imported_change
+        combined += f"{hashlib.sha256(payload).hexdigest()}\t-\t{change}\t{relative}\n"
+
+    bind_import(combined.encode())
+    assert report()["engine_lifecycle"]["import_changelist"] == restored_change
+    assert editor_bundle()["code_changelist"] == restored_change
+    default_recipe = report(pipeline="default_artists")
+    assert default_recipe["engine_lifecycle"]["source_revision"] == REVISION
+    assert default_recipe["engine_lifecycle"]["import_changelist"] == restored_change
+    assert "has no source recipe" not in json.dumps(default_recipe)
+    bind_import(
+        combined.replace(f"\t{imported_change}\t", f"\t{restored_change}\t").encode()
+    )
+    assert "source_revision" not in report()["engine_lifecycle"]
+    bind_import(combined.encode())
+
+    tampered = (
+        workspace / "Engine/Source/Programs/UnrealBuildTool/UnrealBuildTool.csproj"
+    )
+    untracked_engine = restored.parent / "Untracked.cpp"
+    untracked_engine.write_bytes(b"// Unknown engine input\n")
+    assert invoke(pipeline="artists").returncode == 3
+    untracked_engine.unlink()
+
+    tampered.chmod(0o600)
+    tampered.write_bytes(b"<Project><!-- changed --></Project>")
+    assert "source_revision" not in report()["engine_lifecycle"]
+    rejected = invoke(pipeline="artists")
+    assert rejected.returncode == 3
+    assert "local content differs from attested evidence" in rejected.stderr
+
+
+def submitted_source_fixture(workspace, env, p4, tmp_path):
     game = workspace / "Game"
     game.mkdir()
     descriptor = game / "Game.uproject"
@@ -233,7 +455,24 @@ def test_perforce_plan_and_engine_attestation(server, tmp_path):
     p4("submit", "-d", "Unrelated binary submission")
     assert latest("//Fixture/Binaries/...") > imported_change
     env["P4CLIENT"] = "fixture-work"
+    expected_project = {
+        "provider": "perforce",
+        "state": "verified",
+        "changelist": project_change,
+        "code_changelist": code,
+    }
+    return (
+        game,
+        descriptor,
+        runtime,
+        latest,
+        imported_change,
+        engine_paths,
+        expected_project,
+    )
 
+
+def source_command_fixture(binary, workspace, env, tmp_path):
     definition = tmp_path / "Build.dh"
     definition.write_text(
         'format 2\nengine unreal { project = "workspace/Game/Game.uproject" }\n'
@@ -275,200 +514,67 @@ def test_perforce_plan_and_engine_attestation(server, tmp_path):
         )
         return json.loads(result.stdout)
 
-    expected_project = {
-        "provider": "perforce",
-        "state": "verified",
-        "changelist": project_change,
-        "code_changelist": code,
-    }
-    unsigned = report()
-    assert unsigned["project_source"] == expected_project
-    assert unsigned["engine_lifecycle"]["changelist"] == 0
-    assert "source_revision" not in unsigned["engine_lifecycle"]
-    manifest = tmp_path / "engine-import.tsv"
-    content = f"{SCHEMA}\n{REVISION}\n{env['P4PORT']}\n//Fixture/Main/Engine/\n{imported_change}\n"
-    for relative, payload in sorted(engine_paths.items()):
-        content += f"{hashlib.sha256(payload).hexdigest()}\t-\t{relative}\n"
+    return invoke, report
 
-    manifest.write_bytes(content.encode())
-    pin = hashlib.sha256(manifest.read_bytes()).hexdigest()
-    env.update(DARKHEPHY_P4_IMPORT=str(manifest), DARKHEPHY_P4_IMPORT_SHA256=pin)
-    signed = report("doctor")
-    assert signed["engine_lifecycle"].get("source_revision") == REVISION, signed[
-        "engine_lifecycle"
-    ]["blockers"]
-    assert signed["engine_lifecycle"]["import_changelist"] == imported_change
-    assert signed["engine_lifecycle"]["attestation_sha256"] == pin
-    assert not (workspace / ".git").exists()
-    assert f"test-{project_change}-{project_change}" in json.dumps(
-        report(pipeline="named")
+
+def test_perforce_plan_and_engine_attestation(server, tmp_path):
+    workspace, env, p4, executable = server
+    binary = Path(os.environ["DARKHEPHY_BINARY"]).resolve()
+    env.update(
+        DARKHEPHY_SOURCE="perforce",
+        DARKHEPHY_P4_ROOT=str(workspace),
+        DARKHEPHY_P4_EXE=str(executable),
     )
-
-    manifest.write_bytes(manifest.read_bytes() + b"tamper\n")
-    assert "source_revision" not in report()["engine_lifecycle"]
-    manifest.write_bytes(content.encode())
-
-    self_asserted = workspace / "self-asserted.tsv"
-    self_asserted.write_bytes(manifest.read_bytes())
-    env["DARKHEPHY_P4_IMPORT"] = str(self_asserted)
-    assert "source_revision" not in report()["engine_lifecycle"]
-    env["DARKHEPHY_P4_IMPORT"] = str(manifest)
-    self_asserted.unlink()
-
-    p4("edit", str(descriptor))
-    descriptor.write_bytes(b'{"FileVersion":3}\n')
-    p4("submit", "-d", "Newer code revision of the same file")
-    newer_code = latest(project_scope)
-    assert newer_code > imported_change
-    assert report()["project_source"]["code_changelist"] == newer_code
-
-    p4("sync", f"//fixture-work/Game/...@{project_change}")
-    assert report()["project_source"] == expected_project
-    p4("sync", f"//fixture-work/Game/...@{code}")
-    earlier = report()
-    assert earlier["project_source"]["changelist"] == code
-    assert earlier["project_source"]["code_changelist"] == code
-    p4("sync", f"//fixture-work/Game/...@{project_change}")
-
-    git_marker = game / ".git"
-    git_marker.mkdir()
-    (git_marker / "HEAD").write_text("a" * 40 + "\n", encoding="ascii")
-    env.pop("DARKHEPHY_SOURCE")
-    assert "Both Git and Perforce were detected" in invoke().stderr
-    env["DARKHEPHY_SOURCE"] = "perforce"
-    (git_marker / "HEAD").unlink()
-    git_marker.rmdir()
-
-    extra = game / "Untracked.txt"
-    extra.write_bytes(b"untracked")
-    assert report()["project_source"]["state"] == "modified"
-    assert invoke(pipeline="named").returncode == 2
-    extra.unlink()
-
-    p4("edit", str(descriptor))
-    assert report()["project_source"]["state"] == "modified"
-    p4("revert", str(descriptor))
-    descriptor.chmod(0o600)
-    original_stat = descriptor.stat()
-    original_bytes = descriptor.read_bytes()
-    replacement = original_bytes.replace(b'"FileVersion":3', b'"FileVersion":4')
-    assert replacement != original_bytes and len(replacement) == len(original_bytes)
-    descriptor.write_bytes(replacement)
-    os.utime(descriptor, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
-    outside_edit = report()["project_source"]
-    assert outside_edit["state"] == "modified", outside_edit
-    p4("sync", "-f", str(descriptor))
-
-    missing = game / "Map.umap"
-    missing.chmod(0o600)
-    missing.unlink()
-    assert report()["project_source"]["state"] == "modified"
-    p4("sync", "//fixture-work/Game/Map.umap#none")
-    env["DARKHEPHY_P4_PROJECT_CHANGE"] = str(project_change)
-    assert report()["project_source"]["state"] == "inconsistent"
-    env.pop("DARKHEPHY_P4_PROJECT_CHANGE")
-    p4("sync", "//fixture-work/Game/...")
-
-    def editor_bundle():
-        return report(pipeline="artists")["steps"][-1]["editor_bundle"]
-
-    original = editor_bundle()
-    assert original["stream_changelist"] == newer_code
-    assert original["code_changelist"] == newer_code
-    assert original["filename"] == "Editor.zip"
-
-    texture = game / "Texture.uasset"
-    texture.write_bytes(b"Blueprint and texture update")
-    p4("add", "-t", "binary", str(texture))
-    p4("submit", "-d", "Content-only update")
-    assert editor_bundle()["code_changelist"] == newer_code
-
-    config = game / "Build" / "UnrealGameSync.ini"
-    config.parent.mkdir()
-    config.write_text(
-        "[Options]\nUseFastModularVersioningV2=1\n"
-        "[//Fixture/Main/Game/Game.uproject]\nZippedBinariesPath=//Fixture/Binaries/Editor.zip\n",
-        encoding="utf-8",
+    (
+        game,
+        descriptor,
+        runtime,
+        latest,
+        imported_change,
+        engine_paths,
+        expected_project,
+    ) = submitted_source_fixture(workspace, env, p4, tmp_path)
+    invoke, report = source_command_fixture(binary, workspace, env, tmp_path)
+    manifest = verify_initial_import(
+        report,
+        env,
+        workspace,
+        tmp_path,
+        engine_paths,
+        imported_change,
+        expected_project,
     )
-    p4("add", "-t", "binary", str(config))
-    p4("submit", "-d", "Configure archive discovery")
-    assert editor_bundle()["code_changelist"] == newer_code
-
-    p4("edit", str(runtime))
-    runtime.write_text("// Changed runtime module\n", encoding="utf-8")
-    p4("submit", "-d", "Game runtime C++")
-    runtime_code = latest(project_scope)
-    assert editor_bundle()["code_changelist"] == runtime_code
-
-    tools = workspace / "Tools"
-    tools.mkdir()
-    helper = tools / "EditorTool.cs"
-    helper.write_text("// Build tool\n", encoding="utf-8")
-    p4("add", "-t", "binary", str(helper))
-    p4("submit", "-d", "Stream-wide editor tool")
-    assert editor_bundle()["code_changelist"] == latest("//Fixture/Main/...")
-    assert editor_bundle()["filename"] == original["filename"]
-
-    p4("sync", f"//fixture-work/...@{imported_change}")
-    older = editor_bundle()
-    assert older["stream_changelist"] == imported_change
-    assert older["code_changelist"] == imported_change
-    assert older["filename"] == original["filename"]
-    p4("sync", "//fixture-work/Tools/...")
-    mixed = invoke(pipeline="artists")
-    assert mixed.returncode == 3
-    assert "complete, clean submitted stream snapshot" in mixed.stderr
-    p4("sync", f"//fixture-work/...@{imported_change}")
-
-    p4("sync", "//fixture-work/...")
-    supplement = "Source/Developer/DerivedDataCache/DerivedDataCache.Build.cs"
-    supplement_bytes = b"// Restored pinned code\n"
-    restored = workspace / "Engine" / supplement
-    restored.parent.mkdir(parents=True)
-    restored.write_bytes(supplement_bytes)
-    p4("add", "-t", "binary", str(restored))
-    p4("submit", "-d", "Additional pinned Engine source")
-    restored_change = latest("//Fixture/Main/Engine/...")
-    assert "source_revision" not in report()["engine_lifecycle"]
-
-    def bind_import(bytes_):
-        manifest.write_bytes(bytes_)
-        env["DARKHEPHY_P4_IMPORT_SHA256"] = hashlib.sha256(bytes_).hexdigest()
-
-    combined = (
-        f"darkhephy-engine-import-v2\n{REVISION}\n{env['P4PORT']}\n"
-        f"//Fixture/Main/Engine/\n{restored_change}\n"
+    newer_code = verify_project_source(
+        p4,
+        latest,
+        report,
+        invoke,
+        env,
+        game,
+        descriptor,
+        imported_change,
+        expected_project,
     )
-    for relative, payload in sorted(
-        (engine_paths | {supplement: supplement_bytes}).items()
-    ):
-        change = restored_change if relative == supplement else imported_change
-        combined += f"{hashlib.sha256(payload).hexdigest()}\t-\t{change}\t{relative}\n"
-
-    bind_import(combined.encode())
-    assert report()["engine_lifecycle"]["import_changelist"] == restored_change
-    assert editor_bundle()["code_changelist"] == restored_change
-    default_recipe = report(pipeline="default_artists")
-    assert default_recipe["engine_lifecycle"]["source_revision"] == REVISION
-    assert default_recipe["engine_lifecycle"]["import_changelist"] == restored_change
-    assert "has no source recipe" not in json.dumps(default_recipe)
-    bind_import(
-        combined.replace(f"\t{imported_change}\t", f"\t{restored_change}\t").encode()
+    editor_bundle = verify_editor_source(
+        p4,
+        latest,
+        report,
+        invoke,
+        workspace,
+        game,
+        runtime,
+        newer_code,
+        imported_change,
     )
-    assert "source_revision" not in report()["engine_lifecycle"]
-    bind_import(combined.encode())
-
-    tampered = (
-        workspace / "Engine/Source/Programs/UnrealBuildTool/UnrealBuildTool.csproj"
+    verify_supplemental_import(
+        p4,
+        latest,
+        report,
+        invoke,
+        editor_bundle,
+        workspace,
+        env,
+        manifest,
+        engine_paths,
+        imported_change,
     )
-    untracked_engine = restored.parent / "Untracked.cpp"
-    untracked_engine.write_bytes(b"// Unknown engine input\n")
-    assert invoke(pipeline="artists").returncode == 3
-    untracked_engine.unlink()
-
-    tampered.chmod(0o600)
-    tampered.write_bytes(b"<Project><!-- changed --></Project>")
-    assert "source_revision" not in report()["engine_lifecycle"]
-    rejected = invoke(pipeline="artists")
-    assert rejected.returncode == 3
-    assert "local content differs from attested evidence" in rejected.stderr

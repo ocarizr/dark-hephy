@@ -1,7 +1,6 @@
-#include <darkhephy/platform_contracts/effects.hpp>
-#ifdef _WIN32
 #include "darkhephy/platform_contracts/legacy/paths.hpp"
 #include "provisioning_detail.hpp"
+#include <darkhephy/platform_contracts/effects.hpp>
 #define NOMINMAX
 #include <aclapi.h>
 #include <array>
@@ -266,4 +265,3 @@ void run_installer(const fs::path &file, const fs::path &io, const fs::path &ins
     check_cancellation(stop);
 }
 } // namespace dh::provisioning::detail
-#endif

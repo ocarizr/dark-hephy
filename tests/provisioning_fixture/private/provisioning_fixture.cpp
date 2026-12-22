@@ -1,9 +1,10 @@
-#define NOMINMAX
+#include "provisioning_fixture_host.hpp"
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <windows.h>
+#include <thread>
 
 namespace fs = std::filesystem;
 
@@ -17,24 +18,25 @@ constexpr auto cancelled_child_delay_ms = 3000;
 
 int install_fixture(const fs::path &target, std::wstring_view mode)
 {
-    std::ofstream(target / "child-started") << GetCurrentProcessId() << '\n';
+    std::ofstream(target / "child-started") << fixture_process_id() << '\n';
     if (mode == L"gated")
     {
-        constexpr DWORD poll_ms = 20;
-        constexpr DWORD timeout_ms = 30'000;
-        for (DWORD elapsed = 0; !fs::exists(target / "allow-finish"); elapsed += poll_ms)
+        constexpr int poll_ms = 20;
+        constexpr int timeout_ms = 30'000;
+        for (int elapsed = 0; !fs::exists(target / "allow-finish"); elapsed += poll_ms)
         {
             if (elapsed >= timeout_ms)
             {
                 return 9;
             }
 
-            Sleep(poll_ms);
+            std::this_thread::sleep_for(std::chrono::milliseconds(poll_ms));
         }
     }
     else
     {
-        Sleep(mode == L"cancel" ? cancelled_child_delay_ms : child_delay_ms);
+        std::this_thread::sleep_for(
+            std::chrono::milliseconds(mode == L"cancel" ? cancelled_child_delay_ms : child_delay_ms));
     }
 
     if (mode == L"missing")
@@ -51,22 +53,11 @@ int install_fixture(const fs::path &target, std::wstring_view mode)
 
 int start_fixture_child(const wchar_t *executable, std::wstring_view mode)
 {
-    STARTUPINFOW startup{};
-    startup.cb = sizeof startup;
-    startup.dwFlags = STARTF_USESTDHANDLES;
-    startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-    startup.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
-    startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
-    PROCESS_INFORMATION child{};
-    auto command = std::wstring(GetCommandLineW()) + L" " + std::wstring(managed_child);
-    if (!CreateProcessW(executable, command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr,
-                        nullptr, &startup, &child))
+    if (!launch_managed_fixture_child(executable, managed_child))
     {
         return 5;
     }
 
-    CloseHandle(child.hProcess);
-    CloseHandle(child.hThread);
     std::cout << "controlled managed installer\n";
     std::cerr << "controlled installer stderr\n";
     if (mode == L"noisy")
@@ -81,12 +72,12 @@ int start_fixture_child(const wchar_t *executable, std::wstring_view mode)
 
     if (mode == L"restart")
     {
-        return ERROR_SUCCESS_REBOOT_REQUIRED;
+        return restart_required;
     }
 
     if (mode == L"reboot_started")
     {
-        return ERROR_SUCCESS_REBOOT_INITIATED;
+        return restart_initiated;
     }
 
     return 0;
@@ -111,63 +102,46 @@ int observe_environment(const std::filesystem::path &project)
     child.close();
     return child ? 0 : 1;
 }
-} // namespace
 
-int wmain(int argc, wchar_t **argv)
+int run_managed_fixture(int argc, wchar_t **argv)
 {
-    if (argc >= 2 && std::wstring_view(argv[1]) == managed_fixture)
+    if (argc < 5 || argv[4] != expected_argument || _wgetenv(L"DARKHEPHY_UNTRUSTED_FIXTURE"))
     {
-        if (argc < 5 || argv[4] != expected_argument || _wgetenv(L"DARKHEPHY_UNTRUSTED_FIXTURE"))
-        {
-            return 6;
-        }
+        return 6;
+    }
 
-        if (std::wstring_view(argv[3]) == L"windows-folders")
+    if (std::wstring_view(argv[3]) == L"windows-folders")
+    {
+        for (const auto *name :
+             {L"ALLUSERSPROFILE", L"APPDATA", L"CommonProgramFiles", L"CommonProgramFiles(x86)",
+              L"CommonProgramW6432", L"LOCALAPPDATA", L"ProgramData", L"ProgramW6432", L"ProgramFiles",
+              L"ProgramFiles(x86)", L"USERPROFILE"})
         {
-            for (const auto *name :
-                 {L"ALLUSERSPROFILE", L"APPDATA", L"CommonProgramFiles", L"CommonProgramFiles(x86)",
-                  L"CommonProgramW6432", L"LOCALAPPDATA", L"ProgramData", L"ProgramW6432", L"ProgramFiles",
-                  L"ProgramFiles(x86)", L"USERPROFILE"})
+            const auto *data = _wgetenv(name);
+            if (!data || !fs::path(data).is_absolute() || !fs::is_directory(data))
             {
-                const auto *data = _wgetenv(name);
-                if (!data || !fs::path(data).is_absolute() || !fs::is_directory(data))
-                {
-                    std::wcerr << L"Missing or invalid installer directory for " << name << L'\n';
-                    return 8;
-                }
-            }
-
-            wchar_t windows[MAX_PATH]{};
-            const auto *drive = _wgetenv(L"SystemDrive");
-            const auto *shell = _wgetenv(L"ComSpec");
-            if (!GetSystemWindowsDirectoryW(windows, MAX_PATH) || !drive || !shell ||
-                fs::path(windows).root_name() != fs::path(drive) ||
-                fs::path(windows) / "System32" / "cmd.exe" != fs::path(shell))
-            {
-                std::cerr << "Missing or invalid installer system drive or command shell\n";
+                std::wcerr << L"Missing or invalid installer directory for " << name << L'\n';
                 return 8;
             }
         }
 
-        if (argc == 6 && argv[5] == managed_child)
+        if (!inherited_windows_paths_match())
         {
-            return install_fixture(argv[2], argv[3]);
+            std::cerr << "Missing or invalid installer system drive or command shell\n";
+            return 8;
         }
-
-        return argc == 5 ? start_fixture_child(argv[0], argv[3]) : 7;
     }
 
-    if (argc > 2 && std::wstring_view(argv[2]) == L"-run=DataValidation")
+    if (argc == 6 && argv[5] == managed_child)
     {
-        return observe_environment(argv[1]);
+        return install_fixture(argv[2], argv[3]);
     }
 
-    if (argc != 3 || std::wstring_view(argv[1]) != L"--destination")
-    {
-        return 2;
-    }
+    return argc == 5 ? start_fixture_child(argv[0], argv[3]) : 7;
+}
 
-    const fs::path target(argv[2]);
+int install_restricted_fixture(const fs::path &target)
+{
     const auto kind = target.parent_path().parent_path().parent_path();
     const auto worker = kind.parent_path().parent_path();
     // The harness owns this directory. Even a failed restriction test is isolated.
@@ -179,7 +153,7 @@ int wmain(int argc, wchar_t **argv)
 
     if (fs::exists(worker / "fail-installer"))
     {
-        return 3010;
+        return restart_required;
     }
 
     fs::create_directory(target / "include");
@@ -188,7 +162,7 @@ int wmain(int argc, wchar_t **argv)
     header.close();
     if (fs::exists(worker / "hold-installer"))
     {
-        Sleep(20'000);
+        std::this_thread::sleep_for(std::chrono::seconds(20));
     }
 
     if (fs::exists(worker / "gate-installer"))
@@ -203,7 +177,7 @@ int wmain(int argc, wchar_t **argv)
                 return 5;
             }
 
-            Sleep(poll_ms);
+            std::this_thread::sleep_for(std::chrono::milliseconds(poll_ms));
         }
     }
 
@@ -211,4 +185,26 @@ int wmain(int argc, wchar_t **argv)
     version << "3.2\n";
     version.close();
     return header && version ? 0 : 4;
+}
+
+} // namespace
+
+int wmain(int argc, wchar_t **argv)
+{
+    if (argc >= 2 && std::wstring_view(argv[1]) == managed_fixture)
+    {
+        return run_managed_fixture(argc, argv);
+    }
+
+    if (argc > 2 && std::wstring_view(argv[2]) == L"-run=DataValidation")
+    {
+        return observe_environment(argv[1]);
+    }
+
+    if (argc != 3 || std::wstring_view(argv[1]) != L"--destination")
+    {
+        return 2;
+    }
+
+    return install_restricted_fixture(argv[2]);
 }

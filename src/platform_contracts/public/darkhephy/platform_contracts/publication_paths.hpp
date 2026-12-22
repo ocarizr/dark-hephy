@@ -20,5 +20,6 @@ enum class PathKind
 
 PathKind inspect_path(const std::filesystem::path &path);
 bool is_share_root(const std::filesystem::path &path);
+bool host_path_less(const std::filesystem::path &left, const std::filesystem::path &right);
 bool same_path_component(const std::filesystem::path &left, const std::filesystem::path &right);
 } // namespace dh::platform

@@ -36,7 +36,7 @@ Target 0.7.0. The [engineering constitution](engineering-constitution.md) sets t
 
 All rows start **pending** for 0.7.0. Record green only after the owner and reviewer link reproducible evidence for the release candidate. Log the candidate SHA, commands and fixtures, host/tool versions, expected and observed results, limitations and reviewer. Use immutable CI artifacts, reports or retained live receipts where available. A red or blocked required row prevents milestone sign-off.
 
-[QA-03 records local Phase E evidence and remaining blockers](milestone-7-qa03-quality.md). Architecture, zero debt, Visual Studio debugger inspection and hosted verification remain open.
+QA-03 records zero local debt and exceptions, representative compact and expanded views in Visual Studio, and the Windows verification results. Required hosted checks and domain review remain open for Phase E sign-off. The release-candidate and live qualification rows remain pending for DIST-02. [QA-03 evidence](milestone-7-qa03-quality.md)
 
 | Gate | 0.6.0 baseline or gap | Green requires | Evidence owner |
 | --- | --- | --- | --- |

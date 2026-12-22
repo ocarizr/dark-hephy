@@ -8,7 +8,7 @@ These sections track versions in source. Published builds appear in [GitHub Rele
 
 - Update Visual Studio debugger views for workflow, engine evidence, provisioning, and artifact publication. Hide credential-bearing data and private process payloads in these views.
 
-- Check the Natvis schema and its evaluated Windows build registrations, and reduce engineering debt in the local build graph and tooling.
+- Validate the Natvis schema and its Windows build registrations in CI. Clear the tracked engineering debt and require a zero-debt health check.
 
 ## 0.6.21
 

@@ -11,7 +11,6 @@
 namespace dh::content
 {
 // Unreal virtual package paths are case-insensitive for policy matching.
-std::string fold_ascii_case(std::string_view path);
 
 enum class FindingKind
 {

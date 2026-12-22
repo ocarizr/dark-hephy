@@ -203,6 +203,63 @@ def test_archive_membership_keeps_provider_out_of_unreal():
     ]
 
 
+@pytest.mark.parametrize(
+    ("host", "inventory_path", "registered_owner", "permitted"),
+    [
+        ("windows-x64", True, "provisioning", True),
+        ("posix", True, "provisioning", False),
+        ("windows-x64", False, "provisioning", False),
+        ("windows-x64", True, "unreal", False),
+    ],
+)
+def test_native_provisioning_effect_requires_verified_private_windows_membership(
+    host, inventory_path, registered_owner, permitted
+):
+    unit = "src/provisioning/private/provisioning_installer_windows.cpp"
+    files = {
+        unit: "#include <windows.h>\nHANDLE installer;\n",
+        "build/provisioning.vcxproj": "<Project />",
+        "build/unreal.vcxproj": "<Project />",
+        "build/native-inventory.props": (
+            f'<Project><NativeSource Include="../{unit}" Owner="{registered_owner}" '
+            f'Host="{host}" Reason="Owns installer launch" /></Project>'
+            if inventory_path
+            else "<Project />"
+        ),
+    }
+    assert (
+        any(f.rule == Rule.OS for f in architecture(files, architecture_policy()))
+        != permitted
+    )
+
+
+def test_mixed_host_provisioning_cannot_include_the_native_security_backend():
+    header = "src/provisioning/private/provisioning_machine_security_windows.hpp"
+    files = {
+        header: "#include <windows.h>\n",
+        "src/provisioning/private/provisioning.cpp": '#include "provisioning_machine_security_windows.hpp"\n',
+        "build/provisioning.vcxproj": "<Project />",
+        "build/native-inventory.props": (
+            f'<Project><NativeHeader Include="../{header}" Owner="provisioning" '
+            'Host="windows-x64" Reason="Owns native ACL checks" /></Project>'
+        ),
+    }
+    assert [(f.rule, f.path) for f in architecture(files, architecture_policy())] == [
+        (Rule.OS, "src/provisioning/private/provisioning.cpp")
+    ]
+
+
+def test_linked_contract_archive_cannot_refer_back_to_implementation():
+    files = {
+        "build/workflow.vcxproj": '<Project><ProjectReference Include="environment_contracts.vcxproj"/></Project>',
+        "build/environment_contracts.vcxproj": '<Project><ProjectReference Include="environment.vcxproj"/></Project>',
+        "build/environment.vcxproj": "<Project />",
+    }
+    assert [(f.rule, f.path) for f in architecture(files, architecture_policy())] == [
+        (Rule.REFERENCE, "build/environment_contracts.vcxproj")
+    ]
+
+
 def test_candidate_cannot_replace_unrelated_debt_or_reintroduce_a_retired_key():
     original = Finding(Rule.FILE, "src/old.cpp", 1, "file", 601)
     replacement = Finding(Rule.FILE, "src/new.cpp", 1, "file", 601)

@@ -186,16 +186,10 @@ jobs:
       - name: Engineering quality and debt
         env:
           BASE: ${{ needs.version.outputs.base }}
-          VERSION: ${{ needs.version.outputs.version }}
         run: |
           python -m pytest --version
           python -m pytest python/tests/engineering_checks/test_engineering_quality.py python/tests/build_checks
-          flags=()
-          if [[ -n "$VERSION" && ! "$VERSION" =~ ^0\.[0-6]\. ]]; then
-            flags+=(--release)
-          fi
-
-          python -m python.engineering.check_engineering --base "$BASE" --revision "$GITHUB_SHA" "${flags[@]}"
+          python -m python.engineering.check_engineering --base "$BASE" --revision "$GITHUB_SHA" --release
       - name: Formatting and static analysis
         run: |
           python -m python.formatting.check_format

@@ -1,15 +1,13 @@
-#ifdef _WIN32
 #include "darkhephy/artifacts/artifacts.hpp"
 #include "darkhephy/platform_contracts/legacy/paths.hpp"
 #include "provisioning_detail.hpp"
-#define NOMINMAX
 #include <algorithm>
 #include <array>
+#include <darkhephy/platform_contracts/publication_paths.hpp>
 #include <fstream>
 #include <set>
 #include <span>
 #include <vector>
-#include <windows.h>
 
 namespace dh::provisioning::detail
 {
@@ -121,11 +119,27 @@ struct FileNameLess
 {
     bool operator()(const fs::path &left, const fs::path &right) const
     {
-        return CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_LESS_THAN;
+        return platform::host_path_less(left, right);
     }
 };
 
 using Entries = std::map<fs::path, bool, FileNameLess>;
+
+void register_prefix(Entries &entries, const fs::path &path, bool needs_directory,
+                     const fs::path &destination)
+{
+    const auto [position, inserted] = entries.try_emplace(path, needs_directory);
+    if ((!inserted && (!needs_directory || !position->second || position->first != path)) ||
+        entries.size() > max_entries)
+    {
+        invalid("Conflicting path or too many entries");
+    }
+
+    if (inserted && !destination.empty() && needs_directory && !fs::create_directory(destination / path))
+    {
+        invalid("Directory aliases an existing path");
+    }
+}
 
 fs::path register_entry(Entries &entries, std::string_view name, bool directory, const fs::path &destination)
 {
@@ -152,17 +166,7 @@ fs::path register_entry(Entries &entries, std::string_view name, bool directory,
         }
 
         const bool needs_directory = directory || split != std::string_view::npos;
-        const auto [position, inserted] = entries.try_emplace(path, needs_directory);
-        if ((!inserted && (!needs_directory || !position->second || position->first != path)) ||
-            entries.size() > max_entries)
-        {
-            invalid("Conflicting path or too many entries");
-        }
-
-        if (inserted && !destination.empty() && needs_directory && !fs::create_directory(destination / path))
-        {
-            invalid("Directory aliases an existing path");
-        }
+        register_prefix(entries, path, needs_directory, destination);
 
         if (split == std::string_view::npos)
         {
@@ -215,6 +219,43 @@ void unpack_file(std::istream &archive, const fs::path &path, std::uint64_t size
         }
     }
 }
+
+void verify_tar_end(std::istream &archive, Block &header, bool has_members, const Cancellation &stop)
+{
+    read(archive, header);
+    if (!padding(header) || !has_members)
+    {
+        invalid("Invalid end of archive");
+    }
+
+    while (archive.read(header.data(), static_cast<std::streamsize>(header.size())))
+    {
+        check_cancellation(stop);
+        if (!padding(header))
+        {
+            invalid("Unexpected data after the end of archive");
+        }
+    }
+
+    if (!archive.eof() || archive.bad() || archive.gcount())
+    {
+        invalid("Invalid archive padding");
+    }
+}
+
+void read_member_padding(std::istream &archive, std::uint64_t size)
+{
+    const auto pad = static_cast<size_t>((block_size - size % block_size) % block_size);
+    if (pad)
+    {
+        Block bytes{};
+        read(archive, std::span(bytes).first(pad));
+        if (!padding(bytes))
+        {
+            invalid("Invalid member padding");
+        }
+    }
+}
 } // namespace
 
 void scan_archive(const fs::path &path, const fs::path &destination, const Cancellation &stop)
@@ -234,26 +275,7 @@ void scan_archive(const fs::path &path, const fs::path &destination, const Cance
         read(archive, header);
         if (padding(header))
         {
-            read(archive, header);
-            if (!padding(header) || headers.empty())
-            {
-                invalid("Invalid end of archive");
-            }
-
-            while (archive.read(header.data(), static_cast<std::streamsize>(header.size())))
-            {
-                check_cancellation(stop);
-                if (!padding(header))
-                {
-                    invalid("Unexpected data after the end of archive");
-                }
-            }
-
-            if (!archive.eof() || archive.bad() || archive.gcount())
-            {
-                invalid("Invalid archive padding");
-            }
-
+            verify_tar_end(archive, header, !headers.empty(), stop);
             return;
         }
 
@@ -284,18 +306,8 @@ void scan_archive(const fs::path &path, const fs::path &destination, const Cance
         if (!directory)
         {
             unpack_file(archive, destination.empty() ? fs::path{} : destination / relative, size, stop);
-            const auto pad = static_cast<size_t>((block_size - size % block_size) % block_size);
-            if (pad)
-            {
-                Block bytes{};
-                read(archive, std::span(bytes).first(pad));
-                if (!padding(bytes))
-                {
-                    invalid("Invalid member padding");
-                }
-            }
+            read_member_padding(archive, size);
         }
     }
 }
 } // namespace dh::provisioning::detail
-#endif

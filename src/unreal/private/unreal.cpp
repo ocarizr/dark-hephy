@@ -21,25 +21,3 @@ std::string utf8(const fs::path &path)
 }
 
 } // namespace dh::unreal_detail
-
-namespace dh
-{
-#ifndef _WIN32
-EngineAdapter unreal_package_adapter(const fs::path &, HostTarget, source_control::InspectEngine)
-{
-    return unreal_adapter;
-}
-
-engine::CompletedOperation unreal_detail::package_selected(
-    const UnrealTools &, HostTarget, const ResolvedBuild &, const ResolvedPackageOptions &, const fs::path &,
-    const fs::path &, std::optional<artifacts::VerifiedProduct> *, const UnrealProcessContext &)
-{
-    throw std::invalid_argument("Unreal selected packaging requires a qualified installation and mode");
-}
-
-void validate_unreal_package_output(const fs::path &, const fs::path &)
-{
-}
-#endif
-
-} // namespace dh

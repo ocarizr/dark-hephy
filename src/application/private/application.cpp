@@ -70,6 +70,11 @@ WorkflowReport preview(const Definition &file, std::string_view name, WorkflowUs
 }
 } // namespace
 
+std::vector<environment::Recipe> workflow_environment_recipes(const Definition &file)
+{
+    return dh::environment_recipes(file);
+}
+
 bool environment_unready(const EnvironmentPlan &environment)
 {
     return environment.status == EnvironmentPlanStatus::Blocked ||

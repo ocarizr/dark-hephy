@@ -140,11 +140,8 @@ def test_ugs_config_cli_proposes_and_exclusively_writes(binary, tmp_path, modern
     assert not rejected_output.exists()
 
 
-@pytest.mark.parametrize(
-    "relative", ["Editor.zip", "App/Release.zip", "App/UnstableRelease.zip"]
-)
-def test_native_perforce_publication(publication_worker, tmp_path, relative):
-    runner, suite, (workspace, env, p4, executable) = publication_worker
+def prepare_publisher(server, tmp_path, relative):
+    workspace, env, p4, executable = server
     publisher = "fixture-publisher"
     client = "fixture-publisher-work"
     user_root = tmp_path / "publisher"
@@ -226,6 +223,64 @@ def test_native_perforce_publication(publication_worker, tmp_path, relative):
         "DARKHEPHY_P4_PUBLISH_ADDITIONAL_PATHS": "",
     }
 
+    return process_env, publication
+
+
+def verify_publisher_access(p4, env, process_env, relative, run_native):
+    publisher = process_env["DARKHEPHY_P4_PUBLISH_USER"]
+    depot = process_env["DARKHEPHY_P4_PUBLISH_PATH"]
+    client = process_env["DARKHEPHY_P4_PUBLISH_CLIENT"]
+    user_root = Path(process_env["DARKHEPHY_P4_PUBLISH_ROOT"])
+    ticket_file = process_env["DARKHEPHY_P4_PUBLISH_TICKETS"]
+    original_ticket_file = env["P4TICKETS"]
+    env["P4TICKETS"] = str(ticket_file)
+    try:
+        assert p4("-u", publisher, "login", "-s").returncode == 0
+        denied = p4(
+            "-u", publisher, "print", "-q", "//Fixture/Main/OnlySource.txt", check=False
+        )
+        assert not denied.stdout
+        assert (
+            "access denied" in denied.stderr or "must refer to client" in denied.stderr
+        )
+        if relative == "Editor.zip":
+            head = json.loads(
+                p4("-u", publisher, "-ztag", "-Mj", "changes", "-m", "1", depot).stdout
+            )
+            prior = json.loads(
+                p4(
+                    "-u", publisher, "-ztag", "-Mj", "describe", "-s", head["change"]
+                ).stdout
+            )
+            p4("-u", publisher, "-c", client, "edit", depot)
+            (user_root / Path(relative).name).write_bytes(
+                b"wrong archive bytes from disposable fixture"
+            )
+            p4(
+                "-u",
+                publisher,
+                "-c",
+                client,
+                "submit",
+                "-d",
+                prior["desc"].strip(),
+                depot,
+            )
+            run_native(DARKHEPHY_TEST_P4_TAMPERED="1")
+    finally:
+        env["P4TICKETS"] = original_ticket_file
+
+
+@pytest.mark.parametrize(
+    "relative", ["Editor.zip", "App/Release.zip", "App/UnstableRelease.zip"]
+)
+def test_native_perforce_publication(publication_worker, tmp_path, relative):
+    runner, suite, server = publication_worker
+    _, env, p4, _ = server
+    process_env, publication = prepare_publisher(server, tmp_path, relative)
+    depot = process_env["DARKHEPHY_P4_PUBLISH_PATH"]
+    client = process_env["DARKHEPHY_P4_PUBLISH_CLIENT"]
+
     def run_native(**extra):
         native = subprocess.run(
             [
@@ -267,42 +322,7 @@ def test_native_perforce_publication(publication_worker, tmp_path, relative):
         expected = root / name / "exports" / Path(relative).name
         assert downloaded.read_bytes() == expected.read_bytes()
 
-    env["P4TICKETS"] = str(ticket_file)
-    try:
-        assert p4("-u", publisher, "login", "-s").returncode == 0
-        denied = p4(
-            "-u", publisher, "print", "-q", "//Fixture/Main/OnlySource.txt", check=False
-        )
-        assert not denied.stdout
-        assert (
-            "access denied" in denied.stderr or "must refer to client" in denied.stderr
-        )
-        if relative == "Editor.zip":
-            head = json.loads(
-                p4("-u", publisher, "-ztag", "-Mj", "changes", "-m", "1", depot).stdout
-            )
-            prior = json.loads(
-                p4(
-                    "-u", publisher, "-ztag", "-Mj", "describe", "-s", head["change"]
-                ).stdout
-            )
-            p4("-u", publisher, "-c", client, "edit", depot)
-            (user_root / Path(relative).name).write_bytes(
-                b"wrong archive bytes from disposable fixture"
-            )
-            p4(
-                "-u",
-                publisher,
-                "-c",
-                client,
-                "submit",
-                "-d",
-                prior["desc"].strip(),
-                depot,
-            )
-            run_native(DARKHEPHY_TEST_P4_TAMPERED="1")
-    finally:
-        env["P4TICKETS"] = original_ticket_file
+    verify_publisher_access(p4, env, process_env, relative, run_native)
 
 
 def test_ugs_studio_source_and_unrelated_changes(publication_worker, tmp_path):

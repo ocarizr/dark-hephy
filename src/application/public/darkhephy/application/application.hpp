@@ -159,6 +159,7 @@ using DoctorReport = std::variant<ProjectReport, WorkflowReport>;
 
 bool environment_unready(const EnvironmentPlan &environment);
 CheckReport check(const DefinitionRequest &request, const WorkflowPorts &ports);
+std::vector<environment::Recipe> workflow_environment_recipes(const Definition &file);
 DoctorReport doctor(const WorkflowRequest &request, const WorkflowPorts &ports);
 WorkflowReport plan(const WorkflowRequest &request, const WorkflowPorts &ports);
 Outcome run(const WorkflowRequest &request, bool managed_setup_only, const WorkflowPorts &ports,

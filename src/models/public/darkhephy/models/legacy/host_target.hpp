@@ -3,14 +3,5 @@
 
 namespace dh
 {
-constexpr HostTarget current_host_target()
-{
-#if defined(_WIN32)
-    return HostTarget::Windows;
-#elif defined(__APPLE__)
-    return HostTarget::MacOS;
-#else
-    return HostTarget::Linux;
-#endif
-}
+HostTarget current_host_target() noexcept;
 } // namespace dh

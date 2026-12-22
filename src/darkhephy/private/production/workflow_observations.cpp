@@ -34,7 +34,7 @@ struct UnrealWorkflowObservations
     const UnrealEngineLifecycle *source_recipe_engine()
     {
         if (!inspect_source_recipe ||
-            !environment::uses_engine_environment(environment_recipes(file), recipe))
+            !environment::uses_engine_environment(application::workflow_environment_recipes(file), recipe))
         {
             return nullptr;
         }
@@ -231,7 +231,7 @@ application::WorkflowPlanning observe_unreal_workflow(const WorkflowOptions &o, 
                                                       WorkflowUse use, ObservedEngine &engine,
                                                       OperatorProfile &operator_profile)
 {
-    constexpr auto host = current_host_target();
+    const auto host = current_host_target();
     auto adapter = workflow_adapter(o, file, host);
     auto observed = std::make_shared<UnrealWorkflowObservations>(UnrealWorkflowObservations{
         o,

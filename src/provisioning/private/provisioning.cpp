@@ -21,47 +21,22 @@ bool supported(const environment::RequirementId &id)
            id.name.find_first_not_of(name_characters) == std::string::npos;
 }
 
-fs::path resolve_path(const fs::path &root, const fs::path &relative)
-{
-    if (!root.is_absolute() || root != root.lexically_normal())
-    {
-        throw Error(Failure::Unavailable, "Use an existing absolute, normalized operator directory");
-    }
-
-    const auto generic = relative.generic_u8string();
-    return artifacts::resolve_destination(root, root, std::string(generic.begin(), generic.end()));
-}
-
-fs::path payload_file(const fs::path &file)
-{
-    artifacts::validate_path_component(path_utf8(file.filename()));
-    const auto root = file.parent_path();
-    const auto parent = resolve_path(root, root);
-    return parent / file.filename();
-}
-
 Action resolve_staged(const environment::RequirementId &id, environment::Version version,
                       const StagedDirectory &payload, const fs::path &relative, const fs::path &destination,
-                      [[maybe_unused]] const Cancellation &stop)
+                      const Cancellation &stop)
 {
     if (!payload.source_root.is_absolute())
     {
         throw Error(Failure::Unavailable, "The staged dependency sourceRoot must be absolute");
     }
 
-    auto source = resolve_path(payload.source_root, relative);
+    auto source = detail::resolve_preparation_path(payload.source_root, relative);
     if (artifacts::contains_path(source, destination) || artifacts::contains_path(destination, source))
     {
         throw Error(Failure::Unavailable, "The staged dependency and destination overlap");
     }
 
-    std::string identity;
-#ifdef _WIN32
-    if (detail::exists(source))
-    {
-        identity = artifacts::sha256(detail::inventory(source, false, stop));
-    }
-#endif
+    auto identity = detail::staged_source_identity(source, stop);
     const auto observed = observe_custom_installation(source, id.kind);
     if (observed.state != environment::ObservationState::present || observed.version != version)
     {
@@ -107,13 +82,32 @@ std::string machine_recipe_issue(const MachineInstallRecipe &recipe, const Machi
 }
 } // namespace
 
+fs::path detail::resolve_preparation_path(const fs::path &root, const fs::path &relative)
+{
+    if (!root.is_absolute() || root != root.lexically_normal())
+    {
+        throw Error(Failure::Unavailable, "Use an existing absolute, normalized operator directory");
+    }
+
+    const auto generic = relative.generic_u8string();
+    return artifacts::resolve_destination(root, root, std::string(generic.begin(), generic.end()));
+}
+
+fs::path detail::payload_file(const fs::path &file)
+{
+    artifacts::validate_path_component(path_utf8(file.filename()));
+    const auto root = file.parent_path();
+    const auto parent = resolve_preparation_path(root, root);
+    return parent / file.filename();
+}
+
 bool detail::exists(const fs::path &path)
 {
     return fs::exists(fs::symlink_status(path));
 }
 
 Action detail::resolve(const environment::RequirementId &id, environment::Version version,
-                       const fs::path &root, const Grants &grants, [[maybe_unused]] const Cancellation &stop)
+                       const fs::path &root, const Grants &grants, const Cancellation &stop)
 {
     if (!supported(id))
     {
@@ -127,7 +121,7 @@ Action detail::resolve(const environment::RequirementId &id, environment::Versio
     }
 
     const auto relative = dependency_installation({}, id);
-    auto destination = resolve_path(root, relative);
+    auto destination = detail::resolve_preparation_path(root, relative);
     detail::require_local_ntfs(destination);
 
     return std::visit(
@@ -139,51 +133,7 @@ Action detail::resolve(const environment::RequirementId &id, environment::Versio
             }
             else
             {
-#ifdef _WIN32
-                auto source = payload_file(payload.file);
-                const auto evidence = artifacts::measure(source, [&] { check_cancellation(stop); });
-                if (evidence.sha256 != payload.sha256)
-                {
-                    throw Error(Failure::Integrity,
-                                "Payload SHA-256 does not match the operator pin: " + path_utf8(source));
-                }
-
-                if (artifacts::contains_path(root, source))
-                {
-                    throw Error(Failure::Unavailable,
-                                "Keep operator payload files outside the dependency root");
-                }
-
-                if constexpr (std::is_same_v<Source, ManagedArchive>)
-                {
-                    scan_archive(source, {}, stop);
-                    return {id,
-                            version,
-                            std::move(source),
-                            destination,
-                            Provider::ManagedArchive,
-                            payload.sha256};
-                }
-                else
-                {
-                    if (source.extension() != L".exe" ||
-                        platform::windows_executable(source) != platform::WindowsExecutable::X64)
-                    {
-                        throw Error(Failure::Unavailable,
-                                    "Use a native Windows x64 .exe installer: " + path_utf8(source));
-                    }
-
-                    return {id,
-                            version,
-                            std::move(source),
-                            destination,
-                            Provider::UnattendedInstaller,
-                            payload.sha256};
-                }
-#else
-                throw Error(Failure::Unavailable,
-                            "Managed archive and installer preparation require Windows x64");
-#endif
+                return inspect_managed_payload(id, version, payload, root, destination, stop);
             }
         },
         grant->second.payload);
@@ -340,49 +290,4 @@ MachineInstallPreview preview_machine_install(MachineComponent component,
     return selected;
 }
 
-#if !defined(_WIN32) || !defined(_M_X64)
-std::optional<Unavailable> detail::machine_install_host_blocker()
-{
-    return Unavailable{Failure::Unavailable, "Managed machine installation requires Windows x64"};
-}
-
-bool has_machine_install_authority()
-{
-    return false;
-}
-
-std::string read_machine_install_profile(const fs::path &)
-{
-    throw Error(Failure::Unavailable, "Managed machine installation requires Windows x64");
-}
-
-std::optional<MachineInstallResult> run_machine_install_phase(std::span<const MachineComponent>,
-                                                              const MachineInstallWork &,
-                                                              const Cancellation &)
-{
-    return MachineInstallResult{
-        MachineInstallOutcome::Failed, {}, "Managed machine installation requires Windows x64"};
-}
-
-std::optional<MachineInstallResult> machine_recovery_blocker()
-{
-    return {};
-}
-#endif
-
-#ifndef _WIN32
-void detail::require_local_ntfs(const fs::path &)
-{
-}
-
-std::string detail::machine_layout_identity(const fs::path &, const Cancellation &)
-{
-    throw Error(Failure::Unavailable, "Managed machine installation requires Windows x64");
-}
-
-Outcome prepare(const Action &, const fs::path &, const Grants &, const Cancellation &)
-{
-    throw Error(Failure::Unavailable, "Preparing dependencies requires Windows x64");
-}
-#endif
 } // namespace dh::provisioning

@@ -1,58 +1,60 @@
 # QA-03 Natvis and engineering quality
 
-Phase E remains open. This draft covers the verified remediation on top of `077edae`, the
-QA-02 merge. The release classifier requires patch version 0.6.22 for these changes.
+The QA-03 candidate is based on `077edae`, the QA-02 merge. The release classifier
+requires patch version 0.6.22. The local acceptance checks for zero debt and Visual Studio
+inspection are complete. Hosted health and domain review remain Phase E sign-off gates.
 [Acceptance scorecard](milestone-7-engineering.md#acceptance-scorecard)
 
 ## Debt review
 
-ENG-02 measured 135 identities at the start. The final inventory retains 103 and zero
-exceptions. Counts are per finding identity. An identity may cover multiple occurrences.
-The ordinary gate accepts the measured reduction against trusted main. The release gate
-still fails on the outstanding identities.
+ENG-02 measured the following counts per finding identity. An identity can cover multiple
+occurrences. The working inventory and checked-in baseline now contain zero identities.
+The exceptions register is empty.
 
-| Rule | Start | Candidate | Disposition |
-| --- | ---: | ---: | --- |
-| Native platform | 87 | 86 | The publication policy integration file had an unused Windows SDK include. Native implementation work remains. |
-| Project edge | 10 | 5 | The ownership review below distinguishes stale references from dependencies still needed by linked code. |
-| Include edge | 1 | 0 | Workflow conformance supplies a descriptor from its fixture. QA-02 still verifies production adapter substitution independently. |
-| Complexity | 19 | 5 | Extracted endpoint authority, port and path validation, Unreal source and staged evidence interpretation, tool formatting checks and qualification report interpretation. |
-| Physical file lines | 2 | 1 | Source expectation derivation now has its own Unreal translation unit. Pak and IoStore interpret staged evidence and still share path and mount validation. |
-| Physical callable lines | 11 | 6 | Source generation, staged inspection and qualification readback use named operations with the original findings and error order. |
-| Nesting | 5 | 0 | Extracted statement traversal, archive writing, fixture-server readiness and per-blob output. |
+| Rule | QA-02 merge | QA-03 checkpoint | Final | Disposition |
+| --- | ---: | ---: | ---: | --- |
+| Native platform | 87 | 86 | 0 | Moved generic OS observations and effects behind Platform Services, registered host-specific entry and provider sources, and corrected ownership of private Windows provisioning trust boundaries. |
+| Project edge | 10 | 5 | 0 | Removed stale test and composition references, routed recipe projection through Application and linked consumers to separate Environment and Content Policy contract archives. |
+| Include edge | 1 | 0 | 0 | Workflow conformance uses its own descriptor fixture. QA-02 still exercises production-independent adapter substitution. |
+| Complexity | 19 | 5 | 0 | Separated protocol parsing, staged archive validation, managed recovery and installer decisions, and qualification evidence checks. |
+| Physical file lines | 2 | 1 | 0 | Separated source expectation derivation from staged Unreal parsing and managed process, input and journal effects from the provisioning procedure. |
+| Physical callable lines | 11 | 6 | 0 | Named distinct phases in archive validation, installer execution, fixture setup and qualification readback. |
+| Nesting | 5 | 0 | 0 | Extracted statement traversal, archive writing, fixture-server readiness and per-blob output. |
+| Total | 135 | 103 | 0 | Zero exception records. |
 
-The artifacts MSTest project still linked Language and Workflow because it contained five
-integration tests for operator grants and workflow publication. The tests now run in the
-existing directory integration project with their original method names and assertions.
-The Unreal reference in the artifacts test project was stale. Production composition's direct
-Content Policy reference was redundant. Its direct Language reference duplicated the link
-through Application, which owns parsing and workflow binding. The explicit Windows link,
-Unix archive projection and assembled Windows archives are covered by build parity.
+The artifacts MSTest project imported Language and Workflow for five integration tests.
+Those cases now run in the existing directory integration target with their original
+names and assertions. Its Unreal reference was stale. Production composition's direct
+Content Policy and Language references were redundant. The five remaining project edges had
+real callers. Composition now gets the recipe projection from Application. Language links
+portable content-policy normalization and version parsing. Workflow and Unreal link portable
+recipe resolution. The exact QA-02 MSVC archive read set requires the contract archives and
+continues to exclude Unreal and Platform Services. The isolated CLI tests keep their original
+project dependencies.
 
-The five project edges that remain have concrete callers. Composition invokes Workflow's
-environment recipe projection. Language invokes Content Policy normalization and Environment's
-version parser. Workflow and Unreal both invoke Environment's recipe resolution. The matrix
-allows a contract surface on the latter links. Their project references still name implementation
-archives. Changes here require the owners to address the compiled boundaries and their callers.
-
-The remaining native-platform inventory covers provisioning production and tests (61), Unreal
-host and provider code and tests (20), artifact file operations (2), the shared host selector (2)
-and CLI entry adaptation (1). The Windows-specific staging, token and journal operations are in
-the provider and application paths documented in the ownership matrix. The inventory also
-contains preprocessor host selection in mixed-host files. The checker still applies its existing
-platform rules to those paths. The remaining file and callable ceilings are in provisioning's
-archive scan, machine installer and recovery, provisioning fixtures, and HTTP or Perforce
-qualification tests. The baseline retains each exact identity and owner.
+Native Windows SDK calls for registry and PE observation and session locking now use
+typed platform ports. The Windows ZIP-pinning implementation shares the platform's Windows
+handle-lifetime helpers and retains the pinned-handle rename. Host-specific CLI arguments,
+packaging fallbacks and native fixtures use inventory-selected translation units. Eight private
+provisioning trust-boundary units have exact owner and Windows x64 registrations. The
+checker distinguishes these existing ownership assignments from mixed-host leakage and
+forbids use of their native headers outside the boundary. It also derives private fixture
+ownership from its owning test project and checks separately compiled contract edges. Tests
+exercise allowed registration plus wrong owner, wrong host, missing registration, portable
+header crossing and links from portable contract archives to implementations.
 [Ownership and dependencies](architecture-ownership.md#qa-03-ownership-review)
+[Engineering detector coverage](engineering-quality.md#architecture-enforcement)
 
-ENG-02 reported 631 above-preferred advisories on the base and 639 on the candidate. The
-changed staged Unreal parser file is 578 lines. Pak parsing is 62 lines at complexity 14
-and IoStore parsing is 42 lines at complexity 12. Their branch checks reflect distinct
-record and failure cases. The readers share staged path validation. The Perforce review
-tool's inventory and attestation dispatch each measure complexity 14. They retain separate
-validation of case aliases, operator-reviewed exclusions and supplemental attestations.
-The syntax-aware gate still checks exact duplicates. The outstanding advisories and manual
-review of duplicated policy and public boundary use remain part of the scorecard.
+ENG-02 reported 631 above-preferred advisories at the base and 649 at the candidate. They
+include Unreal staged interpretation and optional qualification setup. The 578-line staged
+parser keeps Pak and IoStore's distinct record and failure cases and shares path and mount
+validation. Pak parsing is 62 lines at complexity 14 and IoStore parsing is 42 lines at
+complexity 12. Provisioning retains separate journal, protected-input, installer and decision
+units. Typed values separate observed PE, registry, Windows version and host facts from
+domain interpretation. The Perforce review tool retains distinct case-alias, operator-exclusion
+and supplemental-attestation validation. The full gate found zero exact callable duplicates.
+Owner review of abbreviated fragments, cross-language policy duplication and publication or
+recovery behavior remains part of milestone sign-off.
 
 ## Natvis audit
 
@@ -78,49 +80,49 @@ empty or unavailable states. A passing Smoke label requires the passing enum, a 
 count and nonempty report and log paths. Debugger visualization has no role in accepting a
 runtime result.
 
+## Visual Studio debugger observations
+
+Visual Studio 2026 Community 18.13.2 loaded the linked Natvis file in a disposable MSVC x64
+Debug executable. The debugger paused at `__debugbreak()` and displayed the invented values
+below in Locals. The fixture registrations and source are retained in ignored
+`out/qa03-natvis/`. No existing project was opened for this check.
+
+| Fixture | Compact text observed | Expanded fields observed |
+| --- | --- | --- |
+| Completed Smoke | `3 passed` | `Outcome = Passed (1)`, `Executed tests = 3`, `Report path = L"synthetic-report.json"` and `Log path = L"synthetic.log"`. |
+| Invalid and unverified Smoke | `Invalid Smoke evidence`, `Unverified Smoke evidence` | Compact state checks. |
+| Engine probe and installation | `Engine probe with 0 blockers`, `Engine installation unavailable` | Compact state checks. |
+| Source evidence | `Byte 7 (2 bytes)`, `Source unavailable` | Compact state checks. |
+| Populated and empty archive receipts | `Archive receipt`, `Empty archive receipt` | Empty receipt exposed `Key length = 0`. |
+| Child process request | `Child process (Inherit (0))` | `Output mode = Inherit (0)` and `Timeout = 0 milliseconds`. The Natvis children excluded process arguments and the invented marker. |
+| Execution | `"qa" (Windows (0)) Succeeded (0)` | Compact state check. |
+
+The debugger check sampled representative states. Schema validation, registration tests
+and sensitive-expression checks cover the entire declaration file.
+
 ## Local verification
 
 | Check | Result |
 | --- | --- |
 | ENG-04 Windows characterization | Six passed on 0.6.21 from the reusable base build and six passed on the 0.6.22 Release build, including the QA-01 invalid-report delta. |
-| Release with code analysis | Visual Studio 18.11.1, MSVC v145 14.51.36231, x64 Release. Built with `/p:RunCodeAnalysis=true` and the shared warnings-as-errors settings. |
+| Release with code analysis | Visual Studio 18.13.2, MSVC v145 14.52.37025, x64 Release, shared warnings-as-errors settings and `/p:RunCodeAnalysis=true`. The executable reported 0.6.22. |
 | Native MSTest | 250 cases across 20 Release DLLs. ENG-05 classified 239 passed and 11 optional skips. |
-| Pytest | Python 3.14.3, pytest 9.2.0 from the existing local dependency cache. 802 cases, 729 passed, 73 skips. The run includes QA-02 substitution and isolation, CLI and release contracts, and optional qualification reporting. |
-| Windows build parity | 46 targets, 168 sources, 110 dependencies, 18 static archives and 73 independently compiled public headers. MSBuild evaluated the shared Natvis item once for every native project. |
-| Linux and macOS projections | MSBuild evaluated 24 targets, 108 sources and 62 edges for each projection. Native execution on each host remains pending. |
-| Formatting and engineering | Formatting and block spacing passed. Ordinary ENG-02 passed over 488 files. Release mode returned exit 1 with 103 debt findings. |
-| Natvis validation | Visual Studio 18's installed schema accepted the candidate. The initial test run reproduced the duplicate registry and missing guarded and protected views. The tests reject malformed XML, duplicate visualizers and missing, wrong or duplicate evaluated registration. |
-| Windows clang-tidy and ASan | clang-tidy 22.1.3 passed on the modified native production files. The separate x64 Release ASan solution ran 24 targeted pytest tests and 95 native passes with six expected skips across Unreal, Workflow and directory integration. |
+| Pytest | Python 3.14.3 and pytest 9.2.0 from the existing dependency cache. 735 passed, 73 expected skips and zero failures. Includes the QA-02 graph and linker isolation, CLI and release contracts and optional qualification reporting. |
+| Windows build parity | 48 targets, 178 sources, 113 dependencies, 20 static archives and 74 independently compiled public headers. MSBuild evaluated the shared Natvis item once for every native project. |
+| Linux and macOS projections | MSBuild evaluated 26 targets, 113 sources and 63 edges for each host. Native execution on those hosts remains pending. |
+| Formatting and engineering | Cross-language formatting and block spacing passed. Release ENG-02 evaluated 510 files with 649 preferred-limit advisories, zero legacy identities, zero exceptions and zero blocking findings. |
+| Natvis validation | The installed Visual Studio 18 schema accepted all 127 declarations. The initial tests reproduced duplicate registration and missing guarded and protected views. Tests reject malformed XML, duplicate visualizers and missing, wrong or duplicate evaluated registration. |
+| Windows analysis and ASan | Visual Studio clang-tidy 22.1.3 passed on 29 changed Windows production translation units. The x64 Release ASan run recorded 126 native passes and eight opt-in skips across managed provisioning, Unreal, Workflow and directory integration, plus 20 pytest passes for ENG-04 and Natvis checks. |
 
-Local logs and reports are retained under ignored `out/qa03-*`. The required hosted Windows,
-Linux and macOS health results, including the Linux clang-tidy and ASan job, remain pending.
-WSL is unavailable on this Windows test host. Domain owner approval and live release
-qualifications remain pending.
-
-## Visual Studio verification still required
-
-A separate x64 Debug fixture using only invented strings built successfully under
-`out/qa03-natvis/qa03-natvis.vcxproj`. Visual Studio opened to its start window. Desktop
-automation could not activate the window to open the fixture after retrying. No compact or
-expanded debugger values were observed.
-
-1. Open the disposable fixture project in Visual Studio 18 and select Debug x64. It registers
-   `../../build/DarkHephy.natvis` and stops at `__debugbreak()`. Start it with F5 and open Locals.
-2. Confirm `passing`, `invalid` and `unverified` read `3 passed`, `Invalid Smoke evidence`
-   and `Unverified Smoke evidence`. Expand each and check the typed outcome, executed count
-   and report and log paths.
-3. Compare `ready` and `unavailable`, `source` and `empty_source`, and `receipt` and
-   `empty_receipt`. Check the missing installation, source and receipt labels and the relevant
-   expansions with the fixture's known fields. Expand `execution` and check the empty step list.
-4. Expand `request` and `receipt`. Verify they show only the named safe children and that the
-   invented payload marker is absent from both compact and expanded views. Record the Visual
-   Studio version and the visible values. Use the same fixture with all opt-in qualifications unset.
+Local commands and machine-readable results are retained under ignored `out/qa03-*`.
+Hosted Windows, Linux and macOS health, including the Linux clang-tidy and ASan job,
+and domain owner review remain pending. This Windows test host has no WSL installation
+for native Linux execution.
 
 ## DIST-02 handoff
 
-Before advancing Phase E, resolve the remaining ENG-02 findings, pass the zero-debt gate,
-retain the debugger verification above, and obtain reproducible hosted health and domain review
-evidence. DIST-02 owns the released-candidate comparison, real Harbor completed Smoke, Launcher
-and pinned source strict package and content evidence, live source and publication readback,
-performance sign-off and the 0.7.0 version decision.
+After Phase E has clean required hosted checks and domain review, DIST-02 owns the
+released-candidate comparison, real Harbor completed Smoke, Launcher and pinned-source
+strict package and content evidence, live source and publication readback, performance
+sign-off and the 0.7.0 version decision.
 [QA-02 handoff](milestone-7-qa02-conformance.md#dist-02-handoff)

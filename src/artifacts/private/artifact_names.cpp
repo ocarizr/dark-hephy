@@ -1,11 +1,12 @@
 #include "darkhephy/artifacts/artifact_products.hpp"
 #include <algorithm>
 #include <array>
-#include <darkhephy/models/host_target.hpp>
 #include <darkhephy/models/json.hpp>
 #include <darkhephy/models/utf8.hpp>
+#include <filesystem>
 #include <limits>
 #include <stdexcept>
+#include <type_traits>
 
 namespace dh::artifacts
 {
@@ -55,10 +56,13 @@ void validate_path_component(std::string_view name)
         throw std::invalid_argument("Unsafe artifact path component: " + std::string(name));
     }
 
-    if (current_host_target() == HostTarget::Windows &&
-        (name.size() > static_cast<size_t>(std::numeric_limits<int>::max()) || invalid_utf8(name)))
+    // The native wide-path conversion takes an int byte count and requires valid UTF-8.
+    if constexpr (std::is_same_v<std::filesystem::path::value_type, wchar_t>)
     {
-        throw std::invalid_argument("Invalid UTF-8 artifact path");
+        if (name.size() > static_cast<size_t>(std::numeric_limits<int>::max()) || invalid_utf8(name))
+        {
+            throw std::invalid_argument("Invalid UTF-8 artifact path");
+        }
     }
 }
 
