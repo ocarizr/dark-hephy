@@ -44,7 +44,7 @@ jobs:
           fi
 
           echo "base=$base" >>"$GITHUB_OUTPUT"
-          version=$(python3 python/release/release_version.py "$base" "$GITHUB_SHA")
+          version=$(python3 python/release/classify_version.py "$base" "$GITHUB_SHA")
           if [[ -n "$version" ]]; then
             python3 python/release/changelog.py check --base "$base"
             echo "version=$version" >>"$GITHUB_OUTPUT"
@@ -104,7 +104,7 @@ jobs:
           path: out/test-results/native*.trx
       - name: Install current pytest
         shell: pwsh
-        run: python -m pip install --upgrade -r python/testing/requirements-test.txt
+        run: python -m pip install --upgrade -r python/testing/requirements.txt
       - name: Validate Natvis schema
         if: runner.os == 'Windows'
         shell: pwsh
@@ -135,7 +135,7 @@ jobs:
             Enter-VsDevShell -VsInstallPath $install -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
           }
 
-          python python/build/build_parity.py --report out/native-parity.json
+          python python/build/native_parity.py --report out/native-parity.json
       - uses: actions/upload-artifact@v4
         with:
           name: native-parity-${{ matrix.host }}
@@ -181,14 +181,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install --upgrade -r python/testing/requirements-test.txt
+      - run: python -m pip install --upgrade -r python/testing/requirements.txt
       - run: sudo apt-get update && sudo apt-get install -y clang-tidy-18
       - name: Engineering quality and debt
         env:
           BASE: ${{ needs.version.outputs.base }}
         run: |
           python -m pytest --version
-          python -m pytest python/tests/engineering_checks/test_engineering_quality.py python/tests/build_checks
+          python -m pytest python/tests/engineering_checks/test_engineering_quality.py python/tests/engineering_checks/test_source_layout.py python/tests/build_checks
           python -m python.engineering.check_engineering --base "$BASE" --revision "$GITHUB_SHA" --release
       - name: Formatting and static analysis
         run: |

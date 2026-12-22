@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import pytest
-from cli_support.cli_fixtures import run as run
+from cli_support.fixtures import run as run
 
 
 def test_build_requests_check_offline_and_keep_unrelated_workflows(

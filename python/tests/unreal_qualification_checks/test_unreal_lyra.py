@@ -8,20 +8,20 @@ from qualification_support.qualification_prerequisites import (
     require_path,
     require_request,
 )
-from unreal_package_evidence import (
+from python.qualification.unreal.package_evidence import (
     invoke,
 )
-from unreal_qualification_checks.unreal_source_evidence import (
+from unreal_qualification_checks.source_evidence import (
     qualify_source_target,
     source_pipeline,
     verify_source_receipt,
 )
-from unreal_qualification_checks.unreal_native_fixtures import (
+from unreal_qualification_checks.native_fixtures import (
     qualification_paths,
     read_json,
     run_cli,
 )
-from unreal_qualification_checks.unreal_source_evidence import (
+from unreal_qualification_checks.source_evidence import (
     SOURCE_BUILD_TIMEOUT,
     digest,
     source_identity,

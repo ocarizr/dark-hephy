@@ -11,8 +11,8 @@ The [Milestone 6 Phase C content qualification](content-qualification-acceptance
 Use a new directory under a short scratch path. Run these commands from the repository root.
 
 ```powershell
-python python/qualification/unreal/unreal_qualification_fixture.py materialize <new-directory>
-python python/qualification/unreal/unreal_qualification_fixture.py materialize <another-new-directory> --variant named
+python python/qualification/unreal/qualification_fixture.py materialize <new-directory>
+python python/qualification/unreal/qualification_fixture.py materialize <another-new-directory> --variant named
 python -m pytest python -k "qualification_fixture or qualification_targets"
 ```
 
@@ -44,7 +44,7 @@ Pytest prints the fresh evidence directory. It retains the commands, exit codes,
 The standalone materializer accepts `--engine <engine-root>` to enable Cascade and Editor-only SequencerScripting where the selected engine provides them. After building the generated project’s Editor target, use the following command to generate asset files. The evidence directory must be new.
 
 ```powershell
-python python/qualification/unreal/unreal_qualification_fixture.py maps <HarborGame.uproject> <engine-root> <new-evidence-directory>
+python python/qualification/unreal/qualification_fixture.py maps <HarborGame.uproject> <engine-root> <new-evidence-directory>
 ```
 
 The existing Unreal Python recipe creates `/Game/Maps/Requested`, `/Game/Maps/Second`, `/Game/Maps/Contamination/Unrelated`, and the shared material referenced by the first two maps. It regenerates the same asset paths and dependency relationships from a fresh project. Unreal serializes the assets locally.
@@ -209,13 +209,13 @@ Retain the definition and source revision, doctor and plan reports, both phases'
 On the isolated Windows worker, materialize HarborGame before either identity runs a pipeline. Run the helper from the same Dark Hephy source tree used to build the candidate. The destination must be new and sit next to the CI definition. The engine argument enables available plugins needed by the maps.
 
 ~~~powershell
-python python/qualification/unreal/unreal_qualification_fixture.py materialize C:/WorkerInputs/Harbor/HarborGame --engine C:/WorkerEngines/UE-5.9.0
+python python/qualification/unreal/qualification_fixture.py materialize C:/WorkerInputs/Harbor/HarborGame --engine C:/WorkerEngines/UE-5.9.0
 ~~~
 
 Build `HarborGameEditor` under the standard worker after the administrator phase verifies the cold machine prerequisites. Under that same standard account, generate the maps once with the built Editor. Give the map generator a new evidence directory.
 
 ~~~powershell
-python python/qualification/unreal/unreal_qualification_fixture.py maps C:/WorkerInputs/Harbor/HarborGame/HarborGame.uproject C:/WorkerEngines/UE-5.9.0 C:/WorkerResults/map-evidence
+python python/qualification/unreal/qualification_fixture.py maps C:/WorkerInputs/Harbor/HarborGame/HarborGame.uproject C:/WorkerEngines/UE-5.9.0 C:/WorkerResults/map-evidence
 ~~~
 
 Require the map command to exit successfully before starting ordinary Client and Server packaging. Retain the map generator's logs next to the target receipts and package evidence. Use a fresh project copy for a new cold qualification. [CI worker handoff](ci.md#source-build-on-a-disposable-windows-worker) · [Cold-worker acceptance procedure](provisioning-acceptance.md#milestone-6-phase-a)

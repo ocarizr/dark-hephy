@@ -3,7 +3,7 @@
 #include <application/publication_policy.hpp>
 #include <language/definition_binding.hpp>
 #include <stdexcept>
-#include <test_support/artifacts_test/artifact_fixture.hpp>
+#include <test_support/artifacts_test/archive_fixture.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 

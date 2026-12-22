@@ -10,12 +10,12 @@ import subprocess
 import sys
 import time
 import pytest
-from cli_support.cli_environment_fixtures import (
+from cli_support.environment_fixtures import (
     environment_plan_worker as environment_plan_worker,
     installer_workspace as installer_workspace,
     make_environment_runtime_worker,
 )
-from cli_support.cli_fixtures import run as run
+from cli_support.fixtures import run as run
 
 
 def prepare_installer_failure(tmp_path, monkeypatch, failure):

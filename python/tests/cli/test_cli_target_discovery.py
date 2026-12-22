@@ -6,12 +6,12 @@ from pathlib import Path
 import subprocess
 import sys
 import pytest
-from unreal_qualification_fixture import (
+from python.qualification.unreal.qualification_fixture import (
     Variant,
     materialize,
 )
-from cli_support.cli_fixtures import run as run
-from cli_support.cli_unreal_fixtures import (
+from cli_support.fixtures import run as run
+from cli_support.unreal_fixtures import (
     build_variant_fixture as build_variant_fixture,
 )
 

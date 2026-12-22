@@ -17,7 +17,7 @@ from qualification_support.qualification_prerequisites import (
     require_path,
     require_request,
 )
-from unreal_package_evidence import (
+from python.qualification.unreal.package_evidence import (
     REQUESTED,
     SECOND,
     SHARED,
@@ -35,7 +35,7 @@ from qualification_support.qualification_publication_evidence import (
     sha256,
     source_digests,
 )
-from unreal_qualification_checks.unreal_launcher_builds import (
+from unreal_qualification_checks.launcher_builds import (
     LAUNCHER_BUILDS,
     LauncherBuild,
     UE58,

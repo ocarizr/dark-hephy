@@ -4,13 +4,13 @@ import re
 from pathlib import Path
 from xml.etree import ElementTree
 
-from python.engineering.engineering_architecture import (
+from python.engineering.architecture import (
     architecture_policy,
     source_surface,
 )
 
 from python.build.native_inventory import INVENTORY
-from python.engineering.engineering_includes import IncludeInventory, SETTINGS
+from python.engineering.includes import IncludeInventory, SETTINGS
 
 
 ROOT = Path(__file__).resolve().parents[3]

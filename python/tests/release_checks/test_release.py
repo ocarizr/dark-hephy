@@ -8,7 +8,7 @@ import subprocess
 import pytest
 
 import publish_release
-import release_version
+import classify_version
 
 
 def header(version):
@@ -24,7 +24,7 @@ def header(version):
     ],
 )
 def test_version_increases_numerically(base, candidate):
-    assert release_version.next_version(header(base), header(candidate)) == candidate
+    assert classify_version.next_version(header(base), header(candidate)) == candidate
 
 
 @pytest.mark.parametrize(
@@ -45,12 +45,14 @@ def test_version_increases_numerically(base, candidate):
 )
 def test_version_rejects_invalid_transition(base, candidate):
     with pytest.raises(ValueError):
-        release_version.next_version(header(base), header(candidate))
+        classify_version.next_version(header(base), header(candidate))
 
 
 def test_requires_a_single_version_definition():
     with pytest.raises(ValueError):
-        release_version.next_version(header("1.0.0"), header("2.0.0") + header("3.0.0"))
+        classify_version.next_version(
+            header("1.0.0"), header("2.0.0") + header("3.0.0")
+        )
 
 
 @pytest.fixture
@@ -70,7 +72,7 @@ def release_commits(tmp_path, monkeypatch):
     return commit
 
 
-def write_version(version, location=release_version.VERSION_HEADER):
+def write_version(version, location=classify_version.VERSION_HEADER):
     path = Path(location)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(header(version), encoding="utf-8")
@@ -81,20 +83,23 @@ def write_version(version, location=release_version.VERSION_HEADER):
     [
         ("docs/acceptance.md", False),
         (".github/workflows/health.yml", False),
-        ("tests/content_policy_test/private/content_policy_test.cpp", False),
+        ("tests/content_policy_test/private/evaluation_test.cpp", False),
         ("python/tests/release_checks/test_release.py", False),
-        ("python/release/release_version.py", False),
+        ("python/release/classify_version.py", False),
         ("python/engineering/check_engineering.py", False),
-        ("python/engineering/engineering_architecture.py", False),
-        ("python/engineering/engineering_baseline.json", False),
-        ("python/engineering/engineering_debt.py", False),
-        ("python/engineering/engineering_exceptions.json", False),
-        ("python/engineering/engineering_matrix.json", False),
-        ("python/engineering/engineering_metrics.py", False),
-        ("python/engineering/engineering_policy.py", False),
-        ("python/engineering/engineering_powershell.ps1", False),
-        ("python/engineering/engineering_powershell.py", False),
-        ("python/engineering/requirements-engineering.txt", False),
+        ("python/engineering/architecture.py", False),
+        ("python/engineering/baseline.json", False),
+        ("python/engineering/debt.py", False),
+        ("python/engineering/exceptions.json", False),
+        ("python/engineering/ownership_matrix.json", False),
+        ("python/engineering/metrics.py", False),
+        ("python/engineering/policy.py", False),
+        ("python/engineering/includes.py", False),
+        ("python/engineering/source_layout.py", False),
+        ("python/worker/requirements.txt", True),
+        ("python/engineering/analyze_powershell.ps1", False),
+        ("python/engineering/powershell_analysis.py", False),
+        ("python/engineering/requirements.txt", False),
         ("python/engineering_runtime.py", True),
         ("src/features.cpp", True),
         ("build/native.proj", True),
@@ -115,9 +120,9 @@ def test_unchanged_version_follows_changed_paths(
     candidate = release_commits()
     if requires_release:
         with pytest.raises(ValueError, match="Increase DARKHEPHY_VERSION"):
-            release_version.release_version(base, candidate)
+            classify_version.release_version(base, candidate)
     else:
-        assert release_version.release_version(base, candidate) == ""
+        assert classify_version.release_version(base, candidate) == ""
 
 
 def test_renaming_product_code_to_an_exempt_path_still_requires_a_bump(release_commits):
@@ -129,41 +134,41 @@ def test_renaming_product_code_to_an_exempt_path_still_requires_a_bump(release_c
     source.rename("docs/moved.cpp")
     candidate = release_commits()
     with pytest.raises(ValueError, match="src/feature.cpp"):
-        release_version.release_version(base, candidate)
+        classify_version.release_version(base, candidate)
 
 
 def test_release_version_across_header_move(release_commits):
-    write_version("0.6.12", release_version.LEGACY_VERSION_HEADER)
+    write_version("0.6.12", classify_version.LEGACY_VERSION_HEADER)
     base = release_commits()
-    Path(release_version.LEGACY_VERSION_HEADER).unlink()
+    Path(classify_version.LEGACY_VERSION_HEADER).unlink()
     write_version("0.6.13")
     candidate = release_commits()
-    assert release_version.release_version(base, candidate) == "0.6.13"
+    assert classify_version.release_version(base, candidate) == "0.6.13"
 
 
 @pytest.mark.parametrize(
     "candidate_path",
-    [release_version.VERSION_HEADER, release_version.GROUPED_VERSION_HEADER],
+    [classify_version.VERSION_HEADER, classify_version.GROUPED_VERSION_HEADER],
 )
 def test_release_version_from_qa03_layout(release_commits, candidate_path):
-    old = release_version.QA03_VERSION_HEADER
+    old = classify_version.QA03_VERSION_HEADER
     write_version("0.6.22", old)
     base = release_commits()
     Path(old).unlink()
     write_version("0.6.23", candidate_path)
     candidate = release_commits()
-    assert release_version.release_version(base, candidate) == "0.6.23"
+    assert classify_version.release_version(base, candidate) == "0.6.23"
 
 
 def test_current_header_takes_precedence_even_when_invalid(release_commits):
-    write_version("0.6.10", release_version.LEGACY_VERSION_HEADER)
-    write_version("0.6.11", release_version.QA03_VERSION_HEADER)
-    write_version("0.6.12", release_version.GROUPED_VERSION_HEADER)
+    write_version("0.6.10", classify_version.LEGACY_VERSION_HEADER)
+    write_version("0.6.11", classify_version.QA03_VERSION_HEADER)
+    write_version("0.6.12", classify_version.GROUPED_VERSION_HEADER)
     write_version("0.6.13")
-    Path(release_version.VERSION_HEADER).write_text("invalid", encoding="utf-8")
+    Path(classify_version.VERSION_HEADER).write_text("invalid", encoding="utf-8")
     candidate = release_commits()
     with pytest.raises(ValueError, match="Expected one literal"):
-        release_version.declared_version(release_version.version_at(candidate))
+        classify_version.declared_version(classify_version.version_at(candidate))
 
 
 def test_voluntary_bump_still_validates_version_order(release_commits):
@@ -171,9 +176,9 @@ def test_voluntary_bump_still_validates_version_order(release_commits):
     base = release_commits()
     write_version("0.5.13")
     candidate = release_commits()
-    assert release_version.release_version(base, candidate) == "0.5.13"
+    assert classify_version.release_version(base, candidate) == "0.5.13"
     with pytest.raises(ValueError, match="Increase DARKHEPHY_VERSION"):
-        release_version.release_version(candidate, base)
+        classify_version.release_version(candidate, base)
 
 
 def test_tag_retry_and_collision(tmp_path, monkeypatch):

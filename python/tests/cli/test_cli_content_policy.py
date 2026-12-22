@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import pytest
-from cli_support.cli_fixtures import run as run
+from cli_support.fixtures import run as run
 
 
 def test_content_policy_check_plan_and_execution_guard(tmp_path, run, monkeypatch):

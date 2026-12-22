@@ -132,6 +132,6 @@
     <NativePrivateAccess Include="src/provisioning/private" Owner="provisioning_test" />
     <NativePrivateAccess Include="src/provisioning/private" Owner="provisioning_worker_fixture" />
     <NativePrivateAccess Include="src/unreal/private" Owner="unreal_test" />
-    <NativeTestInclude Include="test_support/artifacts_test/artifact_fixture.hpp" Header="../tests/artifacts_test/private/artifact_fixture.hpp" Consumers="artifacts_test,directory_test,http_test" Host="windows-x64" />
+    <NativeTestInclude Include="test_support/artifacts_test/archive_fixture.hpp" Header="../tests/artifacts_test/support/archive_fixture.hpp" Consumers="artifacts_test,directory_test,http_test" Host="windows-x64" />
   </ItemGroup>
 </Project>

@@ -5,13 +5,13 @@ from pathlib import Path
 import subprocess
 import zipfile
 import pytest
-from unreal_package_evidence import (
+from python.qualification.unreal.package_evidence import (
     REQUESTED,
     SECOND,
     SHARED,
     UNRELATED,
 )
-from unreal_qualification_fixture import (
+from python.qualification.unreal.qualification_fixture import (
     generate_maps,
     materialize,
 )
@@ -19,7 +19,7 @@ from qualification_support.qualification_publication_evidence import (
     source_digests,
     verify_committed_drop,
 )
-from unreal_qualification_checks.unreal_native_fixtures import (
+from unreal_qualification_checks.native_fixtures import (
     qualification_paths,
     read_json,
     run_cli,

@@ -13,7 +13,7 @@ from qualification_support.qualification_prerequisites import (
     require_path,
     require_request,
 )
-from unreal_package_evidence import (
+from python.qualification.unreal.package_evidence import (
     write_json,
 )
 from qualification_support.qualification_publication_evidence import (

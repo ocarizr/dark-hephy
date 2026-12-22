@@ -1,6 +1,6 @@
 """Compatibility when a definition contains both syntax and contextual errors."""
 
-from cli_support.cli_fixtures import run as run
+from cli_support.fixtures import run as run
 import pytest
 
 

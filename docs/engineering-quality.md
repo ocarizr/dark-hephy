@@ -13,10 +13,10 @@ also use it before publication.
 From the checkout root with Git, Python 3.12 and PowerShell 7 on PATH:
 
 ```sh
-python -m pip install --upgrade -r python/testing/requirements-test.txt
+python -m pip install --upgrade -r python/testing/requirements.txt
 python -m pytest --version
 git fetch origin main
-python -m pytest python/tests/engineering_checks/test_engineering_quality.py
+python -m pytest python/tests/engineering_checks/test_engineering_quality.py python/tests/engineering_checks/test_source_layout.py
 python -m python.engineering.check_engineering --base origin/main
 python -m python.formatting.check_format
 ```
@@ -71,11 +71,20 @@ renamed clones, cross-language duplication and duplicated policy manually.
 
 ## Architecture enforcement
 
-The machine-readable [matrix](../python/engineering/engineering_matrix.json) maps native sources, projects and test subjects to domain owners.
+The machine-readable [matrix](../python/engineering/ownership_matrix.json) maps native sources, projects and test subjects to domain owners.
 Native sources and internal headers go in `src/<project>/private/`.
 Exported headers go in `src/<project>/public/`, with `contracts/` for
 contract-only access. Declare native tests with their owning subject. A domain test can use
-its subject's private headers. Integration tests use public headers.
+its subject's private headers. Integration tests use public headers and explicitly registered test support. Shared test headers
+live under `tests/<project>/support/` and use their `<test_support/...>` key from the native include
+settings. A registration identifies the consuming test projects. Private test fixtures stay in
+the owning test's private directory.
+
+The source layout check walks candidate paths, including directories implied by files, and
+rejects case-folded collisions, misplaced native or Python files, noncanonical names, and
+redundant owner prefixes. Working-tree checks include new unignored files. Committed checks
+use candidate Git tree paths. The naming rules and retained framework and fixture identities
+are described in the [Phase F conventions](naming-and-includes.md#files-and-ownership).
 
 The checker resolves local and canonical internal includes, catches unowned or unresolved
 internal declarations, rejects relative escapes, private crossings and public-to-private
@@ -100,7 +109,7 @@ does not establish Natvis behavior, characterize the CLI, or run live qualificat
 
 ## Debt review
 
-[The baseline](../python/engineering/engineering_baseline.json) records measured legacy debt with its
+[The baseline](../python/engineering/baseline.json) records measured legacy debt with its
 current location, owner, reason and removal task. Its keys combine rule, repository path and
 semantic subject. Callable keys include enclosing names where available, C++ parameter type
 labels and an ordinal for repeated names. Dependency keys retain the destination. Line
@@ -116,7 +125,7 @@ resolved row must be deleted. Use `--inventory` for a read-only report of measur
 and representative lines. Preserve and review the ownership and removal metadata when
 updating entries. A locally generated inventory cannot authorize added debt.
 
-[The exception register](../python/engineering/engineering_exceptions.json) starts empty. For an
+[The exception register](../python/engineering/exceptions.json) starts empty. For an
 exception, propose an entry with the exact finding key, maximum value, line, owner, reason,
 removal task, reviewer, review permalink and UTC expiry date in `YYYY-MM-DD` form.
 The domain owner and engineering maintainer verify the approval and the expiry in the

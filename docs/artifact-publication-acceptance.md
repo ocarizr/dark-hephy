@@ -40,21 +40,21 @@ The repository format check passed. The wider Python regression run passed 535 t
    Run the project preparation commands from the Dark Hephy checkout. Set the paths in the example to absolute paths on the initiating PC.
 
    ```powershell
-   python python/qualification/unreal/unreal_qualification_fixture.py materialize "$HarborScratch/p" --engine $LauncherEngine
+   python python/qualification/unreal/qualification_fixture.py materialize "$HarborScratch/p" --engine $LauncherEngine
    @'
    format 2
    engine unreal { project = "p/HarborGame.uproject" }
    pipeline editor { build { role = editor } }
    '@ | Set-Content -Encoding ascii "$HarborScratch/Build.dh"
    & $ReleaseCli run editor --file "$HarborScratch/Build.dh" --engine $LauncherEngine --out "$HarborScratch/editor"
-   python python/qualification/unreal/unreal_qualification_fixture.py maps "$HarborScratch/p/HarborGame.uproject" $LauncherEngine "$HarborScratch/maps"
+   python python/qualification/unreal/qualification_fixture.py maps "$HarborScratch/p/HarborGame.uproject" $LauncherEngine "$HarborScratch/maps"
    ```
 
 2. Allocate an isolated SMB scratch root accessible by both its mapped-drive and UNC spelling. The script creates provider stores beneath that root. Before the test, check capacity for the server's decoded copies, wire staging, share drops, Unreal cache, stage, and local verification download. The configured server budget includes a conservative allowance for the incoming request and its decoded archive.
 3. Run the qualification server on a private worker. Supply a short-lived, hostname-matching TLS certificate trusted by the initiating Windows user and a locally generated random test bearer token. Save the same token as `token.txt` and the public certificate as `cert.pem` in the protected local operator directory. Keep the private key on the service side. The receiver uses only Python's standard library and listens on loopback. The fixture understands the route layout in the checked-in example, including the client's JSON layout with the file property last. It is a single-process qualification tool.
 
    ```powershell
-   python python/qualification/artifacts/artifact_qualification_service.py --root STORE --certificate CERT_PEM --key KEY_PEM --token-file TOKEN_FILE --budget 10737418240
+   python python/qualification/artifacts/qualification_service.py --root STORE --certificate CERT_PEM --key KEY_PEM --token-file TOKEN_FILE --budget 10737418240
    ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -N -L 127.0.0.1:18443:127.0.0.1:18443 WORKER
    curl.exe --fail --noproxy '*' https://localhost:18443/health
    ```
@@ -71,9 +71,9 @@ The repository format check passed. The wider Python regression run passed 535 t
        '--mapped', 'Q:/qualification',
        '--unc', '//fileserver/qa/qualification'
    )
-   python python/qualification/artifacts/artifact_qualification.py @job
-   python python/qualification/artifacts/artifact_qualification.py @job --existing-profile --workflow default_name
-   python python/qualification/artifacts/artifact_qualification.py @job --existing-profile --workflow bad_confirmation
+   python python/qualification/artifacts/qualify_publication.py @job
+   python python/qualification/artifacts/qualify_publication.py @job --existing-profile --workflow default_name
+   python python/qualification/artifacts/qualify_publication.py @job --existing-profile --workflow bad_confirmation
    ```
 
 The [format 2 example](../examples/artifact-qualification/Build.dh) takes a build number and a candidate flag. The harness overrides them with `42` and `true`, then grants the exact HTTPS method, endpoint, authorization alias, custom header and publish ordinal. The fixture reader supplies the disposable token through the production worker's bearer encoder and private pipe. Azure and AWS SDK calls are outside this qualification. For a studio deployment, see [publication grants](providers.md#http-operator-grant-and-receipts) and [secret stores](secret-stores.md).

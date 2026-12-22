@@ -4,8 +4,8 @@ from pathlib import Path
 import shutil
 import sys
 import pytest
-from release_version import declared_version
-from cli_support.cli_fixtures import project as project, run as run
+from classify_version import declared_version
+from cli_support.fixtures import project as project, run as run
 
 
 def test_binary_reports_checked_in_version(run):

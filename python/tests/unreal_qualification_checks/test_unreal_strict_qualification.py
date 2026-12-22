@@ -5,17 +5,17 @@ from pathlib import Path
 import shutil
 import subprocess
 import pytest
-from unreal_package_evidence import (
+from python.qualification.unreal.package_evidence import (
     REQUESTED,
     SECOND,
     UNRELATED,
     write_json,
 )
-from unreal_qualification_fixture import (
+from python.qualification.unreal.qualification_fixture import (
     generate_maps,
     materialize,
 )
-from unreal_qualification_checks.unreal_launcher_builds import (
+from unreal_qualification_checks.launcher_builds import (
     UE59,
     build_tool_preflight,
 )
@@ -23,7 +23,7 @@ from qualification_support.qualification_publication_evidence import (
     source_digests,
     verify_committed_drop,
 )
-from unreal_qualification_checks.unreal_strict_evidence import (
+from unreal_qualification_checks.strict_evidence import (
     UE59_BUILD_ROOT,
     UE59_CONFIGURATIONS,
     UE59_EDITOR,
@@ -32,13 +32,13 @@ from unreal_qualification_checks.unreal_strict_evidence import (
     UE59_PAK,
     UE59_UAT,
 )
-from unreal_qualification_checks.unreal_native_fixtures import (
+from unreal_qualification_checks.native_fixtures import (
     qualification_paths,
     read_json,
     run_cli,
 )
-from unreal_qualification_checks.unreal_source_evidence import digest
-from unreal_qualification_checks.unreal_strict_evidence import (
+from unreal_qualification_checks.source_evidence import digest
+from unreal_qualification_checks.strict_evidence import (
     strict_harbor_steps,
     verify_launcher_final,
     verify_ue59_inventory,

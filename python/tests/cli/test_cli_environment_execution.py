@@ -8,11 +8,11 @@ import shutil
 import sys
 import tarfile
 import pytest
-from cli_support.cli_environment_fixtures import (
+from cli_support.environment_fixtures import (
     environment_plan_worker as environment_plan_worker,
     environment_runtime_worker as environment_runtime_worker,
 )
-from cli_support.cli_fixtures import run as run
+from cli_support.fixtures import run as run
 
 
 def test_run_blocks_missing_dependencies_without_setup(

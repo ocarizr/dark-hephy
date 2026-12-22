@@ -1,17 +1,17 @@
 """Unreal source build."""
 
 import pytest
-from unreal_qualification_fixture import (
+from python.qualification.unreal.qualification_fixture import (
     Variant,
     materialize,
 )
-from unreal_qualification_checks.unreal_source_evidence import (
+from unreal_qualification_checks.source_evidence import (
     qualify_source_target,
     source_pipeline,
     verify_source_plan,
 )
-from unreal_qualification_checks.unreal_native_fixtures import qualification_paths
-from unreal_qualification_checks.unreal_source_evidence import source_identity
+from unreal_qualification_checks.native_fixtures import qualification_paths
+from unreal_qualification_checks.source_evidence import source_identity
 
 
 HARBOR_SOURCE_CASES = (

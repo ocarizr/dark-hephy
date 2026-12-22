@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 
-from release_version import VERSION_HEADER, declared_version, numbers, version_at
+from classify_version import VERSION_HEADER, declared_version, numbers, version_at
 
 
 CATEGORIES = {"Added", "Changed", "Fixed", "Deprecated", "Removed", "Security"}

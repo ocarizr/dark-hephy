@@ -3,7 +3,7 @@
 from pathlib import Path
 import subprocess
 import pytest
-from unreal_package_evidence import (
+from python.qualification.unreal.package_evidence import (
     REQUESTED,
     SECOND,
     SHARED,
@@ -11,17 +11,17 @@ from unreal_package_evidence import (
     invoke,
     write_json,
 )
-from unreal_qualification_fixture import (
+from python.qualification.unreal.qualification_fixture import (
     Variant,
     generate_maps,
     materialize,
 )
-from unreal_qualification_checks.unreal_native_fixtures import (
+from unreal_qualification_checks.native_fixtures import (
     qualification_paths,
     read_json,
     run_cli,
 )
-from unreal_qualification_checks.unreal_source_evidence import (
+from unreal_qualification_checks.source_evidence import (
     VERSION_KEYS,
     digest,
 )

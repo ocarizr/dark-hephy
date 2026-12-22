@@ -6,7 +6,7 @@ Use one chat, one branch and one pull request per task. Fetch the latest `origin
 
 Start behavior changes with a failing test. Follow the [native development guide](docs/native-development.md) for the native C++ MSTest suites, the Release build and the current pytest suite under `python/`.
 
-Changes to product code, native build inputs, runtime helpers, or release metadata require a new version. Documentation, examples, tests, fixtures, and the development and CI paths exempted in [the release policy](python/release/release_version.py) can use the current version. Paths outside those exemptions require a release. The required **Release version** check runs for every PR. A PR that elects to bump the version must meet the same version and changelog requirements as a required bump.
+Changes to product code, native build inputs, runtime helpers, or release metadata require a new version. Documentation, examples, tests, fixtures, and the development and CI paths exempted in [the release policy](python/release/classify_version.py) can use the current version. Paths outside those exemptions require a release. The required **Release version** check runs for every PR. A PR that elects to bump the version must meet the same version and changelog requirements as a required bump.
 
 Set `DARKHEPHY_VERSION` in `src/models/public/version.hpp` to a unique numeric `X.Y.Z` greater than the version on the latest main. Each component is an ASCII decimal integer with no leading zeroes except zero itself. The historical development baseline `0.1.0-dev` has one permitted release successor, `0.1.0`. When another PR lands first, update your branch from main and rerun the required checks.
 
@@ -24,7 +24,7 @@ Add a new section to the root [changelog](CHANGELOG.md) for every version bump. 
 
 For a milestone, use its version section to summarize the complete user-facing change and supported scope, including material limitations. The published notes for that milestone use this section alone. Preserve the intermediate entries.
 
-After fetching main and committing your changes, run `python python/release/release_version.py origin/main HEAD`. It prints the new version for a release and prints nothing when the changes can keep the existing version. For a release, also run `python python/release/changelog.py check --base origin/main` and `python python/release/changelog.py notes HEAD vX.Y.Z` with the new tag name. The reviewer must compare the entry with the PR diff and verify its accuracy, including breaking changes and migration steps.
+After fetching main and committing your changes, run `python python/release/classify_version.py origin/main HEAD`. It prints the new version for a release and prints nothing when the changes can keep the existing version. For a release, also run `python python/release/changelog.py check --base origin/main` and `python python/release/changelog.py notes HEAD vX.Y.Z` with the new tag name. The reviewer must compare the entry with the PR diff and verify its accuracy, including breaking changes and migration steps.
 
 ## Release delivery and recovery
 

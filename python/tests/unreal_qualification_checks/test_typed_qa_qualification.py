@@ -18,12 +18,12 @@ from qualification_support.qualification_prerequisites import (
     require_path,
     require_request,
 )
-from unreal_qualification_checks.unreal_launcher_builds import UE59
-from unreal_qualification_checks.unreal_source_evidence import digest
-from unreal_qualification_checks.unreal_native_fixtures import read_json
-from unreal_qualification_checks.unreal_strict_evidence import verify_ue59_tools
+from unreal_qualification_checks.launcher_builds import UE59
+from unreal_qualification_checks.source_evidence import digest
+from unreal_qualification_checks.native_fixtures import read_json
+from unreal_qualification_checks.strict_evidence import verify_ue59_tools
 from qualification_support.qualification_publication_evidence import source_digests
-from unreal_package_evidence import (
+from python.qualification.unreal.package_evidence import (
     REQUESTED,
     SECOND,
     SHARED,
