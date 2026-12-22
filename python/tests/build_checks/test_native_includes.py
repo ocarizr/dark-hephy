@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -101,6 +102,14 @@ def prepare(checkout, *, host="linux", configuration="Debug", error=None):
             "-t:PrepareNativeIncludes",
         ],
         cwd=checkout,
+        env={
+            **os.environ,
+            # The standard Windows worker cannot write to the runner's profile.
+            "DOTNET_CLI_HOME": str(checkout / ".dotnet-cli"),
+            "DOTNET_NOLOGO": "1",
+            "DOTNET_ADD_GLOBAL_TOOLS_TO_PATH": "0",
+            "DOTNET_GENERATE_ASPNET_CERTIFICATE": "0",
+        },
         capture_output=True,
         text=True,
         timeout=60,
