@@ -29,12 +29,14 @@ Target 0.7.0. The [engineering constitution](engineering-constitution.md) sets t
 | ADP-06 [UGS](milestone-7-adp06-ugs.md) | Distribution owner | Separate archive, application publication, config and reuse from Unreal through ports. Revisit historical selection and rollback evidence, and flag changed delivery paths. |
 | QA-01 Smoke correctness | QA and Unreal owners | Exercise completed passing nonzero results and rejection of zero, absent, malformed, incomplete or failed results, including process exit zero. |
 | [QA-02 Synthetic substitution](milestone-7-qa02-conformance.md) | QA and Engine contract owners | Exercise the same workflow body by replacing only its engine resource. Prove positive and negative conformance in a test build with no Unreal linkage. |
-| QA-03 Natvis and quality remediation | QA and Engineering owners | Verify representative debugger summaries and expansions, resolve baseline findings and exceptions, and obtain clean required checks and domain review. |
+| [QA-03 Natvis and quality remediation](milestone-7-qa03-quality.md) | QA and Engineering owners | Verify representative debugger summaries and expansions, resolve baseline findings and exceptions, and obtain clean required checks and domain review. |
 | DIST-02 Qualification, audit and 0.7.0 | Release maintainer | Complete every scorecard row, audit the candidate and prepare the milestone release through the contribution and release policy. Record blockers if any gate cannot close. |
 
 ## Acceptance scorecard
 
 All rows start **pending** for 0.7.0. Record green only after the owner and reviewer link reproducible evidence for the release candidate. Log the candidate SHA, commands and fixtures, host/tool versions, expected and observed results, limitations and reviewer. Use immutable CI artifacts, reports or retained live receipts where available. A red or blocked required row prevents milestone sign-off.
+
+QA-03 records zero local debt and exceptions, representative compact and expanded views in Visual Studio, and the Windows verification results. Required hosted checks and domain review remain open for Phase E sign-off. The release-candidate and live qualification rows remain pending for DIST-02. [QA-03 evidence](milestone-7-qa03-quality.md)
 
 | Gate | 0.6.0 baseline or gap | Green requires | Evidence owner |
 | --- | --- | --- | --- |

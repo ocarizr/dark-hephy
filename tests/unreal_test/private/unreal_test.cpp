@@ -2,9 +2,9 @@
 #include "darkhephy/platform_contracts/legacy/paths.hpp"
 #include "src/unreal/private/unreal_detail.hpp"
 #include <CppUnitTest.h>
-#include <Windows.h>
 #include <algorithm>
 #include <cstdlib>
+#include <darkhephy/platform_contracts/files.hpp>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -50,6 +50,77 @@ const char *required_environment(const char *name)
     const auto *value = std::getenv(name);
     Assert::IsTrue(value && *value, dh::from_utf8(std::string("Blocked: Set ") + name).c_str());
     return value;
+}
+
+void verify_perforce_publication_revisions(const std::filesystem::path &root,
+                                           const std::filesystem::path &publisher_root,
+                                           const std::filesystem::path &filename, const std::string &depot,
+                                           const dh::artifacts::ZipExport &first,
+                                           const dh::artifacts::ArchiveVersion &initial)
+{
+    using namespace dh;
+    namespace fs = std::filesystem;
+    const auto next = export_perforce_fixture(root / "next", filename, "second studio build");
+    const auto conflict = export_perforce_fixture(root / "rebuild", filename,
+                                                  "same inputs, different reproducible-build bytes");
+    auto newer = initial;
+    newer.code_change = 11;
+    newer.inputs_sha256 = artifacts::sha256("next inputs");
+    Assert::ExpectException<std::invalid_argument>(
+        [&] { source_control::publish_archive(depot + "-outside.zip", first, initial, root / "denied"); });
+
+    try
+    {
+        const auto posted = source_control::publish_archive(depot, first, initial, root / "posted");
+        Assert::IsTrue(posted.find("\"revision\":1") != posted.npos);
+        const auto recovered = root / "failed-attempt/first/exports" / filename;
+        const auto expected_first = fs::exists(recovered) ? artifacts::measure(recovered) : first.archive;
+        Assert::IsTrue(posted.find(expected_first.sha256) != posted.npos);
+        std::error_code lock_error;
+        auto lock =
+            platform::ExclusiveFileLock::try_open(publisher_root / ".darkhephy-publisher.lock", lock_error);
+        Assert::IsTrue(lock != nullptr);
+        bool refused_busy_client = false;
+        try
+        {
+            source_control::publish_archive(depot, conflict, initial, root / "contender");
+        }
+        catch (const std::runtime_error &error)
+        {
+            refused_busy_client =
+                std::string_view(error.what()).find("already in use") != std::string_view::npos;
+        }
+
+        lock.reset();
+        Assert::IsTrue(refused_busy_client);
+        auto reuse_version = initial;
+        if (reuse_version.project_change)
+        {
+            ++*reuse_version.project_change;
+        }
+        else
+        {
+            ++reuse_version.code_change;
+        }
+
+        const auto replay = source_control::publish_archive(depot, conflict, reuse_version, root / "replay");
+        Assert::IsTrue(replay.find("\"reused\":true") != replay.npos);
+        Assert::IsTrue(replay.find(expected_first.sha256) != replay.npos);
+        auto changed = initial;
+        changed.inputs_sha256 = newer.inputs_sha256;
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { source_control::publish_archive(depot, conflict, changed, root / "conflict"); });
+        const auto updated = source_control::publish_archive(depot, next, newer, root / "updated");
+        Assert::IsTrue(updated.find("\"revision\":2") != updated.npos);
+        Assert::IsTrue(updated.find(next.archive.sha256) != updated.npos);
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { source_control::publish_archive(depot, first, initial, root / "stale"); });
+    }
+    catch (const std::runtime_error &error)
+    {
+        Logger::WriteMessage(error.what());
+        throw;
+    }
 }
 } // namespace
 
@@ -121,69 +192,7 @@ TEST_CLASS(UnrealTests)
             Assert::Fail(L"A valid-looking description must not authorize different depot bytes");
         }
 
-        const auto next = export_perforce_fixture(root / "next", filename, "second studio build");
-        const auto conflict = export_perforce_fixture(root / "rebuild", filename,
-                                                      "same inputs, different reproducible-build bytes");
-        auto newer = initial;
-        newer.code_change = 11;
-        newer.inputs_sha256 = artifacts::sha256("next inputs");
-        Assert::ExpectException<std::invalid_argument>([&] {
-            source_control::publish_archive(depot + "-outside.zip", first, initial, root / "denied");
-        });
-
-        try
-        {
-            const auto posted = source_control::publish_archive(depot, first, initial, root / "posted");
-            Assert::IsTrue(posted.find("\"revision\":1") != posted.npos);
-            const auto recovered = root / "failed-attempt/first/exports" / filename;
-            const auto expected_first = fs::exists(recovered) ? artifacts::measure(recovered) : first.archive;
-            Assert::IsTrue(posted.find(expected_first.sha256) != posted.npos);
-            const auto lock =
-                CreateFileW((publisher_root / ".darkhephy-publisher.lock").c_str(), GENERIC_READ, 0, nullptr,
-                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-            Assert::IsTrue(lock != INVALID_HANDLE_VALUE);
-            bool refused_busy_client = false;
-            try
-            {
-                source_control::publish_archive(depot, conflict, initial, root / "contender");
-            }
-            catch (const std::runtime_error &error)
-            {
-                refused_busy_client =
-                    std::string_view(error.what()).find("already in use") != std::string_view::npos;
-            }
-
-            CloseHandle(lock);
-            Assert::IsTrue(refused_busy_client);
-            auto reuse_version = initial;
-            if (reuse_version.project_change)
-            {
-                ++*reuse_version.project_change;
-            }
-            else
-            {
-                ++reuse_version.code_change;
-            }
-
-            const auto replay =
-                source_control::publish_archive(depot, conflict, reuse_version, root / "replay");
-            Assert::IsTrue(replay.find("\"reused\":true") != replay.npos);
-            Assert::IsTrue(replay.find(expected_first.sha256) != replay.npos);
-            auto changed = initial;
-            changed.inputs_sha256 = newer.inputs_sha256;
-            Assert::ExpectException<std::invalid_argument>(
-                [&] { source_control::publish_archive(depot, conflict, changed, root / "conflict"); });
-            const auto updated = source_control::publish_archive(depot, next, newer, root / "updated");
-            Assert::IsTrue(updated.find("\"revision\":2") != updated.npos);
-            Assert::IsTrue(updated.find(next.archive.sha256) != updated.npos);
-            Assert::ExpectException<std::invalid_argument>(
-                [&] { source_control::publish_archive(depot, first, initial, root / "stale"); });
-        }
-        catch (const std::runtime_error &error)
-        {
-            Logger::WriteMessage(error.what());
-            throw;
-        }
+        verify_perforce_publication_revisions(root, publisher_root, filename, depot, first, initial);
     }
 
     TEST_METHOD(PerforceUgsApplicationSourceUsesOnlyReviewedStudioInputs)

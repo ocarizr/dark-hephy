@@ -1,21 +1,14 @@
 #include "darkhephy/unreal/unreal_environment.hpp"
 
-#ifdef _WIN32
 #include "unreal_detail.hpp"
 #include "unreal_windows_prerequisites.hpp"
 #include <algorithm>
 #include <array>
 #include <charconv>
 #include <cstdlib>
+#include <darkhephy/platform_contracts/windows_observation.hpp>
 #include <fstream>
-#include <memory>
 #include <stdexcept>
-#include <type_traits>
-#define NOMINMAX
-#include <windows.h>
-
-#pragma comment(lib, "Advapi32.lib")
-#pragma comment(lib, "Version.lib")
 
 namespace fs = std::filesystem;
 
@@ -109,28 +102,10 @@ fs::path windows_sdk_root()
 
     constexpr auto key = L"SOFTWARE\\Microsoft\\Windows Kits\\Installed Roots";
     constexpr auto value = L"KitsRoot10";
-    constexpr auto flags = RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY;
-    DWORD bytes{};
-    const auto status = RegGetValueW(HKEY_LOCAL_MACHINE, key, value, flags, nullptr, nullptr, &bytes);
-    if (status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND)
-    {
-        return {};
-    }
-
-    if (status != ERROR_SUCCESS)
-    {
-        throw std::runtime_error(
-            "Cannot read the registered Windows SDK root. Set DARKHEPHY_WINDOWS_SDK_ROOT.");
-    }
-
-    std::vector<wchar_t> path(bytes / sizeof(wchar_t));
-    if (RegGetValueW(HKEY_LOCAL_MACHINE, key, value, flags, nullptr, path.data(), &bytes) != ERROR_SUCCESS)
-    {
-        throw std::runtime_error(
-            "Cannot read the registered Windows SDK root. Set DARKHEPHY_WINDOWS_SDK_ROOT.");
-    }
-
-    return fs::path(path.data());
+    const auto folder = platform::registry_string(
+        platform::RegistryHive::Machine, key, value, platform::RegistryString::Literal,
+        "Cannot read the registered Windows SDK root. Set DARKHEPHY_WINDOWS_SDK_ROOT.");
+    return folder ? fs::path(*folder) : fs::path{};
 }
 
 bool readable_file(const fs::path &path)
@@ -236,15 +211,10 @@ Observation selected_netfx(std::string_view version, const unreal_detail::NetFxR
 
 struct NetFxRegistryRoot
 {
-    HKEY hive;
+    platform::RegistryHive hive;
     const wchar_t *prefix;
     std::string_view location;
 };
-
-bool absent_registry_value(LSTATUS status)
-{
-    return status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND;
-}
 
 std::optional<unreal_detail::NetFxRegistration> netfx_registration(std::span<const NetFxRegistryRoot> roots,
                                                                    std::string_view version)
@@ -253,28 +223,12 @@ std::optional<unreal_detail::NetFxRegistration> netfx_registration(std::span<con
     {
         const auto key =
             std::wstring(root.prefix) + netfx_key + L"\\" + std::wstring(version.begin(), version.end());
-        const auto read = [&](void *buffer, DWORD &bytes) {
-            return RegGetValueW(root.hive, key.c_str(), L"KitsInstallationFolder",
-                                RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_SUBKEY_WOW6464KEY, nullptr, buffer,
-                                &bytes);
-        };
-        DWORD bytes{};
-        const auto status = read(nullptr, bytes);
-        if (absent_registry_value(status) || status == ERROR_UNSUPPORTED_TYPE)
+        const auto folder = platform::registry_string(
+            root.hive, key, L"KitsInstallationFolder", platform::RegistryString::Expandable,
+            "Cannot read the .NET Framework SDK registration in " + std::string(root.location));
+        if (folder && !folder->empty())
         {
-            continue;
-        }
-
-        std::vector<wchar_t> value(bytes / sizeof(wchar_t) + 1);
-        if (status != ERROR_SUCCESS || read(value.data(), bytes) != ERROR_SUCCESS)
-        {
-            throw std::runtime_error("Cannot read the .NET Framework SDK registration in " +
-                                     std::string(root.location));
-        }
-
-        if (value.front() != L'\0')
-        {
-            return unreal_detail::NetFxRegistration{value.data(), root.location};
+            return unreal_detail::NetFxRegistration{*folder, root.location};
         }
     }
 
@@ -287,39 +241,12 @@ std::vector<std::string> netfx_subkeys(std::span<const NetFxRegistryRoot> roots)
     for (const auto &root : roots)
     {
         const auto path = std::wstring(root.prefix) + netfx_key;
-        HKEY opened{};
-        const auto status = RegOpenKeyExW(root.hive, path.c_str(), 0, KEY_READ | KEY_WOW64_64KEY, &opened);
-        if (absent_registry_value(status))
+        const auto names = platform::registry_subkeys(
+            root.hive, path,
+            "Cannot enumerate .NET Framework SDK registrations in " + std::string(root.location));
+        for (const auto &name : names)
         {
-            continue;
-        }
-
-        if (status != ERROR_SUCCESS)
-        {
-            throw std::runtime_error("Cannot enumerate .NET Framework SDK registrations in " +
-                                     std::string(root.location));
-        }
-
-        const std::unique_ptr<std::remove_pointer_t<HKEY>, decltype(&RegCloseKey)> key(opened, RegCloseKey);
-        constexpr DWORD max_key_name = 255;
-        for (DWORD index = 0;; ++index)
-        {
-            std::array<wchar_t, max_key_name + 1> name{};
-            auto size = static_cast<DWORD>(name.size());
-            const auto enumerated =
-                RegEnumKeyExW(key.get(), index, name.data(), &size, nullptr, nullptr, nullptr, nullptr);
-            if (enumerated == ERROR_NO_MORE_ITEMS)
-            {
-                break;
-            }
-
-            if (enumerated != ERROR_SUCCESS)
-            {
-                throw std::runtime_error("Cannot enumerate .NET Framework SDK registrations in " +
-                                         std::string(root.location));
-            }
-
-            versions.push_back(utf8(fs::path(std::wstring_view(name.data(), size))));
+            versions.push_back(utf8(fs::path(name)));
         }
     }
 
@@ -331,13 +258,15 @@ std::vector<std::string> netfx_subkeys(std::span<const NetFxRegistryRoot> roots)
 Observation netfx_sdk_observation(UnrealSourceProbeScope scope)
 {
     const std::array machine{
-        NetFxRegistryRoot{HKEY_LOCAL_MACHINE, L"SOFTWARE\\", "HKLM 64-bit registry"},
-        NetFxRegistryRoot{HKEY_LOCAL_MACHINE, L"SOFTWARE\\Wow6432Node\\", "HKLM 32-bit registry"},
+        NetFxRegistryRoot{platform::RegistryHive::Machine, L"SOFTWARE\\", "HKLM 64-bit registry"},
+        NetFxRegistryRoot{platform::RegistryHive::Machine, L"SOFTWARE\\Wow6432Node\\",
+                          "HKLM 32-bit registry"},
     };
     const std::array worker{
-        NetFxRegistryRoot{HKEY_CURRENT_USER, L"SOFTWARE\\", "HKCU registry"},
+        NetFxRegistryRoot{platform::RegistryHive::User, L"SOFTWARE\\", "HKCU registry"},
         machine[0],
-        NetFxRegistryRoot{HKEY_CURRENT_USER, L"SOFTWARE\\Wow6432Node\\", "HKCU Wow6432Node registry"},
+        NetFxRegistryRoot{platform::RegistryHive::User, L"SOFTWARE\\Wow6432Node\\",
+                          "HKCU Wow6432Node registry"},
         machine[1],
     };
     const bool handoff = scope == UnrealSourceProbeScope::MachineHandoff;
@@ -351,24 +280,13 @@ Observation netfx_sdk_observation(UnrealSourceProbeScope scope)
 
 std::optional<Version> binary_version(const fs::path &path, VersionResource resource)
 {
-    DWORD unused{};
-    const auto size = GetFileVersionInfoSizeW(path.c_str(), &unused);
-    if (size != 0)
+    const auto version = platform::windows_binary_version(
+        path, resource == VersionResource::File ? platform::BinaryVersionResource::File
+                                                : platform::BinaryVersionResource::Product);
+    if (version)
     {
-        std::vector<char> buffer(size);
-        if (GetFileVersionInfoW(path.c_str(), 0, size, buffer.data()))
-        {
-            void *data{};
-            UINT length{};
-            if (VerQueryValueW(buffer.data(), L"\\", &data, &length) && length >= sizeof(VS_FIXEDFILEINFO))
-            {
-                const auto *info = static_cast<const VS_FIXEDFILEINFO *>(data);
-                const auto product = resource == VersionResource::Product;
-                const auto high = product ? info->dwProductVersionMS : info->dwFileVersionMS;
-                const auto low = product ? info->dwProductVersionLS : info->dwFileVersionLS;
-                return Version{HIWORD(high), LOWORD(high), HIWORD(low), LOWORD(low)};
-            }
-        }
+        const auto &[major, minor, patch, revision] = *version;
+        return Version{major, minor, patch, revision};
     }
 
     return std::nullopt;
@@ -389,20 +307,18 @@ Observation visual_cpp_runtime(const fs::path &binaries)
                 "App-local VC++ runtime files at " + utf8(binaries)};
     }
 
-    std::array<wchar_t, MAX_PATH> system{};
-    const auto count = GetSystemDirectoryW(system.data(), static_cast<UINT>(system.size()));
-    if (count == 0 || count >= system.size())
+    const auto directory = platform::windows_system_directory();
+    if (!directory)
     {
         return {ObservationState::undetectable,
                 {},
                 "Cannot locate the x64 Windows system directory. Verify the VC++ v14 x64 Redistributable."};
     }
 
-    const fs::path directory(system.data());
-    if (complete(directory))
+    if (complete(*directory))
     {
-        return {ObservationState::present, binary_version(directory / runtime_files.front()),
-                "VC++ runtime files at " + utf8(directory)};
+        return {ObservationState::present, binary_version(*directory / runtime_files.front()),
+                "VC++ runtime files at " + utf8(*directory)};
     }
 
     return {ObservationState::missing, {}, "Install the VC++ v14 x64 Redistributable for the editor."};
@@ -472,22 +388,17 @@ environment::Observation unreal_detail::inspect_netfx_sdk(const fs::path &auto_s
 
 UnrealEnvironmentPlatform current_unreal_environment_platform()
 {
-    USHORT process{}, native{};
-    if (IsWow64Process2(GetCurrentProcess(), &process, &native))
+    switch (platform::windows_host())
     {
-        if (native == IMAGE_FILE_MACHINE_ARM64)
-        {
-            return UnrealEnvironmentPlatform::WindowsArm64;
-        }
-
-        if (native == IMAGE_FILE_MACHINE_AMD64 && process == IMAGE_FILE_MACHINE_UNKNOWN)
-        {
-            return UnrealEnvironmentPlatform::Win64;
-        }
+    case platform::WindowsHost::X64:
+        return UnrealEnvironmentPlatform::Win64;
+    case platform::WindowsHost::Arm64:
+        return UnrealEnvironmentPlatform::WindowsArm64;
+    case platform::WindowsHost::Unknown:
+        return UnrealEnvironmentPlatform::Unknown;
     }
 
     return UnrealEnvironmentPlatform::Unknown;
 }
 
 } // namespace dh
-#endif

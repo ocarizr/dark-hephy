@@ -2,6 +2,7 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <darkhephy/models/legacy/host_target.hpp>
 #include <darkhephy/platform_contracts/effects.hpp>
 #include <darkhephy/platform_contracts/files.hpp>
 #include <darkhephy/platform_contracts/process.hpp>
@@ -9,6 +10,18 @@
 #include <stdexcept>
 #include <sys/file.h>
 #include <unistd.h>
+
+namespace dh
+{
+HostTarget current_host_target() noexcept
+{
+#ifdef __APPLE__
+    return HostTarget::MacOS;
+#else
+    return HostTarget::Linux;
+#endif
+}
+} // namespace dh
 
 namespace fs = std::filesystem;
 
@@ -179,6 +192,22 @@ PathKind inspect_path(const fs::path &path)
 bool is_share_root(const fs::path &)
 {
     return false;
+}
+
+bool host_path_less(const fs::path &left, const fs::path &right)
+{
+    return left < right;
+}
+
+void with_session_lock(std::wstring_view, const std::function<void()> &, const std::function<void()> &,
+                       std::string_view open_error, std::string_view)
+{
+    throw std::runtime_error(std::string(open_error));
+}
+
+fs::path system_command_interpreter()
+{
+    return "/bin/sh";
 }
 
 bool same_path_component(const fs::path &left, const fs::path &right)

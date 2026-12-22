@@ -17,12 +17,13 @@ from python.engineering.engineering_metrics import (
     tree_root,
     walk,
 )
-from python.engineering.engineering_policy import (
-    Finding,
-    NATIVE_SYMBOLS,
-    Rule,
-    SYSTEM_HEADERS,
+from python.engineering.engineering_native import (
+    allows_native_effects,
+    native_symbols,
+    platform_include,
+    windows_native_units,
 )
+from python.engineering.engineering_policy import Finding, Rule
 
 
 MATRIX = Path(__file__).with_name("engineering_matrix.json")
@@ -33,21 +34,6 @@ PLATFORM = "platform_services"
 CONTRACT_PROJECTS = (
     "platform_contracts engine_contracts source_evidence models artifacts"
 ).split()
-CORE = set(
-    """
-    models syntax language workflow execution application cli engine_contracts
-    platform_contracts environment provisioning artifacts build_specification
-    source_evidence content_policy
-""".split()
-)
-PROVIDER_NAMES = set(
-    """
-    UnrealTools UnrealProcessContext UnrealBuildDistribution UnrealTargetDiscovery
-    UnrealDiscoveredTarget UnrealEngineLifecycle UnrealSourcePreparation UnrealAdapter
-    GitAdapter PerforceAdapter UgsAdapter HttpAdapter DirectoryAdapter WindowsPlatform
-    PosixPlatform
-""".split()
-)
 SHARED_PROJECTIONS = {
     "@(WindowsSource->WithMetadataValue('Owner', '$(MSBuildProjectName)'))",
     "@(NativeHeader->WithMetadataValue('Owner', '$(MSBuildProjectName)'))",
@@ -60,17 +46,7 @@ XML_SUFFIXES = {".vcxproj", ".proj", ".props", ".targets"}
 class Surface:
     owner: str
     visibility: str
-
-
-def allows_native_effects(path, surface):
-    native = {"directory", "http", "test:directory", PLATFORM, f"test:{PLATFORM}"}
-    return (
-        surface.visibility == PRIVATE
-        and surface.owner in native
-        and (surface.owner.endswith(PLATFORM) or path.endswith("_windows.cpp"))
-        or path
-        == "src/platform_contracts/public/darkhephy/platform_contracts/windows_files.hpp"
-    )
+    contract_implementation: bool = False
 
 
 @dataclass(frozen=True)
@@ -99,14 +75,8 @@ def source_surface(path, policy):
         )
 
     parts = PurePosixPath(path).parts
-    if len(parts) >= 3 and parts[0] == "src" and parts[1] in policy["dependencies"]:
-        owner = parts[1]
-        public = parts[2:5] == ("public", "darkhephy", owner)
-        visibility = PRIVATE
-        if public:
-            visibility = CONTRACT if parts[5:6] == ("contracts",) else PUBLIC
-
-        return Surface(owner, visibility)
+    if parts[0] == "src":
+        return native_source_surface(parts, policy)
 
     if parts[0] == "tests":
         return test_surface(path, parts, policy)
@@ -114,10 +84,30 @@ def source_surface(path, policy):
     return None
 
 
+def native_source_surface(parts, policy):
+    if len(parts) < 3:
+        return None
+
+    project = parts[1]
+    if project.endswith("_contracts") and parts[2] == PRIVATE:
+        domain = project.removesuffix("_contracts")
+        if domain in policy["dependencies"]:
+            return Surface(domain, PRIVATE, contract_implementation=True)
+
+    owner = policy["legacy_projects"].get(project, project)
+    if owner not in policy["dependencies"]:
+        return None
+
+    if parts[2:5] != (PUBLIC, "darkhephy", project):
+        return Surface(owner, PRIVATE)
+
+    return Surface(owner, CONTRACT if parts[5:6] == ("contracts",) else PUBLIC)
+
+
 def test_surface(path, parts, policy):
     stem = PurePosixPath(path).stem
     subject = policy["test_subjects"].get(stem)
-    subject = subject or (parts[1] if len(parts) >= 3 else "")
+    subject = subject or policy["test_subjects"].get(parts[1], parts[1])
     if path == "tests/artifacts_test/private/artifact_fixture.hpp":
         return Surface("test:artifacts", PUBLIC)
 
@@ -147,13 +137,16 @@ def project_surface(path, policy):
         return Surface(owner, visibility)
 
     if stem.endswith("_contracts") and stem[:-10] in policy["dependencies"]:
-        return Surface(stem[:-10], CONTRACT)
+        return Surface(stem[:-10], CONTRACT, contract_implementation=True)
 
     return None
 
 
 def allowed(source, target, policy):
     owner = source.owner.removeprefix("test:")
+    if source.contract_implementation and target.visibility != CONTRACT:
+        return False
+
     if target.owner in {source.owner, owner}:
         return True
 
@@ -216,13 +209,6 @@ def include_access(path, line, target_path, surface, target, policy):
         )
 
 
-def platform_include(name):
-    value = name.lower()
-    return value in SYSTEM_HEADERS or value.startswith(
-        ("sys/", "mach/", "linux/", "winsock", "winrt/")
-    )
-
-
 def include_nodes(root):
     for node in walk(root):
         if node.type == "preproc_include":
@@ -230,7 +216,7 @@ def include_nodes(root):
             yield node.start_point.row + 1, operand.text.decode() if operand else ""
 
 
-def includes(path, root, surface, surfaces, policy):
+def includes(path, root, surface, surfaces, policy, native_units):
     for line, literal in include_nodes(root):
         if not literal.startswith(('"', "<")):
             yield Finding(
@@ -252,7 +238,9 @@ def includes(path, root, surface, surfaces, policy):
                 detail="include through its exported path",
             )
 
-        if platform_include(name) and not allows_native_effects(path, surface):
+        if platform_include(name) and not allows_native_effects(
+            path, surface, native_units
+        ):
             yield Finding(
                 Rule.OS,
                 path,
@@ -271,51 +259,17 @@ def includes(path, root, surface, surfaces, policy):
             continue
 
         target = surfaces[target_path]
+        if target_path in native_units and path not in native_units:
+            yield Finding(
+                Rule.OS,
+                path,
+                line,
+                target_path,
+                detail="native backend headers stay within the backend",
+            )
+
         yield from include_access(path, line, target_path, surface, target, policy)
         yield Edge(path, line, surface.owner, target.owner, target_path)
-
-
-def native_symbols(path, root, surface):
-    for node in walk(root):
-        if node.type not in {
-            "identifier",
-            "type_identifier",
-            "namespace_identifier",
-            "field_identifier",
-            "preproc_arg",
-        }:
-            continue
-
-        text = node.text.decode()
-        if node.type == "preproc_arg" and (
-            not node.parent or node.parent.type != "preproc_def"
-        ):
-            continue
-
-        for name in set(re.findall(r"\b\w+\b", text)):
-            line = node.start_point.row + 1
-            if name in NATIVE_SYMBOLS and not allows_native_effects(path, surface):
-                yield Finding(
-                    Rule.OS,
-                    path,
-                    line,
-                    name,
-                    detail="use an injected portable platform contract",
-                )
-
-            if surface.owner in CORE and (
-                name in PROVIDER_NAMES
-                or name in {"perforce", "source_control", "unreal", "ugs"}
-                and node.type == "namespace_identifier"
-                and (name, surface.owner) != ("source_control", "source_evidence")
-            ):
-                yield Finding(
-                    Rule.PROVIDER,
-                    path,
-                    line,
-                    name,
-                    detail="use the provider's owning port",
-                )
 
 
 def xml_items(source):
@@ -547,11 +501,6 @@ def architecture(files, policy):
     project_edges = []
     physical_project_edges = []
     sources, projects = owned_files(files, policy, findings)
-    for path, surface in sources.items():
-        root = tree_root(CPP, cpp_source(files[path]))
-        collect(includes(path, root, surface, sources, policy), findings, include_edges)
-        findings.extend(native_symbols(path, root, surface))
-
     declarations = defaultdict(list)
     for path, source in files.items():
         if PurePosixPath(path).suffix not in XML_SUFFIXES:
@@ -566,6 +515,16 @@ def architecture(files, policy):
             declarations[owner].append(item)
 
         findings.extend(project_visibility(path, source, projects.get(path)))
+
+    native_units = windows_native_units(declarations, sources, policy)
+    for path, surface in sources.items():
+        root = tree_root(CPP, cpp_source(files[path]))
+        collect(
+            includes(path, root, surface, sources, policy, native_units),
+            findings,
+            include_edges,
+        )
+        findings.extend(native_symbols(path, root, surface, native_units))
 
     for path, items in declarations.items():
         references = [

@@ -44,6 +44,12 @@ struct ProcessRequest
 // Encodes one argument for the Windows CRT command-line parser.
 std::wstring quote_windows_argument(std::wstring_view value);
 int run_process(const ProcessRequest &request);
+
+// Keep ownership for the duration of the supplied work. A checkpoint may cancel a wait.
+void with_session_lock(std::wstring_view name, const std::function<void()> &checkpoint,
+                       const std::function<void()> &work, std::string_view open_error,
+                       std::string_view acquire_error);
+std::filesystem::path system_command_interpreter();
 std::optional<std::string> environment_value(std::string_view name);
 
 // Read the CRT byte representation used by existing operator profile paths.

@@ -241,8 +241,8 @@ EnvironmentInspection inspect_workflow_environment(const WorkflowOptions &o, con
             component ? DependencyScope::Machine : DependencyScope::Checkout, component};
     };
     auto evidence =
-        environment::inspect_readiness(environment_recipes(file), selected.recipe, worker_dependency_root(),
-                                       preview, resolve_engine, observe);
+        environment::inspect_readiness(application::workflow_environment_recipes(file), selected.recipe,
+                                       worker_dependency_root(), preview, resolve_engine, observe);
     return {
         std::move(evidence.requirements), std::move(evidence.unresolved_recipe), {}, evidence.recipe_version};
 }

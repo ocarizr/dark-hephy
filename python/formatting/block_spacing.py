@@ -45,32 +45,37 @@ def cpp_spacing(data: bytes) -> Iterator[tuple[int, bool]]:
     while pending:
         node = pending.pop()
         pending.extend(reversed(node.named_children))
-        continuations = (
-            child
-            for child in node.children
-            if child.type in {CppNode.ELSE, CppNode.CATCH}
-            or (node.type == CppNode.DO and child.type == CppNode.DO_WHILE_TAIL)
-        )
-        for branch in continuations:
+        for branch in continuations(node):
             row = branch.start_point.row
             if row and not lines[row - 1].strip():
                 yield row, True
 
-        if node.type not in CONTROL_STATEMENTS:
-            continue
+        if node.type in CONTROL_STATEMENTS:
+            yield from control_gap(node, lines)
 
-        end = node.end_point.row
-        following = node.next_named_sibling
-        while following and following.type == CppNode.COMMENT:
-            following = following.next_named_sibling
 
-        if following and following.type not in {
-            CppNode.ELSE_DIRECTIVE,
-            CppNode.ELIF_DIRECTIVE,
-        }:
-            start = following.start_point.row
-            if start > end and all(line.strip() for line in lines[end + 1 : start]):
-                yield start, False
+def continuations(node):
+    return (
+        child
+        for child in node.children
+        if child.type in {CppNode.ELSE, CppNode.CATCH}
+        or (node.type == CppNode.DO and child.type == CppNode.DO_WHILE_TAIL)
+    )
+
+
+def control_gap(node, lines):
+    end = node.end_point.row
+    following = node.next_named_sibling
+    while following and following.type == CppNode.COMMENT:
+        following = following.next_named_sibling
+
+    if following and following.type not in {
+        CppNode.ELSE_DIRECTIVE,
+        CppNode.ELIF_DIRECTIVE,
+    }:
+        start = following.start_point.row
+        if start > end and all(line.strip() for line in lines[end + 1 : start]):
+            yield start, False
 
 
 def main():

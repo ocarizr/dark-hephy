@@ -87,24 +87,23 @@ def needs_gap(lines: list[str], end: int, start: int) -> bool:
     return not any(not line.strip() for line in lines[end : start - 1])
 
 
+def statement_pairs(tree):
+    for node in ast.walk(tree):
+        for _, suite in ast.iter_fields(node):
+            if isinstance(suite, list) and suite and isinstance(suite[0], ast.stmt):
+                yield from zip(suite, suite[1:])
+
+
 def python_gaps(source: str) -> set[int]:
     lines = source.split("\n")
     gaps = set()
-    for node in ast.walk(ast.parse(source)):
-        for _, suite in ast.iter_fields(node):
-            if isinstance(suite, list) and suite and isinstance(suite[0], ast.stmt):
-                for statement, following in zip(suite, suite[1:]):
-                    start = min(
-                        (
-                            item.lineno
-                            for item in getattr(following, "decorator_list", [])
-                        ),
-                        default=following.lineno,
-                    )
-                    if isinstance(statement, PYTHON_CONTROLS) and needs_gap(
-                        lines, statement.end_lineno, start
-                    ):
-                        gaps.add(start)
+    for statement, following in statement_pairs(ast.parse(source)):
+        decorators = getattr(following, "decorator_list", [])
+        start = min((item.lineno for item in decorators), default=following.lineno)
+        if isinstance(statement, PYTHON_CONTROLS) and needs_gap(
+            lines, statement.end_lineno, start
+        ):
+            gaps.add(start)
 
     return gaps
 
@@ -298,6 +297,65 @@ def script_diagnostics(script: Script) -> Iterator[tuple[int, str]]:
         yield script.first_line + line - 1, message
 
 
+def cpp_diagnostics(path):
+    diagnostics = []
+    result = run_tool("clang-format", "--dry-run", "--Werror", str(path))
+    if result.returncode:
+        diagnostics.append((1, result.stderr.strip()))
+
+    diagnostics.extend(
+        (line + 1, BRANCH_SPACING if attached else BLOCK_SPACING)
+        for line, attached in sorted(cpp_spacing(path.read_bytes()))
+    )
+
+    return diagnostics
+
+
+def python_diagnostics(path):
+    diagnostics = []
+    result = run_tool("ruff", "format", "--check", str(path))
+    if result.returncode:
+        diagnostics.append((1, (result.stderr or result.stdout).strip()))
+
+    source = path.read_text(encoding="utf-8")
+    diagnostics.extend((line, BLOCK_SPACING) for line in sorted(python_gaps(source)))
+    diagnostics.extend((line, BRANCH_SPACING) for line in python_branch_gaps(source))
+
+    return diagnostics
+
+
+def standalone_script_diagnostics(path):
+    source = path.read_text(encoding="utf-8")
+    shell = Shell.POWERSHELL if path.suffix in {".ps1", ".psm1"} else Shell.BASH
+    if path.suffix == ".sh" and re.match(r"^#![^\n]*[ /]sh(?:[ \t]|\n|$)", source):
+        shell = Shell.SH
+
+    return list(script_diagnostics(Script(shell, 1, source)))
+
+
+def path_diagnostics(path):
+    if path.suffix in CPP_SUFFIXES:
+        return cpp_diagnostics(path)
+
+    if path.suffix == ".py":
+        return python_diagnostics(path)
+
+    if path.parent == ROOT / ".github/workflows" and path.suffix in {".yml", ".yaml"}:
+        return [
+            diagnostic
+            for script in workflow_scripts(path.read_text(encoding="utf-8"))
+            for diagnostic in script_diagnostics(script)
+        ]
+
+    if path.suffix in {".sh", ".bash", ".ps1", ".psm1"}:
+        return standalone_script_diagnostics(path)
+
+    if path.suffix in {".bat", ".cmd"}:
+        return [(1, "enable batch validation when introducing batch source")]
+
+    return []
+
+
 def main() -> int:
     paths = (
         subprocess.check_output(
@@ -314,50 +372,7 @@ def main() -> int:
             continue
 
         try:
-            diagnostics = []
-            if path.suffix in CPP_SUFFIXES:
-                result = run_tool("clang-format", "--dry-run", "--Werror", str(path))
-                if result.returncode:
-                    diagnostics.append((1, result.stderr.strip()))
-
-                diagnostics.extend(
-                    (line + 1, BRANCH_SPACING if attached else BLOCK_SPACING)
-                    for line, attached in sorted(cpp_spacing(path.read_bytes()))
-                )
-            elif path.suffix == ".py":
-                result = run_tool("ruff", "format", "--check", str(path))
-                if result.returncode:
-                    diagnostics.append((1, (result.stderr or result.stdout).strip()))
-
-                source = path.read_text(encoding="utf-8")
-                diagnostics.extend(
-                    (line, BLOCK_SPACING) for line in sorted(python_gaps(source))
-                )
-                diagnostics.extend(
-                    (line, BRANCH_SPACING) for line in python_branch_gaps(source)
-                )
-            elif path.parent == ROOT / ".github/workflows" and path.suffix in {
-                ".yml",
-                ".yaml",
-            }:
-                for script in workflow_scripts(path.read_text(encoding="utf-8")):
-                    diagnostics.extend(script_diagnostics(script))
-            elif path.suffix in {".sh", ".bash", ".ps1", ".psm1"}:
-                source = path.read_text(encoding="utf-8")
-                shell = (
-                    Shell.POWERSHELL if path.suffix in {".ps1", ".psm1"} else Shell.BASH
-                )
-                if path.suffix == ".sh" and re.match(
-                    r"^#![^\n]*[ /]sh(?:[ \t]|\n|$)", source
-                ):
-                    shell = Shell.SH
-
-                diagnostics.extend(script_diagnostics(Script(shell, 1, source)))
-            elif path.suffix in {".bat", ".cmd"}:
-                diagnostics.append(
-                    (1, "enable batch validation when introducing batch source")
-                )
-
+            diagnostics = path_diagnostics(path)
             for line, message in diagnostics:
                 print(f"{relative}:{line}: {message}")
                 failed = True

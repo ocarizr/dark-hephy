@@ -1,4 +1,5 @@
 #include "darkhephy/platform_contracts/publication_paths.hpp"
+#include <darkhephy/models/legacy/host_target.hpp>
 #ifdef _WIN32
 #include "windows_handle.hpp"
 #include <atomic>
@@ -7,10 +8,19 @@
 #include <darkhephy/platform_contracts/files.hpp>
 #include <darkhephy/platform_contracts/paths.hpp>
 #include <darkhephy/platform_contracts/process.hpp>
+#include <darkhephy/platform_contracts/windows_observation.hpp>
 #include <fcntl.h>
 #include <fstream>
 #include <io.h>
 #include <stdexcept>
+
+namespace dh
+{
+HostTarget current_host_target() noexcept
+{
+    return HostTarget::Windows;
+}
+} // namespace dh
 
 namespace fs = std::filesystem;
 
@@ -235,6 +245,48 @@ bool is_share_root(const fs::path &path)
     const auto name = path.root_name().generic_wstring();
     const auto relative = path.relative_path();
     return name.starts_with(L"//") && relative == relative.filename();
+}
+
+bool host_path_less(const fs::path &left, const fs::path &right)
+{
+    return CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_LESS_THAN;
+}
+
+void with_session_lock(std::wstring_view name, const std::function<void()> &checkpoint,
+                       const std::function<void()> &work, std::string_view open_error,
+                       std::string_view acquire_error)
+{
+    const auto mutex = windows::own_handle(CreateMutexW(nullptr, FALSE, std::wstring(name).c_str()));
+    if (!mutex)
+    {
+        throw std::runtime_error(std::string(open_error));
+    }
+
+    DWORD result;
+    do
+    {
+        checkpoint();
+        result = WaitForSingleObject(mutex.get(), 250);
+    } while (result == WAIT_TIMEOUT);
+
+    if (result != WAIT_OBJECT_0 && result != WAIT_ABANDONED)
+    {
+        throw std::runtime_error(std::string(acquire_error));
+    }
+
+    const std::unique_ptr<void, decltype(&ReleaseMutex)> ownership(mutex.get(), ReleaseMutex);
+    work();
+}
+
+fs::path system_command_interpreter()
+{
+    const auto directory = windows_system_directory();
+    if (!directory)
+    {
+        throw std::runtime_error("Could not locate the Windows system command interpreter");
+    }
+
+    return *directory / "cmd.exe";
 }
 
 bool same_path_component(const fs::path &left, const fs::path &right)

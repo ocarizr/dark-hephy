@@ -1,4 +1,4 @@
-#define NOMINMAX
+#include "provisioning_fixture_process.hpp"
 #include "provisioning_managed_support.hpp"
 #include <algorithm>
 #include <array>
@@ -8,77 +8,9 @@
 #include <future>
 #include <thread>
 #include <utility>
-#include <windows.h>
 
 namespace tests
 {
-fs::path fixture_binary(const fs::path &filename)
-{
-    static int module_anchor;
-    HMODULE module{};
-    Assert::IsTrue(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-                                          GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                                      reinterpret_cast<LPCWSTR>(&module_anchor), &module) != 0);
-    wchar_t path[MAX_PATH]{};
-    const auto size = GetModuleFileNameW(module, path, MAX_PATH);
-    Assert::IsTrue(size > 0 && size < MAX_PATH);
-    return fs::path(path).parent_path() / filename;
-}
-
-void require_standard_installer_worker()
-{
-    HANDLE token{};
-    Assert::IsTrue(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token) != 0);
-    TOKEN_ELEVATION elevation{};
-    DWORD size{};
-    const auto queried = GetTokenInformation(token, TokenElevation, &elevation, sizeof elevation, &size);
-    CloseHandle(token);
-    Assert::IsTrue(queried != 0);
-    if (elevation.TokenIsElevated)
-    {
-        if (_wgetenv(L"DARKHEPHY_QUALIFY_INSTALLER"))
-        {
-            Assert::Fail(L"Blocked: installer execution fixture requires a non-elevated Windows worker.");
-        }
-
-        Assert::Fail(L"[DarkHephy qualification skipped] installer execution fixture requires a non-elevated "
-                     L"Windows worker.");
-    }
-}
-
-namespace
-{
-struct Child
-{
-    PROCESS_INFORMATION process{};
-
-    Child(const fs::path &program, std::wstring command)
-    {
-        STARTUPINFOW startup{};
-        startup.cb = sizeof startup;
-        Assert::IsTrue(CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, FALSE,
-                                      CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process) != 0);
-    }
-
-    DWORD status() const
-    {
-        Assert::AreEqual(static_cast<DWORD>(WAIT_OBJECT_0), WaitForSingleObject(process.hProcess, 12'000));
-        DWORD code{};
-        Assert::IsTrue(GetExitCodeProcess(process.hProcess, &code) != 0);
-        return code;
-    }
-
-    ~Child()
-    {
-        TerminateProcess(process.hProcess, 1);
-        WaitForSingleObject(process.hProcess, 5'000);
-        CloseHandle(process.hThread);
-        CloseHandle(process.hProcess);
-    }
-};
-
-} // namespace
-
 void wait_for_file(const fs::path &file)
 {
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(8);
@@ -119,10 +51,15 @@ struct ManagedProcessFixture
     }
 };
 
-constexpr DWORD fixture_installed = 10;
-constexpr DWORD fixture_reused = 11;
-constexpr DWORD fixture_cancelled = 12;
-constexpr DWORD fixture_failed = 13;
+// Win32 exit statuses observed from the controlled native fixture.
+constexpr unsigned long installer_success = 0;
+constexpr unsigned long installer_restart_required = 3010;
+constexpr unsigned long installer_restart_initiated = 1641;
+constexpr unsigned long unknown_installer_exit = 31;
+constexpr unsigned long fixture_installed = 10;
+constexpr unsigned long fixture_reused = 11;
+constexpr unsigned long fixture_cancelled = 12;
+constexpr unsigned long fixture_failed = 13;
 
 } // namespace
 
@@ -143,10 +80,10 @@ TEST_CLASS(ProvisioningTests)
 
     TEST_METHOD(ManagedRecoveryDecodesOnlyKnownStatesAndUsesTheWindowsBootIdentity)
     {
-        const std::array<unsigned long, 8> valid{1, 4, 1, 2, 3, 4, ERROR_SUCCESS_REBOOT_REQUIRED, 2};
+        const std::array<unsigned long, 8> valid{1, 4, 1, 2, 3, 4, installer_restart_required, 2};
         const auto record = prep::detail::decode_machine_recovery(valid);
         Assert::IsTrue(record.state == prep::MachineRecoveryState::Restart);
-        Assert::AreEqual(static_cast<unsigned long>(ERROR_SUCCESS_REBOOT_REQUIRED), record.restart_code);
+        Assert::AreEqual(static_cast<unsigned long>(installer_restart_required), record.restart_code);
 
         for (const auto corrupt_word : {0u, 1u, 6u, 7u})
         {
@@ -168,7 +105,7 @@ TEST_CLASS(ProvisioningTests)
         const ManagedFixture installer(fixture_binary(), worker.target, "windows-folders");
         const auto result = installer.execute();
         const auto diagnostic = result.reason + " (exit " +
-                                std::to_string(result.exit_code.value_or(ERROR_GEN_FAILURE)) + ") " +
+                                std::to_string(result.exit_code.value_or(unknown_installer_exit)) + ") " +
                                 result.diagnostics;
         const std::wstring message(diagnostic.begin(), diagnostic.end());
         Assert::IsTrue(result.outcome == prep::MachineInstallOutcome::Installed, message.c_str());
@@ -179,7 +116,7 @@ TEST_CLASS(ProvisioningTests)
         using enum prep::MachineInstallOutcome;
         constexpr auto sdk_scope = (1UL << static_cast<unsigned>(prep::MachineComponent::WindowsSdk)) |
                                    (1UL << static_cast<unsigned>(prep::MachineComponent::NetFxSdk));
-        const prep::detail::MachineRecoveryData valid{2,         4, 1, 2, 3, 4, ERROR_SUCCESS_REBOOT_REQUIRED,
+        const prep::detail::MachineRecoveryData valid{2,         4, 1, 2, 3, 4, installer_restart_required,
                                                       sdk_scope, 41};
         const auto record = prep::detail::decode_machine_recovery(valid);
         Assert::IsTrue(record.state == prep::MachineRecoveryState::Restart);
@@ -252,10 +189,10 @@ TEST_CLASS(ProvisioningTests)
             Assert::IsTrue(result.outcome == outcome);
             Assert::IsFalse(result.reason.empty());
         };
-        verify("missing", ERROR_SUCCESS, Failed);
+        verify("missing", installer_success, Failed);
         verify("fail", 23, Failed);
-        verify("restart", ERROR_SUCCESS_REBOOT_REQUIRED, RestartRequired);
-        verify("reboot_started", ERROR_SUCCESS_REBOOT_INITIATED, RestartRequired);
+        verify("restart", installer_restart_required, RestartRequired);
+        verify("reboot_started", installer_restart_initiated, RestartRequired);
     }
 
     TEST_METHOD(NetFxInstallPolicyRequiresThePinnedPackInvocationAndMatchingGrant)
@@ -373,7 +310,7 @@ TEST_CLASS(ProvisioningTests)
         const auto owner = fixture.launch(L"owner", L"gated");
         const auto pid_file = fixture.worker.target / "child-started";
         wait_for_file(pid_file);
-        DWORD pid{};
+        unsigned long pid{};
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
         while (!pid)
         {
@@ -382,16 +319,11 @@ TEST_CLASS(ProvisioningTests)
             std::this_thread::yield();
         }
 
-        const auto child = OpenProcess(SYNCHRONIZE, FALSE, pid);
-        Assert::IsNotNull(child);
+        const ObservedFixtureProcess child(pid);
         const auto recovering = fixture.launch(L"recovering");
         wait_for_file(fixture.worker.directory / "recovering-waiting");
-        Assert::IsTrue(TerminateProcess(owner.process.hProcess, ERROR_OPERATION_ABORTED) != 0);
-        Assert::AreEqual(static_cast<DWORD>(ERROR_OPERATION_ABORTED), owner.status());
-        const auto child_status = WaitForSingleObject(child, 8000);
-        CloseHandle(child);
-
-        Assert::AreEqual(static_cast<DWORD>(WAIT_OBJECT_0), child_status);
+        owner.abort();
+        child.wait_for_exit();
         Assert::AreEqual(fixture_installed, recovering.status());
         Assert::IsTrue(fixture.launches() == (std::vector<std::string>{"owner", "recovering"}));
     }
@@ -508,27 +440,7 @@ TEST_CLASS(ProvisioningTests)
         Assert::IsTrue(standard && standard->outcome == RestartRequired);
 
         // Decrement the fixture's saved boot sequence to simulate a reboot.
-        HKEY key{};
-        constexpr auto recovery_key = L"SOFTWARE\\DarkHephy.ManagedMachine.v1";
-        constexpr auto recovery_value = L"Recovery";
-        Assert::AreEqual(static_cast<LSTATUS>(ERROR_SUCCESS),
-                         RegOpenKeyExW(HKEY_LOCAL_MACHINE, recovery_key, 0,
-                                       KEY_QUERY_VALUE | KEY_SET_VALUE | KEY_WOW64_64KEY, &key));
-        prep::detail::MachineRecoveryData data{};
-        DWORD size = sizeof data;
-        const auto read = RegQueryValueExW(key, recovery_value, nullptr, nullptr,
-                                           reinterpret_cast<BYTE *>(data.data()), &size);
-        if (read == ERROR_SUCCESS && size == sizeof data)
-        {
-            data.back() = boot.sequence - 1;
-        }
-
-        const auto saved = read == ERROR_SUCCESS && size == sizeof data
-                               ? RegSetValueExW(key, recovery_value, 0, REG_BINARY,
-                                                reinterpret_cast<const BYTE *>(data.data()), size)
-                               : ERROR_INVALID_DATA;
-        RegCloseKey(key);
-        Assert::AreEqual(static_cast<LSTATUS>(ERROR_SUCCESS), saved);
+        simulate_recovery_after_restart(boot.sequence);
 
         const auto post_boot = prep::machine_recovery_blocker();
         Assert::IsTrue(post_boot && post_boot->outcome == Failed);

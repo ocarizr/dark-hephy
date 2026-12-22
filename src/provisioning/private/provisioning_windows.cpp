@@ -1,9 +1,8 @@
-#include <darkhephy/platform_contracts/effects.hpp>
-#ifdef _WIN32
 #include "darkhephy/artifacts/artifacts.hpp"
 #include "darkhephy/environment/dependency_inspection.hpp"
 #include "darkhephy/platform_contracts/legacy/paths.hpp"
 #include "provisioning_detail.hpp"
+#include <darkhephy/platform_contracts/effects.hpp>
 #define NOMINMAX
 #include <algorithm>
 #include <chrono>
@@ -556,4 +555,3 @@ Outcome prepare(const Action &action, const fs::path &root, const Grants &grants
     }
 }
 } // namespace dh::provisioning
-#endif

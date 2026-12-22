@@ -43,6 +43,16 @@ def safe_parts(path):
     return parts
 
 
+def excluded_engine_path(relative, lowered):
+    return (
+        FORBIDDEN.intersection(
+            lowered[3:] if relative.startswith(DDC_SOURCE) else lowered
+        )
+        or any(part == ".env" or part.startswith(".env.") for part in lowered)
+        or lowered[-1].endswith((".pfx", ".p12", ".key", ".ticket", ".tickets"))
+    )
+
+
 def inventory(raw):
     blobs = []
     exclusions = {}
@@ -66,13 +76,7 @@ def inventory(raw):
             continue
 
         lowered = [part.casefold() for part in parts]
-        if (
-            FORBIDDEN.intersection(
-                lowered[3:] if relative.startswith(DDC_SOURCE) else lowered
-            )
-            or any(part == ".env" or part.startswith(".env.") for part in lowered)
-            or lowered[-1].endswith((".pfx", ".p12", ".key", ".ticket", ".tickets"))
-        ):
+        if excluded_engine_path(relative, lowered):
             exclusions[relative] = "excluded generated or credential path"
             continue
 
@@ -127,6 +131,49 @@ def summarize(blobs):
     }
 
 
+def read_blob(process, blob):
+    process.stdin.write((blob.object_id + "\n").encode("ascii"))
+    process.stdin.flush()
+    expected = f"{blob.object_id} blob {blob.size}\n".encode("ascii")
+    if process.stdout.readline() != expected:
+        raise ValueError("Git blob content disagrees with the reviewed tree")
+
+    payload = process.stdout.read(blob.size)
+    object_hash = hashlib.sha1(
+        f"blob {blob.size}\0".encode("ascii"), usedforsecurity=False
+    )
+    object_hash.update(payload)
+    if (
+        len(payload) != blob.size
+        or process.stdout.read(1) != b"\n"
+        or object_hash.hexdigest() != blob.object_id
+    ):
+        raise ValueError("Incomplete or corrupt Git blob")
+
+    if payload.startswith(b"version https://git-lfs.github.com/spec/v1\n"):
+        raise ValueError("Tracked LFS pointer requires explicit dependency review")
+
+    return payload
+
+
+def stage_blob(stage, blob, payload):
+    path = stage / "Engine" / blob.path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("xb") as output:
+        output.write(payload)
+
+
+def emit_blob(stage, attestation, change, blob, payload):
+    if stage:
+        stage_blob(stage, blob, payload)
+
+    if attestation:
+        executable = "x" if blob.mode == "100755" else "-"
+        position = f"{change}\t" if change is not None else ""
+        row = f"{hashlib.sha256(payload).hexdigest()}\t{executable}\t{position}{blob.path}\n"
+        attestation.write(row.encode("utf-8"))
+
+
 def stream_blobs(repository, blobs, stage=None, attestation=None, change=None):
     with subprocess.Popen(
         git(repository, "cat-file", "--batch"),
@@ -136,42 +183,8 @@ def stream_blobs(repository, blobs, stage=None, attestation=None, change=None):
     ) as process:
         try:
             for blob in blobs:
-                process.stdin.write((blob.object_id + "\n").encode("ascii"))
-                process.stdin.flush()
-                expected = f"{blob.object_id} blob {blob.size}\n".encode("ascii")
-                if process.stdout.readline() != expected:
-                    raise ValueError(
-                        "Git blob content disagrees with the reviewed tree"
-                    )
-
-                payload = process.stdout.read(blob.size)
-                object_hash = hashlib.sha1(
-                    f"blob {blob.size}\0".encode("ascii"), usedforsecurity=False
-                )
-                object_hash.update(payload)
-                if (
-                    len(payload) != blob.size
-                    or process.stdout.read(1) != b"\n"
-                    or object_hash.hexdigest() != blob.object_id
-                ):
-                    raise ValueError("Incomplete or corrupt Git blob")
-
-                if payload.startswith(b"version https://git-lfs.github.com/spec/v1\n"):
-                    raise ValueError(
-                        "Tracked LFS pointer requires explicit dependency review"
-                    )
-
-                if stage:
-                    path = stage / "Engine" / blob.path
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    with path.open("xb") as output:
-                        output.write(payload)
-
-                if attestation:
-                    executable = "x" if blob.mode == "100755" else "-"
-                    position = f"{change}\t" if change is not None else ""
-                    row = f"{hashlib.sha256(payload).hexdigest()}\t{executable}\t{position}{blob.path}\n"
-                    attestation.write(row.encode("utf-8"))
+                payload = read_blob(process, blob)
+                emit_blob(stage, attestation, change, blob, payload)
         finally:
             # A failed consumer may leave Git waiting for another request or writing a blob.
             process.stdin.close()
@@ -243,6 +256,50 @@ def private_destination(path, repository):
     return resolved
 
 
+def write_attestation(args, parser, repository, blobs):
+    if (args.previous_attestation or args.previous_attestation_sha256) and (
+        not args.attestation
+        or not args.previous_attestation
+        or not args.previous_attestation_sha256
+    ):
+        parser.error(
+            "supplemental attestation requires the previous manifest and its operator pin"
+        )
+
+    if not args.attestation:
+        return
+
+    if (
+        not args.endpoint
+        or not re.fullmatch(r"[a-zA-Z0-9.:_\[\]-]+", args.endpoint)
+        or not args.depot_engine
+        or not re.fullmatch(r"//[a-zA-Z0-9/_.-]+/Engine/", args.depot_engine)
+        or not args.change
+        or args.change <= 0
+    ):
+        parser.error(
+            "attestation requires --endpoint, --depot-engine and the observed --change"
+        )
+
+    destination = private_destination(args.attestation, repository)
+    if args.previous_attestation:
+        combine_attestation(
+            repository,
+            blobs,
+            private_destination(args.previous_attestation, repository),
+            args.previous_attestation_sha256,
+            args.endpoint,
+            args.depot_engine,
+            args.change,
+            destination,
+        )
+    else:
+        with destination.open("xb") as manifest:
+            header = f"{SCHEMA}\n{REVISION}\n{args.endpoint}\n{args.depot_engine}\n{args.change}\n"
+            manifest.write(header.encode("utf-8"))
+            stream_blobs(repository, blobs, attestation=manifest)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("repository", type=Path)
@@ -286,45 +343,7 @@ def main():
                 for blob in blobs:
                     types.write(f"{MODES[blob.mode]}\tEngine/{blob.path}\n")
 
-        if (args.previous_attestation or args.previous_attestation_sha256) and (
-            not args.attestation
-            or not args.previous_attestation
-            or not args.previous_attestation_sha256
-        ):
-            parser.error(
-                "supplemental attestation requires the previous manifest and its operator pin"
-            )
-
-        if args.attestation:
-            if (
-                not args.endpoint
-                or not re.fullmatch(r"[a-zA-Z0-9.:_\[\]-]+", args.endpoint)
-                or not args.depot_engine
-                or not re.fullmatch(r"//[a-zA-Z0-9/_.-]+/Engine/", args.depot_engine)
-                or not args.change
-                or args.change <= 0
-            ):
-                parser.error(
-                    "attestation requires --endpoint, --depot-engine and the observed --change"
-                )
-
-            destination = private_destination(args.attestation, repository)
-            if args.previous_attestation:
-                combine_attestation(
-                    repository,
-                    blobs,
-                    private_destination(args.previous_attestation, repository),
-                    args.previous_attestation_sha256,
-                    args.endpoint,
-                    args.depot_engine,
-                    args.change,
-                    destination,
-                )
-            else:
-                with destination.open("xb") as manifest:
-                    header = f"{SCHEMA}\n{REVISION}\n{args.endpoint}\n{args.depot_engine}\n{args.change}\n"
-                    manifest.write(header.encode("utf-8"))
-                    stream_blobs(repository, blobs, attestation=manifest)
+        write_attestation(args, parser, repository, blobs)
 
         print(
             json.dumps(

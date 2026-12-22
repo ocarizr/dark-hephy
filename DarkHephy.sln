@@ -30,6 +30,8 @@ Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "artifacts_test", "build\art
 EndProject
 Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "environment", "build\environment.vcxproj", "{670D0A84-F70C-4538-8279-7BE71EB83209}"
 EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "environment_contracts", "build\environment_contracts.vcxproj", "{D9B11AA6-F7D1-4B72-828D-6499F1D899BC}"
+EndProject
 Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "environment_test", "build\environment_test.vcxproj", "{670D0A84-F70C-4538-8279-7BE71EB83210}"
 EndProject
 Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "provisioning", "build\provisioning.vcxproj", "{670D0A84-F70C-4538-8279-7BE71EB83211}"
@@ -45,6 +47,8 @@ EndProject
 Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "build_test", "build\build_test.vcxproj", "{670D0A84-F70C-4538-8279-7BE71EB83216}"
 EndProject
 Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "content_policy", "build\content_policy.vcxproj", "{670D0A84-F70C-4538-8279-7BE71EB83217}"
+EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "content_policy_contracts", "build\content_policy_contracts.vcxproj", "{4B998B10-0440-42D5-B426-67387070D30B}"
 EndProject
 Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "content_policy_test", "build\content_policy_test.vcxproj", "{670D0A84-F70C-4538-8279-7BE71EB83218}"
 EndProject
@@ -248,6 +252,10 @@ Global
 		{670D0A84-F70C-4538-8279-7BE71EB83209}.Debug|x64.Build.0 = Debug|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83209}.Release|x64.ActiveCfg = Release|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83209}.Release|x64.Build.0 = Release|x64
+		{D9B11AA6-F7D1-4B72-828D-6499F1D899BC}.Debug|x64.ActiveCfg = Debug|x64
+		{D9B11AA6-F7D1-4B72-828D-6499F1D899BC}.Debug|x64.Build.0 = Debug|x64
+		{D9B11AA6-F7D1-4B72-828D-6499F1D899BC}.Release|x64.ActiveCfg = Release|x64
+		{D9B11AA6-F7D1-4B72-828D-6499F1D899BC}.Release|x64.Build.0 = Release|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83210}.Debug|x64.ActiveCfg = Debug|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83210}.Debug|x64.Build.0 = Debug|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83210}.Release|x64.ActiveCfg = Release|x64
@@ -280,6 +288,10 @@ Global
 		{670D0A84-F70C-4538-8279-7BE71EB83217}.Debug|x64.Build.0 = Debug|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83217}.Release|x64.ActiveCfg = Release|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83217}.Release|x64.Build.0 = Release|x64
+		{4B998B10-0440-42D5-B426-67387070D30B}.Debug|x64.ActiveCfg = Debug|x64
+		{4B998B10-0440-42D5-B426-67387070D30B}.Debug|x64.Build.0 = Debug|x64
+		{4B998B10-0440-42D5-B426-67387070D30B}.Release|x64.ActiveCfg = Release|x64
+		{4B998B10-0440-42D5-B426-67387070D30B}.Release|x64.Build.0 = Release|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83218}.Debug|x64.ActiveCfg = Debug|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83218}.Debug|x64.Build.0 = Debug|x64
 		{670D0A84-F70C-4538-8279-7BE71EB83218}.Release|x64.ActiveCfg = Release|x64

@@ -49,7 +49,14 @@ def test_inventory_keeps_synthetic_engine_out_of_production():
                 "language",
                 "workflow",
             } <= dependencies
-            assert not dependencies & {"darkhephy", "unreal", "ugs"}
+            assert not dependencies & {
+                "darkhephy",
+                "environment",
+                "content_policy",
+                "platform_services",
+                "unreal",
+                "ugs",
+            }
         else:
             assert TARGET not in dict(graph["target"])
 
@@ -92,8 +99,8 @@ def test_msvc_linker_reads_only_core_archives_and_host_libraries():
         "application",
         "artifacts",
         "build_specification",
-        "content_policy",
-        "environment",
+        "content_policy_contracts",
+        "environment_contracts",
         "execution",
         "language",
         "syntax",

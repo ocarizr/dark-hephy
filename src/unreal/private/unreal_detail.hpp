@@ -58,7 +58,6 @@ engine::CompletedOperation package_selected(const UnrealTools &selected_tools, H
                                             std::optional<artifacts::VerifiedProduct> *verified,
                                             const UnrealProcessContext &context);
 
-#ifdef _WIN32
 void run_tool(const std::filesystem::path &exe, const std::vector<std::string> &args,
               const std::filesystem::path &work, const std::filesystem::path &log,
               const UnrealProcessContext &process);
@@ -80,5 +79,4 @@ struct NetFxRegistry
 environment::Observation inspect_netfx_sdk(const std::filesystem::path &auto_sdk,
                                            const NetFxRegistry &registry);
 
-#endif
 } // namespace dh::unreal_detail

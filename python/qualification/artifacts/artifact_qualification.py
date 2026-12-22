@@ -313,24 +313,32 @@ def main():
         cli(args, profile, name, "run", name)
 
     if name == "default_name":
-        (archive,) = (args.work / name).rglob("exports/*.zip")
-        assert archive.name == "HarborGame-Win64-Shipping.zip"
-        with ZipFile(archive) as zipped:
-            files = []
-            for entry in zipped.infolist():
-                with zipped.open(entry) as stream:
-                    files.append(
-                        {
-                            "path": entry.filename,
-                            "bytes": entry.file_size,
-                            "sha256": file_digest(stream, "sha256").hexdigest(),
-                        }
-                    )
-
-        verify_stage(args.work / name / "step-1/stage", files)
-        verify_http(args.operator, "raw", archive.name, {}, signature(archive), files)
+        verify_default_name(args, name)
         return
 
+    verify_qualified_readback(args, name, log)
+
+
+def verify_default_name(args, name):
+    (archive,) = (args.work / name).rglob("exports/*.zip")
+    assert archive.name == "HarborGame-Win64-Shipping.zip"
+    with ZipFile(archive) as zipped:
+        files = []
+        for entry in zipped.infolist():
+            with zipped.open(entry) as stream:
+                files.append(
+                    {
+                        "path": entry.filename,
+                        "bytes": entry.file_size,
+                        "sha256": file_digest(stream, "sha256").hexdigest(),
+                    }
+                )
+
+    verify_stage(args.work / name / "step-1/stage", files)
+    verify_http(args.operator, "raw", archive.name, {}, signature(archive), files)
+
+
+def verify_qualified_readback(args, name, log):
     filename = "HarborGame-Win64-Shipping-42.zip"
     copy = verify_share(Path(args.mapped) / "copy", True, filename)
     moved = verify_share(Path(args.unc) / "move", False, filename)

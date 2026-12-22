@@ -2,6 +2,14 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.22
+
+### Changed
+
+- Update Visual Studio debugger views for workflow, engine evidence, provisioning, and artifact publication. Hide credential-bearing data and private process payloads in these views.
+
+- Validate the Natvis schema and its Windows build registrations in CI. Clear the tracked engineering debt and require a zero-debt health check.
+
 ## 0.6.21
 
 ### Added

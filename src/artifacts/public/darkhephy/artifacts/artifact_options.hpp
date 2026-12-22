@@ -99,6 +99,41 @@ inline bool valid_custom_header(std::string_view name, std::string_view value)
            value.find('$') == std::string_view::npos;
 }
 
+namespace detail
+{
+inline bool valid_http_port(std::string_view port)
+{
+    unsigned number = 0;
+    const auto [end, error] = std::from_chars(port.data(), port.data() + port.size(), number);
+    return end == port.data() + port.size() && error == std::errc{} && number != 0 && number <= 65535 &&
+           port.front() != '0';
+}
+
+inline bool valid_http_authority(std::string_view authority)
+{
+    const auto colon = authority.find(':');
+    const auto host = authority.substr(0, colon);
+    constexpr std::string_view host_characters = "abcdefghijklmnopqrstuvwxyz0123456789.-";
+    if (host.empty() || host.find_first_not_of(host_characters) != std::string_view::npos ||
+        host.starts_with('.') || host.ends_with('.') || host.find("..") != std::string_view::npos)
+    {
+        return false;
+    }
+
+    return colon == std::string_view::npos || valid_http_port(authority.substr(colon + 1));
+}
+
+inline bool valid_http_path(std::string_view path)
+{
+    constexpr std::string_view path_characters =
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.~/";
+    return path.find_first_not_of(path_characters) == std::string_view::npos &&
+           path.find("..") == std::string_view::npos && path.find("//") == std::string_view::npos &&
+           path.find("/./") == std::string_view::npos && !path.ends_with("/.");
+}
+
+} // namespace detail
+
 inline bool valid_http_endpoint(std::string_view value, bool allow_loopback = false)
 {
     constexpr std::string_view https = "https://";
@@ -112,34 +147,8 @@ inline bool valid_http_endpoint(std::string_view value, bool allow_loopback = fa
     value.remove_prefix(secure ? https.size() : std::string_view("http://").size());
     const auto slash = value.find('/');
     const auto authority = value.substr(0, slash);
-    const auto colon = authority.find(':');
-    const auto host = authority.substr(0, colon);
-    constexpr std::string_view host_characters = "abcdefghijklmnopqrstuvwxyz0123456789.-";
-    if (host.empty() || host.find_first_not_of(host_characters) != std::string_view::npos ||
-        host.starts_with('.') || host.ends_with('.') || host.find("..") != std::string_view::npos)
-    {
-        return false;
-    }
-
-    if (colon != std::string_view::npos)
-    {
-        const auto port = authority.substr(colon + 1);
-        unsigned number = 0;
-        const auto [end, error] = std::from_chars(port.data(), port.data() + port.size(), number);
-        if (end != port.data() + port.size() || error != std::errc{} || number == 0 || number > 65535 ||
-            port.front() == '0')
-        {
-            return false;
-        }
-    }
-
-    constexpr std::string_view path_characters =
-        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.~/";
-    return slash != std::string_view::npos &&
-           value.substr(slash).find_first_not_of(path_characters) == std::string_view::npos &&
-           value.substr(slash).find("..") == std::string_view::npos &&
-           value.substr(slash).find("//") == std::string_view::npos &&
-           value.substr(slash).find("/./") == std::string_view::npos && !value.ends_with("/.");
+    return detail::valid_http_authority(authority) && slash != std::string_view::npos &&
+           detail::valid_http_path(value.substr(slash));
 }
 
 inline constexpr std::string_view directory_provider = "directory";

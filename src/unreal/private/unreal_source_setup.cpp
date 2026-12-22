@@ -2,12 +2,9 @@
 #include "darkhephy/unreal/unreal_environment.hpp"
 #include "unreal_detail.hpp"
 #include <algorithm>
+#include <darkhephy/models/legacy/host_target.hpp>
 #include <fstream>
 #include <stdexcept>
-#if defined(_WIN32) && defined(_M_X64)
-#include <memory>
-#include <windows.h>
-#endif
 
 namespace dh
 {
@@ -72,12 +69,7 @@ bool unreal_detail::automation_scripts_available(const fs::path &automation)
 
 bool supports_unreal_source_setup(HostTarget host)
 {
-#if defined(_WIN32) && defined(_M_X64)
-    return host == HostTarget::Windows;
-#else
-    static_cast<void>(host);
-    return false;
-#endif
+    return current_host_target() == HostTarget::Windows && host == HostTarget::Windows;
 }
 
 namespace
@@ -357,7 +349,11 @@ void prepare_unreal_source(const UnrealEngineLifecycle &engine, HostTarget host,
                            const UnrealProcessContext &process,
                            const VerifySourcePrerequisites &verify_prerequisites)
 {
-#if defined(_WIN32) && defined(_M_X64)
+    if (current_host_target() != HostTarget::Windows)
+    {
+        throw std::logic_error("Unreal source setup requires Windows x64");
+    }
+
     const auto checkpoint = [&] {
         if (process.cancelled && process.cancelled())
         {
@@ -385,63 +381,32 @@ void prepare_unreal_source(const UnrealEngineLifecycle &engine, HostTarget host,
         return;
     }
 
-    const std::unique_ptr<void, decltype(&CloseHandle)> mutex(
-        CreateMutexW(nullptr, FALSE, L"Local\\DarkHephy.Unreal.SourceSetup"), CloseHandle);
-    if (!mutex)
-    {
-        throw std::runtime_error("Could not open the Unreal source setup lock");
-    }
+    platform::with_session_lock(
+        L"Local\\DarkHephy.Unreal.SourceSetup", checkpoint,
+        [&] {
+            auto pending = inspect();
+            if (std::ranges::any_of(pending, [&](const auto &action) {
+                    return std::ranges::find(planned, action) == planned.end();
+                }))
+            {
+                throw std::runtime_error("The required Unreal source setup actions changed during the run");
+            }
 
-    DWORD wait;
-    do
-    {
-        checkpoint();
-        wait = WaitForSingleObject(mutex.get(), 250);
-    } while (wait == WAIT_TIMEOUT);
+            if (pending.empty())
+            {
+                return;
+            }
 
-    if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED)
-    {
-        throw std::runtime_error("Could not acquire the Unreal source setup lock");
-    }
+            if (!fs::create_directory(output))
+            {
+                throw std::runtime_error("Source setup evidence directory already exists: " +
+                                         path_utf8(output));
+            }
 
-    // Release ownership before closing the handle, including on a failed command.
-    const std::unique_ptr<void, decltype(&ReleaseMutex)> ownership(mutex.get(), ReleaseMutex);
-    auto pending = inspect();
-    if (std::ranges::any_of(
-            pending, [&](const auto &action) { return std::ranges::find(planned, action) == planned.end(); }))
-    {
-        throw std::runtime_error("The required Unreal source setup actions changed during the run");
-    }
-
-    if (pending.empty())
-    {
-        return;
-    }
-
-    if (!fs::create_directory(output))
-    {
-        throw std::runtime_error("Source setup evidence directory already exists: " + path_utf8(output));
-    }
-
-    wchar_t system_directory[MAX_PATH];
-    const auto length = GetSystemDirectoryW(system_directory, MAX_PATH);
-    if (!length || length >= MAX_PATH)
-    {
-        throw std::runtime_error("Could not locate the Windows system command interpreter");
-    }
-
-    const auto command_interpreter = fs::path(system_directory) / "cmd.exe";
-    run_source_setup_actions(engine.root, output, command_interpreter, process, planned, std::move(pending),
-                             checkpoint, inspect);
-#else
-    static_cast<void>(engine);
-    static_cast<void>(host);
-    static_cast<void>(selected_operations);
-    static_cast<void>(planned);
-    static_cast<void>(output);
-    static_cast<void>(process);
-    static_cast<void>(verify_prerequisites);
-    throw std::logic_error("Unreal source setup requires Windows x64");
-#endif
+            const auto command_interpreter = platform::system_command_interpreter();
+            run_source_setup_actions(engine.root, output, command_interpreter, process, planned,
+                                     std::move(pending), checkpoint, inspect);
+        },
+        "Could not open the Unreal source setup lock", "Could not acquire the Unreal source setup lock");
 }
 } // namespace dh

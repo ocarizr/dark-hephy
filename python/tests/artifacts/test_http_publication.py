@@ -72,24 +72,7 @@ pipeline release {
     assert not (checkout / ".darkhephy").exists()
 
 
-@pytest.mark.parametrize(
-    "scenario,count",
-    [
-        ("raw", 1),
-        ("multipart", 1),
-        ("json", 1),
-        ("retry", 2),
-        ("interrupt-retry", 2),
-        ("interrupt", 1),
-        ("redirect", 1),
-        ("conflict", 1),
-        ("mismatch", 1),
-        ("missing", 1),
-        ("tamper", 0),
-        ("policy", 2),
-    ],
-)
-def test_http_wire_and_replay(tmp_path, scenario, count):
+def http_test_runner():
     if os.name != "nt":
         pytest.skip("Windows HTTP provider")
 
@@ -118,9 +101,10 @@ def test_http_wire_and_replay(tmp_path, scenario, count):
         pytest.skip("Set DARKHEPHY_QUALIFY_VSTEST to the native MSTest console")
 
     suite = Path(os.environ["DARKHEPHY_BINARY"]).resolve().with_name("http_test.dll")
-    requests = []
-    archives = []
+    return vstest, suite
 
+
+def studio_handler(scenario, requests, archives):
     class Studio(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -185,7 +169,12 @@ def test_http_wire_and_replay(tmp_path, scenario, count):
 
             self.end_headers()
 
-    with ThreadingHTTPServer(("127.0.0.1", 0), Studio) as service:
+    return Studio
+
+
+def run_wire_fixture(tmp_path, fixture, scenario, handler):
+    vstest, suite = fixture
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as service:
         thread = Thread(target=service.serve_forever, daemon=True)
         thread.start()
         endpoint = f"http://127.0.0.1:{service.server_port}/upload"
@@ -214,8 +203,10 @@ def test_http_wire_and_replay(tmp_path, scenario, count):
             service.shutdown()
             thread.join()
 
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "fake-test-secret" not in result.stdout + result.stderr
+    return result, endpoint, receipts
+
+
+def verify_wire_requests(requests, scenario, count):
     assert len(requests) == count
     for method, path, headers in requests:
         assert method == ("PUT" if scenario == "raw" else "POST")
@@ -226,6 +217,8 @@ def test_http_wire_and_replay(tmp_path, scenario, count):
     if scenario in {"retry", "interrupt-retry"}:
         assert requests[0][2]["Idempotency-Key"] == requests[1][2]["Idempotency-Key"]
 
+
+def verify_wire_receipts(receipts, endpoint, requests, archives, scenario):
     committed = list(receipts.glob("*.json"))
     if scenario == "policy":
         assert archives[0] == archives[1]
@@ -266,3 +259,32 @@ def test_http_wire_and_replay(tmp_path, scenario, count):
     with ZipFile(BytesIO(archives[-1])) as zipped:
         assert zipped.read("game/artifact.pak") == b"abc"
         assert zipped.read("game/large.pak") == b"\x9a" * (3 * 1024 * 1024 + 2)
+
+
+@pytest.mark.parametrize(
+    "scenario,count",
+    [
+        ("raw", 1),
+        ("multipart", 1),
+        ("json", 1),
+        ("retry", 2),
+        ("interrupt-retry", 2),
+        ("interrupt", 1),
+        ("redirect", 1),
+        ("conflict", 1),
+        ("mismatch", 1),
+        ("missing", 1),
+        ("tamper", 0),
+        ("policy", 2),
+    ],
+)
+def test_http_wire_and_replay(tmp_path, scenario, count):
+    fixture = http_test_runner()
+    requests = []
+    archives = []
+    handler = studio_handler(scenario, requests, archives)
+    result, endpoint, receipts = run_wire_fixture(tmp_path, fixture, scenario, handler)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "fake-test-secret" not in result.stdout + result.stderr
+    verify_wire_requests(requests, scenario, count)
+    verify_wire_receipts(receipts, endpoint, requests, archives, scenario)

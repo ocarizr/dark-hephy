@@ -26,6 +26,19 @@ PACKAGE_SUFFIXES = {".umap", ".uasset"}
 SIDECAR_SUFFIXES = {".uexp", ".ubulk", ".uptnl"}
 
 
+def package_name(path, entry, archive):
+    roots = {"fixture": "game", "engine": "engine"}
+    if (
+        len(path.parts) < 3
+        or path.parts[0].lower() not in roots
+        or path.parts[1].lower() != "content"
+        or ".." in path.parts
+    ):
+        raise ValueError(f"Unknown package mount for {entry} in {archive}")
+
+    return f"/{roots[path.parts[0].lower()]}/{PurePosixPath(*path.parts[2:]).with_suffix('')}".lower()
+
+
 def list_packages(log, archive):
     entries = ENTRY.findall(log)
     counts = COUNT.findall(log)
@@ -56,16 +69,7 @@ def list_packages(log, archive):
         if suffix not in PACKAGE_SUFFIXES | SIDECAR_SUFFIXES:
             continue
 
-        roots = {"fixture": "game", "engine": "engine"}
-        if (
-            len(path.parts) < 3
-            or path.parts[0].lower() not in roots
-            or path.parts[1].lower() != "content"
-            or ".." in path.parts
-        ):
-            raise ValueError(f"Unknown package mount for {entry} in {archive}")
-
-        package = f"/{roots[path.parts[0].lower()]}/{PurePosixPath(*path.parts[2:]).with_suffix('')}".lower()
+        package = package_name(path, entry, archive)
         if suffix in PACKAGE_SUFFIXES:
             packages.setdefault(package, []).append(entry)
         else:
@@ -314,6 +318,37 @@ def observe_boot(work, stage):
     return boot_log.read_text(encoding="utf-8-sig")
 
 
+def qualify_package_case(name, case, source, native, expected, required):
+    try:
+        stage = package_case(case, source, native, name == "positive")
+        result = {"status": "failed"}
+        try:
+            shipped = inventory(case, stage, native["pak"])
+            result.update(compare(set(expected), set(shipped), required=set(required)))
+            result["observed_package_count"] = len(shipped)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            result["inventory_error"] = str(error)
+
+        try:
+            result["requested_world_started"] = world_started(
+                observe_boot(case, stage), REQUESTED
+            )
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            result["boot_error"] = str(error)
+
+        deltas = [] if name == "positive" else [UNRELATED.lower()]
+        if (
+            result.get("missing") == []
+            and result.get("unexpected") == deltas
+            and result.get("requested_world_started")
+        ):
+            result["status"] = "passed"
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        result = {"package_error": str(error), "status": "failed"}
+
+    return result
+
+
 def qualify(engine, work, *, expect_cl=None):
     work.mkdir(parents=True)
     report = {"status": "failed", "engine": str(engine), "cases": {}}
@@ -381,35 +416,9 @@ def qualify(engine, work, *, expect_cl=None):
         for name in ("positive", "contaminated"):
             case = work / name
             case.mkdir()
-            try:
-                stage = package_case(case, source, native, name == "positive")
-                result = {"status": "failed"}
-                try:
-                    shipped = inventory(case, stage, native["pak"])
-                    result.update(
-                        compare(set(expected), set(shipped), required=set(required))
-                    )
-                    result["observed_package_count"] = len(shipped)
-                except (OSError, ValueError, subprocess.SubprocessError) as error:
-                    result["inventory_error"] = str(error)
-
-                try:
-                    result["requested_world_started"] = world_started(
-                        observe_boot(case, stage), REQUESTED
-                    )
-                except (OSError, ValueError, subprocess.SubprocessError) as error:
-                    result["boot_error"] = str(error)
-
-                deltas = [] if name == "positive" else [UNRELATED.lower()]
-                if (
-                    result.get("missing") == []
-                    and result.get("unexpected") == deltas
-                    and result.get("requested_world_started")
-                ):
-                    result["status"] = "passed"
-            except (OSError, ValueError, subprocess.SubprocessError) as error:
-                result = {"package_error": str(error), "status": "failed"}
-
+            result = qualify_package_case(
+                name, case, source, native, expected, required
+            )
             report["cases"][name] = result
             write_json(case / "result.json", result)
 

@@ -59,5 +59,7 @@ struct Issue
 };
 
 // Returns a validated policy with canonical virtual paths or the first rule error.
+std::string fold_ascii_case(std::string_view path);
+bool policy_path_covers(std::string_view rule, std::string_view candidate);
 std::variant<Policy, Issue> normalize_policy(Policy policy);
 } // namespace dh::content

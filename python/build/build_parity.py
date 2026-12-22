@@ -112,7 +112,15 @@ def solution_projects(configuration: str) -> list[tuple[str, str]]:
     return [(path.replace("\\", "/"), guid) for path, guid in projects]
 
 
+def validate_windows_natvis(items: list[dict], owner: str) -> None:
+    expected = ROOT / "build" / "DarkHephy.natvis"
+    paths = [Path(item["FullPath"]).resolve() for item in items]
+    if paths != [expected]:
+        raise ValueError(f"{owner}: expected one Natvis registration for {expected}")
+
+
 def windows_project(items: dict, owner: str, kind: str, projection: Projection):
+    validate_windows_natvis(items["Natvis"], owner)
     for item in items["ClCompile"]:
         if item.get("ExcludedFromBuild", "").lower() == "true":
             continue
@@ -149,7 +157,7 @@ def windows_projection(msbuild, configuration):
             configuration,
             "-p:Platform=x64",
             "-getProperty:ConfigurationType,TargetPath,ProjectGuid,PlatformToolset",
-            "-getItem:ClCompile,ClInclude,ProjectReference",
+            "-getItem:ClCompile,ClInclude,ProjectReference,Natvis",
         )
         properties = data["Properties"]
         if properties["ProjectGuid"] != guid or properties["PlatformToolset"] != "v145":
