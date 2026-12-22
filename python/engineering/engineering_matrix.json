@@ -351,6 +351,8 @@
     "git_test": "git",
     "perforce_test": "perforce",
     "application_test": "application",
+    "synthetic_engine_test": "application",
+    "synthetic_engine": "application",
     "cli_test": "cli",
     "execution_test": "execution",
     "artifact_archive_delivery_test": "directory",

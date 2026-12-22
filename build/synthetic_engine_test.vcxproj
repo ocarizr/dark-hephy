@@ -1,0 +1,10 @@
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="native-inventory.props" />
+  <PropertyGroup Label="Globals"><ProjectGuid>$(NativeGuid_synthetic_engine_test)</ProjectGuid><NativeKind>$(NativeKind_synthetic_engine_test)</NativeKind><ProjectSubType>NativeUnitTestProject</ProjectSubType></PropertyGroup>
+  <Import Project="native-common.props" />
+  <Import Project="native-visual-studio.props" />
+  <ItemDefinitionGroup>
+    <ClCompile><AdditionalOptions>/FC %(AdditionalOptions)</AdditionalOptions></ClCompile>
+  </ItemDefinitionGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.21
+
+### Added
+
+- Add native second-engine conformance coverage for the shared workflow, including qualified build and package evidence, completed Smoke, and rejection of unsupported strict packaging.
+
 ## 0.6.20
 
 ### Fixed
