@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.20
+
+### Fixed
+
+- Require a completed, passing Unreal Smoke report with at least one executed test. Invalid or incomplete evidence stops the workflow even when Unreal exits successfully.
+
 ## 0.6.19
 
 ### Changed

@@ -96,11 +96,18 @@ struct BuildEvidence
     bool operator==(const BuildEvidence &) const = default;
 };
 
+enum class SmokeOutcome
+{
+    Unverified,
+    Passed,
+};
+
 struct SmokeEvidence
 {
     std::filesystem::path report;
     std::filesystem::path log;
-    unsigned count;
+    unsigned count{};
+    SmokeOutcome outcome = SmokeOutcome::Unverified;
     bool operator==(const SmokeEvidence &) const = default;
 };
 
@@ -153,7 +160,8 @@ inline bool matches_evidence(EvidenceKind expected, const Product &product)
     case EvidenceKind::Smoke:
         if (const auto *smoke = std::get_if<SmokeEvidence>(&product))
         {
-            return !smoke->report.empty() && !smoke->log.empty() && smoke->count > 0;
+            return !smoke->report.empty() && !smoke->log.empty() && smoke->count > 0 &&
+                   smoke->outcome == SmokeOutcome::Passed;
         }
 
         return false;

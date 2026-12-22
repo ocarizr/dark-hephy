@@ -534,6 +534,16 @@
     <DisplayString>Step {index} {operation} {status}</DisplayString>
     <Expand><Item Name="Engine outcome">engine</Item></Expand>
   </Type>
+  <Type Name="dh::engine::SmokeEvidence">
+    <DisplayString Condition="outcome == dh::engine::SmokeOutcome::Passed &amp;&amp; count != 0">{count} passed</DisplayString>
+    <DisplayString>Unverified Smoke evidence</DisplayString>
+    <Expand>
+      <Item Name="Outcome">outcome</Item>
+      <Item Name="Passed tests">count</Item>
+      <Item Name="Report">report</Item>
+      <Item Name="Log">log</Item>
+    </Expand>
+  </Type>
   <Type Name="dh::execution::EngineResult">
     <DisplayString>{status} ({expected})</DisplayString>
     <Expand>

@@ -38,7 +38,7 @@ For the sensitivity check, an ignored copy of the comparison executable had its 
 
 | Future task | 0.6.0 evidence and scope |
 | --- | --- |
-| QA-01 Smoke | The controlled editor returns success, reports one test in its log and creates an empty `index.json`. 0.6.0 accepts the preflight. The existing fixture and capture keep that behavior visible until QA-01 changes the verdict. |
+| QA-01 Smoke | The controlled editor returns success, reports one test in its log and creates an empty `index.json`. 0.6.0 accepts the preflight. The unchanged 0.6.0 capture records that success. The explicit QA-01 delta replays the same empty report and verifies exit 3 with an invalid evidence diagnostic on the candidate. The remaining execution observations use a schema-shaped passing report to compare the successful preflight and downstream behavior. |
 | ENG-05 Qualification reporting | Existing live pytest qualifications call `pytest.skip` for unset prerequisites or opt-ins. The Milestone 6 acceptance matrix records completed qualification separately. ENG-05 will distinguish requested but blocked from optional and unrequested and retain the reason. |
 | ADP-03 Git cleanliness | The 0.6.0 contract uses Git evidence for source identity. There is no common clean, dirty or unknown Git status across doctor, plan and receipts. The offline fixture's complete plan shapes retain the field absence. ADP-03 owns checking clean, dirty and unknown across those public seams. |
 
