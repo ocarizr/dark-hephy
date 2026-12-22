@@ -90,6 +90,8 @@
     <NativeGuid_git_test>{E06AA398-C475-438D-9E51-18C4C37DA73E}</NativeGuid_git_test>
     <NativeKind_perforce_test>DynamicLibrary</NativeKind_perforce_test>
     <NativeGuid_perforce_test>{53D26F62-58B1-414E-B0CF-4C577BF620A1}</NativeGuid_perforce_test>
+    <NativeKind_synthetic_engine_test>DynamicLibrary</NativeKind_synthetic_engine_test>
+    <NativeGuid_synthetic_engine_test>{B930BC72-4D7B-4340-ADFE-D3F17DE79CF5}</NativeGuid_synthetic_engine_test>
   </PropertyGroup>
   <ItemGroup>
     <NativeHeader Include="../src/platform_contracts/public/darkhephy/platform_contracts/bounded_metadata.hpp" Owner="platform_contracts" Public="true" />
@@ -171,6 +173,12 @@
     <NativeTarget Include="application_test" Kind="$(NativeKind_application_test)" Guid="$(NativeGuid_application_test)" Host="windows-x64" Reason="MSTest" />
     <NativeTarget Include="workflow" Kind="$(NativeKind_workflow)" Guid="$(NativeGuid_workflow)" />
     <NativeTarget Include="workflow_test" Kind="$(NativeKind_workflow_test)" Guid="$(NativeGuid_workflow_test)" Host="windows-x64" Reason="MSTest or its Windows provisioning executable fixture" />
+    <NativeTarget Include="synthetic_engine_test" Kind="$(NativeKind_synthetic_engine_test)" Guid="$(NativeGuid_synthetic_engine_test)" Host="windows-x64" Reason="MSVC v145 MSTest conformance composition" />
+    <NativeSource Include="../tests/synthetic_engine_test/private/synthetic_engine.cpp" Owner="synthetic_engine_test" />
+    <NativeSource Include="../tests/synthetic_engine_test/private/synthetic_engine_test.cpp" Owner="synthetic_engine_test" />
+    <NativeHeader Include="../tests/synthetic_engine_test/private/synthetic_engine.hpp" Owner="synthetic_engine_test" />
+    <NativeEdge Include="application.vcxproj" Owner="synthetic_engine_test" Project="$(NativeGuid_application)" Host="windows-x64" Reason="Real application and its transitive core dependencies" />
+    <NativeEdge Include="engine_contracts.vcxproj" Owner="synthetic_engine_test" Project="$(NativeGuid_engine_contracts)" Host="windows-x64" Reason="Test adapter contract" />
   </ItemGroup>
   <ItemGroup>
     <NativeSource Include="../src/artifacts/private/artifact_file_readback_windows.cpp" Owner="artifacts" Host="windows-x64" Reason="Reads pinned Windows artifact handles" />

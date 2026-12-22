@@ -55,7 +55,7 @@ Android and iOS require SDK/device or signing profiles. PlayStation, Xbox and Sw
 
 ## Proving the second engine boundary
 
-A conformance fixture implements validate, test and package with a synthetic engine, distinct paths and outputs. Run the exact same pipeline twice changing only its engine declaration. Verify stable portable step order, diagnostic categories, report shape and artifact types. Expect different execution fingerprints and game binaries. An unsupported strict option must fail before the fixture records any execution. A separate fixture binds `unreal.commandlet` to the synthetic engine and expects an unknown-capability diagnostic.
+The [QA-02 conformance suites](milestone-7-qa02-conformance.md) run the shared format 2 workflow with the production Unreal adapter and an isolated synthetic engine. Both select Development Game packaging from the same input and observe validation and completed Smoke before packaging. The synthetic adapter rejects strict inventory at planning and is available only through the test composition.
 
 | Adapter order | Resource binds | First useful proof |
 | --- | --- | --- |

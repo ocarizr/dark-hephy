@@ -1,0 +1,21 @@
+format 2
+engine unreal { project = "Native & Project/Harbor.uproject" scenes = { harbor = "/Game/Maps/Harbor" } }
+parameter flavor { type = configuration }
+environment inspection {}
+
+pipeline qa {
+    environment = @inspection
+    validate
+    test
+    package { role = game configuration = $flavor }
+}
+
+pipeline compile {
+    environment = @inspection
+    build { role = game configuration = $flavor }
+}
+
+pipeline strict_qa {
+    environment = @inspection
+    package { role = game configuration = $flavor scenes = [@harbor] strict = true }
+}
