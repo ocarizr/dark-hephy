@@ -41,6 +41,10 @@ Apply the limits to handwritten production and test code, including tooling. Cou
 
 Use braces where the language supports or requires them, and native block delimiters for other languages. Blank-line separate adjacent functions and follow a completed control block with a blank line before the next statement. Attach continuation clauses. Follow the [language-specific formatting rules](native-development.md#formatting). Add Natvis for complex native objects with compact, bounded summaries and safe handling of absent fields and invalid or empty states. Never expose credentials or sensitive payloads in debugger summaries. Verify the summary and expansion in Visual Studio.
 
+Follow the [Phase F naming, directory and include conventions](naming-and-includes.md) when adding or moving files. The staged inventory records how the conventions apply to the QA-03 tree.
+
+Use one shared C++20 `dh::Result<T>` and `dh::Result<void>` with typed `dh::Error` and `[[nodiscard]]` result handling. Keep compiler exceptions enabled. Return explicit errors for fallible internal operations, including repository-owned I/O. Translate exceptions from throwing dependencies at the owning boundary into the typed contract. Retain `noexcept` only where the operation guarantees it.
+
 ## 5. Test first and retain proof
 
 For a behavior change, record the test and its failing result, the smallest passing implementation and the refactor with passing reruns in the PR. For extraction, record before/after characterization at public seams, including negative and failure paths. Put native tests with their owning MSTest project and cross-system CLI contracts in pytest. Use the latest compatible pytest in development and CI, log the resolved version and keep Python tooling, tests and requirements under `python/`. Keep test fixtures isolated from production composition and release packaging.

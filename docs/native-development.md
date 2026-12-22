@@ -28,7 +28,8 @@ The Unix driver invokes `clang++` on its host (Apple Clang on macOS) and accepts
 Edit [native-inventory.props](../build/native-inventory.props) when adding or moving a native
 source, header, project or dependency. Each source and header has one owner. Keep the paths
 relative to the build directory. The health check scans src and tests recursively for missing
-and duplicate entries. Add a Visual Studio project shell and register it in the solution when
+and duplicate entries. Use the [Phase F conventions and CPP-02 handoff](naming-and-includes.md)
+when preparing layout or include changes. Add a Visual Studio project shell and register it in the solution when
 adding a Windows target. Mark exported headers with the Public metadata.
 
 Windows uses MSVC project references and Clang uses the same direct edges to order the
