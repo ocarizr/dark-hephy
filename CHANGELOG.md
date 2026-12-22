@@ -2,6 +2,13 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.25
+
+### Changed
+
+- Moved native test sources and Python development tools to responsibility-based paths. Update automation that invokes renamed entry points, including `python/build/native_parity.py` and `python/release/classify_version.py`. Install each Python dependency set from `requirements.txt` in its owning directory.
+- The engineering quality gate now checks source naming, layout, path collisions and canonical native include visibility.
+
 ## 0.6.24
 
 ### Changed

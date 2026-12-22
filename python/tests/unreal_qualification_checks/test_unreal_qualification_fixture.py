@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from unreal_qualification_fixture import (
+from python.qualification.unreal.qualification_fixture import (
     Variant,
     materialize,
 )

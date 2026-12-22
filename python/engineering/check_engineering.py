@@ -11,24 +11,29 @@ from xml.parsers import expat
 
 import yaml
 
-from python.engineering.engineering_architecture import (
+from python.engineering.architecture import (
     XML_SUFFIXES,
     architecture,
     architecture_policy,
 )
-from python.engineering.engineering_debt import (
+from python.engineering.debt import (
     approval_issues,
     compare,
     observed,
     validate_register,
 )
-from python.engineering.engineering_metrics import GRAMMARS, analyze, duplicates
+from python.engineering.metrics import GRAMMARS, analyze, duplicates
+from python.engineering.source_layout import source_layout
 
 
 ROOT = Path(__file__).resolve().parents[2]
 BOOTSTRAP = "eef5aa7ae7045145968d2bcd28e718dca02c9c3f"
-REGISTER = "python/engineering/engineering_baseline.json"
-EXCEPTIONS = "python/engineering/engineering_exceptions.json"
+REGISTER = "python/engineering/baseline.json"
+EXCEPTIONS = "python/engineering/exceptions.json"
+PRE_CPP04_REGISTERS = (
+    "python/engineering/engineering_baseline.json",
+    "python/engineering/engineering_exceptions.json",
+)
 SOURCE_SUFFIXES = set(GRAMMARS) | {".py", ".ps1", ".psm1", ".dh"} | XML_SUFFIXES
 UNSUPPORTED_SUFFIXES = {
     ".bat",
@@ -113,17 +118,25 @@ def committed_files(revision):
     return files
 
 
+def working_paths():
+    names = git("ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    return sorted(set(filter(None, names.decode().split("\0"))))
+
+
+def candidate_paths(revision):
+    if revision:
+        names = git("ls-tree", "-r", "--name-only", "-z", "--full-tree", revision)
+        return filter(None, names.decode().split("\0"))
+
+    return (path for path in working_paths() if (ROOT / path).exists())
+
+
 def files_at(revision=None):
     if revision:
         return committed_files(revision)
 
-    names = (
-        git("ls-files", "-z", "--cached", "--others", "--exclude-standard")
-        .decode()
-        .split("\0")
-    )
     files = {}
-    for path in sorted(set(filter(None, names))):
+    for path in working_paths():
         item = ROOT / path
         if tracked_sources(path):
             if item.is_symlink():
@@ -199,6 +212,12 @@ def trusted_registers(revision):
             EXCEPTIONS, revision, exceptions=True
         )
 
+    old_baseline, old_exceptions = PRE_CPP04_REGISTERS
+    if git("ls-tree", "--full-tree", revision, "--", old_baseline):
+        return read_register(old_baseline, revision), read_register(
+            old_exceptions, revision, exceptions=True
+        )
+
     migration = Path(__file__).with_name("layout_path_migration.json")
     paths = json.loads(migration.read_text(encoding="utf-8"))
     if len(set(paths.values())) != len(paths):
@@ -235,6 +254,7 @@ def run(args):
     policy = architecture_policy()
     files = files_at(args.revision)
     findings, advisories = measure(files, policy)
+    findings.extend(source_layout(candidate_paths(args.revision), policy))
     if args.inventory:
         entries = {}
         for finding in sorted(findings, key=lambda item: (item.key, item.line)):

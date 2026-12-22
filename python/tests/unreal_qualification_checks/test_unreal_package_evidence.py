@@ -1,6 +1,6 @@
 import pytest
 
-from unreal_package_evidence import (
+from python.qualification.unreal.package_evidence import (
     compare,
     expected_packages,
     list_packages,

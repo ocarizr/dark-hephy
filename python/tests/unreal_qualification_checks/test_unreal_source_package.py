@@ -4,24 +4,24 @@ import os
 from pathlib import Path
 import shutil
 import pytest
-from unreal_package_evidence import (
+from python.qualification.unreal.package_evidence import (
     invoke,
     write_json,
 )
-from unreal_qualification_fixture import (
+from python.qualification.unreal.qualification_fixture import (
     generate_maps,
     materialize,
 )
-from unreal_qualification_checks.unreal_source_evidence import (
+from unreal_qualification_checks.source_evidence import (
     verify_source_plan,
     verify_source_receipt,
 )
-from unreal_qualification_checks.unreal_native_fixtures import (
+from unreal_qualification_checks.native_fixtures import (
     qualification_paths,
     read_json,
     run_cli,
 )
-from unreal_qualification_checks.unreal_source_evidence import (
+from unreal_qualification_checks.source_evidence import (
     SOURCE_BUILD_TIMEOUT,
     SOURCE_UE59_REVISION,
     VERSION_KEYS,

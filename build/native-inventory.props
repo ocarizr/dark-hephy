@@ -114,8 +114,8 @@
     <NativeHeader Include="../src/ugs/private/distribution_detail.hpp" Owner="ugs" />
     <NativeHeader Include="../src/ugs/public/config.hpp" Owner="ugs" Public="true" />
     <NativeHeader Include="../src/ugs/public/distribution.hpp" Owner="ugs" Public="true" />
-    <NativeSource Include="../tests/ugs_test/private/ugs_config_test.cpp" Owner="ugs_test" />
-    <NativeSource Include="../tests/ugs_test/private/ugs_distribution_test.cpp" Owner="ugs_test" />
+    <NativeSource Include="../tests/ugs_test/private/config_test.cpp" Owner="ugs_test" />
+    <NativeSource Include="../tests/ugs_test/private/distribution_test.cpp" Owner="ugs_test" />
     <NativeHeader Include="../src/unreal/private/ugs_editor.hpp" Owner="unreal" Host="windows-x64" Reason="Private Windows Editor producer interface" />
     <NativeSource Include="../src/unreal/private/ugs_editor_build_windows.cpp" Owner="unreal" Host="windows-x64" Reason="Runs the Windows Editor BuildGraph producer" />
     <NativeSource Include="../src/unreal/private/ugs_tools_windows.cpp" Owner="unreal" Host="windows-x64" Reason="Invokes Unreal Windows UGS tools" />
@@ -123,7 +123,7 @@
     <NativeHeader Include="../src/git/private/repository_metadata.hpp" Owner="git" />
     <NativeSource Include="../src/git/private/workspace.cpp" Owner="git" />
     <NativeHeader Include="../src/git/public/source.hpp" Owner="git" Public="true" />
-    <NativeSource Include="../tests/git_test/private/git_test.cpp" Owner="git_test" />
+    <NativeSource Include="../tests/git_test/private/workspace_test.cpp" Owner="git_test" />
     <NativeSource Include="../src/perforce/private/archive_publication.cpp" Owner="perforce" />
     <NativeSource Include="../src/perforce/private/archive_publication_windows.cpp" Owner="perforce" Host="windows-x64" Reason="Uses Windows source and publication effects" />
     <NativeSource Include="../src/perforce/private/client.cpp" Owner="perforce" />
@@ -135,7 +135,7 @@
     <NativeSource Include="../src/perforce/private/snapshot.cpp" Owner="perforce" />
     <NativeSource Include="../src/perforce/private/snapshot_windows.cpp" Owner="perforce" Host="windows-x64" Reason="Uses Windows source and publication effects" />
     <NativeHeader Include="../src/perforce/public/source.hpp" Owner="perforce" Public="true" />
-    <NativeSource Include="../tests/perforce_test/private/perforce_test.cpp" Owner="perforce_test" />
+    <NativeSource Include="../tests/perforce_test/private/source_and_publication_test.cpp" Owner="perforce_test" />
     <NativeHeader Include="../src/models/public/json_fields.hpp" Owner="models" Public="true" />
     <NativeHeader Include="../src/source_evidence/public/query.hpp" Owner="source_evidence" Public="true" />
     <NativeTarget Include="platform_services" Kind="$(NativeKind_platform_services)" Guid="$(NativeGuid_platform_services)" />
@@ -181,7 +181,7 @@
     <NativeTarget Include="workflow_test" Kind="$(NativeKind_workflow_test)" Guid="$(NativeGuid_workflow_test)" Host="windows-x64" Reason="MSTest or its Windows provisioning executable fixture" />
     <NativeTarget Include="synthetic_engine_test" Kind="$(NativeKind_synthetic_engine_test)" Guid="$(NativeGuid_synthetic_engine_test)" Host="windows-x64" Reason="MSVC v145 MSTest conformance composition" />
     <NativeSource Include="../tests/synthetic_engine_test/private/synthetic_engine.cpp" Owner="synthetic_engine_test" />
-    <NativeSource Include="../tests/synthetic_engine_test/private/synthetic_engine_test.cpp" Owner="synthetic_engine_test" />
+    <NativeSource Include="../tests/synthetic_engine_test/private/substitution_test.cpp" Owner="synthetic_engine_test" />
     <NativeHeader Include="../tests/synthetic_engine_test/private/synthetic_engine.hpp" Owner="synthetic_engine_test" />
     <NativeEdge Include="application.vcxproj" Owner="synthetic_engine_test" Project="$(NativeGuid_application)" Host="windows-x64" Reason="Real application and its transitive core dependencies" />
     <NativeEdge Include="engine_contracts.vcxproj" Owner="synthetic_engine_test" Project="$(NativeGuid_engine_contracts)" Host="windows-x64" Reason="Test adapter contract" />
@@ -193,10 +193,10 @@
     <NativeHeader Include="../src/http/private/transfer_windows.hpp" Owner="http" />
     <NativeSource Include="../src/directory/private/store_windows.cpp" Owner="directory" Host="windows-x64" Reason="Uses Windows filesystem commit effects" />
     <NativeHeader Include="../src/directory/private/store_windows.hpp" Owner="directory" />
-    <NativeSource Include="../tests/http_test/private/http_delivery_test.cpp" Owner="http_test" />
-    <NativeSource Include="../tests/directory_test/private/directory_logon_test_windows.cpp" Owner="directory_test" />
-    <NativeSource Include="../tests/directory_test/private/directory_worker_test_windows.cpp" Owner="directory_test" />
-    <NativeSource Include="../tests/directory_test/private/artifact_directory_test.cpp" Owner="directory_test" />
+    <NativeSource Include="../tests/http_test/private/delivery_test.cpp" Owner="http_test" />
+    <NativeSource Include="../tests/directory_test/private/network_logon_test_windows.cpp" Owner="directory_test" />
+    <NativeSource Include="../tests/directory_test/private/worker_delivery_test_windows.cpp" Owner="directory_test" />
+    <NativeSource Include="../tests/directory_test/private/publication_test.cpp" Owner="directory_test" />
     <NativeSource Include="../tests/directory_test/private/artifact_archive_delivery_test.cpp" Owner="directory_test" />
     <NativeSource Include="../src/http/private/provider_posix.cpp" Owner="http" Host="posix" Reason="Reports unavailable publication on this host" />
     <NativeSource Include="../src/http/private/provider_windows.cpp" Owner="http" Host="windows-x64" Reason="Native Windows publication effects" />
@@ -227,14 +227,14 @@
     <NativeSource Include="../src/platform_services/private/effects_posix.cpp" Owner="platform_services" Host="posix" Reason="Uses posix host APIs" />
     <NativeSource Include="../src/platform_services/private/network_logon_posix.cpp" Owner="platform_services" Host="posix" Reason="Uses posix host APIs" />
     <NativeSource Include="../src/platform_services/private/process_posix.cpp" Owner="platform_services" Host="posix" Reason="Uses posix host APIs" />
-    <NativeSource Include="../tests/platform_fixture/private/platform_fixture.cpp" Owner="platform_fixture" />
-    <NativeSource Include="../tests/platform_services_test/private/platform_services_test.cpp" Owner="platform_services_test" />
+    <NativeSource Include="../tests/platform_fixture/private/host_probe.cpp" Owner="platform_fixture" />
+    <NativeSource Include="../tests/platform_services_test/private/host_services_test.cpp" Owner="platform_services_test" />
     <NativeHeader Include="../src/platform_contracts/public/publication_paths.hpp" Owner="platform_contracts" Public="true" />
     <NativeHeader Include="../src/platform_contracts/public/windows_files.hpp" Owner="platform_contracts" Public="true" />
     <NativeHeader Include="../src/artifacts/public/contracts/http_publication.hpp" Owner="artifacts" Public="true" />
     <NativeHeader Include="../src/artifacts/public/contracts/publication_receipts.hpp" Owner="artifacts" Public="true" />
     <NativeHeader Include="../src/artifacts/public/contracts/file_readback.hpp" Owner="artifacts" Public="true" />
-    <NativeHeader Include="../tests/directory_test/private/directory_fixture.hpp" Owner="directory_test" />
+    <NativeHeader Include="../tests/directory_test/private/publication_fixture.hpp" Owner="directory_test" />
     <NativeHeader Include="../src/http/public/provider.hpp" Owner="http" Public="true" />
     <NativeHeader Include="../src/directory/public/provider.hpp" Owner="directory" Public="true" />
     <NativeHeader Include="../src/darkhephy/private/production/workflow_observations.hpp" Owner="darkhephy" />
@@ -281,26 +281,26 @@
     <NativeHeader Include="../src/artifacts/private/zip_records.hpp" Owner="artifacts" />
     <NativeSource Include="../src/artifacts/private/product_names.cpp" Owner="artifacts" />
     <NativeSource Include="../tests/directory_test/private/workflow_publication_integration_test.cpp" Owner="directory_test" />
-    <NativeSource Include="../tests/artifacts_test/private/artifact_product_test.cpp" Owner="artifacts_test" />
-    <NativeSource Include="../tests/artifacts_test/private/artifact_publication_policy_test.cpp" Owner="artifacts_test" />
-    <NativeSource Include="../tests/artifacts_test/private/artifact_zip_test.cpp" Owner="artifacts_test" />
-    <NativeHeader Include="../tests/artifacts_test/private/artifact_fixture.hpp" Owner="artifacts_test" />
+    <NativeSource Include="../tests/artifacts_test/private/product_test.cpp" Owner="artifacts_test" />
+    <NativeSource Include="../tests/artifacts_test/private/publication_policy_test.cpp" Owner="artifacts_test" />
+    <NativeSource Include="../tests/artifacts_test/private/zip_test.cpp" Owner="artifacts_test" />
+    <NativeHeader Include="../tests/artifacts_test/support/archive_fixture.hpp" Owner="artifacts_test" />
     <NativeSource Include="../src/build_specification/private/specification.cpp" Owner="build_specification" />
-    <NativeSource Include="../tests/build_test/private/build_test.cpp" Owner="build_test" />
+    <NativeSource Include="../tests/build_test/private/specification_test.cpp" Owner="build_test" />
     <NativeSource Include="../src/content_policy_contracts/private/policy_definition.cpp" Owner="content_policy_contracts" />
     <NativeSource Include="../src/content_policy/private/evaluation.cpp" Owner="content_policy" />
-    <NativeSource Include="../tests/content_policy_test/private/content_policy_test.cpp" Owner="content_policy_test" />
+    <NativeSource Include="../tests/content_policy_test/private/evaluation_test.cpp" Owner="content_policy_test" />
     <NativeSource Include="../src/execution/private/step_execution.cpp" Owner="execution" />
-    <NativeSource Include="../tests/execution_test/private/execution_test.cpp" Owner="execution_test" />
+    <NativeSource Include="../tests/execution_test/private/step_execution_test.cpp" Owner="execution_test" />
     <NativeSource Include="../src/application/private/workflow_use_cases.cpp" Owner="application" />
     <NativeSource Include="../src/application/private/definition_files.cpp" Owner="application" />
-    <NativeSource Include="../tests/cli_test/private/cli_test.cpp" Owner="cli_test" />
-    <NativeSource Include="../tests/application_test/private/application_test.cpp" Owner="application_test" />
+    <NativeSource Include="../tests/cli_test/private/command_line_test.cpp" Owner="cli_test" />
+    <NativeSource Include="../tests/application_test/private/workflow_use_cases_test.cpp" Owner="application_test" />
     <NativeSource Include="../src/darkhephy/private/startup.cpp" Owner="darkhephy" />
     <NativeSource Include="../src/environment/private/dependency_inspection.cpp" Owner="environment" />
     <NativeSource Include="../src/environment_contracts/private/recipe_resolution.cpp" Owner="environment_contracts" />
-    <NativeSource Include="../tests/environment_test/private/environment_test.cpp" Owner="environment_test" />
-    <NativeSource Include="../tests/syntax_test/private/syntax_test.cpp" Owner="syntax_test" />
+    <NativeSource Include="../tests/environment_test/private/readiness_test.cpp" Owner="environment_test" />
+    <NativeSource Include="../tests/syntax_test/private/entry_syntax_test.cpp" Owner="syntax_test" />
     <NativeSource Include="../src/syntax/private/entry.cpp" Owner="syntax" />
     <NativeSource Include="../src/syntax/private/entry_resources.cpp" Owner="syntax" />
     <NativeSource Include="../src/syntax/private/entry_steps.cpp" Owner="syntax" />
@@ -320,7 +320,7 @@
     <NativeSource Include="../src/language/private/scope.cpp" Owner="language" />
     <NativeSource Include="../src/language/private/types.cpp" Owner="language" />
     <NativeSource Include="../src/language/private/definition_binding.cpp" Owner="language" />
-    <NativeSource Include="../tests/language_test/private/language_test.cpp" Owner="language_test" />
+    <NativeSource Include="../tests/language_test/private/definition_binding_test.cpp" Owner="language_test" />
     <NativeSource Include="../src/provisioning/private/handoff.cpp" Owner="provisioning" />
     <NativeSource Include="../src/provisioning/private/setup.cpp" Owner="provisioning" />
     <NativeSource Include="../src/provisioning/private/preparation_preview.cpp" Owner="provisioning" />
@@ -332,13 +332,13 @@
     <NativeSource Include="../src/provisioning/private/machine_process_windows.cpp" Owner="provisioning" Host="windows-x64" Reason="Runs the managed installer with its restricted environment and supervised job" />
     <NativeHeader Include="../src/provisioning/private/machine_security_windows.hpp" Owner="provisioning" Host="windows-x64" Reason="Private Windows ACL and handle checks used by the provisioning trust boundary" />
     <NativeSource Include="../src/provisioning/private/setup_host_windows.cpp" Owner="provisioning" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
-    <NativeSource Include="../tests/provisioning_fixture/private/provisioning_fixture.cpp" Owner="provisioning_fixture" />
-    <NativeSource Include="../tests/provisioning_test/private/provisioning_test.cpp" Owner="provisioning_test" />
-    <NativeSource Include="../tests/provisioning_test/private/provisioning_managed_test.cpp" Owner="provisioning_test" />
-    <NativeSource Include="../tests/provisioning_test/private/provisioning_staged_test.cpp" Owner="provisioning_test" />
-    <NativeHeader Include="../tests/provisioning_test/private/provisioning_worker_support.hpp" Owner="provisioning_test" />
-    <NativeHeader Include="../tests/provisioning_test/private/provisioning_managed_support.hpp" Owner="provisioning_test" />
-    <NativeSource Include="../tests/provisioning_worker_fixture/private/provisioning_worker_fixture.cpp" Owner="provisioning_worker_fixture" />
+    <NativeSource Include="../tests/provisioning_fixture/private/installer_fixture.cpp" Owner="provisioning_fixture" />
+    <NativeSource Include="../tests/provisioning_test/private/preparation_test.cpp" Owner="provisioning_test" />
+    <NativeSource Include="../tests/provisioning_test/private/managed_install_test.cpp" Owner="provisioning_test" />
+    <NativeSource Include="../tests/provisioning_test/private/staged_setup_test.cpp" Owner="provisioning_test" />
+    <NativeHeader Include="../tests/provisioning_test/private/worker_support.hpp" Owner="provisioning_test" />
+    <NativeHeader Include="../tests/provisioning_test/private/managed_support.hpp" Owner="provisioning_test" />
+    <NativeSource Include="../tests/provisioning_worker_fixture/private/worker_entry.cpp" Owner="provisioning_worker_fixture" />
     <NativeSource Include="../src/unreal/private/operations.cpp" Owner="unreal" />
     <NativeSource Include="../src/unreal/private/build_binding.cpp" Owner="unreal" />
     <NativeSource Include="../src/unreal/private/build_evidence.cpp" Owner="unreal" />
@@ -370,11 +370,11 @@
     <NativeSource Include="../src/unreal/private/target_metadata.cpp" Owner="unreal" />
     <NativeSource Include="../src/unreal/private/targets.cpp" Owner="unreal" />
     <NativeSource Include="../tests/directory_test/private/unreal_workflow_environment_test.cpp" Owner="directory_test" />
-    <NativeSource Include="../tests/unreal_test/private/unreal_environment_test.cpp" Owner="unreal_test" />
-    <NativeSource Include="../tests/unreal_test/private/unreal_targets_test.cpp" Owner="unreal_test" />
-    <NativeSource Include="../tests/engine_contracts_test/private/engine_contracts_test.cpp" Owner="engine_contracts_test" />
-    <NativeSource Include="../tests/unreal_test/private/unreal_operation_test.cpp" Owner="unreal_test" />
-    <NativeSource Include="../tests/unreal_test/private/unreal_test.cpp" Owner="unreal_test" />
+    <NativeSource Include="../tests/unreal_test/private/environment_test.cpp" Owner="unreal_test" />
+    <NativeSource Include="../tests/unreal_test/private/targets_test.cpp" Owner="unreal_test" />
+    <NativeSource Include="../tests/engine_contracts_test/private/capabilities_test.cpp" Owner="engine_contracts_test" />
+    <NativeSource Include="../tests/unreal_test/private/operation_test.cpp" Owner="unreal_test" />
+    <NativeSource Include="../tests/unreal_test/private/adapter_test.cpp" Owner="unreal_test" />
     <NativeSource Include="../src/workflow/private/step_ordering.cpp" Owner="workflow" />
     <NativeSource Include="../src/workflow/private/environment_requirements.cpp" Owner="workflow" />
     <NativeSource Include="../src/workflow/private/capabilities.cpp" Owner="workflow" />
@@ -383,10 +383,10 @@
     <NativeSource Include="../src/workflow/private/eligibility.cpp" Owner="workflow" />
     <NativeSource Include="../src/workflow/private/step_resolution.cpp" Owner="workflow" />
     <NativeSource Include="../src/workflow/private/planning.cpp" Owner="workflow" />
-    <NativeSource Include="../tests/workflow_test/private/workflow_test.cpp" Owner="workflow_test" />
-    <NativeSource Include="../tests/workflow_test/private/workflow_publication_test.cpp" Owner="workflow_test" />
-    <NativeSource Include="../tests/workflow_test/private/workflow_environment_test.cpp" Owner="workflow_test" />
-    <NativeHeader Include="../tests/workflow_test/private/workflow_contract_fixture.hpp" Owner="workflow_test" />
+    <NativeSource Include="../tests/workflow_test/private/planning_test.cpp" Owner="workflow_test" />
+    <NativeSource Include="../tests/workflow_test/private/publication_test.cpp" Owner="workflow_test" />
+    <NativeSource Include="../tests/workflow_test/private/environment_requirements_test.cpp" Owner="workflow_test" />
+    <NativeHeader Include="../tests/workflow_test/private/engine_contract_fixture.hpp" Owner="workflow_test" />
   </ItemGroup>
   <ItemGroup>
     <NativeHeader Include="../src/artifacts/public/models/publication_options.hpp" Owner="artifacts" Public="true" Contract="true" />
@@ -570,10 +570,10 @@
     <NativeSource Include="../src/platform_services/private/observation_windows.cpp" Owner="platform_services" Host="windows-x64" Reason="Win32 registry, native image metadata and system path probing" />
     <NativeSource Include="../src/provisioning/private/setup_host_posix.cpp" Owner="provisioning" Host="posix" Reason="Unavailable Windows installer, inventory and machine handoff responses" />
     <NativeSource Include="../src/provisioning/private/payload_windows.cpp" Owner="provisioning" Host="windows-x64" Reason="Pins and validates authorized Windows archive and installer payloads" />
-    <NativeHeader Include="../tests/provisioning_test/private/provisioning_fixture_process.hpp" Owner="provisioning_test" Host="windows-x64" Reason="Private typed native test fixture interface" />
-    <NativeSource Include="../tests/provisioning_test/private/provisioning_fixture_windows.cpp" Owner="provisioning_test" Host="windows-x64" Reason="Native verification of managed worker lifetime and recovery" />
-    <NativeHeader Include="../tests/provisioning_fixture/private/provisioning_fixture_host.hpp" Owner="provisioning_fixture" Host="windows-x64" Reason="Process and system metadata needed by the independent installer fixture" />
-    <NativeSource Include="../tests/provisioning_fixture/private/provisioning_fixture_host_windows.cpp" Owner="provisioning_fixture" Host="windows-x64" Reason="Creates and records the actual Windows installer fixture child" />
+    <NativeHeader Include="../tests/provisioning_test/private/fixture_process.hpp" Owner="provisioning_test" Host="windows-x64" Reason="Private typed native test fixture interface" />
+    <NativeSource Include="../tests/provisioning_test/private/fixture_process_windows.cpp" Owner="provisioning_test" Host="windows-x64" Reason="Native verification of managed worker lifetime and recovery" />
+    <NativeHeader Include="../tests/provisioning_fixture/private/installer_host.hpp" Owner="provisioning_fixture" Host="windows-x64" Reason="Process and system metadata needed by the independent installer fixture" />
+    <NativeSource Include="../tests/provisioning_fixture/private/installer_host_windows.cpp" Owner="provisioning_fixture" Host="windows-x64" Reason="Creates and records the actual Windows installer fixture child" />
     <NativeEdge Include="platform_services.vcxproj" Owner="execution_test" Project="$(NativeGuid_platform_services)" Host="windows-x64" Reason="Resolves platform observations used by the test entry point" />
     <NativeEdge Include="platform_services.vcxproj" Owner="application_test" Project="$(NativeGuid_platform_services)" Host="windows-x64" Reason="Resolves platform observations used by the test entry point" />
   </ItemGroup>

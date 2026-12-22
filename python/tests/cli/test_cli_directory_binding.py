@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import pytest
-from cli_support.cli_fixtures import run as run
+from cli_support.fixtures import run as run
 
 
 def test_check_accepts_multiple_strict_package_publications(tmp_path, run):

@@ -266,8 +266,10 @@ Exported headers use the physical owner and the path under its public directory,
 `<models/version.hpp>` for `src/models/public/version.hpp`. The
 [Phase F conventions and staged inventory](naming-and-includes.md) record the migration.
 Private sources and headers use `src/<project>/private/`. Native tests and fixtures use
-`tests/<project>/private/`. ([Native include settings](native-development.md#shared-msbuild-inventory))
-define target-scoped public views and register the white-box exceptions. Keep construction headers
+`tests/<project>/private/`. Shared test support uses `tests/<project>/support/` with a logical
+include and explicitly authorized test consumers. The
+[native include settings](native-development.md#shared-msbuild-inventory) define target-scoped
+public views and register test support and white-box access. Keep construction headers
 public at adapter boundaries for composition. Bind schemas through public contracts and make stable
 DTOs explicit. Keep platform macros, headers, native handles and process APIs in platform implementations.
 Place provider semantics in the adapter and use injected portable platform contracts for native effects.

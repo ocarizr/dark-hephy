@@ -6,6 +6,7 @@ import re
 from xml.etree import ElementTree
 
 INVENTORY = "build/native-inventory.props"
+INCLUDE_EDGES = "build/native-include-edges.props"
 HOSTS = {"windows-x64", "linux", "macos"}
 ITEM_KEYS = {
     "NativeTarget": "target",

@@ -8,11 +8,11 @@ import shutil
 import subprocess
 import sys
 import tarfile
-from cli_support.cli_environment_fixtures import (
+from cli_support.environment_fixtures import (
     environment_plan_worker as environment_plan_worker,
 )
-from cli_support.cli_fixtures import run as run
-from cli_support.cli_unreal_fixtures import SCENE_ENGINE
+from cli_support.fixtures import run as run
+from cli_support.unreal_fixtures import SCENE_ENGINE
 
 
 def test_workflow_doctor_inspects_only_selected_inherited_dependencies(

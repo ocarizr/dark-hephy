@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import pytest
-from cli_support.cli_fixtures import run as run
+from cli_support.fixtures import run as run
 
 
 def test_variable_modules_and_scopes_are_checked_offline(tmp_path, run):

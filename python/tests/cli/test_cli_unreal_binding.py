@@ -2,8 +2,8 @@
 
 import json
 import pytest
-from cli_support.cli_fixtures import run as run
-from cli_support.cli_unreal_fixtures import SCENE_ENGINE
+from cli_support.fixtures import run as run
+from cli_support.unreal_fixtures import SCENE_ENGINE
 
 
 def test_scene_check_is_offline_and_accepts_forward_references(tmp_path, run):

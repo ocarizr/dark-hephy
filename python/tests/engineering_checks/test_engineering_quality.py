@@ -4,18 +4,19 @@ from datetime import date
 
 import pytest
 
-from python.engineering.engineering_architecture import (
+from python.engineering.architecture import (
     architecture,
     architecture_policy,
 )
-from python.engineering.engineering_debt import (
+from python.engineering.debt import (
     Disposition,
     approval_issues,
     compare,
     validate_register,
 )
-from python.engineering.engineering_metrics import analyze, duplicates
-from python.engineering.engineering_policy import (
+from python.engineering.includes import FIXTURE, TEST_ACCESS, IncludeInventory
+from python.engineering.metrics import analyze, duplicates
+from python.engineering.policy import (
     DUPLICATE_LINES,
     DUPLICATE_TOKENS,
     Finding,
@@ -150,7 +151,7 @@ def test_allowed_architecture():
 def test_workflow_test_can_exercise_execution_without_a_reverse_production_edge():
     files = {
         "src/execution/public/step_execution.hpp": "struct Result {};",
-        "tests/workflow_test/private/workflow_contract_fixture.hpp": "#include <execution/step_execution.hpp>\n",
+        "tests/workflow_test/private/engine_contract_fixture.hpp": "#include <execution/step_execution.hpp>\n",
         "src/workflow/private/planning.cpp": "#include <execution/step_execution.hpp>\n",
     }
 
@@ -217,6 +218,48 @@ def test_include_resolution_uses_direct_edges_and_exact_keys(operand, rule):
     assert [(item.rule, item.path) for item in findings] == [
         (rule, "src/cli/private/entry.cpp")
     ]
+
+
+@pytest.mark.parametrize(
+    ("consumer", "operand", "issue"),
+    [
+        ("tests/artifacts_test/private/zip_test.cpp", f"<{FIXTURE}>", None),
+        ("tests/directory_test/private/publication_fixture.hpp", f"<{FIXTURE}>", None),
+        ("tests/http_test/private/delivery_test.cpp", f"<{FIXTURE}>", None),
+        ("tests/workflow_test/private/planning_test.cpp", f"<{FIXTURE}>", Rule.PRIVATE),
+        ("src/artifacts_test/private/entry.cpp", f"<{FIXTURE}>", Rule.PRIVATE),
+        ("tests/artifacts_test/support/helper.hpp", f"<{FIXTURE}>", Rule.PRIVATE),
+        ("tests/artifacts_test/private/zip_test.cpp", f'"{FIXTURE}"', Rule.UNRESOLVED),
+        (
+            "tests/artifacts_test/private/zip_test.cpp",
+            f"<{FIXTURE.upper()}>",
+            Rule.UNRESOLVED,
+        ),
+    ],
+)
+def test_archive_support_requires_its_canonical_key_and_authorized_test(
+    consumer, operand, issue
+):
+    archive, _ = TEST_ACCESS[FIXTURE]
+    findings = []
+    inventory = IncludeInventory({}, {archive}, findings)
+    assert not findings
+    assert inventory.resolve(consumer, operand) == (None if issue else archive, issue)
+
+
+def test_unregistered_public_and_test_support_headers_are_rejected():
+    exported = "src/models/public/supplement.hpp"
+    support = "tests/directory_test/support/fake_fixture.hpp"
+    files = {
+        "build/native-inventory.props": "<Project />",
+        exported: "",
+        support: "",
+    }
+    findings = architecture(files, architecture_policy())
+    assert {(item.rule, item.path) for item in findings} == {
+        (Rule.VISIBILITY, exported),
+        (Rule.VISIBILITY, support),
+    }
 
 
 def test_archive_membership_keeps_provider_out_of_unreal():

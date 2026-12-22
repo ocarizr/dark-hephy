@@ -1,6 +1,6 @@
 # Source naming and includes
 
-Milestone 7 approved these conventions for Phase F. The [migration inventory](cpp-01-migration-inventory.md) records current, CPP-02 and final paths. The [architecture matrix](architecture-ownership.md) governs ownership and dependency direction. CPP-02 established the intermediate paths and project-scoped logical includes. CPP-03 applies the final production names and keys. CPP-04 covers native test and Python filenames.
+Milestone 7 approved these conventions for Phase F. The [migration inventory](cpp-01-migration-inventory.md) records current, CPP-02 and final paths. The [architecture matrix](architecture-ownership.md) governs ownership and dependency direction. CPP-02 established the intermediate paths and project-scoped logical includes. CPP-03 applies the final production names and keys. CPP-04 applies the final native test and Python paths and adds enforcement to the engineering quality gate.
 
 ## Files and ownership
 
@@ -9,13 +9,15 @@ Milestone 7 approved these conventions for Phase F. The [migration inventory](cp
 - Follow LAYOUT-01 for native tests and fixtures under owning projects in `tests/` and Python tools, requirements and suites by purpose in `python/`. Reserve those roots for directories and recognized configuration such as `python/pytest.ini`. Retain MSTest project and fixture output identities, pytest `test_*.py` and `test_*` discovery, and intentional cross-domain qualifiers. Use package-qualified imports when overlapping Python search paths make a bare import ambiguous.
 - Follow externally defined names for Unreal modules and targets, MSBuild and VS discovery, GitHub workflows, CI example entry points, PowerShell verb-noun example scripts and product or fixture contracts. Record exceptions with the owning tool or interface and its reason. Historical evidence keeps its recorded paths and revision.
 
+The required engineering check validates current and newly added paths. Its narrow naming exceptions preserve the synthetic engine pair, existing suite module identities listed in the checker, and characterization capture names. The suite modules retain their pytest node IDs and existing selectors. The qualification support helpers retain `qualification_` because the prefix distinguishes prerequisite and publication evidence from general test support. The build and fixture tool interfaces retain their externally defined names.
+
 ## Include spelling
 
 Use angle brackets for exported production headers. The first segment is the physical owning project, followed by the path under its public root. For example, `<artifacts/models/manifest.hpp>` would map to `src/artifacts/public/models/manifest.hpp`. The manifest currently lives in `verified_product.hpp`, whose include is `<artifacts/verified_product.hpp>`. This example adds no manifest export. Every current export and logical key is listed in the inventory. A separately linked contract archive can implement declarations whose headers retain their physical owner's include key. The approved build graph still decides which archive a consumer links.
 
 Use quotes for a private header and spell its path relative to the owning private root, such as `"production/commands.hpp"` in the composition project. Avoid ambiguous sibling shadowing and include a meaningful subdirectory when needed. Source includes the declarations it directly uses. Exported headers use their own public or allowed external dependencies and must compile independently. Keep private directories out of exported include settings.
 
-Production only sees its own private root. An owning unit test or registered fixture may see the subject's private root for explicit white-box cases. Integration tests use public entry points and declared test support. The artifact fixture used by Artifacts, Directory and HTTP has an existing checker rule. CPP-02 assigned that file the test-only key `<test_support/artifacts_test/artifact_fixture.hpp>`. In CPP-04, move the file to the inventory's support path and use `<test_support/artifacts_test/archive_fixture.hpp>`. Register exactly those consumers. Reject cross-domain private includes, `src/` and `tests/` path spelling, path escapes and quoted public aliases in handwritten source.
+Production only sees its own private root. An owning unit test or registered fixture may see the subject's private root for explicit white-box cases. Integration tests use public entry points and declared test support. The archive fixture lives at `tests/artifacts_test/support/archive_fixture.hpp`. The inventory exposes it as `<test_support/artifacts_test/archive_fixture.hpp>` to the Artifacts, Directory and HTTP MSTest projects. Reject cross-domain private includes, `src/` and `tests/` path spelling, path escapes and quoted public aliases in handwritten source.
 
 ## CPP-02 build handoff
 

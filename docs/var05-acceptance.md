@@ -13,7 +13,7 @@ Both runs resolve the typed store `@qa`. The module exports the default configur
 
 | Work item | Coverage and local reproduction |
 | --- | --- |
-| VAR-01, [#41](https://github.com/ocarizr/dark-hephy/pull/41) | `tests/language_test/private/language_test.cpp` and `python/tests/cli/test_cli_variables.py` cover forward declarations, lexical lookup and shadowing, canonical module reuse, nested import alias privacy, rejected reads of private bindings, unknown bindings and cycles. |
+| VAR-01, [#41](https://github.com/ocarizr/dark-hephy/pull/41) | `tests/language_test/private/definition_binding_test.cpp` and `python/tests/cli/test_cli_variables.py` cover forward declarations, lexical lookup and shadowing, canonical module reuse, nested import alias privacy, rejected reads of private bindings, unknown bindings and cycles. |
 | VAR-02, [#42](https://github.com/ocarizr/dark-hephy/pull/42) | `TypedParametersResolveIntoExistingWorkflowFields`, `test_typed_workflow_matches_literal_plan_and_runtime_evidence` and the typed diagnostic cases cover imported and literal defaults, field type mismatches, resource-reference kinds and same-named resources in distinct namespaces. The positive fixture compares plans and runtime identity against equivalent literals. |
 | VAR-03, [#43](https://github.com/ocarizr/dark-hephy/pull/43) | `test_required_inputs_remain_checkable_and_use_existing_package_checks` covers offline checking, absent and empty inputs, invalid integer, duplicate/unknown inputs and duplicate resolved scenes. `test_interpolated_package_matches_literal_plan_and_run` exercises explicit CLI/CI value over a conflicting declared environment value, environment over default, and fallback to the default. It compares plan, named doctor, and runtime identity using the same effective values. The native interpolation test counts one read per declared environment source even when two parameters share that source. Dispatch parses the inputs once and plans and executes from that resolved definition. |
 | VAR-04, [#44](https://github.com/ocarizr/dark-hephy/pull/44) | `ScansInterpolationEscapesInTheSelectedFormat`, `InterpolatesPublicScalarsWithoutRescanningText`, and `python/tests/cli/test_input_sources.py` cover escaped markers, literal inserted text, scalar rendering and templated defaults, privacy, cycles, deferred validation and containment checks. Named commands reject absent or invalid inputs before claiming output. Direct real-engine controls use the same VAR-05 definition. |
@@ -36,9 +36,9 @@ $bin = (Resolve-Path out/windows-x64/Release/darkhephy.exe).Path
 
 New-Item -ItemType Directory -Path "$work/Build/Tools", "$work/typed-qa/qa" -Force
 Copy-Item $bin "$work/Build/Tools/darkhephy.exe"
-python python/qualification/unreal/unreal_qualification_fixture.py materialize "$work/typed-qa/p" --engine $ue
+python python/qualification/unreal/qualification_fixture.py materialize "$work/typed-qa/p" --engine $ue
 & "$ue/Engine/Binaries/ThirdParty/DotNet/10.0/win-x64/dotnet.exe" "$ue/Engine/Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.dll" HarborGameEditor Win64 Development "-Project=$work/typed-qa/p/HarborGame.uproject" -NoHotReload
-python python/qualification/unreal/unreal_qualification_fixture.py maps "$work/typed-qa/p/HarborGame.uproject" $ue "$work/maps"
+python python/qualification/unreal/qualification_fixture.py maps "$work/typed-qa/p/HarborGame.uproject" $ue "$work/maps"
 @{
     schema = 1
     effects = @('read', 'write_scratch', 'publish')

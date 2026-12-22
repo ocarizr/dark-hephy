@@ -5,8 +5,8 @@ from pathlib import Path
 import shutil
 import sys
 import pytest
-from cli_support.cli_fixtures import project as project, run as run
-from cli_support.cli_unreal_fixtures import (
+from cli_support.fixtures import project as project, run as run
+from cli_support.unreal_fixtures import (
     build_variant_fixture as build_variant_fixture,
 )
 

@@ -5,15 +5,17 @@ import sys
 
 import pytest
 
-from build_parity import (
+from native_parity import (
     archive_members,
     check_archives,
     check_coverage,
     check_projection,
+    layout_issue,
     object_name,
+    validate_inventory,
     validate_windows_natvis,
 )
-from native_inventory import Declaration, ROOT, discover, project
+from native_inventory import Declaration, ROOT, discover, parse_inventory, project
 
 WINDOWS = "windows-x64"
 LINUX = "linux"
@@ -82,7 +84,7 @@ def test_archive_members_use_full_relative_paths():
 def test_macos_archive_ignores_only_symbol_index(monkeypatch, tmp_path, index):
     path = tmp_path / "libexample.a"
     members = [index, "src!example.cpp.o", "stale.o", "__.SYMDEF-extra"]
-    monkeypatch.setattr("build_parity.run", lambda *args: "\n".join(members))
+    monkeypatch.setattr("native_parity.run", lambda *args: "\n".join(members))
     assert archive_members(path, "macos") == members[1:]
     assert archive_members(path, LINUX) == members
 
@@ -192,3 +194,14 @@ def test_native_rebuild_drops_removed_member(tmp_path):
             object_name("../src/support.cpp", ".o")
         ]
         subprocess.run([output / "darkhephy"], check=True)
+
+
+@pytest.mark.parametrize("registered", [True, False])
+def test_support_header_requires_a_registration(registered):
+    path = "../tests/artifacts_test/support/archive_fixture.hpp"
+    item = Declaration("header", path, "artifacts_test", "", "false")
+    assert bool(layout_issue(item, {path} if registered else set())) is not registered
+
+
+def test_inventory_accepts_registered_support_headers():
+    assert not validate_inventory(parse_inventory(ROOT))

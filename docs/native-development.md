@@ -67,7 +67,7 @@ the corresponding --configuration option. When overriding the Unix compiler, pas
 path to --compiler.
 
 ```sh
-python python/build/build_parity.py --report out/native-parity.json
+python python/build/native_parity.py --report out/native-parity.json
 python -m pytest python/tests/build_checks/test_build_parity.py python/tests/engineering_checks/test_engineering_quality.py
 ```
 
@@ -85,7 +85,7 @@ In Developer PowerShell for VS 2026:
 msbuild DarkHephy.sln /m /p:Configuration=Release /p:Platform=x64 /p:RunCodeAnalysis=true
 $suites = (Get-ChildItem out/windows-x64/Release/*_test.dll).FullName
 python python/tests/build_checks/run_native_tests.py --runner (Get-Command vstest.console.exe).Source --report out/test-results/native.trx @suites
-python -m pip install --upgrade -r python/testing/requirements-test.txt
+python -m pip install --upgrade -r python/testing/requirements.txt
 $env:DARKHEPHY_BINARY = "out/windows-x64/Release/darkhephy.exe"
 python -m pytest python
 ```
@@ -103,7 +103,7 @@ EditorConfig covers encoding, line endings and indentation. clang-tidy checks na
 From the repository root with Python 3.12 or later, Git and PowerShell 7 (`pwsh` on PATH):
 
 ```sh
-python -m pip install -r python/formatting/requirements-format.txt
+python -m pip install -r python/formatting/requirements.txt
 python -m python.formatting.check_format
 ```
 
