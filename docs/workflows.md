@@ -13,7 +13,7 @@ darkhephy run package
 
 If discovery finds several projects, select one with `darkhephy init --project Harbor/Harbor.uproject`. Init creates a minimal format 2 definition and preserves an existing definition. `doctor` resolves the project, editor and UAT paths. Install the compiler and SDK required by your Unreal build on the workstation or worker. `doctor` and `run` accept `--engine UE_ROOT` to override the environment variable. The examples below use format 2. [Migrate an existing definition](language-format-2.md#migrate-from-format-1).
 
-The built-in `package` builds, cooks and archives a Development game for the host desktop using project settings. The CLI prints the archive path. The built-in `preflight` builds the editor, runs Data Validation and runs the Unreal Smoke filter. Use `run validate` or `run test` for the individual operations. The test step retains the Unreal log and native JSON report.
+The built-in `package` builds, cooks and archives a Development game for the host desktop using project settings. The CLI prints the archive path. The built-in `preflight` builds the editor, runs Data Validation and runs the Unreal Smoke filter. Use `run validate` or `run test` for the individual operations. The test step retains `automation.log` and the native `index.json` report under its step directory. It requires a successful editor exit and a consistent, completed report with at least one passing test and no failures. Tests that pass with warnings count as passes. Skipped tests do not count as executed. Invalid or incomplete evidence stops the workflow.
 
 ## Compile an Unreal target
 

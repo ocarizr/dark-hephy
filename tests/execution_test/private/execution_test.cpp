@@ -132,6 +132,30 @@ TEST_CLASS(ExecutionTests)
         Assert::AreEqual(size_t{2}, result.steps.size());
     }
 
+    TEST_METHOD(RejectsCountOnlySmokeEvenFromACollectorThatReportsReady)
+    {
+        constexpr Capability capabilities[]{Capability::AutomationTests, Capability::Packaging};
+        const EngineAdapter adapters[]{{"fixture", capabilities}};
+        const Definition definition{{"fixture", "Game.uproject"},
+                                    {{"qa", {{{Operation::Test}, {Operation::Package}}}}}};
+        const auto selected = plan(definition, "qa", adapters, HostTarget::Windows);
+        OfflineOperation port;
+        port.expected = engine::EvidenceKind::Smoke;
+        port.substituted = engine::SmokeEvidence{"run/1/index.json", "run/1/automation.log", 1};
+        const auto result =
+            execute(selected, {.engine = [&](Step &step) {
+                        Assert::IsTrue(step.index() == 1);
+                        step.run_engine({}, {}, "run/1", port, port, [&](const auto &, const auto &) {
+                            return engine::CompletedOperation{0, port.substituted};
+                        });
+                        return 0;
+                    }});
+        Assert::IsTrue(result.status == Status::Failed);
+        Assert::AreEqual(1, result.exit_code);
+        Assert::IsTrue(result.steps.front().engine->status == engine::Status::EvidenceUnavailable);
+        Assert::AreEqual(size_t{1}, result.steps.size());
+    }
+
     TEST_METHOD(RejectsAbsentSubstitutedAndPreviousStepEvidence)
     {
         const auto selected = package_plan();

@@ -104,7 +104,7 @@ inline bool engine_result_failed(const execution::EngineResult &result, Operatio
                                                               : result.diagnostic);
     }
 
-    if (result.expected == engine::EvidenceKind::Build &&
+    if ((result.expected == engine::EvidenceKind::Build || result.expected == engine::EvidenceKind::Smoke) &&
         result.status == engine::Status::EvidenceUnavailable)
     {
         throw std::runtime_error(result.diagnostic);

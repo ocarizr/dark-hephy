@@ -19,6 +19,9 @@ from cli_support.cli_unreal_fixtures import (
 )
 
 
+from cli_support.smoke_report import encode_report, smoke_report
+
+
 REFERENCE = "0.6.0"
 SNAPSHOTS = Path(__file__).parent
 WINDOWS = pytest.mark.skipif(sys.platform != "win32", reason="Windows fixture contract")
@@ -185,7 +188,8 @@ def test_environment_contract(capture, tmp_path, request):
     capture.verify("environment-win32")
 
 
-def preflight_fixture(root, runtime, monkeypatch):
+def preflight_fixture(root, runtime, monkeypatch, *, report=None):
+    report = encode_report(smoke_report()) if report is None else report
     _, _, write_fixture, _, define, (editor, _, _) = runtime
     define("validate")
     if not editor.with_name(editor.name + ".fixture-ready").exists():
@@ -194,7 +198,7 @@ def preflight_fixture(root, runtime, monkeypatch):
 
     write_fixture(
         root / "Native & Project/Harbor.uproject",
-        """import sys
+        f"""import sys
 from pathlib import Path
 
 root = Path(sys.argv[0]).parent
@@ -207,7 +211,7 @@ else:
     trace.write_text("validate,test", encoding="utf-8")
     for arg in sys.argv[1:]:
         if arg.startswith("-ReportExportPath="):
-            (Path(arg.split("=", 1)[1]) / "index.json").touch()
+            (Path(arg.split("=", 1)[1]) / "index.json").write_bytes({report!r})
         if arg.startswith("-abslog="):
             Path(arg.split("=", 1)[1]).write_text(
                 "LogAutomationCommandLine: Display: Running 1 Automation Tests",
@@ -228,7 +232,9 @@ def test_execution_contract(capture, tmp_path, request, monkeypatch):
     capture.report("editor build result", "preflight/step-1/build-result.json")
     capture.report("editor target receipt", "preflight/step-1/target-receipt.json")
     assert order.read_text(encoding="utf-8") == "validate,test"
-    assert (tmp_path / "preflight/step-3/index.json").read_bytes() == b""
+    assert (tmp_path / "preflight/step-3/index.json").read_bytes() == encode_report(
+        smoke_report()
+    )
     project.write_bytes(metadata)
     write(
         tmp_path / "Build.dh",
@@ -260,6 +266,28 @@ pipeline qa {
     capture.report("failed build result", "failure/step-1/build-result.json")
     assert not (tmp_path / "failure/step-2").exists()
     capture.verify("execution-win32")
+
+
+@WINDOWS
+def test_qa01_empty_smoke_report_delta(capture, tmp_path, request, monkeypatch):
+    runtime = request.getfixturevalue("runtime_build_fixture")
+    order = preflight_fixture(tmp_path, runtime, monkeypatch, report=b"")
+    capture.cli("preflight", "run", "preflight", "--out", "preflight")
+    assert (tmp_path / "preflight/step-3/index.json").read_bytes() == b""
+    assert (tmp_path / "preflight/step-3/automation.log").is_file()
+    assert order.read_text(encoding="utf-8") == "validate,test"
+
+    observed = capture.observations["preflight"]
+    version = subprocess.check_output([capture.binary, "--version"], text=True).strip()
+    if version == f"darkhephy {REFERENCE}":
+        legacy = json.loads(
+            (SNAPSHOTS / "execution-win32.json").read_text(encoding="utf-8")
+        )
+        assert observed == legacy["preflight"]
+    else:
+        assert observed["exit"] == 3
+        assert "Invalid Unreal Smoke evidence" in observed["stderr"]
+        assert "Succeeded:" not in observed["stdout"]
 
 
 def test_publication_authorization(capture, tmp_path, monkeypatch):
