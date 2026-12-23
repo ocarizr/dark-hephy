@@ -24,7 +24,13 @@
     </Expand>
   </Type>
   <Type Name="dh::EditorSourceStamp">
-    <DisplayString>Stream change {stream_change}, code change {code_change}</DisplayString>
+    <DisplayString>{observation}</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Observation">observation</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::EditorSourceStamp::Summary">
+    <DisplayString>Code CL {code_change} at stream CL {stream_change}</DisplayString>
   </Type>
   <Type Name="dh::ResolvedEditorBundle">
     <DisplayString>{name}.zip from build step {build_step}</DisplayString>

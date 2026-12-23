@@ -120,7 +120,6 @@
     <NativeIncludeEdge Include="language" Owner="workflow" Public="true" />
     <NativeIncludeEdge Include="models" Owner="workflow" Public="true" />
     <NativeIncludeEdge Include="provisioning" Owner="workflow" Scope="contracts" Public="true" />
-    <NativeIncludeEdge Include="source_evidence" Owner="workflow" Public="true" />
     <NativeIncludeEdge Include="execution" Owner="workflow_test" />
     <NativeIncludeEdge Include="language" Owner="workflow_test" />
     <NativeIncludeEdge Include="workflow" Owner="workflow_test" />

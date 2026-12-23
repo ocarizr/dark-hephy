@@ -93,9 +93,12 @@ version comparisons. [Phase D handoff](milestone-7-adp06-ugs.md)
 [Workflow](../src/workflow/public/planning.hpp) selects and orders steps, checks capability requirements, binds a strict
 package to its consumer, and derives names and identities. Its artifact dependency uses the
 [product contract](../src/artifacts/public/models/products.hpp). Package naming uses the engine's descriptor
-for display labels and stock target rules. Source observations can travel as an immutable
-[source proof](../src/source_evidence/public/proof.hpp).
-Workflow uses the naming fields it needs and leaves the exact snapshot comparison to the adapter.
+for display labels and stock target rules. Engine Contracts carry an optional, owning project
+[snapshot](../src/source_evidence/public/snapshot.hpp) alongside the independent revision and naming context.
+Workflow binds the observation and leaves reinspection to the adapter. The Artifacts
+[Editor source stamp](../src/artifacts/public/models/products.hpp) owns either planned changelists or the
+complete Source observation. Workflow and CLI read the changelists from either form. Unreal and UGS
+require the full observation before build, resume, or export effects.
 
 The [publication authorization bridge](../src/application/public/publication_policy.hpp) supplies archive eligibility, destination rules,
 and credential requirements. It retains authorization, target discovery, project and editor source
@@ -142,7 +145,7 @@ Windows MSTest suite. See the [DIST-02 handoff](artifact-publication-acceptance.
 ## ADP-03 source control ownership
 
 [Source evidence](../src/source_evidence/public/query.hpp) owns typed
-project, engine and UGS queries and observations. Workflow uses revision and proof data. The
+project, engine and UGS queries and observations. Workflow binds revisions and typed source evidence. The
 CLI composition root selects the project and engine providers and supplies the scoped UGS ports.
 Unreal owns the pinned engine identity and calls the injected queries when discovery or execution needs
 to observe source. Git and Perforce each build as a static library with a native test DLL. Git owns

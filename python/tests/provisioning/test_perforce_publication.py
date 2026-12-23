@@ -167,12 +167,27 @@ def prepare_publisher(server, tmp_path, relative):
     if limited:
         mapping += f"LimitView:\n\t{depot}\n"
 
+    extra_path = "//Fixture/Binaries/Editor.zip" if limited else ""
+
+    def publication(level):
+        p4(
+            "protect",
+            "-i",
+            form=(
+                "Protections:\n"
+                "\tsuper user fixture * //...\n"
+                f"\t{level} user {publisher} * {depot}\n"
+                + (f"\twrite user {publisher} * {extra_path}\n" if extra_path else "")
+            ),
+        )
+
     p4(
         "user",
         "-f",
         "-i",
         form=f"User: {publisher}\nEmail: fixture@example.test\nFullName: Publisher\n",
     )
+    publication("list")
     password = "Fixture-Standalone-Aa1\n"
     p4("passwd", publisher, form=password * 2)
     original_ticket_file = env["P4TICKETS"]
@@ -194,20 +209,6 @@ def prepare_publisher(server, tmp_path, relative):
             + mapping
         ),
     )
-
-    extra_path = "//Fixture/Binaries/Editor.zip" if limited else ""
-
-    def publication(level):
-        p4(
-            "protect",
-            "-i",
-            form=(
-                "Protections:\n"
-                "\tsuper user fixture * //...\n"
-                f"\t{level} user {publisher} * {depot}\n"
-                + (f"\twrite user {publisher} * {extra_path}\n" if extra_path else "")
-            ),
-        )
 
     process_env = {
         **env,

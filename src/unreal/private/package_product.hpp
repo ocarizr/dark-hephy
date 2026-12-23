@@ -70,7 +70,7 @@ class StrictPackageVerification
             qualification.boot_scene = options.boot->asset_id;
         }
 
-        const auto perforce = package_snapshot(options);
+        const auto &perforce = options.project_snapshot;
         if (perforce && perforce->state != source_control::State::Verified)
         {
             throw std::runtime_error("Verified package requires a clean, complete Perforce project snapshot");

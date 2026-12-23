@@ -57,7 +57,7 @@ void complete_step(const PlanStepContext &context, ResolvedStep &resolved, const
         {
             resolved.editor_bundle->source = options.inspect_editor_source();
             context.prior.at(selection.build_step - 1).build->editor_code_changelist =
-                resolved.editor_bundle->source->code_change;
+                resolved.editor_bundle->source->code_change();
         }
     }
 }

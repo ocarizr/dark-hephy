@@ -263,7 +263,7 @@ artifacts::VerifiedProduct PackageProducts::verify(
     const std::optional<source_control::EngineImport> &engine_import,
     source_control::InspectProject inspect_project)
 {
-    if (const auto snapshot = package_snapshot(options);
+    if (const auto &snapshot = options.project_snapshot;
         snapshot && inspect_project({source}).perforce != snapshot)
     {
         throw std::runtime_error("Perforce project source changed during package verification");
@@ -277,7 +277,7 @@ artifacts::VerifiedProduct PackageProducts::verify(
         source, stage, std::move(identity), std::move(inventory.files), options,
         qualified_engine.source_revision.hex.empty() ? std::to_string(qualified_engine.changelist)
                                                      : std::string(qualified_engine.source_revision.hex),
-        *inventory.mode, legacy_schema1 && !policy && !options.source_proof && !engine_import,
+        *inventory.mode, legacy_schema1 && !policy && !options.project_snapshot && !engine_import,
         policy ? std::optional(std::move(policy->qualification)) : std::nullopt, engine_import,
         qualified_engine.changelist);
 }

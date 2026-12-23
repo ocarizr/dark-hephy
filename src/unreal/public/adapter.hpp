@@ -35,7 +35,7 @@ inline PackageNamingEvidence package_source_naming(const UnrealProjectSource &so
     {
         const auto &snapshot = *source.perforce;
         evidence.source_diagnostic = snapshot.diagnostic;
-        evidence.source_proof = SourceProof::capture(snapshot);
+        evidence.project_snapshot = snapshot;
         if (snapshot.state == source_control::State::Verified)
         {
             evidence.source_changelist = snapshot.change;
@@ -45,23 +45,13 @@ inline PackageNamingEvidence package_source_naming(const UnrealProjectSource &so
     return evidence;
 }
 
-inline std::optional<source_control::Snapshot> package_snapshot(const ResolvedPackageOptions &package)
-{
-    if (package.source_proof)
-    {
-        return package.source_proof.value<source_control::Snapshot>();
-    }
-
-    return std::nullopt;
-}
-
 inline void verify_package_source(const std::filesystem::path &project, const ResolvedPackageOptions &package,
                                   source_control::InspectProject inspect)
 {
-    if (package.source_revision || package.source_proof)
+    if (package.source_revision || package.project_snapshot)
     {
         const auto current = inspect({project});
-        if (current.revision() != package.source_revision || current.perforce != package_snapshot(package))
+        if (current.revision() != package.source_revision || current.perforce != package.project_snapshot)
         {
             throw std::runtime_error("Project source changed after planning the package");
         }

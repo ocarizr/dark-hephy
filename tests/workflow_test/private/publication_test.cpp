@@ -1,7 +1,16 @@
 #include "engine_contract_fixture.hpp"
 
+#include <type_traits>
+
 namespace tests
 {
+using PackageObservation = decltype(dh::ResolvedPackageOptions::project_snapshot);
+using NamingObservation = decltype(dh::PackageNamingEvidence::project_snapshot);
+static_assert(std::is_same_v<PackageObservation, std::optional<dh::SourceSnapshot>>);
+static_assert(std::is_same_v<NamingObservation, PackageObservation>);
+static_assert(!std::is_assignable_v<PackageObservation &, std::string>);
+static_assert(!std::is_assignable_v<PackageObservation &, dh::EditorSourceEvidence>);
+
 TEST_CLASS(WorkflowPublicationTests)
 {
   public:
@@ -153,27 +162,68 @@ pipeline drops {
     {
         const auto file = dh::parse(R"(format 2
 engine studio { project = "Harbor.uproject" }
-pipeline qa { package { configuration = shipping } }
+pipeline qa {
+    package { configuration = shipping }
+    package { name = "Build-${revision}-${changelist}" }
+}
 )");
         constexpr dh::Capability capabilities[]{dh::Capability::Packaging};
         const dh::EngineAdapter descriptor{
             "studio", capabilities, {"Studio", [](const dh::ResolvedBuild &build) {
                                          return build.target == "StockGame";
                                      }}};
-        const dh::PlanningOptions observations{
-            .qualify_build = [](const auto &, const auto &) { return "StockGame"; },
-            .inspect_package_naming =
-                [](const auto &, auto) {
-                    return dh::PackageNamingEvidence{.source_proof =
-                                                         dh::SourceProof::capture(std::string("same"))};
-                }};
-        const auto descriptors = std::span(&descriptor, 1);
-        const auto first = dh::plan(file, "qa", descriptors, dh::HostTarget::Windows, observations);
-        const auto second = dh::plan(file, "qa", descriptors, dh::HostTarget::Windows, observations);
-        Assert::IsTrue(first.steps() == second.steps());
-        Assert::IsTrue(first.steps()[0].package.name == "Harbor-Win64-Shipping");
-        Assert::IsTrue(first.steps()[0].build->identity("studio").target == "StockGame");
-        Assert::IsTrue(first.steps()[0].package.source_proof.value<std::string>() == "same");
+        const auto planned_step = [&](std::size_t index) {
+            const dh::SourceSnapshot snapshot{dh::SourceSnapshotState::Verified, 81, 56, "verified fixture"};
+            const dh::PlanningOptions observations{
+                .qualify_build = [](const auto &, const auto &) { return "StockGame"; },
+                .inspect_package_naming =
+                    [snapshot](const auto &, auto) {
+                        return dh::PackageNamingEvidence{
+                            .source_revision = "81", .source_changelist = 81, .project_snapshot = snapshot};
+                    }};
+            const auto plan =
+                dh::plan(file, "qa", std::span(&descriptor, 1), dh::HostTarget::Windows, observations);
+            return plan.steps().at(index);
+        };
+        auto original = planned_step(0);
+        const auto retained = std::move(original);
+        Assert::IsTrue(retained == planned_step(0));
+        Assert::IsTrue(retained.package.name == "Harbor-Win64-Shipping");
+        Assert::IsTrue(retained.build->identity("studio").target == "StockGame");
+        const dh::SourceSnapshot snapshot{dh::SourceSnapshotState::Verified, 81, 56, "verified fixture"};
+        Assert::IsTrue(retained.package.project_snapshot == snapshot);
+        Assert::IsTrue(retained.engine_operation().package.project_snapshot == snapshot);
+        Assert::IsTrue(dh::requires_project_snapshot(retained));
+        const auto named = planned_step(1);
+        Assert::IsTrue(named.package.name == "Build-81-81");
+        Assert::IsTrue(named.package.project_snapshot == snapshot);
+    }
+
+    TEST_METHOD(PackageObservationPresenceAndEverySnapshotFieldMatter)
+    {
+        using dh::SourceSnapshot;
+        using dh::SourceSnapshotState;
+        const dh::ResolvedStep absent{};
+        auto revision_only = absent;
+        revision_only.package.source_revision = "git-fixture";
+        Assert::IsTrue(absent.package == dh::ResolvedPackageOptions{});
+        Assert::IsFalse(dh::requires_project_snapshot(absent));
+        Assert::IsFalse(dh::requires_project_snapshot(revision_only));
+        auto present = absent;
+        present.package.project_snapshot = SourceSnapshot{};
+        Assert::IsTrue(dh::requires_project_snapshot(present));
+        Assert::IsFalse(absent.package == present.package);
+
+        present.package.project_snapshot = SourceSnapshot{SourceSnapshotState::Verified, 81, 56, "observed"};
+        for (const auto &different : {SourceSnapshot{SourceSnapshotState::Modified, 81, 56, "observed"},
+                                      SourceSnapshot{SourceSnapshotState::Verified, 82, 56, "observed"},
+                                      SourceSnapshot{SourceSnapshotState::Verified, 81, 57, "observed"},
+                                      SourceSnapshot{SourceSnapshotState::Verified, 81, 56, "different"}})
+        {
+            auto compared = present.package;
+            compared.project_snapshot = different;
+            Assert::IsFalse(compared == present.package);
+        }
     }
 
     TEST_METHOD(ReportsMissingContextBeforeAnyReadinessInspection)

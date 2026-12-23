@@ -48,7 +48,7 @@ Counts below are matching **lines** per category, including comments and repeate
 | Other cast and ABI helper spellings | 21 | 4 | 0 |
 | Exception spellings | 827 | 37 | 0 |
 
-All four direct lines are in [`proof.hpp`](../src/source_evidence/public/proof.hpp). They comprise the `<typeinfo>` include, `Recorded<T>::equals` downcast at line 25, `SourceProof::value<T>` downcast at line 42 and the latter's `std::bad_cast` at line 45. There are no tracked calls to `typeid`, `std::type_info`/`std::type_index`, `std::any`/`any_cast`, `dynamic_pointer_cast`, `std::get_deleter` or callable `target<T>()`/`target_type()`. The `bad_cast` throw is the checked-access failure path of the second downcast. Throwing and catching standard exception types itself uses the compiler's exception handling mechanism.
+All four direct lines are in [`proof.hpp`](https://github.com/ocarizr/dark-hephy/blob/9877b0ff886c6755e2aadd21e73d32e766549daa/src/source_evidence/public/proof.hpp). They comprise the `<typeinfo>` include, `Recorded<T>::equals` downcast at line 25, `SourceProof::value<T>` downcast at line 42 and the latter's `std::bad_cast` at line 45. There are no tracked calls to `typeid`, `std::type_info`/`std::type_index`, `std::any`/`any_cast`, `dynamic_pointer_cast`, `std::get_deleter` or callable `target<T>()`/`target_type()`. The `bad_cast` throw is the checked-access failure path of the second downcast. Throwing and catching standard exception types itself uses the compiler's exception handling mechanism.
 
 ## RTTI dependencies and their callers
 

@@ -7,7 +7,8 @@
 #include <functional>
 #include <models/operation.hpp>
 #include <models/source_location.hpp>
-#include <source_evidence/proof.hpp>
+#include <optional>
+#include <source_evidence/snapshot.hpp>
 #include <span>
 #include <stdexcept>
 #include <vector>
@@ -76,7 +77,7 @@ struct ResolvedPackageOptions
     std::optional<bool> strict;
     std::optional<std::string> name{};
     std::optional<std::string> source_revision{};
-    SourceProof source_proof{};
+    std::optional<SourceSnapshot> project_snapshot{};
     std::optional<PackageArchive> archive{};
     std::optional<ResolvedContentPolicy> content_policy{};
     std::optional<PackageContainer> container{};
@@ -120,7 +121,7 @@ struct PackageNamingEvidence
     std::optional<std::string> engine_version{};
     std::optional<std::string> source_revision{};
     std::optional<std::int64_t> source_changelist{};
-    SourceProof source_proof{};
+    std::optional<SourceSnapshot> project_snapshot{};
     std::string source_diagnostic{};
     std::string_view engine_display_name{};
 };

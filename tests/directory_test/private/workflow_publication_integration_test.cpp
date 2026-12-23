@@ -125,19 +125,20 @@ pipeline artists { build { role = editor configuration = development } editor_bu
 )");
         constexpr dh::Capability capabilities[]{dh::Capability::Compilation, dh::Capability::EditorBuild};
         const dh::EngineAdapter adapter{"unreal", capabilities};
-        const dh::PlanningOptions options{.qualify_build =
-                                              [](const auto &spec, const auto &) {
-                                                  return spec.role == dh::build::BuildRole::Editor
-                                                             ? "HarborEditor"
-                                                             : "HarborGame";
-                                              },
-                                          .inspect_editor_source = [] { return dh::EditorSourceStamp{8, 6}; },
-                                          .policy = dh::production::planning::policy};
+        const dh::PlanningOptions options{
+            .qualify_build =
+                [](const auto &spec, const auto &) {
+                    return spec.role == dh::build::BuildRole::Editor ? "HarborEditor" : "HarborGame";
+                },
+            .inspect_editor_source = [] { return dh::EditorSourceStamp::from_summary(8, 6); },
+            .policy = dh::production::planning::policy};
         const auto plan = dh::plan(file, "artists", std::span(&adapter, 1), dh::HostTarget::Windows, options);
         const auto &bundle = plan.steps()[1].editor_bundle.value();
         Assert::AreEqual(size_t{1}, bundle.build_step);
         Assert::IsTrue(bundle.name == "HarborGame-Editor" && bundle.game_target == "HarborGame");
         Assert::IsTrue(plan.steps().front().build->editor_code_changelist == 6);
+        Assert::IsTrue(bundle.source->stream_change() == 8 && bundle.source->code_change() == 6);
+        Assert::IsNull(bundle.full_source());
         dh::validate_bindings(file, dh::HostTarget::Windows, dh::production::planning::policy);
 
         auto wrong = file;

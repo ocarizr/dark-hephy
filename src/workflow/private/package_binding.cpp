@@ -140,7 +140,7 @@ void resolve_package_name(const Step &step, const EngineResource &engine, const 
     auto identity = build.identity(engine.provider);
     evidence.engine_display_name = rules.display_name;
     package.source_revision = evidence.source_revision;
-    package.source_proof = evidence.source_proof;
+    package.project_snapshot = std::move(evidence.project_snapshot);
     if (!step.package.name)
     {
         if (!build.specification.target && rules.use_project_name && rules.use_project_name(build))

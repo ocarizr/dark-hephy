@@ -13,5 +13,6 @@ void write_ugs_editor_text(const std::filesystem::path &path, std::string_view d
 artifacts::VerifiedProduct verify_editor_stage(
     const std::filesystem::path &root, const std::filesystem::path &work, const std::filesystem::path &stage,
     const std::filesystem::path &relative, const ResolvedBuild &editor, const ResolvedEditorBundle &bundle,
-    const std::filesystem::path &dotnet, const std::function<void()> &checkpoint);
+    const EditorSourceEvidence &source, const std::filesystem::path &dotnet,
+    const std::function<void()> &checkpoint);
 } // namespace dh::unreal_detail

@@ -6,7 +6,6 @@
 #include <language/definition.hpp>
 #include <models/legacy/host_target.hpp>
 #include <provisioning/dependency_specs.hpp>
-#include <source_evidence/proof.hpp>
 #include <span>
 
 namespace dh
@@ -70,7 +69,7 @@ struct ResolvedStep
 
 inline bool requires_project_snapshot(const ResolvedStep &step)
 {
-    return static_cast<bool>(step.package.source_proof);
+    return step.package.project_snapshot.has_value();
 }
 
 struct WorkflowEnvironment
