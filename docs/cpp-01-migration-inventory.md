@@ -200,6 +200,12 @@ Columns list the physical path and canonical logical include at each stage. Exis
 | --- | --- | --- | --- |
 | `src/workflow/public/darkhephy/workflow/workflow.hpp`<br>`darkhephy/workflow/workflow.hpp` | `src/workflow/public/workflow.hpp`<br>`workflow/workflow.hpp` | `src/workflow/public/planning.hpp`<br>`workflow/planning.hpp` | Identify the planning export. |
 
+## Exports added after CPP-04
+
+| Public path and include key | Owning change |
+| --- | --- |
+| `src/result/public/result.hpp`<br>`result/result.hpp` | [CPP-08 shared result contract](cpp-08-result-contract.md) |
+
 ## Private production files in CPP-03
 
 These paths retain their current names in CPP-02. Include the owning private header by its path relative to the private root, using quotes, such as `"manifest_encoding.hpp"`. The inventory keeps matched declaration and implementation stems where the file pair represents the same seam.

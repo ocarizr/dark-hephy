@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.28
+
+### Added
+
+- Added a shared C++20 result and typed error contract for native contributors, with debugger views and an exception migration inventory.
+
 ## 0.6.27
 
 ### Changed

@@ -15,6 +15,13 @@ Use the [engineering constitution](engineering-constitution.md) to review extrac
 
 A project reference documents a link relationship. Includes can expose additional dependencies, even where a project does not declare an edge. An archive grouping can hide coupling that would otherwise become visible as a cycle. Check all three views when reconciling the baseline.
 
+## CPP-08 shared result ownership
+
+The Core owner maintains the [result header-only target](cpp-08-result-contract.md), which has
+no repository dependencies. Each migrating domain owns its typed failures and diagnostic
+translation at the boundary it implements. See the [CPP-08 migration handoff](cpp-08-exception-audit.md)
+for explicit sites, implicit boundaries, and evidence owners.
+
 ## CORE-03 ownership
 
 [Syntax](../src/syntax) is a static library with a Models-only dependency. It parses complete format 1 and

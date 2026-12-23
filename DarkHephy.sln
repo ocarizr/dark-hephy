@@ -58,6 +58,10 @@ Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "platform_contracts", "build
 EndProject
 Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "source_evidence", "build\source_evidence.vcxproj", "{E8A13695-A025-42FE-8C0B-5B986E9EEC49}"
 EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "result", "build\result.vcxproj", "{DC7CEE10-53FE-480A-A214-A722BB037ED4}"
+EndProject
+Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "result_test", "build\result_test.vcxproj", "{52F810A6-5543-4667-BDBE-8EC0A92E5DA2}"
+EndProject
 Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "engine_contracts", "build\engine_contracts.vcxproj", "{7372607F-96E9-4CB7-9C1C-58C6ADD7C664}"
 EndProject
 Project("{BC8A1FFA-BEE3-4634-8014-F334798102B3}") = "engine_contracts_test", "build\engine_contracts_test.vcxproj", "{8C5A2462-969D-4EAE-97F9-A90B23792C0F}"
@@ -174,6 +178,14 @@ Global
 		{39DE689B-FE21-4E49-A869-23B493E5238E}.Release|x64.Build.0 = Release|x64
 		{1A5D4061-0107-4A72-8407-8739419B5E57}.Debug|x64.ActiveCfg = Debug|x64
 		{E8A13695-A025-42FE-8C0B-5B986E9EEC49}.Debug|x64.ActiveCfg = Debug|x64
+		{DC7CEE10-53FE-480A-A214-A722BB037ED4}.Debug|x64.ActiveCfg = Debug|x64
+		{DC7CEE10-53FE-480A-A214-A722BB037ED4}.Debug|x64.Build.0 = Debug|x64
+		{DC7CEE10-53FE-480A-A214-A722BB037ED4}.Release|x64.ActiveCfg = Release|x64
+		{DC7CEE10-53FE-480A-A214-A722BB037ED4}.Release|x64.Build.0 = Release|x64
+		{52F810A6-5543-4667-BDBE-8EC0A92E5DA2}.Debug|x64.ActiveCfg = Debug|x64
+		{52F810A6-5543-4667-BDBE-8EC0A92E5DA2}.Debug|x64.Build.0 = Debug|x64
+		{52F810A6-5543-4667-BDBE-8EC0A92E5DA2}.Release|x64.ActiveCfg = Release|x64
+		{52F810A6-5543-4667-BDBE-8EC0A92E5DA2}.Release|x64.Build.0 = Release|x64
 		{7372607F-96E9-4CB7-9C1C-58C6ADD7C664}.Debug|x64.ActiveCfg = Debug|x64
 		{8C5A2462-969D-4EAE-97F9-A90B23792C0F}.Debug|x64.ActiveCfg = Debug|x64
 		{1A5D4061-0107-4A72-8407-8739419B5E57}.Debug|x64.Build.0 = Debug|x64

@@ -92,6 +92,7 @@
     <NativeIncludeEdge Include="artifacts" Owner="provisioning_worker_fixture" />
     <NativeIncludeEdge Include="environment" Owner="provisioning_worker_fixture" />
     <NativeIncludeEdge Include="platform_contracts" Owner="provisioning_worker_fixture" />
+    <NativeIncludeEdge Include="result" Owner="result_test" />
     <NativeIncludeEdge Include="models" Owner="syntax" Public="true" />
     <NativeIncludeEdge Include="syntax" Owner="syntax_test" />
     <NativeIncludeEdge Include="application" Owner="synthetic_engine_test" />

@@ -1,5 +1,6 @@
 {
   "dependencies": {
+    "result": [],
     "models": [],
     "platform_contracts": [
       "models"
@@ -373,6 +374,7 @@
     "provisioning_fixture": "provisioning",
     "provisioning_test": "provisioning",
     "provisioning_worker_fixture": "provisioning",
+    "result_test": "result",
     "engine_contracts_test": "engine_contracts",
     "unreal_test": "unreal",
     "unreal_environment_test": "unreal",
