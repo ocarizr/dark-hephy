@@ -1,11 +1,12 @@
 #include <algorithm>
 #include <application/command_ports.hpp>
+#include <result/throwing_boundary.hpp>
 
 namespace dh::application
 {
 void add_input(DefinitionRequest &request, std::string_view assignment)
 {
-    dh::add_input(request.inputs, assignment);
+    dh::legacy::value_or_throw(dh::add_input(request.inputs, assignment));
 }
 
 std::string_view snapshot_state(const SourceSnapshot &snapshot)

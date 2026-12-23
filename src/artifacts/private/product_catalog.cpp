@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <artifacts/models/products.hpp>
 #include <platform_contracts/legacy/paths.hpp>
+#include <result/throwing_boundary.hpp>
 #include <stdexcept>
 
 namespace dh::artifacts
@@ -20,8 +21,8 @@ std::string default_logical_name(const ProductDescriptor &product, const Origin 
     const auto &identity = *origin.build;
     auto base = identity.target ? *identity.target : project_stem(*origin.project);
     const auto suffix = std::holds_alternative<EditorBundle>(product)
-                            ? build::role_label(build::BuildRole::Editor)
-                            : build::role_label(identity.role);
+                            ? dh::legacy::value_or_throw(build::role_label(build::BuildRole::Editor))
+                            : dh::legacy::value_or_throw(build::role_label(identity.role));
     if (!identity.target && identity.role != build::BuildRole::Game)
     {
         const auto fold = [](char c) { return c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c; };
@@ -33,8 +34,9 @@ std::string default_logical_name(const ProductDescriptor &product, const Origin 
         }
     }
 
-    return base + "-" + std::string(build::native_platform_name(identity.platform)) + "-" +
-           std::string(build::configuration_label(identity.configuration));
+    return base + "-" +
+           std::string(dh::legacy::value_or_throw(build::native_platform_name(identity.platform))) + "-" +
+           std::string(dh::legacy::value_or_throw(build::configuration_label(identity.configuration)));
 }
 
 } // namespace dh::artifacts

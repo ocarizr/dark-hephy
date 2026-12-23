@@ -53,35 +53,65 @@ bool http_field(Kind kind)
 }
 } // namespace
 
-void EntryParser::engine(EntryNode &node)
+Result<void> EntryParser::engine(EntryNode &node)
 {
-    expect("{");
+    auto expect_result = expect("{");
+    if (auto *error = expect_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
     std::set<Kind> seen;
     while (!remaining().starts_with('}'))
     {
         const auto start = location();
-        const auto &spec = field(engine_fields, seen);
+        auto field_result = field(engine_fields, seen);
+        if (auto *error = field_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        const auto &spec = **field_result.value_if();
         auto &child = append(node, spec.kind, start);
         if (spec.kind == Kind::Project)
         {
-            value(child, spec.form, spec.expected, node);
+            auto value_result = value(child, spec.form, spec.expected, node);
+            if (auto *error = value_result.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
         }
         else
         {
-            expect_value_delimiter("{", "a scene map");
-            named_fields(child, Kind::Scene);
+            auto expect_value_delimiter_result = expect_value_delimiter("{", "a scene map");
+            if (auto *error = expect_value_delimiter_result.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+
+            auto named_fields_result = named_fields(child, Kind::Scene);
+            if (auto *error = named_fields_result.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
         }
     }
 
     if (!seen.contains(Kind::Project))
     {
-        fail("missing required field: project");
+        return Result<void>::failure(fail("missing required field: project"));
     }
 
-    close(node);
+    auto close_result = close(node);
+    if (auto *error = close_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    return Result<void>::success();
 }
 
-void EntryParser::named_fields(EntryNode &node, Kind kind)
+Result<void> EntryParser::named_fields(EntryNode &node, Kind kind)
 {
     while (!remaining().starts_with('}'))
     {
@@ -89,166 +119,376 @@ void EntryParser::named_fields(EntryNode &node, Kind kind)
         auto &child = append(node, kind, start);
         if (kind == Kind::Header)
         {
-            child.name = string_value();
+            auto string_value_result = string_value();
+            if (auto *error = string_value_result.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+
+            child.name = std::move(*string_value_result.value_if());
         }
         else if (kind == Kind::Property)
         {
-            child.name = identifier_value("an HTTP body property");
+            auto identifier_value_result = identifier_value("an HTTP body property");
+            if (auto *error = identifier_value_result.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+
+            child.name = std::move(*identifier_value_result.value_if());
         }
         else
         {
-            auto name = word();
+            auto word_result = word();
+            if (auto *error = word_result.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+
+            auto name = std::move(*word_result.value_if());
             child.name = Located<std::string>{std::move(name), span(start, SourceToken::Identifier)};
         }
 
-        notify(EntryStage::Open, &child, &node);
-        expect("=");
+        auto notify_result = notify(EntryStage::Open, &child, &node);
+        if (auto *error = notify_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        auto expect_result = expect("=");
+        if (auto *error = expect_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
         const auto form = kind == Kind::Header     ? Form::Literal
                           : kind == Kind::Property ? Form::ScalarField
                                                    : Form::StringField;
-        value(child, form, {}, node);
+        auto value_result = value(child, form, {}, node);
+        if (auto *error = value_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
     }
 
-    close(node);
+    auto close_result = close(node);
+    if (auto *error = close_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    return Result<void>::success();
 }
 
-void EntryParser::store(EntryNode &node)
+Result<void> EntryParser::store(EntryNode &node)
 {
-    expect("{");
+    auto expect_2_result = expect("{");
+    if (auto *error = expect_2_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
     std::set<Kind> seen;
     while (!remaining().starts_with('}'))
     {
         const auto start = location();
-        const auto &spec = field(store_fields, seen);
-        if (!explicit_values() && http_field(spec.kind))
+        auto field_result = field(store_fields, seen);
+        if (auto *error = field_result.error_if())
         {
-            fail("HTTP publication requires format 2");
+            return Result<void>::failure(std::move(*error));
         }
 
-        if (!explicit_values() &&
-            (spec.kind == Kind::Transfer || spec.kind == Kind::Latest || spec.kind == Kind::Credential))
+        const auto &spec = **field_result.value_if();
+        auto parsed = store_field(node, spec, start);
+        if (!parsed)
         {
-            fail("unknown field: " + std::string(spec.spelling));
-        }
-
-        auto &child = append(node, spec.kind, start);
-        if (spec.kind == Kind::Body || spec.kind == Kind::Headers)
-        {
-            notify(EntryStage::Open, &child, &node);
-            expect("{");
-            named_fields(child, spec.kind == Kind::Body ? Kind::Property : Kind::Header);
-        }
-        else
-        {
-            const auto form =
-                spec.kind == Kind::Provider && !explicit_values() ? Form::StringField : spec.form;
-            value(child, form, spec.expected, node);
+            return parsed;
         }
     }
 
-    close(node);
+    auto close_result = close(node);
+    if (auto *error = close_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    return Result<void>::success();
 }
 
-void EntryParser::environment(EntryNode &node)
+Result<void> EntryParser::store_field(EntryNode &node, const EntryField &spec, SourceLocation start)
 {
-    expect("{");
+    if (!explicit_values() && http_field(spec.kind))
+    {
+        return Result<void>::failure(fail("HTTP publication requires format 2"));
+    }
+
+    if (!explicit_values() &&
+        (spec.kind == Kind::Transfer || spec.kind == Kind::Latest || spec.kind == Kind::Credential))
+    {
+        return Result<void>::failure(fail("unknown field: " + std::string(spec.spelling)));
+    }
+
+    auto &child = append(node, spec.kind, start);
+    if (spec.kind != Kind::Body && spec.kind != Kind::Headers)
+    {
+        const auto form = spec.kind == Kind::Provider && !explicit_values() ? Form::StringField : spec.form;
+        return value(child, form, spec.expected, node);
+    }
+
+    auto opened = notify(EntryStage::Open, &child, &node);
+    if (!opened)
+    {
+        return opened;
+    }
+
+    auto object = expect("{");
+    if (!object)
+    {
+        return object;
+    }
+
+    return named_fields(child, spec.kind == Kind::Body ? Kind::Property : Kind::Header);
+}
+
+Result<void> EntryParser::environment(EntryNode &node)
+{
+    auto expect_2_result = expect("{");
+    if (auto *error = expect_2_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
     bool parent_seen = false;
     while (!remaining().starts_with('}'))
     {
         const auto start = location();
-        const auto name = word();
+        auto word_2_result = word();
+        if (auto *error = word_2_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        const auto name = std::move(*word_2_result.value_if());
         const auto match = std::ranges::find(environment_members, name, &EntryField::spelling);
         if (match == std::end(environment_members))
         {
-            fail("unknown environment member: " + name, start);
+            return Result<void>::failure(fail("unknown environment member: " + name, start));
         }
 
         if (match->kind == Kind::Parent)
         {
             if (std::exchange(parent_seen, true))
             {
-                fail("duplicate field: " + name, start);
+                return Result<void>::failure(fail("duplicate field: " + name, start));
             }
 
-            expect("=");
-            value(append(node, Kind::Parent, start), Form::ReferenceField, "an environment reference", node);
+            auto expect_result = expect("=");
+            if (auto *error = expect_result.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+
+            auto value_result = value(append(node, Kind::Parent, start), Form::ReferenceField,
+                                      "an environment reference", node);
+            if (auto *error = value_result.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
         }
         else
         {
             const auto name_start = location();
-            auto spelling = word();
+            auto word_result = word();
+            if (auto *error = word_result.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+
+            auto spelling = std::move(*word_result.value_if());
             auto &child = append(node, match->kind, start);
             child.name = Located<std::string>{std::move(spelling), span(name_start, SourceToken::Identifier)};
-            notify(EntryStage::Open, &child, &node);
-            requirement(child, node);
+            auto notify_result = notify(EntryStage::Open, &child, &node);
+            if (auto *error = notify_result.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+
+            auto requirement_result = requirement(child, node);
+            if (auto *error = requirement_result.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
         }
     }
 
-    close(node);
+    auto close_result = close(node);
+    if (auto *error = close_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    return Result<void>::success();
 }
 
-void EntryParser::requirement(EntryNode &node, const EntryNode &parent)
+Result<void> EntryParser::requirement(EntryNode &node, const EntryNode &parent)
 {
-    expect("{");
+    auto expect_result = expect("{");
+    if (auto *error = expect_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
     std::set<Kind> seen;
     while (!remaining().starts_with('}'))
     {
-        field(version_fields, seen);
-        node.value = parse_value(Form::StringField, {});
-        notify(EntryStage::Value, &node, &parent);
+        auto field_result = field(version_fields, seen);
+        if (auto *error = field_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        auto parse_value_result = parse_value(Form::StringField, {});
+        if (auto *error = parse_value_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        node.value = std::move(*parse_value_result.value_if());
+        auto notify_result = notify(EntryStage::Value, &node, &parent);
+        if (auto *error = notify_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
     }
 
     if (!seen.contains(Kind::Version))
     {
-        fail("missing required field: version");
+        return Result<void>::failure(fail("missing required field: version"));
     }
 
-    close(node, &parent);
+    auto close_result = close(node, &parent);
+    if (auto *error = close_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    return Result<void>::success();
 }
 
-void EntryParser::content_policy(EntryNode &node)
+Result<void> EntryParser::content_policy(EntryNode &node)
 {
-    expect("{");
+    auto expect_result = expect("{");
+    if (auto *error = expect_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
     std::set<Kind> seen;
     while (!remaining().starts_with('}'))
     {
-        const auto &spec = field(content_policy_fields, seen);
+        auto field_result = field(content_policy_fields, seen);
+        if (auto *error = field_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        const auto &spec = **field_result.value_if();
         auto &child = append(node, spec.kind, location());
         if (spec.form == Form::Literal)
         {
-            array(child, Form::Literal, "an array of virtual path strings");
-            notify(EntryStage::Value, &child, &node);
+            auto array_result = array(child, Form::Literal, "an array of virtual path strings");
+            if (auto *error = array_result.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+
+            auto notify_result = notify(EntryStage::Value, &child, &node);
+            if (auto *error = notify_result.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
         }
         else
         {
-            if (value_kind() != SourceToken::Identifier)
+            auto value_kind_result = value_kind();
+            if (auto *error = value_kind_result.error_if())
             {
-                wrong_type(spec.expected);
+                return Result<void>::failure(std::move(*error));
             }
 
-            value(child, spec.form, spec.expected, node);
+            if (std::move(*value_kind_result.value_if()) != SourceToken::Identifier)
+            {
+                return Result<void>::failure(wrong_type(spec.expected));
+            }
+
+            auto value_result = value(child, spec.form, spec.expected, node);
+            if (auto *error = value_result.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
         }
     }
 
-    close(node);
+    auto close_result = close(node);
+    if (auto *error = close_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    return Result<void>::success();
 }
 
-void EntryParser::secret(EntryNode &node, std::string_view key, bool provider)
+Result<void> EntryParser::secret(EntryNode &node, std::string_view key, bool provider)
 {
-    expect("{");
-    if (provider)
+    auto expect_3_result = expect("{");
+    if (auto *error = expect_3_result.error_if())
     {
-        expect(key);
-    }
-    else if (identifier_value("a field name").value != key)
-    {
-        fail("expected " + std::string(key));
+        return Result<void>::failure(std::move(*error));
     }
 
-    expect("=");
+    if (provider)
+    {
+        auto expect_2_result = expect(key);
+        if (auto *error = expect_2_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+    }
+    else
+    {
+        auto identifier_value_result = identifier_value("a field name");
+        if (auto *error = identifier_value_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        const auto name = std::move(*identifier_value_result.value_if());
+        if (name.value != key)
+        {
+            return Result<void>::failure(fail("expected " + std::string(key)));
+        }
+    }
+
+    auto expect_result = expect("=");
+    if (auto *error = expect_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
     auto &child = append(node, provider ? Kind::Provider : Kind::SecretAlias, location());
-    value(child, provider ? Form::Identifier : Form::Reference,
-          provider ? "a secret provider" : "a secret store reference", node);
-    close(node);
+    auto value_result = value(child, provider ? Form::Identifier : Form::Reference,
+                              provider ? "a secret provider" : "a secret store reference", node);
+    if (auto *error = value_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    auto close_result = close(node);
+    if (auto *error = close_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    return Result<void>::success();
 }
 } // namespace dh::syntax

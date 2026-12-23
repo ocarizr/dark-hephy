@@ -1,7 +1,7 @@
 {
   "dependencies": {
     "result": [],
-    "models": [],
+    "models": ["result"],
     "platform_contracts": [
       "models"
     ],
@@ -10,6 +10,7 @@
       "models"
     ],
     "build_specification": [
+      "result",
       "models"
     ],
     "environment": [
@@ -24,9 +25,11 @@
       "artifacts"
     ],
     "content_policy": [
+      "result",
       "models"
     ],
     "artifacts": [
+      "result",
       "models",
       "build_specification",
       "content_policy",
@@ -37,6 +40,7 @@
       "models"
     ],
     "engine_contracts": [
+      "result",
       "models",
       "build_specification",
       "environment:contract",
@@ -45,9 +49,11 @@
       "source_evidence"
     ],
     "syntax": [
+      "result",
       "models"
     ],
     "language": [
+      "result",
       "syntax",
       "models",
       "build_specification",
@@ -60,6 +66,7 @@
       "platform_contracts"
     ],
     "workflow": [
+      "result",
       "language",
       "models",
       "build_specification",
@@ -71,6 +78,7 @@
       "engine_contracts"
     ],
     "execution": [
+      "result",
       "workflow",
       "models",
       "engine_contracts",
@@ -80,6 +88,7 @@
       "platform_contracts"
     ],
     "application": [
+      "result",
       "models",
       "language",
       "workflow",
@@ -98,6 +107,7 @@
       "models"
     ],
     "unreal": [
+      "result",
       "engine_contracts",
       "models",
       "build_specification",
@@ -119,6 +129,7 @@
       "platform_contracts"
     ],
     "ugs": [
+      "result",
       "engine_contracts",
       "models",
       "build_specification",
@@ -144,6 +155,7 @@
       "artifacts:contract"
     ],
     "composition": [
+      "result",
       "cli",
       "application",
       "provisioning",
@@ -163,13 +175,19 @@
     ]
   },
   "test_dependencies": {
-    "test:workflow": ["execution"],
+    "test:language": ["test:result"],
+    "test:syntax": ["test:result"],
+    "test:build_specification": ["models", "test:result"],
+    "test:ugs": ["result"],
+    "test:synthetic_engine": ["result"],
+    "test:execution": ["result"],
+    "test:workflow": ["execution", "test:result"],
     "test:artifacts": ["application"],
-    "test:directory": ["test:artifacts", "artifacts", "application", "unreal", "language", "workflow", "platform_services"],
+    "test:directory": ["result", "test:artifacts", "artifacts", "application", "unreal", "language", "workflow", "platform_services"],
     "test:http": ["test:artifacts", "artifacts", "platform_services"],
     "test:git": ["platform_services"],
     "test:perforce": ["platform_services"],
-    "test:unreal": ["perforce"]
+    "test:unreal": ["perforce", "result"]
   },
   "windows_native_boundaries": {
     "src/provisioning/private/installer_windows.cpp": {"project": "provisioning", "purpose": "Token-constrained child launch and its inherited streams"},

@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <optional>
+#include <result/result.hpp>
 #include <syntax/ast.hpp>
 
 namespace dh::syntax
@@ -17,28 +18,28 @@ class Lexer
     Lexer &operator=(const Lexer &) = delete;
 
     bool explicit_values() const;
-    DefinitionEdition read_edition();
+    Result<DefinitionEdition> read_edition();
     SourceLocation location();
     SourceLocation span(SourceLocation start, SourceToken kind) const;
-    VariableReference variable_reference();
-    SourceToken value_kind(bool validate_integer = true);
-    [[noreturn]] void wrong_type(std::string_view expected);
-    Located<std::string> identifier_value(std::string_view expected);
-    Located<std::string> string_value();
-    Located<bool> boolean_value();
-    Located<std::string> reference_value(std::string_view expected);
+    Result<VariableReference> variable_reference();
+    Result<SourceToken> value_kind(bool validate_integer = true);
+    Error wrong_type(std::string_view expected);
+    Result<Located<std::string>> identifier_value(std::string_view expected);
+    Result<Located<std::string>> string_value();
+    Result<Located<bool>> boolean_value();
+    Result<Located<std::string>> reference_value(std::string_view expected);
     std::string_view remaining();
-    std::string word();
-    void expect(std::string_view token);
-    void expect_value_delimiter(std::string_view delimiter, std::string_view expected);
-    std::string quoted(std::vector<Interpolation> *interpolations = nullptr);
+    Result<std::string> word();
+    Result<void> expect(std::string_view token);
+    Result<void> expect_value_delimiter(std::string_view delimiter, std::string_view expected);
+    Result<std::string> quoted(std::vector<Interpolation> *interpolations = nullptr);
 
   protected:
-    [[noreturn]] void fail(const std::string &message, SourceLocation source) const;
-    [[noreturn]] void fail(const std::string &message) const;
-    [[noreturn]] void variable_error(std::string_view message, SourceLocation source) const;
+    Error fail(const std::string &message, SourceLocation source) const;
+    Error fail(const std::string &message) const;
+    Error variable_error(std::string_view message, SourceLocation source) const;
     std::string_view bare_token();
-    std::int64_t integer_literal(std::string_view token);
+    Result<std::int64_t> integer_literal(std::string_view token);
 
     std::size_t offset;
     std::string source_file;
@@ -51,9 +52,10 @@ class Lexer
     const std::string_view input;
     const bool allow_comments;
 
-    VariableReference named_reference(std::string_view token, SourceLocation source, std::string_view error);
-    VariableReference interpolation();
-    SourceToken bare_kind(bool validate_integer);
-    void read_escape(std::string &value, SourceLocation start);
+    Result<VariableReference> named_reference(std::string_view token, SourceLocation source,
+                                              std::string_view error);
+    Result<VariableReference> interpolation();
+    Result<SourceToken> bare_kind(bool validate_integer);
+    Result<void> read_escape(std::string &value, SourceLocation start);
 };
 } // namespace dh::syntax

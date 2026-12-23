@@ -19,7 +19,7 @@ enum class FindingKind
     UnlistedMaps,
 };
 
-std::string_view finding_kind_name(FindingKind kind);
+Result<std::string_view> finding_kind_name(FindingKind kind);
 
 struct EditorRule
 {

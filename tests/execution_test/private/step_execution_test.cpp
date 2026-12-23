@@ -1,5 +1,6 @@
 #include <CppUnitTest.h>
 #include <execution/step_execution.hpp>
+#include <result/throwing_boundary.hpp>
 #include <workflow/planning.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -37,7 +38,7 @@ ResolvedPlan package_plan()
     const EngineAdapter adapters[]{{"fixture", capabilities}};
     const Definition definition{{"fixture", "Game.uproject"},
                                 {{"qa", {{{Operation::Package}, {Operation::Package}}}}}};
-    return plan(definition, "qa", adapters, HostTarget::Windows);
+    return dh::legacy::value_or_throw(plan(definition, "qa", adapters, HostTarget::Windows));
 }
 } // namespace
 
@@ -138,7 +139,8 @@ TEST_CLASS(ExecutionTests)
         const EngineAdapter adapters[]{{"fixture", capabilities}};
         const Definition definition{{"fixture", "Game.uproject"},
                                     {{"qa", {{{Operation::Test}, {Operation::Package}}}}}};
-        const auto selected = plan(definition, "qa", adapters, HostTarget::Windows);
+        const auto selected =
+            dh::legacy::value_or_throw(plan(definition, "qa", adapters, HostTarget::Windows));
         OfflineOperation port;
         port.expected = engine::EvidenceKind::Smoke;
         port.substituted = engine::SmokeEvidence{"run/1/index.json", "run/1/automation.log", 1};

@@ -31,7 +31,10 @@ def test_all_public_paths_and_keys_match_the_audit():
     added = dict(
         re.findall(rf"^\| {column} \|", additions.split("\n## ", 1)[0], re.MULTILINE)
     )
-    assert len(added) == 1
+    assert added == {
+        "src/result/public/result.hpp": "result/result.hpp",
+        "src/result/public/throwing_boundary.hpp": "result/throwing_boundary.hpp",
+    }
     migrated = {path: key for _, _, _, _, path, key in rows}
     assert migrated.keys().isdisjoint(added)
     assert headers == migrated | added

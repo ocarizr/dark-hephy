@@ -1,22 +1,21 @@
 #include <algorithm>
 #include <content_policy/evaluation.hpp>
-#include <stdexcept>
 
 namespace dh::content
 {
-std::string_view finding_kind_name(FindingKind kind)
+Result<std::string_view> finding_kind_name(FindingKind kind)
 {
     switch (kind)
     {
     case FindingKind::EditorContent:
-        return editor_content_field;
+        return Result<std::string_view>::success(editor_content_field);
     case FindingKind::RestrictedContent:
-        return restricted_content_field;
+        return Result<std::string_view>::success(restricted_content_field);
     case FindingKind::UnlistedMaps:
-        return unlisted_maps_field;
+        return Result<std::string_view>::success(unlisted_maps_field);
     }
 
-    throw std::logic_error("Unknown content finding kind");
+    return Result<std::string_view>::failure({ErrorCode::InvalidState, "Unknown content finding kind"});
 }
 
 std::vector<Finding> detect(const Policy &policy, std::string_view package,

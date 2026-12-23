@@ -18,8 +18,8 @@ enum class ModuleDeclaration
 
 struct ModuleObserver
 {
-    std::function<void(ModuleDeclaration, const Located<std::string> &)> prefix{};
-    std::function<void(const ModuleMember &)> member{};
+    std::function<Result<void>(ModuleDeclaration, const Located<std::string> &)> prefix{};
+    std::function<Result<void>(const ModuleMember &)> member{};
 };
 
 enum class EntryDeclaration
@@ -50,35 +50,21 @@ class Grammar : public Lexer
   public:
     using Lexer::Lexer;
 
-    Located<Initializer> read_initializer();
-    std::optional<DeclarationHead> next_entry_declaration();
-
-    template <typename ReadElement> auto array_elements(ReadElement read)
-    {
-        std::vector<decltype(read())> elements;
-        if (!remaining().starts_with(']'))
-        {
-            elements.push_back(read());
-            while (remaining().starts_with(','))
-            {
-                expect(",");
-                elements.push_back(read());
-            }
-        }
-
-        expect("]");
-        return elements;
-    }
+    Result<Located<Initializer>> read_initializer();
+    Result<std::optional<DeclarationHead>> next_entry_declaration();
 
   protected:
-    void begin_module();
-    std::optional<ModuleDeclaration> next_module_declaration();
-    Located<Initializer> variable_initializer();
-    Located<std::string> import_alias();
+    Result<void> begin_module();
+    Result<std::optional<ModuleDeclaration>> next_module_declaration();
+    Result<Located<Initializer>> variable_initializer();
+    Result<Located<std::string>> import_alias();
 
   private:
-    friend Module parse_module(std::string_view text, std::string_view file, const ModuleObserver &observe);
+    Result<ModuleMember> read_module_member(ModuleDeclaration declaration, const ModuleObserver &observe);
+    friend Result<Module> parse_module(std::string_view text, std::string_view file,
+                                       const ModuleObserver &observe);
 };
 
-Module parse_module(std::string_view text, std::string_view file = {}, const ModuleObserver &observe = {});
+Result<Module> parse_module(std::string_view text, std::string_view file = {},
+                            const ModuleObserver &observe = {});
 } // namespace dh::syntax

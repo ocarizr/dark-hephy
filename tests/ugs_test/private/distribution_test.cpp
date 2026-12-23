@@ -3,6 +3,7 @@
 #include <artifacts/publication_compatibility.hpp>
 #include <chrono>
 #include <fstream>
+#include <result/throwing_boundary.hpp>
 #include <ugs/distribution.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -104,7 +105,7 @@ source_control::EditorSource editor_observation(const fs::path &, const fs::path
 
 build::Identity editor_identity(const ResolvedBuild &variant, std::int64_t code_change)
 {
-    auto identity = variant.identity("fixture");
+    auto identity = dh::legacy::value_or_throw(variant.identity("fixture"));
     identity.engine_build = "engine-" + std::to_string(code_change);
     return identity;
 }

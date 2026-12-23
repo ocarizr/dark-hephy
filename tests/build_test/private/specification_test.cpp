@@ -1,7 +1,8 @@
 #include <CppUnitTest.h>
 #include <array>
 #include <build_specification/legacy/build.hpp>
-#include <stdexcept>
+#include <models/json_fields.hpp>
+#include <test_support/result_test/assertions.hpp>
 #include <type_traits>
 #include <utility>
 
@@ -41,9 +42,37 @@ constexpr std::array platform_names{
 static_assert(!std::is_convertible_v<HostTarget, TargetPlatform>);
 } // namespace
 
+using dh::testing::expect_failure;
+using dh::testing::expect_value;
+
 TEST_CLASS(BuildTests)
 {
   public:
+    TEST_METHOD(ReportsInvalidOperationBeforeHostOrOptions)
+    {
+        const auto result =
+            resolve(static_cast<BuildOperation>(99), {.target = "bad-name"}, static_cast<HostTarget>(99));
+        Assert::IsTrue(!result.has_value());
+        const auto *error = result.error_if();
+        Assert::IsNotNull(error);
+        Assert::IsTrue(error->code == dh::ErrorCode::InvalidInput);
+        Assert::AreEqual(std::string("Unknown build operation"), error->message);
+    }
+
+    TEST_METHOD(ReadsModelMetadataAndDistinguishesMissingFromInvalid)
+    {
+        const auto fields = expect_value(dh::json::json_fields(R"({"count":7,"label":"valid","bad":"7"})"));
+        Assert::IsTrue(expect_value(dh::json::unsigned_field(fields, "count", "Invalid number")) == 7);
+        Assert::IsTrue(expect_value(dh::json::require_string_field(fields, "label", "Missing ")) == "valid");
+        const auto missing = dh::json::unsigned_field(fields, "absent", "Invalid number");
+        const auto *error = missing.error_if();
+        Assert::IsNotNull(error);
+        Assert::IsTrue(error->code == dh::ErrorCode::NotFound);
+        expect_failure(dh::json::unsigned_field(fields, "bad", "Invalid number"), "Invalid number");
+        expect_failure(dh::json::json_fields(R"({"count":7,"count":8})"),
+                       "Invalid or unsupported Unreal JSON metadata");
+    }
+
     TEST_METHOD(OmittedValuesUseGameDevelopmentAndTheSuppliedHost)
     {
         for (const auto &[host, platform] : native_pairs)
@@ -52,7 +81,7 @@ TEST_CLASS(BuildTests)
             {
                 const BuildSpecification expected{operation, BuildRole::Game, BuildConfiguration::Development,
                                                   platform};
-                Assert::IsTrue(resolve(operation, {}, host) == expected);
+                Assert::IsTrue(expect_value(resolve(operation, {}, host)) == expected);
             }
         }
     }
@@ -70,25 +99,25 @@ TEST_CLASS(BuildTests)
                 };
                 if (role.first == BuildRole::Editor || role.first == BuildRole::Program)
                 {
-                    Assert::ExpectException<std::invalid_argument>([&] { (void)package(); });
+                    expect_failure(package());
                 }
                 else
                 {
                     const BuildSpecification expected{BuildOperation::Package, role.first,
                                                       configuration.first, TargetPlatform::Linux};
-                    Assert::IsTrue(package() == expected);
+                    Assert::IsTrue(expect_value(package()) == expected);
                 }
 
                 if (role.first == BuildRole::Editor && (configuration.first == BuildConfiguration::Test ||
                                                         configuration.first == BuildConfiguration::Shipping))
                 {
-                    Assert::ExpectException<std::invalid_argument>([&] { (void)build(); });
+                    expect_failure(build());
                     continue;
                 }
 
                 const BuildSpecification expected{BuildOperation::Build, role.first, configuration.first,
                                                   TargetPlatform::Linux};
-                Assert::IsTrue(build() == expected);
+                Assert::IsTrue(expect_value(build()) == expected);
             }
         }
     }
@@ -103,18 +132,19 @@ TEST_CLASS(BuildTests)
         const BuildSpecification debug_game{operation, BuildRole::Game, BuildConfiguration::DebugGame,
                                             TargetPlatform::Linux};
 
-        Assert::IsTrue(resolve(operation, role_only, HostTarget::MacOS) == server);
-        Assert::IsTrue(resolve(operation, config_only, HostTarget::Linux) == debug_game);
-        Assert::IsTrue(resolve(operation, role_only, HostTarget::MacOS) == server);
-        Assert::IsTrue(resolve(operation, {{}, {}, TargetPlatform::Windows}, HostTarget::Windows) ==
-                       resolve(operation, {}, HostTarget::Windows));
-        Assert::ExpectException<std::invalid_argument>(
-            [] { (void)resolve(BuildOperation::Package, {BuildRole::Editor, {}, {}}, HostTarget::Windows); });
+        Assert::IsTrue(expect_value(resolve(operation, role_only, HostTarget::MacOS)) == server);
+        Assert::IsTrue(expect_value(resolve(operation, config_only, HostTarget::Linux)) == debug_game);
+        Assert::IsTrue(expect_value(resolve(operation, role_only, HostTarget::MacOS)) == server);
+        Assert::IsTrue(
+            expect_value(resolve(operation, {{}, {}, TargetPlatform::Windows}, HostTarget::Windows)) ==
+            expect_value(resolve(operation, {}, HostTarget::Windows)));
+        expect_failure(resolve(BuildOperation::Package, {BuildRole::Editor, {}, {}}, HostTarget::Windows));
     }
 
     TEST_METHOD(TargetNamesPreserveSpellingAndDefaultTheOtherFields)
     {
-        const auto spec = resolve(BuildOperation::Build, {{}, {}, {}, "Harbor_2"}, HostTarget::Windows);
+        const auto spec =
+            expect_value(resolve(BuildOperation::Build, {{}, {}, {}, "Harbor_2"}, HostTarget::Windows));
         const BuildSpecification expected{BuildOperation::Build, BuildRole::Game,
                                           BuildConfiguration::Development, TargetPlatform::Windows,
                                           "Harbor_2"};
@@ -122,8 +152,7 @@ TEST_CLASS(BuildTests)
 
         for (const auto *name : {"", " Harbor", "-project", "3Harbor", "../Harbor", "Harbor.Client"})
         {
-            Assert::ExpectException<std::invalid_argument>(
-                [&] { (void)resolve(BuildOperation::Build, {{}, {}, {}, name}, HostTarget::Windows); });
+            expect_failure(resolve(BuildOperation::Build, {{}, {}, {}, name}, HostTarget::Windows));
         }
     }
 
@@ -140,8 +169,7 @@ TEST_CLASS(BuildTests)
 
                 for (const auto operation : {BuildOperation::Build, BuildOperation::Package})
                 {
-                    Assert::ExpectException<std::invalid_argument>(
-                        [&] { (void)resolve(operation, {{}, {}, platform}, host); });
+                    expect_failure(resolve(operation, {{}, {}, platform}, host));
                 }
             }
         }
@@ -151,35 +179,29 @@ TEST_CLASS(BuildTests)
     {
         constexpr auto operation = BuildOperation::Build;
         constexpr auto host = HostTarget::Windows;
-        Assert::ExpectException<std::invalid_argument>(
-            [] { (void)resolve(operation, {}, static_cast<HostTarget>(-1)); });
-        Assert::ExpectException<std::invalid_argument>(
-            [] { (void)resolve(operation, {{}, {}, TargetPlatform::Windows}, static_cast<HostTarget>(-1)); });
-        Assert::ExpectException<std::invalid_argument>(
-            [] { (void)resolve(operation, {static_cast<BuildRole>(-1), {}, {}}, host); });
-        Assert::ExpectException<std::invalid_argument>(
-            [] { (void)resolve(operation, {{}, static_cast<BuildConfiguration>(-1), {}}, host); });
-        Assert::ExpectException<std::invalid_argument>(
-            [] { (void)resolve(operation, {{}, {}, static_cast<TargetPlatform>(-1)}, host); });
-        Assert::ExpectException<std::invalid_argument>(
-            [] { (void)resolve(static_cast<BuildOperation>(-1), {}, host); });
+        expect_failure(resolve(operation, {}, static_cast<HostTarget>(-1)));
+        expect_failure(resolve(operation, {{}, {}, TargetPlatform::Windows}, static_cast<HostTarget>(-1)));
+        expect_failure(resolve(operation, {static_cast<BuildRole>(-1), {}, {}}, host));
+        expect_failure(resolve(operation, {{}, static_cast<BuildConfiguration>(-1), {}}, host));
+        expect_failure(resolve(operation, {{}, {}, static_cast<TargetPlatform>(-1)}, host));
+        expect_failure(resolve(static_cast<BuildOperation>(-1), {}, host));
     }
 
     TEST_METHOD(NamesAreCanonicalLowercase)
     {
         for (const auto &[role, name] : role_names)
         {
-            Assert::IsTrue(role_name(role) == name);
+            Assert::IsTrue(expect_value(role_name(role)) == name);
         }
 
         for (const auto &[configuration, name] : configuration_names)
         {
-            Assert::IsTrue(configuration_name(configuration) == name);
+            Assert::IsTrue(expect_value(configuration_name(configuration)) == name);
         }
 
         for (const auto &[platform, name] : platform_names)
         {
-            Assert::IsTrue(platform_name(platform) == name);
+            Assert::IsTrue(expect_value(platform_name(platform)) == name);
         }
     }
 };

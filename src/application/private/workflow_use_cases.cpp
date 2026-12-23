@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <application/workflow_use_cases.hpp>
+#include <result/throwing_boundary.hpp>
 #include <stdexcept>
 
 namespace dh::application
@@ -8,8 +9,8 @@ namespace
 {
 Definition load_definition(const DefinitionRequest &request, const DefinitionPorts &ports, bool structural)
 {
-    auto file =
-        dh::parse(ports.read(request.file), request.file, {request.inputs, ports.environment, structural});
+    auto file = dh::legacy::value_or_throw(
+        dh::parse(ports.read(request.file), request.file, {request.inputs, ports.environment, structural}));
     ports.validate_engine_inputs(file, request.file);
     return file;
 }
@@ -34,7 +35,8 @@ WorkflowReport resolve_workflow(const Definition &file, std::string_view name, W
 {
     if (archive)
     {
-        auto plan = dh::plan(file, name, ports.adapters, ports.host, {.policy = ports.policy});
+        auto plan = dh::legacy::value_or_throw(
+            dh::plan(file, name, ports.adapters, ports.host, {.policy = ports.policy}));
         const auto blocked = use == WorkflowUse::Doctor && environment_unready(plan.environment());
         return {std::move(plan), {}, blocked ? Outcome::Blocked : Outcome::Complete};
     }
@@ -46,7 +48,8 @@ WorkflowReport resolve_workflow(const Definition &file, std::string_view name, W
         observed.options.scope = PlanningScope::Workflow;
     }
 
-    WorkflowReport report{dh::plan(file, name, std::span(&observed.adapter, 1), ports.host, observed.options),
+    WorkflowReport report{dh::legacy::value_or_throw(dh::plan(file, name, std::span(&observed.adapter, 1),
+                                                              ports.host, observed.options)),
                           std::move(observed.source), Outcome::Complete, std::move(observed.git_workspace)};
     if (environment_unready(report.plan.environment()) || source_required(report))
     {
@@ -84,9 +87,10 @@ bool environment_unready(const EnvironmentPlan &environment)
 CheckReport check(const DefinitionRequest &request, const WorkflowPorts &ports)
 {
     const auto file = load_definition(request, ports.definition, true);
-    validate_bindings(file, ports.host, ports.policy);
+    dh::legacy::value_or_throw(validate_bindings(file, ports.host, ports.policy));
     ports.authorize_publication(file, nullptr, PublicationUse::Check);
-    resolve_adapter(ports.adapters, file.engine.provider, file.engine.provider_source);
+    dh::legacy::value_or_throw(
+        resolve_adapter(ports.adapters, file.engine.provider, file.engine.provider_source));
 
     CheckReport report;
     for (const auto &[name, pipeline] : file.pipelines)
@@ -98,7 +102,8 @@ CheckReport check(const DefinitionRequest &request, const WorkflowPorts &ports)
             if (const auto &reference = step.package.content_policy)
             {
                 report.content_policies.push_back(
-                    {name, index, step.package.scenes.has_value(), resolve_content_policy(file, reference)});
+                    {name, index, step.package.scenes.has_value(),
+                     dh::legacy::value_or_throw(resolve_content_policy(file, reference))});
             }
         }
     }
@@ -111,8 +116,9 @@ DoctorReport doctor(const WorkflowRequest &request, const WorkflowPorts &ports)
     const auto file = load_definition(request.definition, ports.definition, false);
     if (request.workflow.empty())
     {
-        validate_bindings(file, ports.host, ports.policy);
-        resolve_adapter(ports.adapters, file.engine.provider, file.engine.provider_source);
+        dh::legacy::value_or_throw(validate_bindings(file, ports.host, ports.policy));
+        dh::legacy::value_or_throw(
+            resolve_adapter(ports.adapters, file.engine.provider, file.engine.provider_source));
         return ports.inspect_project(file);
     }
 
@@ -129,7 +135,7 @@ Outcome run(const WorkflowRequest &request, bool managed_setup_only, const Workf
             const ExecutionPort &execution)
 {
     const auto file = load_definition(request.definition, ports.definition, false);
-    require_content_policy_execution_supported(file, request.workflow);
+    dh::legacy::value_or_throw(require_content_policy_execution_supported(file, request.workflow));
     const auto archive = independent_archive(file, request.workflow);
     const auto report = resolve_workflow(file, request.workflow, WorkflowUse::Run, ports, archive);
     if (archive)

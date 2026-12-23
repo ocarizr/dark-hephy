@@ -5,6 +5,7 @@
 #include <execution/step_execution.hpp>
 #include <language/definition_binding.hpp>
 #include <stdexcept>
+#include <test_support/result_test/assertions.hpp>
 #include <workflow/planning.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -30,6 +31,9 @@ inline int execute_plan(const ResolvedPlan &plan,
 
 namespace tests
 {
+using dh::testing::expect_failure;
+using dh::testing::expect_value;
+
 extern const dh::EngineAdapter adapters[2];
 dh::Definition qa_definition();
 } // namespace tests

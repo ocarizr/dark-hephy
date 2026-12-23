@@ -1,9 +1,10 @@
 #pragma once
 #include <cstddef>
+#include <functional>
 #include <optional>
+#include <result/result.hpp>
 #include <string>
 #include <string_view>
-#include <variant>
 #include <vector>
 
 namespace dh::content
@@ -30,7 +31,7 @@ enum class Severity
 };
 
 std::optional<Severity> parse_severity(std::string_view spelling);
-std::string_view severity_name(Severity severity);
+Result<std::string_view> severity_name(Severity severity);
 
 struct Policy
 {
@@ -61,5 +62,5 @@ struct Issue
 // Returns a validated policy with canonical virtual paths or the first rule error.
 std::string fold_ascii_case(std::string_view path);
 bool policy_path_covers(std::string_view rule, std::string_view candidate);
-std::variant<Policy, Issue> normalize_policy(Policy policy);
+Result<Policy> normalize_policy(Policy policy, const std::function<Error(const Issue &)> &diagnose = {});
 } // namespace dh::content

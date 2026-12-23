@@ -1,4 +1,5 @@
 #include "render.hpp"
+#include "render_names.hpp"
 #include <algorithm>
 #include <array>
 #include <iomanip>
@@ -13,9 +14,9 @@ namespace fs = std::filesystem;
 void print_build(std::ostream &out, const ResolvedBuild &resolved, bool json)
 {
     const auto &spec = resolved.specification;
-    const auto role = build::role_name(spec.role);
-    const auto configuration = build::configuration_name(spec.configuration);
-    const auto platform = build::platform_name(spec.platform);
+    const auto role = rendered_name(build::role_name(spec.role));
+    const auto configuration = rendered_name(build::configuration_name(spec.configuration));
+    const auto platform = rendered_name(build::platform_name(spec.platform));
     if (json)
     {
         using dh::json_string;
@@ -63,7 +64,7 @@ void print_package_publication(std::ostream &out, const ResolvedPlan &plan, cons
 
         print_build(out, *plan.steps()[effect.package_step - 1].build, false);
         out << " (" << effect.request.planned_build.engine << ' '
-            << build::architecture_name(effect.request.planned_build.architecture) << ')';
+            << rendered_name(build::architecture_name(effect.request.planned_build.architecture)) << ')';
     }
 }
 
@@ -95,12 +96,12 @@ static void print_text_plan(std::ostream &out, const dh::ResolvedPlan &plan,
     print_environment(out, plan.environment(), false);
     if (show_build_specs)
     {
-        out << "host " << host_target_name(plan.host()) << '\n';
+        out << "host " << rendered_name(host_target_name(plan.host())) << '\n';
     }
 
     for (const auto &step : plan.steps())
     {
-        out << dh::operation_name(step.operation);
+        out << rendered_name(dh::operation_name(step.operation));
         if (show_build_specs && step.build)
         {
             print_build(out, *step.build, false);
@@ -221,7 +222,7 @@ static void print_ugs_step(std::ostream &out, const ResolvedStep &step)
 static void print_json_step(std::ostream &out, const ResolvedPlan &plan, const ResolvedStep &step,
                             const PublicationReport &destinations, bool show_build_specs, bool administrator)
 {
-    out << "{\"operation\":" << std::quoted(dh::operation_name(step.operation))
+    out << "{\"operation\":" << std::quoted(rendered_name(dh::operation_name(step.operation)))
         << ",\"required_capabilities\":[";
     std::string_view capability_separator;
     for (const auto capability : step.required_capabilities)
@@ -229,7 +230,7 @@ static void print_json_step(std::ostream &out, const ResolvedPlan &plan, const R
         // Retain the format 1 wire label for the project-default package.
         const auto name = capability == Capability::Packaging && step.build && !step.build->target
                               ? "development_package"
-                              : dh::capability_name(capability);
+                              : rendered_name(dh::capability_name(capability));
         out << capability_separator << std::quoted(name);
         capability_separator = ",";
     }
@@ -264,7 +265,7 @@ static void print_json_plan(std::ostream &out, const dh::ResolvedPlan &plan,
     const bool show_build_specs = application::has_qualified_build(plan.steps());
     out << "{\"workflow\":" << std::quoted(plan.workflow())
         << ",\"engine_provider\":" << std::quoted(plan.engine().provider)
-        << ",\"host_target\":" << std::quoted(dh::host_target_name(plan.host()));
+        << ",\"host_target\":" << std::quoted(rendered_name(dh::host_target_name(plan.host())));
     if (engine)
     {
         print_engine_lifecycle(out, *engine, true);
@@ -319,12 +320,12 @@ void doctor_workflow(std::ostream &out, const ResolvedPlan &plan, const Publicat
 
     if (application::has_qualified_build(plan.steps()))
     {
-        out << "host " << host_target_name(plan.host()) << '\n';
+        out << "host " << rendered_name(host_target_name(plan.host())) << '\n';
         for (const auto &step : plan.steps())
         {
             if (step.build)
             {
-                out << operation_name(step.operation);
+                out << rendered_name(operation_name(step.operation));
                 print_build(out, *step.build, false);
                 out << '\n';
             }

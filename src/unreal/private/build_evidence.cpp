@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <fstream>
 #include <platform_contracts/legacy/paths.hpp>
+#include <result/throwing_boundary.hpp>
 #include <set>
 #include <stdexcept>
 
@@ -149,8 +150,9 @@ void validate_receipt(const metadata::Fields &fields, const fs::path &receipt, c
         metadata::role(field(fields, "TargetType")) != build.specification.role ||
         metadata::configuration(field(fields, "Configuration")) != build.specification.configuration ||
         field(fields, "Platform") != platform ||
-        (!architecture.empty() && architecture != build::architecture_name(build::native_architecture(
-                                                      build.specification.platform))) ||
+        (!architecture.empty() &&
+         architecture != dh::legacy::value_or_throw(build::architecture_name(dh::legacy::value_or_throw(
+                             build::native_architecture(build.specification.platform))))) ||
         !fs::equivalent(receipt_project, project))
     {
         throw std::runtime_error("The Unreal build receipt does not match the requested project or variant");
@@ -206,7 +208,7 @@ void collect_binaries(BuildEvidence &evidence, const metadata::Fields &fields,
     const auto entries = fields.find("BuildProducts");
     if (entries != fields.end())
     {
-        for (const auto &product : metadata::json_objects(entries->second))
+        for (const auto &product : dh::legacy::metadata_or_throw(metadata::json_objects(entries->second)))
         {
             program_launch_verified = collect_binary(evidence, product, products, project_root, project,
                                                      engine_directory, launch_path, program) ||
@@ -231,7 +233,7 @@ BuildEvidence collect_build_evidence(const fs::path &manifest, const ResolvedBui
     const bool program = build.specification.role == build::BuildRole::Program;
     const auto receipt = manifest_receipt(products, platform, project, engine_directory, program);
     const auto text = metadata::read(receipt);
-    const auto fields = metadata::json_fields(text);
+    const auto fields = dh::legacy::metadata_or_throw(metadata::json_fields(text));
     const auto name = field(fields, "TargetName");
     validate_receipt(fields, receipt, project, build, platform, name);
     BuildEvidence evidence{std::string(name), receipt, {}, {}};

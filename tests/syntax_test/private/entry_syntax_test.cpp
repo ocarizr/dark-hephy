@@ -2,41 +2,54 @@
 #include <stdexcept>
 #include <syntax/entry.hpp>
 #include <syntax/grammar.hpp>
+#include <test_support/result_test/assertions.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 
 namespace dh::syntax
 {
+using dh::testing::expect_failure;
+using dh::testing::expect_value;
+
 TEST_CLASS(SyntaxTest)
 {
   public:
+    TEST_METHOD(ReportsMalformedFormatAsTypedFailure)
+    {
+        const auto result = parse_entry("format 3 engine unreal");
+        const auto *error = result.error_if();
+        Assert::IsNotNull(error);
+        Assert::IsTrue(error->code == dh::ErrorCode::InvalidInput);
+        Assert::IsTrue(error->message.find("expected format 1 or format 2") != std::string::npos);
+    }
+
     TEST_METHOD(DecodesLegacyStrings)
     {
         Lexer cursor(R"(format 1 "literal\/\\" # comment)");
-        Assert::IsTrue(cursor.read_edition() == DefinitionEdition::Format1);
-        Assert::AreEqual(std::string("literal/\\"), cursor.quoted());
+        Assert::IsTrue(expect_value(cursor.read_edition()) == DefinitionEdition::Format1);
+        Assert::AreEqual(std::string("literal/\\"), expect_value(cursor.quoted()));
         Assert::IsTrue(cursor.remaining().empty());
     }
 
     TEST_METHOD(TracksUtf8AndCrLfByteSpans)
     {
         Lexer cursor("format 2\r\n# \xc3\xa9\r\n@unknown");
-        Assert::IsTrue(cursor.read_edition() == DefinitionEdition::Format2);
-        const auto reference = cursor.reference_value("a scene reference");
+        Assert::IsTrue(expect_value(cursor.read_edition()) == DefinitionEdition::Format2);
+        const auto reference = expect_value(cursor.reference_value("a scene reference"));
         Assert::AreEqual(std::string("unknown"), reference.value);
         Assert::IsTrue(reference.source == SourceLocation{17, 8, SourceToken::Reference});
-        Assert::IsTrue(cursor.value_kind() == SourceToken::End);
+        Assert::IsTrue(expect_value(cursor.value_kind()) == SourceToken::End);
     }
 
     TEST_METHOD(OwnsImportsAndUnresolvedModuleInitializers)
     {
-        const auto module = parse_module(std::string(R"(
+        const auto module = expect_value(parse_module(std::string(R"(
 format 2
 import "missing.dh" as lib
 export let selected = @absent
 let ref = $lib.absent
 let label = "a\${literal}/${lib.absent}"
-)"));
+)")));
         Assert::AreEqual(size_t{4}, module.size());
         const auto &import = std::get<ImportDeclaration>(module[0]);
         Assert::AreEqual(std::string("missing.dh"), import.path.value);
@@ -62,22 +75,23 @@ let label = "a\${literal}/${lib.absent}"
     TEST_METHOD(ReadsEntryDeclarationsUsingTheirEdition)
     {
         Grammar first("format 1 let engine");
-        first.read_edition();
-        Assert::IsTrue(first.next_entry_declaration()->kind == EntryDeclaration::Unknown);
-        Assert::IsTrue(first.next_entry_declaration()->kind == EntryDeclaration::Engine);
+        expect_value(first.read_edition());
+        Assert::IsTrue(expect_value(first.next_entry_declaration())->kind == EntryDeclaration::Unknown);
+        Assert::IsTrue(expect_value(first.next_entry_declaration())->kind == EntryDeclaration::Engine);
 
         Grammar second("format 2\r\n# test\r\nlet engine");
-        second.read_edition();
-        const auto head = second.next_entry_declaration();
+        expect_value(second.read_edition());
+        const auto head = expect_value(second.next_entry_declaration());
         Assert::IsTrue(head->kind == EntryDeclaration::Variable);
         Assert::IsTrue(head->source == SourceLocation{19, 3, SourceToken::Identifier});
-        Assert::IsTrue(second.next_entry_declaration()->kind == EntryDeclaration::Engine);
-        Assert::IsFalse(second.next_entry_declaration().has_value());
+        Assert::IsTrue(expect_value(second.next_entry_declaration())->kind == EntryDeclaration::Engine);
+        Assert::IsFalse(expect_value(second.next_entry_declaration()).has_value());
     }
 
     TEST_METHOD(ReadsObjectFieldsAndReferenceArrayWithoutResolvingNames)
     {
-        const auto tree = parse_entry("format 2 pipeline qa { package { scenes=[@missing,@other] } }");
+        const auto tree =
+            expect_value(parse_entry("format 2 pipeline qa { package { scenes=[@missing,@other] } }"));
         const auto &scenes = tree.declarations.at(0).children.at(0).children.at(0);
         Assert::IsTrue(scenes.kind == EntryKind::Scenes);
         Assert::AreEqual(size_t{2}, scenes.children.size());
@@ -90,24 +104,24 @@ let label = "a\${literal}/${lib.absent}"
     TEST_METHOD(DistinguishesQuotedNamesAndRejectsIncompleteValues)
     {
         Grammar grammar(R"(format 2 "@same" @same)");
-        grammar.read_edition();
-        auto literal = grammar.read_initializer();
-        auto reference = grammar.read_initializer();
+        expect_value(grammar.read_edition());
+        auto literal = expect_value(grammar.read_initializer());
+        auto reference = expect_value(grammar.read_initializer());
         Assert::IsTrue(literal.source.token == SourceToken::String);
         Assert::AreEqual(std::string("@same"), std::get<std::string>(std::get<ScalarLiteral>(literal.value)));
         Assert::IsTrue(reference.source.token == SourceToken::Reference);
-        Assert::ExpectException<std::invalid_argument>([] { parse_module("format 2 let missing ="); });
-        Assert::ExpectException<std::invalid_argument>([] { parse_module("format 2 import \"mod.dh\" as"); });
-        Assert::ExpectException<std::invalid_argument>([] { parse_module("format 2 let x = \"bad\\q\""); });
-        Assert::ExpectException<std::invalid_argument>([] { parse_module("format 2 let x = 01"); });
+        expect_failure(parse_module("format 2 let missing ="));
+        expect_failure(parse_module("format 2 import \"mod.dh\" as"));
+        expect_failure(parse_module("format 2 let x = \"bad\\q\""));
+        expect_failure(parse_module("format 2 let x = 01"));
     }
 
     TEST_METHOD(ParsesCompleteFormatOneEntry)
     {
-        const auto entry = parse_entry(R"(format 1
+        const auto entry = expect_value(parse_entry(R"(format 1
 engine unknown { project = "Project.uproject" }
 store qa { provider = "directory" path = "drop" }
-pipeline delivery { package { configuration = "shipping" } publish { to = "qa" } })");
+pipeline delivery { package { configuration = "shipping" } publish { to = "qa" } })"));
         Assert::IsTrue(entry.edition == DefinitionEdition::Format1);
         Assert::AreEqual(size_t{3}, entry.declarations.size());
         Assert::IsTrue(entry.declarations[2].kind == EntryKind::Pipeline);
@@ -116,11 +130,11 @@ pipeline delivery { package { configuration = "shipping" } publish { to = "qa" }
 
     TEST_METHOD(ParsesCompleteFormatTwoEntryWithoutBinding)
     {
-        const auto entry = parse_entry(R"(format 2
+        const auto entry = expect_value(parse_entry(R"(format 2
 import "absent.dh" as library
 let selected = $library.scene
 engine unknown { project = "Project.uproject" scenes = { harbor = "/Game/Harbor" } }
-pipeline delivery { package { scenes = [@absent, $selected] boot = @absent } publish { to = @absent } })");
+pipeline delivery { package { scenes = [@absent, $selected] boot = @absent } publish { to = @absent } })"));
         Assert::IsTrue(entry.edition == DefinitionEdition::Format2);
         Assert::AreEqual(size_t{4}, entry.declarations.size());
         const auto &pipeline = entry.declarations[3];
@@ -135,7 +149,7 @@ pipeline delivery { package { scenes = [@absent, $selected] boot = @absent } pub
     {
         const std::string prefix = "\xef\xbb\xbf# \xc3\xa9\r\nformat 2\r\n";
         const std::string body = R"(engine unknown { project = "Project.uproject" })";
-        const auto tree = parse_entry(prefix + body);
+        const auto tree = expect_value(parse_entry(prefix + body));
         const auto &engine = tree.declarations.at(0);
         Assert::IsTrue(engine.extent == SourceLocation{prefix.size() + 1, body.size(), SourceToken::Object});
         const auto &project = *engine.children.at(0).value;
@@ -145,7 +159,7 @@ pipeline delivery { package { scenes = [@absent, $selected] boot = @absent } pub
 
     TEST_METHOD(ParsesExtendedEntryDeclarationsWithoutDomainLookups)
     {
-        const auto tree = parse_entry(R"(
+        const auto tree = expect_value(parse_entry(R"(
 format 2
 engine missing { project = $unknown }
 parameter jobs { type = integer source = env("ABSENT") default = 1 }
@@ -156,7 +170,7 @@ secret token { store = @unknown }
 store remote { provider = http endpoint = "https://example.invalid"
                method = post body = { tag = $unknown } headers = { "X-Test" = "ok" } }
 pipeline package_qa { environment = @studio consume_secret { input = @token } }
-)");
+)"));
         Assert::AreEqual(size_t{8}, tree.declarations.size());
         Assert::IsTrue(tree.declarations[1].children[1].kind == EntryKind::Source);
         Assert::IsTrue(tree.declarations[2].children[1].kind == EntryKind::Tool);
@@ -167,17 +181,15 @@ pipeline package_qa { environment = @studio consume_secret { input = @token } }
 
     TEST_METHOD(RejectsIncompleteOrMalformedEntryBodies)
     {
-        Assert::ExpectException<std::invalid_argument>([] { parse_entry("format 1 engine unreal"); });
-        Assert::ExpectException<std::invalid_argument>(
-            [] { parse_entry("format 2 engine unreal { project = @missing }"); });
-        Assert::ExpectException<std::invalid_argument>(
-            [] { parse_entry("format 2 pipeline delivery { package { scenes = [@missing,] } }"); });
+        expect_failure(parse_entry("format 1 engine unreal"));
+        expect_failure(parse_entry("format 2 engine unreal { project = @missing }"));
+        expect_failure(parse_entry("format 2 pipeline delivery { package { scenes = [@missing,] } }"));
     }
 
     TEST_METHOD(RejectsAJoinedEditionKeyword)
     {
         Lexer cursor("format2");
-        Assert::ExpectException<std::invalid_argument>([&] { cursor.read_edition(); });
+        expect_failure(cursor.read_edition());
     }
 };
 } // namespace dh::syntax

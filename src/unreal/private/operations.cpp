@@ -1,5 +1,6 @@
 #include "adapter_internals.hpp"
 #include <models/legacy/host_target.hpp>
+#include <result/throwing_boundary.hpp>
 
 namespace fs = std::filesystem;
 
@@ -13,7 +14,8 @@ namespace
 void validate_package_binding(const engine::LowerRequest &request)
 {
     const auto &options = request.bound.package;
-    const ResolvedBuild legacy{build::resolve(build::BuildOperation::Package, {}, request.host)};
+    const ResolvedBuild legacy{
+        dh::legacy::value_or_throw(build::resolve(build::BuildOperation::Package, {}, request.host))};
     const auto &variant = request.bound.build ? *request.bound.build : legacy;
     if (!variant.target && variant.specification != legacy.specification)
     {
@@ -27,7 +29,8 @@ void validate_package_binding(const engine::LowerRequest &request)
 
     if (options.content_policy)
     {
-        require_content_policy_scenes(*options.content_policy, !options.scenes.empty());
+        dh::legacy::value_or_throw(
+            require_content_policy_scenes(*options.content_policy, !options.scenes.empty()));
     }
 
     unreal_detail::check_package_variant(variant.specification, options);
@@ -219,7 +222,8 @@ engine::CompletedOperation UnrealOperationPorts::run(const engine::LowerRequest 
         return unreal_detail::compile(tools, step, request.host, project, output, process);
     }
 
-    const ResolvedBuild legacy{build::resolve(build::BuildOperation::Package, {}, request.host)};
+    const ResolvedBuild legacy{
+        dh::legacy::value_or_throw(build::resolve(build::BuildOperation::Package, {}, request.host))};
     const auto &variant = step.build ? *step.build : legacy;
     if (std::get<Action>(work) == Action::PackageVariant)
     {

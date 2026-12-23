@@ -6,6 +6,7 @@
 #include <fstream>
 #include <platform_contracts/legacy/paths.hpp>
 #include <ranges>
+#include <result/throwing_boundary.hpp>
 #include <sstream>
 #include <stdexcept>
 #include <unreal/targets.hpp>
@@ -353,7 +354,8 @@ UnrealTargetCapability inspect_variant(const BuildSpecification &spec, HostTarge
 {
     try
     {
-        resolve(spec.operation, {spec.role, spec.configuration, spec.platform, spec.target}, host);
+        dh::legacy::value_or_throw(
+            resolve(spec.operation, {spec.role, spec.configuration, spec.platform, spec.target}, host));
     }
     catch (const std::invalid_argument &error)
     {
@@ -413,9 +415,10 @@ UnrealTargetCapability inspect_variant(const BuildSpecification &spec, HostTarge
 std::string describe(const BuildSpecification &spec)
 {
     const auto operation = spec.operation == BuildOperation::Package ? "package " : "build ";
-    return operation + std::string(role_name(spec.role)) + (spec.target ? " '" + *spec.target + "'" : "") +
-           " " + std::string(configuration_name(spec.configuration)) + " for " +
-           std::string(platform_name(spec.platform));
+    return operation + std::string(dh::legacy::value_or_throw(role_name(spec.role))) +
+           (spec.target ? " '" + *spec.target + "'" : "") + " " +
+           std::string(dh::legacy::value_or_throw(configuration_name(spec.configuration))) + " for " +
+           std::string(dh::legacy::value_or_throw(platform_name(spec.platform)));
 }
 } // namespace
 
@@ -425,7 +428,8 @@ UnrealTargetDiscovery discover_unreal_targets(const fs::path &engine_root, const
                                               source_control::InspectEngine inspect_source)
 {
     const auto platform = native_platform(host);
-    const auto target_platform = resolve(BuildOperation::Build, {}, host).platform;
+    const auto target_platform =
+        dh::legacy::value_or_throw(resolve(BuildOperation::Build, {}, host)).platform;
     auto engine = inspect_engine(engine_root, host, platform, verified_import, inspect_source);
     const auto project_evidence = inspect_project(project);
     UnrealTargetDiscovery discovery{
@@ -498,8 +502,9 @@ UnrealTargetCapability UnrealTargetDiscovery::qualify(const BuildSpecification &
     try
     {
         requested = describe(request);
-        resolve(request.operation, {request.role, request.configuration, request.platform, request.target},
-                host);
+        dh::legacy::value_or_throw(
+            resolve(request.operation,
+                    {request.role, request.configuration, request.platform, request.target}, host));
         const auto found = std::ranges::find(capabilities, request, &UnrealTargetCapability::specification);
         if (found != capabilities.end())
         {

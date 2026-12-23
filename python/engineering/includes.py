@@ -18,10 +18,14 @@ PRIVATE_ACCESS = {
     "unreal_test": ["src/unreal/private"],
 }
 TEST_ACCESS = {
+    "test_support/result_test/assertions.hpp": (
+        "tests/result_test/support/assertions.hpp",
+        {"result_test", "build_test", "language_test", "syntax_test", "workflow_test"},
+    ),
     FIXTURE: (
         "tests/artifacts_test/support/archive_fixture.hpp",
         {"artifacts_test", "directory_test", "http_test"},
-    )
+    ),
 }
 SUPPORT_HEADERS = {path for path, _ in TEST_ACCESS.values()}
 EXTERNAL_SUBPATHS = SYSTEM_HEADERS | {"sys/file.h", "sys/wait.h"}

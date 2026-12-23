@@ -3,6 +3,7 @@
 #include <environment/dependency_inspection.hpp>
 #include <platform_contracts/effects.hpp>
 #include <platform_contracts/files.hpp>
+#include <result/throwing_boundary.hpp>
 #include <unreal/environment.hpp>
 
 namespace dh::production
@@ -111,7 +112,8 @@ std::string source_operation_blocker(const UnrealEngineLifecycle &engine, std::s
                 result += ". ";
             }
 
-            result += std::string(operation_name(operation)) + " requires source engine tools. " + *blocker;
+            result += std::string(dh::legacy::value_or_throw(operation_name(operation))) +
+                      " requires source engine tools. " + *blocker;
         }
     }
 
@@ -163,9 +165,11 @@ UnrealEnvironmentResolution resolve_selected_recipe(const fs::path &root, const 
 {
     const auto build_step =
         std::ranges::find_if(selected.steps, [](const auto &step) { return step.build.has_value(); });
-    const auto platform = build_step == selected.steps.end()
-                              ? build::resolve(build::BuildOperation::Build, {}, selected.host).platform
-                              : build_step->build->specification.platform;
+    const auto platform =
+        build_step == selected.steps.end()
+            ? dh::legacy::value_or_throw(build::resolve(build::BuildOperation::Build, {}, selected.host))
+                  .platform
+            : build_step->build->specification.platform;
     const auto builds_checkout_editor = std::ranges::any_of(checkout_actions, [](const auto &action) {
         return action.name == unreal_requirements::unreal_editor;
     });
@@ -272,8 +276,9 @@ void revalidate_capabilities(const ResolvedPlan &plan, const EngineAdapter &adap
         {
             if (std::ranges::find(adapter.capabilities, capability) == adapter.capabilities.end())
             {
-                throw std::runtime_error("Engine capability is no longer available: " +
-                                         std::string(capability_name(capability)));
+                throw std::runtime_error(
+                    "Engine capability is no longer available: " +
+                    std::string(dh::legacy::value_or_throw(capability_name(capability))));
             }
         }
     }

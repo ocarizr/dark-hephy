@@ -1,6 +1,7 @@
 #include "selected_package.hpp"
 #include <platform_contracts/windows_observation.hpp>
 #include <ranges>
+#include <result/throwing_boundary.hpp>
 
 namespace fs = std::filesystem;
 
@@ -301,7 +302,7 @@ engine::CompletedOperation package_selected(const UnrealTools &selected_tools, H
     PackageProducts products{tools, *build, variant, options, source, output, process, target, requested};
     const bool strict = options.strict.value_or(false);
     std::optional<ContentReport> policy;
-    auto identity = variant.identity(unreal_provider);
+    auto identity = dh::legacy::value_or_throw(variant.identity(unreal_provider));
     identity.engine_build = build->label;
     const auto write_report = [&](std::string_view status) {
         write_inventory(output, *build, identity, products.boot_executable, products.expected,

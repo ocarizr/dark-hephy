@@ -6,21 +6,22 @@
 #include <language/definition.hpp>
 #include <models/legacy/host_target.hpp>
 #include <provisioning/dependency_specs.hpp>
+#include <result/result.hpp>
 #include <span>
 
 namespace dh
 {
-std::string_view capability_name(Capability capability);
-std::string_view host_target_name(HostTarget target);
+Result<std::string_view> capability_name(Capability capability);
+Result<std::string_view> host_target_name(HostTarget target);
 
-const EngineAdapter &resolve_adapter(std::span<const EngineAdapter> adapters, std::string_view provider,
-                                     SourceLocation source = {});
+Result<const EngineAdapter *> resolve_adapter(std::span<const EngineAdapter> adapters,
+                                              std::string_view provider, SourceLocation source = {});
 // Converts custom declarations, preserving symbolic engine.default parents for adapter resolution.
 std::vector<environment::Recipe> environment_recipes(const Definition &file);
 
-std::optional<ResolvedContentPolicy> resolve_content_policy(
+Result<std::optional<ResolvedContentPolicy>> resolve_content_policy(
     const Definition &file, const std::optional<ContentPolicyReference> &reference);
-void require_content_policy_execution_supported(const Definition &file, std::string_view workflow);
+Result<void> require_content_policy_execution_supported(const Definition &file, std::string_view workflow);
 
 struct SecretBinding
 {
@@ -103,9 +104,9 @@ using InspectEnvironment = std::function<std::optional<EnvironmentInspection>(co
 using FindPreparation = std::function<provisioning::Preview(const DependencyInspection &)>;
 using FindMachineInstallation = std::function<provisioning::MachineInstallPreview(
     provisioning::MachineComponent, const environment::VersionConstraint &)>;
-std::optional<std::string> build_context_value(BuildContextVariable key, std::string_view project,
-                                               const build::Identity &identity,
-                                               const PackageNamingEvidence &evidence);
+Result<std::optional<std::string>> build_context_value(BuildContextVariable key, std::string_view project,
+                                                       const build::Identity &identity,
+                                                       const PackageNamingEvidence &evidence);
 
 using InspectPackageNaming =
     std::function<PackageNamingEvidence(const ResolvedBuild &, std::span<const ContextInterpolation>)>;
@@ -134,7 +135,7 @@ struct EditorBundleSelection
     std::string_view missing_game_target;
 };
 
-build::BuildSpecification bind_build_request(const Step &step, HostTarget host);
+Result<build::BuildSpecification> bind_build_request(const Step &step, HostTarget host);
 
 struct PlanningPolicy
 {
@@ -146,8 +147,8 @@ struct PlanningPolicy
                                    const std::string &) = nullptr;
 };
 
-void validate_bindings(const Definition &file, HostTarget host = current_host_target(),
-                       const PlanningPolicy &policy = {});
+Result<void> validate_bindings(const Definition &file, HostTarget host = current_host_target(),
+                               const PlanningPolicy &policy = {});
 
 struct PlanningOptions
 {
@@ -173,8 +174,13 @@ struct EnvironmentPlan
     std::vector<provisioning::MachineInstallAction> machine_installs{};
 };
 
-std::string_view status_name(EnvironmentPlanStatus status);
-std::string_view disposition_name(DependencyDisposition disposition);
+Result<std::string_view> status_name(EnvironmentPlanStatus status);
+Result<std::string_view> disposition_name(DependencyDisposition disposition);
+
+namespace workflow_detail
+{
+struct PlanBuilder;
+}
 
 class ResolvedPlan
 {
@@ -188,8 +194,7 @@ class ResolvedPlan
 
   private:
     ResolvedPlan(std::string_view workflow, const EngineResource &engine, HostTarget host);
-    friend ResolvedPlan plan(const Definition &, std::string_view, std::span<const EngineAdapter>, HostTarget,
-                             const PlanningOptions &);
+    friend struct workflow_detail::PlanBuilder;
 
     std::string workflow_name;
     EngineResource engine_resource;
@@ -198,6 +203,7 @@ class ResolvedPlan
     EnvironmentPlan environment_plan{};
 };
 
-ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const EngineAdapter> adapters,
-                  HostTarget host, const PlanningOptions &options = {});
+Result<ResolvedPlan> plan(const Definition &file, std::string_view name,
+                          std::span<const EngineAdapter> adapters, HostTarget host,
+                          const PlanningOptions &options = {});
 } // namespace dh

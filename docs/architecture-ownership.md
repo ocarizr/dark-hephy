@@ -24,7 +24,7 @@ for explicit sites, implicit boundaries, and evidence owners.
 
 ## CORE-03 ownership
 
-[Syntax](../src/syntax) is a static library with a Models-only dependency. It parses complete format 1 and
+[Syntax](../src/syntax) is a static library using Models and the shared Result contract. It parses complete format 1 and
 2 entries and format 2 modules from caller-provided text. Its AST owns declaration names, decoded literal
 values, references, templates, and ordered children for fields, objects, arrays, and operations. It retains byte
 spans and can represent unresolved references and imports without opening a path.
@@ -37,7 +37,7 @@ project links Syntax and Models.
 
 ## CORE-01 ownership
 
-[Models](../src/models/public) exports source locations, located values, diagnostic formatting and operation spellings without project dependencies. Language owns the [bound definition](../src/language/public/definition.hpp) and its scene identifiers. Environment, content policy and artifact products own their recipe, policy and publication facts.
+[Models](../src/models/public) exports source locations, located values, diagnostic formatting and operation spellings. Its fallible helpers use the header-only Result target. Language owns the [bound definition](../src/language/public/definition.hpp) and its scene identifiers. Environment, content policy and artifact products own their recipe, policy and publication facts.
 
 [Source evidence](../src/source_evidence/public) exports the snapshot data consumed by workflow and the Git object name accepted by the Perforce adapter. Unreal owns the qualified source build identity. Its callers supply the expected revision to Perforce, and package reporting renders the same identity using its existing spelling.
 

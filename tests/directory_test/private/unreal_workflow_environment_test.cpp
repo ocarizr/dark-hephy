@@ -1,5 +1,6 @@
 #include <CppUnitTest.h>
 #include <language/definition_binding.hpp>
+#include <result/throwing_boundary.hpp>
 #include <unreal/adapter.hpp>
 #include <unreal/environment.hpp>
 #include <workflow/planning.hpp>
@@ -30,14 +31,14 @@ TEST_CLASS(UnrealWorkflowEnvironmentTests)
   public:
     TEST_METHOD(WorkflowInspectionComposesOnlySelectedCapabilitiesAndInheritedRequirements)
     {
-        const auto definition = dh::parse(
+        const auto definition = dh::legacy::value_or_throw(dh::parse(
             "format 1\nengine unreal { project = \"Game.uproject\" }\n"
             "environment studio { extends = \"engine.default\" sdk studio_sdk { version = \"2\" } }\n"
             "environment inherited { extends = \"studio\" tool compiler { version = \"3\" } }\n"
             "pipeline inspect { environment = \"inherited\" setup validate test validate }\n"
-            "pipeline elsewhere { package }\n");
-        const auto plan =
-            dh::plan(definition, "inspect", std::span(&dh::unreal_adapter, 1), dh::HostTarget::Windows);
+            "pipeline elsewhere { package }\n"));
+        const auto plan = dh::legacy::value_or_throw(
+            dh::plan(definition, "inspect", std::span(&dh::unreal_adapter, 1), dh::HostTarget::Windows));
         const auto selected = plan.environment_selection();
         Assert::IsTrue(selected.recipe == "inherited");
         Assert::IsTrue(selected.capabilities ==
@@ -54,7 +55,7 @@ TEST_CLASS(UnrealWorkflowEnvironmentTests)
 
     TEST_METHOD(ComposesParsedCustomEnvironmentsAndReportsConflictsWithProvenance)
     {
-        const auto definition = dh::parse(R"(format 1
+        const auto definition = dh::legacy::value_or_throw(dh::parse(R"(format 1
 engine unreal { project = "Game.uproject" }
 environment studio {
     extends = "engine.default"
@@ -75,7 +76,7 @@ pipeline qa {
     environment = "compatible"
     package
 }
-)");
+)"));
         const auto custom = dh::environment_recipes(definition);
         constexpr Capability package[]{Capability::Packaging};
         const auto compatible = dh::resolve_unreal_environment(

@@ -141,15 +141,14 @@ Rows parse_response(std::string_view text, std::span<const std::string_view> key
             fail("Incomplete Perforce command response");
         }
 
-        json::Fields row;
-        try
-        {
-            row = json::json_fields(text.substr(0, end));
-        }
-        catch (const std::runtime_error &)
+        auto parsed = json::json_fields(text.substr(0, end));
+        const auto *row_result = parsed.value_if();
+        if (!row_result)
         {
             fail("Malformed tagged Perforce read response");
         }
+
+        const auto &row = *row_result;
 
         text.remove_prefix(end + 1);
         if (row.contains("severity"))

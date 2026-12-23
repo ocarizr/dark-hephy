@@ -1,7 +1,6 @@
 #include "binding_context.hpp"
 #include <algorithm>
 #include <set>
-#include <stdexcept>
 #include <syntax/lexer.hpp>
 #include <utility>
 
@@ -9,8 +8,8 @@ namespace dh::language
 {
 namespace
 {
-const VariableValue &external_value(const VariableReference &reference, const BoundImports &imports,
-                                    const VariableScope *globals)
+Result<const VariableValue *> external_value(const VariableReference &reference, const BoundImports &imports,
+                                             const VariableScope *globals)
 {
     const VariableScope *outer = globals;
     if (!reference.alias.empty())
@@ -18,8 +17,10 @@ const VariableValue &external_value(const VariableReference &reference, const Bo
         const auto imported = imports.find(reference.alias);
         if (imported == imports.end())
         {
-            throw std::invalid_argument(syntax::variable_diagnostic(
-                reference.source, "unknown module alias '" + reference.alias + "'"));
+            return Result<const VariableValue *>::failure(
+                {ErrorCode::InvalidInput,
+                 syntax::variable_diagnostic(reference.source,
+                                             "unknown module alias '" + reference.alias + "'")});
         }
 
         outer = imported->second;
@@ -32,36 +33,53 @@ const VariableValue &external_value(const VariableReference &reference, const Bo
         {
             if (!reference.alias.empty() && !found->second.exported)
             {
-                throw std::invalid_argument(syntax::variable_diagnostic(
-                    reference.source,
-                    "variable '" + reference.name + "' is private in module '" + reference.alias + "'"));
+                return Result<const VariableValue *>::failure(
+                    {ErrorCode::InvalidInput,
+                     syntax::variable_diagnostic(reference.source, "variable '" + reference.name +
+                                                                       "' is private in module '" +
+                                                                       reference.alias + "'")});
             }
 
-            return *found->second.value;
+            if (!found->second.value)
+            {
+                return Result<const VariableValue *>::failure(
+                    {ErrorCode::InvalidState, "Expected a bound external variable"});
+            }
+
+            return Result<const VariableValue *>::success(&*found->second.value);
         }
     }
 
     const auto qualifier = reference.alias.empty() ? "" : " in module '" + reference.alias + "'";
-    throw std::invalid_argument(syntax::variable_diagnostic(
-        reference.source, "unknown variable '" + reference.name + "'" + qualifier));
+    return Result<const VariableValue *>::failure(
+        {ErrorCode::InvalidInput,
+         syntax::variable_diagnostic(reference.source,
+                                     "unknown variable '" + reference.name + "'" + qualifier)});
 }
 } // namespace
 
-const VariableValue &lookup_value(const Definition &file, const VariableScope &scope,
-                                  const BoundImports &imports, const VariableScope *globals,
-                                  const VariableReference &reference)
+Result<const VariableValue *> lookup_value(const Definition &file, const VariableScope &scope,
+                                           const BoundImports &imports, const VariableScope *globals,
+                                           const VariableReference &reference)
 {
     if (reference.alias.empty())
     {
         if (const auto local = scope.find(reference.name); local != scope.end())
         {
-            return *local->second.value;
+            if (!local->second.value)
+            {
+                return Result<const VariableValue *>::failure(
+                    {ErrorCode::InvalidState, "Expected a bound local variable"});
+            }
+
+            return Result<const VariableValue *>::success(&*local->second.value);
         }
 
         if (reference.source.span.token == SourceToken::StringTemplate &&
             (!globals || !globals->contains(reference.name)) && file.secret_inputs.contains(reference.name))
         {
-            binding_error(reference.source, "cannot interpolate secret input '" + reference.name + "'");
+            return Result<const VariableValue *>::failure(
+                binding_error(reference.source, "cannot interpolate secret input '" + reference.name + "'"));
         }
     }
 
@@ -76,8 +94,8 @@ struct Frame
     size_t next_dependency = 0;
 };
 
-void visit_dependency(const std::vector<Frame> &chain, std::set<const Variable *> &visiting,
-                      VariableScope::iterator target, const VariableReference &reference)
+Result<void> visit_dependency(const std::vector<Frame> &chain, std::set<const Variable *> &visiting,
+                              VariableScope::iterator target, const VariableReference &reference)
 {
     if (!visiting.insert(&target->second).second)
     {
@@ -87,21 +105,72 @@ void visit_dependency(const std::vector<Frame> &chain, std::set<const Variable *
             cycle += link->binding->first + " -> ";
         }
 
-        binding_error(reference.source, "cyclic variable binding: " + cycle + target->first);
+        return Result<void>::failure(
+            binding_error(reference.source, "cyclic variable binding: " + cycle + target->first));
     }
+
+    return Result<void>::success();
+}
+
+Result<void> bind_initializer(Variable &variable, const Definition &file, const VariableScope &scope,
+                              const BoundImports &imports, const VariableScope *globals, TemplateBinding mode)
+{
+    if (variable.string_template)
+    {
+        auto expanded = bind_template(*variable.string_template, file, scope, imports, globals, mode);
+        if (auto *error = expanded.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        variable.value = std::move(*expanded.value_if());
+        return Result<void>::success();
+    }
+
+    if (!variable.reference)
+    {
+        return Result<void>::failure(
+            {ErrorCode::InvalidState, "Expected an initializer or a bound variable"});
+    }
+
+    const auto &reference = *variable.reference;
+    auto found = lookup_value(file, scope, imports, globals, reference);
+    if (auto *error = found.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    const auto &value = **found.value_if();
+    if (const auto expected = variable.declared_type)
+    {
+        auto checked = require_type(value, *expected, reference.source);
+        if (!checked)
+        {
+            return checked;
+        }
+    }
+
+    variable.value = value;
+    return Result<void>::success();
 }
 } // namespace
 
-void bind_variables(const Definition &file, VariableScope &scope, const BoundImports &imports,
-                    const VariableScope *globals, TemplateBinding mode)
+Result<void> bind_variables(const Definition &file, VariableScope &scope, const BoundImports &imports,
+                            const VariableScope *globals, TemplateBinding mode)
 {
     for (auto &[name, variable] : scope)
     {
         if (variable.resource_literal)
         {
             auto &literal = *variable.resource_literal;
-            variable.value = bind_resource(file, std::move(literal.value), variable.declared_type,
-                                           {literal.source, variable.source.file});
+            auto bind_resource_result = bind_resource(file, std::move(literal.value), variable.declared_type,
+                                                      {literal.source, variable.source.file});
+            if (auto *error = bind_resource_result.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+
+            variable.value = std::move(*bind_resource_result.value_if());
             variable.resource_literal.reset();
         }
     }
@@ -138,31 +207,27 @@ void bind_variables(const Definition &file, VariableScope &scope, const BoundImp
                     continue;
                 }
 
-                visit_dependency(chain, visiting, target, *reference);
+                auto visit_dependency_result = visit_dependency(chain, visiting, target, *reference);
+                if (auto *error = visit_dependency_result.error_if())
+                {
+                    return Result<void>::failure(std::move(*error));
+                }
+
                 chain.push_back({target});
                 continue;
             }
 
-            if (variable.string_template)
+            auto bound = bind_initializer(variable, file, scope, imports, globals, mode);
+            if (!bound)
             {
-                variable.value =
-                    bind_template(*variable.string_template, file, scope, imports, globals, mode);
-            }
-            else
-            {
-                const auto &reference = *variable.reference;
-                const auto &value = lookup_value(file, scope, imports, globals, reference);
-                if (const auto expected = variable.declared_type)
-                {
-                    require_type(value, *expected, reference.source);
-                }
-
-                variable.value = value;
+                return bound;
             }
 
             visiting.erase(&variable);
             chain.pop_back();
         }
     }
+
+    return Result<void>::success();
 }
 } // namespace dh::language

@@ -1,4 +1,5 @@
 #include "render.hpp"
+#include "render_names.hpp"
 #include <algorithm>
 #include <array>
 #include <iomanip>
@@ -18,8 +19,8 @@ void print_content_policy(std::ostream &out, const ResolvedContentPolicy &select
                           bool json)
 {
     const auto &policy = selection.policy;
-    const auto editor = content::severity_name(policy.editor_content);
-    const auto restricted = content::severity_name(policy.restricted_content);
+    const auto editor = rendered_name(content::severity_name(policy.editor_content));
+    const auto restricted = rendered_name(content::severity_name(policy.restricted_content));
     const std::string_view enforcement = has_scenes ? "qualified_package" : "requires_explicit_scenes";
     if (json)
     {
@@ -30,7 +31,7 @@ void print_content_policy(std::ostream &out, const ResolvedContentPolicy &select
         if (policy.unlisted_maps != content::Severity::Ignore)
         {
             out << ',' << std::quoted(content::unlisted_maps_field) << ':'
-                << std::quoted(content::severity_name(policy.unlisted_maps));
+                << std::quoted(rendered_name(content::severity_name(policy.unlisted_maps)));
         }
     }
     else
@@ -40,7 +41,7 @@ void print_content_policy(std::ostream &out, const ResolvedContentPolicy &select
         if (policy.unlisted_maps != content::Severity::Ignore)
         {
             out << ", " << content::unlisted_maps_field << " = "
-                << content::severity_name(policy.unlisted_maps);
+                << rendered_name(content::severity_name(policy.unlisted_maps));
         }
     }
 

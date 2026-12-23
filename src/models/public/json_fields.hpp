@@ -1,13 +1,13 @@
 #pragma once
-#include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <initializer_list>
 #include <map>
 #include <optional>
-#include <stdexcept>
+#include <result/result.hpp>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace dh::json
@@ -27,9 +27,9 @@ class JsonReader
     size_t offset_ = 0;
     static constexpr auto max_depth = 64u;
 
-    [[noreturn]] static void invalid()
+    static Error invalid()
     {
-        throw std::runtime_error("Invalid or unsupported Unreal JSON metadata");
+        return {ErrorCode::InvalidInput, "Invalid or unsupported Unreal JSON metadata"};
     }
 
     char peek()
@@ -53,29 +53,25 @@ class JsonReader
         return true;
     }
 
-    void expect(char c)
+    Result<std::string_view> string()
     {
-        if (!take(c))
+        if (!take('"'))
         {
-            invalid();
+            return Result<std::string_view>::failure(invalid());
         }
-    }
 
-    std::string_view string()
-    {
-        expect('"');
         const auto start = offset_;
         while (offset_ < text_.size())
         {
             const auto c = text_[offset_++];
             if (c == '"')
             {
-                return text_.substr(start, offset_ - start - 1);
+                return Result<std::string_view>::success(text_.substr(start, offset_ - start - 1));
             }
 
             if (static_cast<unsigned char>(c) < ' ')
             {
-                invalid();
+                return Result<std::string_view>::failure(invalid());
             }
 
             if (c == '\\')
@@ -83,7 +79,7 @@ class JsonReader
                 constexpr auto escapes = "\"\\/bfnrtu"sv;
                 if (offset_ == text_.size() || escapes.find(text_[offset_]) == escapes.npos)
                 {
-                    invalid();
+                    return Result<std::string_view>::failure(invalid());
                 }
 
                 if (text_[offset_++] == 'u')
@@ -93,7 +89,7 @@ class JsonReader
                     const auto code = text_.substr(offset_, hex_width);
                     if (code.size() != hex_width || code.find_first_not_of(hex) != code.npos)
                     {
-                        invalid();
+                        return Result<std::string_view>::failure(invalid());
                     }
 
                     offset_ += hex_width;
@@ -101,10 +97,10 @@ class JsonReader
             }
         }
 
-        invalid();
+        return Result<std::string_view>::failure(invalid());
     }
 
-    void digit_run()
+    bool take_digits()
     {
         const auto start = offset_;
         while (offset_ < text_.size() && digits.find(text_[offset_]) != digits.npos)
@@ -112,13 +108,10 @@ class JsonReader
             ++offset_;
         }
 
-        if (offset_ == start)
-        {
-            invalid();
-        }
+        return offset_ != start;
     }
 
-    void number()
+    Result<void> number()
     {
         if (text_[offset_] == '-')
         {
@@ -129,15 +122,18 @@ class JsonReader
         {
             ++offset_;
         }
-        else
+        else if (!take_digits())
         {
-            digit_run();
+            return Result<void>::failure(invalid());
         }
 
         if (offset_ < text_.size() && text_[offset_] == '.')
         {
             ++offset_;
-            digit_run();
+            if (!take_digits())
+            {
+                return Result<void>::failure(invalid());
+            }
         }
 
         if (offset_ < text_.size() && (text_[offset_] == 'e' || text_[offset_] == 'E'))
@@ -148,47 +144,65 @@ class JsonReader
                 ++offset_;
             }
 
-            digit_run();
+            if (!take_digits())
+            {
+                return Result<void>::failure(invalid());
+            }
         }
+
+        return Result<void>::success();
     }
 
-    void value(unsigned depth)
+    Result<void> array(unsigned depth)
+    {
+        if (take(']'))
+        {
+            return Result<void>::success();
+        }
+
+        do
+        {
+            auto item = value(depth);
+            if (!item)
+            {
+                return item;
+            }
+        } while (take(','));
+
+        return take(']') ? Result<void>::success() : Result<void>::failure(invalid());
+    }
+
+    Result<void> value(unsigned depth)
     {
         if (depth >= max_depth)
         {
-            invalid();
+            return Result<void>::failure(invalid());
         }
 
         const auto c = peek();
         switch (c)
         {
         case '{':
-            object(depth + 1);
-            return;
+            return object(depth + 1);
         case '[':
             ++offset_;
-            if (!take(']'))
+            return array(depth + 1);
+        case '"': {
+            auto parsed = string();
+            if (auto *error = parsed.error_if())
             {
-                do
-                {
-                    value(depth + 1);
-                } while (take(','));
-
-                expect(']');
+                return Result<void>::failure(std::move(*error));
             }
 
-            return;
-        case '"':
-            string();
-            return;
+            return Result<void>::success();
+        }
         default:
             break;
         }
 
         if (c == '-' || digits.find(c) != digits.npos)
         {
-            number();
-            return;
+            return number();
         }
 
         for (const auto literal : {"true"sv, "false"sv, "null"sv})
@@ -196,36 +210,66 @@ class JsonReader
             if (text_.substr(offset_).starts_with(literal))
             {
                 offset_ += literal.size();
-                return;
+                return Result<void>::success();
             }
         }
 
-        invalid();
+        return Result<void>::failure(invalid());
     }
 
-    void object(unsigned depth, Fields *fields = nullptr)
+    Result<void> member(unsigned depth, Fields *fields)
     {
-        expect('{');
+        auto key_result = string();
+        if (auto *error = key_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        if (!take(':'))
+        {
+            return Result<void>::failure(invalid());
+        }
+
+        peek();
+        const auto start = offset_;
+        auto parsed = value(depth);
+        if (!parsed)
+        {
+            return parsed;
+        }
+
+        const auto key = *key_result.value_if();
+        if (fields && (key.find('\\') != key.npos ||
+                       !fields->emplace(key, text_.substr(start, offset_ - start)).second))
+        {
+            return Result<void>::failure(invalid());
+        }
+
+        return Result<void>::success();
+    }
+
+    Result<void> object(unsigned depth, Fields *fields = nullptr)
+    {
+        if (!take('{'))
+        {
+            return Result<void>::failure(invalid());
+        }
+
         if (take('}'))
         {
-            return;
+            return Result<void>::success();
         }
 
         do
         {
-            const auto key = string();
-            expect(':');
-            peek();
-            const auto start = offset_;
-            value(depth);
-            if (fields && (key.find('\\') != key.npos ||
-                           !fields->emplace(key, text_.substr(start, offset_ - start)).second))
+            auto parsed = member(depth, fields);
+            if (!parsed)
             {
-                invalid();
+                return parsed;
             }
         } while (take(','));
 
-        expect('}');
+        return take('}') ? Result<void>::success() : Result<void>::failure(invalid());
     }
 
   public:
@@ -233,51 +277,67 @@ class JsonReader
     {
     }
 
-    Fields fields()
+    Result<Fields> fields()
     {
         Fields result;
-        object(0, &result);
+        auto parsed = object(0, &result);
+        if (auto *error = parsed.error_if())
+        {
+            return Result<Fields>::failure(std::move(*error));
+        }
+
         peek();
         if (offset_ != text_.size())
         {
-            invalid();
+            return Result<Fields>::failure(invalid());
         }
 
-        return result;
+        return Result<Fields>::success(std::move(result));
     }
 
-    std::vector<Fields> objects()
+    Result<std::vector<Fields>> objects()
     {
-        expect('[');
+        if (!take('['))
+        {
+            return Result<std::vector<Fields>>::failure(invalid());
+        }
+
         std::vector<Fields> result;
         if (!take(']'))
         {
             do
             {
-                object(0, &result.emplace_back());
+                auto parsed = object(0, &result.emplace_back());
+                if (auto *error = parsed.error_if())
+                {
+                    return Result<std::vector<Fields>>::failure(std::move(*error));
+                }
             } while (take(','));
 
-            expect(']');
+            if (!take(']'))
+            {
+                return Result<std::vector<Fields>>::failure(invalid());
+            }
         }
 
         peek();
         if (offset_ != text_.size())
         {
-            invalid();
+            return Result<std::vector<Fields>>::failure(invalid());
         }
 
-        return result;
+        return Result<std::vector<Fields>>::success(std::move(result));
     }
 };
 
 } // namespace detail
 
-inline Fields json_fields(std::string_view text)
+inline Result<Fields> json_fields(std::string_view text)
 {
     return detail::JsonReader(text).fields();
 }
 
-inline std::vector<Fields> json_objects(std::string_view text)
+inline Result<std::vector<Fields>> json_objects(std::string_view text)
 {
     return detail::JsonReader(text).objects();
 }
@@ -297,38 +357,63 @@ inline std::optional<std::string_view> string_field(const Fields &fields, std::s
     return std::nullopt;
 }
 
-inline std::uint64_t unsigned_field(const Fields &fields, std::string_view key, const char *diagnostic)
+inline Result<std::uint64_t> unsigned_field(const Fields &fields, std::string_view key,
+                                            const char *diagnostic)
 {
-    const auto value = fields.at(key);
+    const auto field = fields.find(key);
+    if (field == fields.end())
+    {
+        return Result<std::uint64_t>::failure({ErrorCode::NotFound, diagnostic});
+    }
+
+    const auto value = field->second;
+    if (value.empty())
+    {
+        return Result<std::uint64_t>::failure({ErrorCode::InvalidInput, diagnostic});
+    }
+
     std::uint64_t result{};
     const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), result);
     if (end != value.data() + value.size() || error != std::errc{})
     {
-        throw std::invalid_argument(diagnostic);
+        return Result<std::uint64_t>::failure({ErrorCode::InvalidInput, diagnostic});
     }
 
-    return result;
+    return Result<std::uint64_t>::success(result);
 }
 
-inline std::string_view require_string_field(const Fields &fields, std::string_view key,
-                                             std::string_view diagnostic)
+inline Result<std::string_view> require_string_field(const Fields &fields, std::string_view key,
+                                                     std::string_view diagnostic)
 {
     const auto value = string_field(fields, key);
     if (!value || value->empty())
     {
-        throw std::runtime_error(std::string(diagnostic) + std::string(key));
+        return Result<std::string_view>::failure(
+            {ErrorCode::InvalidInput, std::string(diagnostic) + std::string(key)});
     }
 
-    return *value;
+    return Result<std::string_view>::success(*value);
 }
 
-inline bool match_string_fields(const Fields &fields,
-                                std::initializer_list<std::pair<std::string_view, std::string_view>> expected,
-                                std::string_view diagnostic)
+inline Result<bool> match_string_fields(
+    const Fields &fields, std::initializer_list<std::pair<std::string_view, std::string_view>> expected,
+    std::string_view diagnostic)
 {
-    return std::ranges::all_of(expected, [&](const auto &field) {
-        return require_string_field(fields, field.first, diagnostic) == field.second;
-    });
+    for (const auto &[key, expected_value] : expected)
+    {
+        auto value = require_string_field(fields, key, diagnostic);
+        if (auto *error = value.error_if())
+        {
+            return Result<bool>::failure(std::move(*error));
+        }
+
+        if (*value.value_if() != expected_value)
+        {
+            return Result<bool>::success(false);
+        }
+    }
+
+    return Result<bool>::success(true);
 }
 
 } // namespace dh::json

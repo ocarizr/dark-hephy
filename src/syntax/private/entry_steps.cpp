@@ -40,153 +40,267 @@ bool requires_format_two_package(Kind kind)
 {
     return kind == Kind::Name || kind == Kind::Archive || kind == Kind::Policy || kind == Kind::Container;
 }
+
+bool supports_build_field(const EntryNode &node, Kind kind, bool format_two)
+{
+    if (requires_format_two_package(kind))
+    {
+        return format_two && node.operation == Operation::Package;
+    }
+
+    return node.operation != Operation::Build || !is_package_only(kind);
+}
+
+bool needs_format_two(Operation operation)
+{
+    return operation == Operation::EditorBundle || operation == Operation::UgsUpdate ||
+           operation == Operation::ConsumeSecret;
+}
 } // namespace
 
-void EntryParser::pipeline(EntryNode &node)
+Result<void> EntryParser::pipeline(EntryNode &node)
 {
-    expect("{");
+    auto expect_2_result = expect("{");
+    if (auto *error = expect_2_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
     bool has_step = false;
     bool environment_seen = false;
     while (!remaining().starts_with('}'))
     {
         const auto start = location();
-        const auto spelling = word();
+        auto word_result = word();
+        if (auto *error = word_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        const auto spelling = std::move(*word_result.value_if());
         if (explicit_values() && spelling == variable_keyword)
         {
-            variable(append(node, Kind::Variable, start), &node);
+            auto variable_result = variable(append(node, Kind::Variable, start), &node);
+            if (auto *error = variable_result.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+
             continue;
         }
 
         if (explicit_values() && spelling == "parameter")
         {
-            variable_error("parameter declarations are only allowed in the entry file", start);
+            return Result<void>::failure(
+                variable_error("parameter declarations are only allowed in the entry file", start));
         }
 
         if (spelling == "environment")
         {
-            if (std::exchange(environment_seen, true))
+            auto environment = pipeline_environment(node, start, environment_seen);
+            if (!environment)
             {
-                fail("duplicate field: " + spelling, start);
+                return environment;
             }
 
-            expect("=");
-            value(append(node, Kind::Parent, start), Form::ReferenceField, "an environment reference", node);
             continue;
         }
 
-        const auto op = std::ranges::find(operations, spelling, &OperationSpec::spelling);
-        if (op == std::end(operations) || !op->allowed_in_pipeline)
+        auto parsed = pipeline_step(node, spelling, start);
+        if (!parsed)
         {
-            fail("unsupported operation: " + spelling, start);
+            return parsed;
         }
 
-        auto &child = append(node, Kind::Step, span(start, SourceToken::Identifier));
-        child.operation = op->operation;
-        step(child, node);
         has_step = true;
     }
 
     if (!has_step)
     {
-        fail("empty pipeline");
+        return Result<void>::failure(fail("empty pipeline"));
     }
 
-    close(node);
+    auto close_result = close(node);
+    if (auto *error = close_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    return Result<void>::success();
 }
 
-void EntryParser::step(EntryNode &node, const EntryNode &parent)
+Result<void> EntryParser::pipeline_environment(EntryNode &node, SourceLocation start, bool &seen)
 {
-    const auto operation = *node.operation;
-    if (!explicit_values() && (operation == Operation::EditorBundle || operation == Operation::UgsUpdate ||
-                               operation == Operation::ConsumeSecret))
+    if (std::exchange(seen, true))
     {
-        fail(std::string(operation_name(operation)) + " requires format 2", {node.source.byte});
+        return Result<void>::failure(fail("duplicate field: environment", start));
     }
 
-    notify(EntryStage::Open, &node, &parent);
+    auto assignment = expect("=");
+    if (!assignment)
+    {
+        return assignment;
+    }
+
+    return value(append(node, Kind::Parent, start), Form::ReferenceField, "an environment reference", node);
+}
+
+Result<void> EntryParser::pipeline_step(EntryNode &node, std::string_view spelling, SourceLocation start)
+{
+    const auto op = std::ranges::find(operations, spelling, &OperationSpec::spelling);
+    if (op == std::end(operations) || !op->allowed_in_pipeline)
+    {
+        return Result<void>::failure(fail("unsupported operation: " + std::string(spelling), start));
+    }
+
+    auto &child = append(node, Kind::Step, span(start, SourceToken::Identifier));
+    child.operation = op->operation;
+    return step(child, node);
+}
+
+Result<void> EntryParser::step(EntryNode &node, const EntryNode &parent)
+{
+    const auto operation = *node.operation;
+    if (!explicit_values() && needs_format_two(operation))
+    {
+        auto operation_name_result = operation_name(operation);
+        if (auto *error = operation_name_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        const auto name = std::move(*operation_name_result.value_if());
+        return Result<void>::failure(fail(std::string(name) + " requires format 2", {node.source.byte}));
+    }
+
+    auto notify_result = notify(EntryStage::Open, &node, &parent);
+    if (auto *error = notify_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
     switch (operation)
     {
     case Operation::Build:
     case Operation::Package:
-        if (remaining().starts_with('{'))
-        {
-            build_options(node);
-        }
-
-        break;
+        return remaining().starts_with('{') ? build_options(node) : Result<void>::success();
     case Operation::EditorBundle:
-        bundle(node);
-        break;
+        return bundle(node);
     case Operation::UgsUpdate:
-        channel(node);
-        break;
+        return channel(node);
     case Operation::Publish:
-        publish(node);
-        break;
+        return publish(node);
     case Operation::ConsumeSecret:
-        secret(node, "input", false);
-        break;
+        return secret(node, "input", false);
     case Operation::Setup:
         if (remaining().starts_with('{'))
         {
-            fail("setup is a bare operation");
+            return Result<void>::failure(fail("setup is a bare operation"));
         }
 
-        break;
+        return Result<void>::success();
     default:
-        break;
+        return Result<void>::success();
     }
 }
 
-void EntryParser::build_options(EntryNode &node)
+Result<void> EntryParser::build_options(EntryNode &node)
 {
-    expect("{");
+    auto expect_2_result = expect("{");
+    if (auto *error = expect_2_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
     std::set<Kind> seen;
     while (!remaining().starts_with('}'))
     {
         const auto start = location();
-        const auto &spec = field(build_fields, seen, !explicit_values());
-        if ((requires_format_two_package(spec.kind) &&
-             (!explicit_values() || node.operation != Operation::Package)) ||
-            (node.operation == Operation::Build && is_package_only(spec.kind)))
+        auto field_result = field(build_fields, seen, !explicit_values());
+        if (auto *error = field_result.error_if())
         {
-            fail("unknown field: " + std::string(spec.spelling), start);
+            return Result<void>::failure(std::move(*error));
+        }
+
+        const auto &spec = **field_result.value_if();
+        if (!supports_build_field(node, spec.kind, explicit_values()))
+        {
+            return Result<void>::failure(fail("unknown field: " + std::string(spec.spelling), start));
         }
 
         if (explicit_values())
         {
-            expect("=");
+            auto expect_result = expect("=");
+            if (auto *error = expect_result.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
         }
 
         auto &child = append(node, spec.kind, start);
         if (spec.kind == Kind::Scenes)
         {
-            array(child, Form::ReferenceField, spec.expected);
-            notify(EntryStage::Value, &child, &node);
+            auto array_result = array(child, Form::ReferenceField, spec.expected);
+            if (auto *error = array_result.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+
+            auto notify_result = notify(EntryStage::Value, &child, &node);
+            if (auto *error = notify_result.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
         }
         else
         {
-            value(child, spec.form, spec.expected, node);
+            auto value_result = value(child, spec.form, spec.expected, node);
+            if (auto *error = value_result.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
         }
     }
 
-    close(node);
+    auto close_result = close(node);
+    if (auto *error = close_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    return Result<void>::success();
 }
 
-void EntryParser::publish(EntryNode &node)
+Result<void> EntryParser::publish(EntryNode &node)
 {
-    expect("{");
+    auto expect_result = expect("{");
+    if (auto *error = expect_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
     std::set<Kind> seen;
     while (!explicit_values() || !remaining().starts_with('}'))
     {
         const auto start = location();
-        const auto &spec = field(publish_fields, seen);
-        if (!explicit_values() && spec.kind == Kind::Archive)
+        auto field_result = field(publish_fields, seen);
+        if (auto *error = field_result.error_if())
         {
-            fail("unknown field: archive");
+            return Result<void>::failure(std::move(*error));
         }
 
-        value(append(node, spec.kind, start), spec.form, spec.expected, node);
+        const auto &spec = **field_result.value_if();
+        if (!explicit_values() && spec.kind == Kind::Archive)
+        {
+            return Result<void>::failure(fail("unknown field: archive"));
+        }
+
+        auto value_result = value(append(node, spec.kind, start), spec.form, spec.expected, node);
+        if (auto *error = value_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
         if (!explicit_values())
         {
             break;
@@ -195,37 +309,91 @@ void EntryParser::publish(EntryNode &node)
 
     if (!seen.contains(Kind::To))
     {
-        fail("missing required field: to");
+        return Result<void>::failure(fail("missing required field: to"));
     }
 
-    close(node);
+    auto close_result = close(node);
+    if (auto *error = close_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    return Result<void>::success();
 }
 
-void EntryParser::bundle(EntryNode &node)
+Result<void> EntryParser::bundle(EntryNode &node)
 {
-    expect("{");
+    auto expect_result = expect("{");
+    if (auto *error = expect_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
     std::set<Kind> seen;
     while (!remaining().starts_with('}'))
     {
         const auto start = location();
-        const auto &spec = field(bundle_fields, seen);
-        value(append(node, spec.kind, start), spec.form, spec.expected, node);
+        auto field_result = field(bundle_fields, seen);
+        if (auto *error = field_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        const auto &spec = **field_result.value_if();
+        auto value_result = value(append(node, spec.kind, start), spec.form, spec.expected, node);
+        if (auto *error = value_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
     }
 
-    close(node);
+    auto close_result = close(node);
+    if (auto *error = close_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
     if (!seen.contains(Kind::Format))
     {
-        fail("editor_bundle requires format = ugs");
+        return Result<void>::failure(fail("editor_bundle requires format = ugs"));
     }
+
+    return Result<void>::success();
 }
 
-void EntryParser::channel(EntryNode &node)
+Result<void> EntryParser::channel(EntryNode &node)
 {
-    expect("{");
-    expect("channel");
-    expect("=");
+    auto expect_3_result = expect("{");
+    if (auto *error = expect_3_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    auto expect_2_result = expect("channel");
+    if (auto *error = expect_2_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    auto expect_result = expect("=");
+    if (auto *error = expect_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
     auto &child = append(node, Kind::Channel, location());
-    value(child, Form::Identifier, "a bare UGS update channel (live or preview)", node);
-    close(node);
+    auto value_result = value(child, Form::Identifier, "a bare UGS update channel (live or preview)", node);
+    if (auto *error = value_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    auto close_result = close(node);
+    if (auto *error = close_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    return Result<void>::success();
 }
 } // namespace dh::syntax

@@ -5,6 +5,7 @@
 #include <fstream>
 #include <models/path_text.hpp>
 #include <platform_contracts/paths.hpp>
+#include <result/throwing_boundary.hpp>
 
 namespace dh::ugs
 {
@@ -187,7 +188,7 @@ Archive resume_application(const fs::path &root, artifacts::UgsChannel channel, 
                            const std::function<void()> &checkpoint, const ApplicationPorts &ports)
 {
     const auto text = pinned_receipt(fs::canonical(root), output, receipt, receipt_pin);
-    const auto fields = json::json_fields(text);
+    const auto fields = dh::legacy::metadata_or_throw(json::json_fields(text));
     const auto source = ports.materialize({root, ports.revision, {}, checkpoint});
     const auto retained_cl = receipt_number(fields, "ugs_source_changelist");
     const auto archive_channel = required_string(fields, "channel_sha256");

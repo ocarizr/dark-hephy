@@ -158,7 +158,10 @@ int main()
         return PackageNamingEvidence{.project_snapshot = snapshot};
     }};
     const auto with_snapshot = plan(typed, "qa", adapters, HostTarget::Windows, options);
-    if (with_snapshot.steps().front().package.project_snapshot != snapshot || !typed_editor_source(snapshot))
+    const auto *planned = selected.value_if();
+    const auto *observed = with_snapshot.value_if();
+    if (!planned || !observed || observed->steps().empty() ||
+        observed->steps().front().package.project_snapshot != snapshot || !typed_editor_source(snapshot))
     {
         return 1;
     }
@@ -169,7 +172,7 @@ int main()
         return 2;
     }
 
-    return dispatch(selected) && unwind(selected) ? 0 : 3;
+    return dispatch(*planned) && unwind(*planned) ? 0 : 3;
 }
 """
 

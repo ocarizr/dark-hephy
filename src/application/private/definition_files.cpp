@@ -1,5 +1,6 @@
 #include <application/workflow_use_cases.hpp>
 #include <iomanip>
+#include <result/throwing_boundary.hpp>
 #include <sstream>
 #include <stdexcept>
 
@@ -38,7 +39,7 @@ fs::path init(const InitRequest &request, const InitFiles &files)
     }
 
     const auto data = starter_definition(files.relative(project, base));
-    dh::parse(data);
+    dh::legacy::value_or_throw(dh::parse(data));
     const auto write = files.create(request.file, data);
     if (write == OutputWrite::CannotCreate)
     {

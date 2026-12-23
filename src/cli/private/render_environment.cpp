@@ -1,4 +1,5 @@
 #include "render.hpp"
+#include "render_names.hpp"
 #include <algorithm>
 #include <array>
 #include <iomanip>
@@ -54,7 +55,7 @@ void print_environment(std::ostream &out, const EnvironmentPlan &plan, bool json
             out << " version " << *plan.recipe_version;
         }
 
-        out << " (" << status_name(plan.status) << ")\n";
+        out << " (" << rendered_name(status_name(plan.status)) << ")\n";
         if (!plan.reason.empty())
         {
             out << "  " << plan.reason << '\n';
@@ -62,7 +63,7 @@ void print_environment(std::ostream &out, const EnvironmentPlan &plan, bool json
 
         for (const auto &entry : plan.requirements)
         {
-            out << "  " << disposition_name(entry.disposition) << ' ';
+            out << "  " << rendered_name(disposition_name(entry.disposition)) << ' ';
             print_dependency(out, entry.dependency);
             if (!entry.reason.empty())
             {
@@ -77,7 +78,7 @@ void print_environment(std::ostream &out, const EnvironmentPlan &plan, bool json
 
     using dh::json_string;
     out << ",\"environment\":{\"recipe\":" << json_string(plan.recipe)
-        << ",\"status\":" << json_string(status_name(plan.status));
+        << ",\"status\":" << json_string(rendered_name(status_name(plan.status)));
     if (plan.recipe_version)
     {
         out << ",\"recipe_version\":" << *plan.recipe_version;
@@ -98,7 +99,7 @@ void print_environment(std::ostream &out, const EnvironmentPlan &plan, bool json
             << ",\"name\":" << json_string(id.name)
             << ",\"required_version\":" << json_string(environment::version_text(inspection.required))
             << ",\"inspection\":" << json_string(environment::state_name(inspection.state))
-            << ",\"disposition\":" << json_string(disposition_name(entry.disposition))
+            << ",\"disposition\":" << json_string(rendered_name(disposition_name(entry.disposition)))
             << ",\"detail\":" << json_string(inspection.detected.detail);
         if (entry.dependency.scope != DependencyScope::Worker)
         {

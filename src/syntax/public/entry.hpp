@@ -2,6 +2,7 @@
 #include <functional>
 #include <models/operation.hpp>
 #include <optional>
+#include <result/result.hpp>
 #include <syntax/ast.hpp>
 
 namespace dh::syntax
@@ -109,7 +110,8 @@ struct EntryEvent
 // The observer consumes parts of the owned tree in source order. It may reject a part before
 // the parser reads the next token, preserving the ordering of contextual and syntax diagnostics.
 // Event pointers borrow the current tree for the duration of the callback. Edition and End have no node.
-using EntryObserver = std::function<void(const EntryEvent &)>;
+using EntryObserver = std::function<Result<void>(const EntryEvent &)>;
 
-Entry parse_entry(std::string_view text, std::string_view file = {}, const EntryObserver &observe = {});
+Result<Entry> parse_entry(std::string_view text, std::string_view file = {},
+                          const EntryObserver &observe = {});
 } // namespace dh::syntax

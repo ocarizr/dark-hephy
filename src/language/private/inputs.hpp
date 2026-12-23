@@ -3,5 +3,5 @@
 
 namespace dh::language
 {
-void apply_inputs(Definition &file, const Inputs &inputs);
+Result<void> apply_inputs(Definition &file, const Inputs &inputs);
 }

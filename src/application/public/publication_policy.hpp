@@ -6,6 +6,7 @@
 #include <language/definition_binding.hpp>
 #include <platform_contracts/legacy/paths.hpp>
 #include <provisioning/preparation.hpp>
+#include <result/throwing_boundary.hpp>
 #include <set>
 #include <stdexcept>
 #include <workflow/planning.hpp>
@@ -78,7 +79,7 @@ class OperatorProfile
         }
 
         const std::string source{std::istreambuf_iterator<char>(stream), {}};
-        return parse_host_profile(source);
+        return dh::legacy::value_or_throw(parse_host_profile(source));
     }
 
     provisioning::MachineInstallPolicy current_machine_install() const
@@ -88,7 +89,8 @@ class OperatorProfile
             return {};
         }
 
-        return parse_host_profile(provisioning::read_machine_install_profile(from_utf8(profile_path)))
+        return dh::legacy::value_or_throw(
+                   parse_host_profile(provisioning::read_machine_install_profile(from_utf8(profile_path))))
             .machine_install;
     }
 
@@ -115,8 +117,8 @@ inline std::string http_metadata(const HttpBody &body, const artifacts::Manifest
         result += artifacts::json_string(key) + ':';
         if (const auto *variable = std::get_if<BuildContextVariable>(&property.value))
         {
-            const auto value =
-                build_context_value(*variable, manifest.origin.project.value(), identity, context);
+            const auto value = dh::legacy::value_or_throw(
+                build_context_value(*variable, manifest.origin.project.value(), identity, context));
             if (!value || value->empty())
             {
                 throw std::runtime_error("Verified package is missing HTTP build context");
@@ -142,15 +144,16 @@ inline std::string http_metadata(const HttpBody &body, const artifacts::Manifest
                 }
                 else if constexpr (std::is_same_v<T, build::BuildRole>)
                 {
-                    return artifacts::json_string(build::role_name(value));
+                    return artifacts::json_string(dh::legacy::value_or_throw(build::role_name(value)));
                 }
                 else if constexpr (std::is_same_v<T, build::BuildConfiguration>)
                 {
-                    return artifacts::json_string(build::configuration_name(value));
+                    return artifacts::json_string(
+                        dh::legacy::value_or_throw(build::configuration_name(value)));
                 }
                 else if constexpr (std::is_same_v<T, build::TargetPlatform>)
                 {
-                    return artifacts::json_string(build::platform_name(value));
+                    return artifacts::json_string(dh::legacy::value_or_throw(build::platform_name(value)));
                 }
                 else
                 {

@@ -1,7 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <iterator>
-#include <stdexcept>
+#include <result/result.hpp>
 #include <string_view>
 
 namespace dh
@@ -42,14 +42,14 @@ inline constexpr OperationSpec operations[]{
     package_operation,       publish_operation,   setup_operation,    consume_secret_operation,
     editor_bundle_operation, ugs_update_operation};
 
-inline std::string_view operation_name(Operation operation)
+inline Result<std::string_view> operation_name(Operation operation)
 {
     const auto spec = std::ranges::find(operations, operation, &OperationSpec::operation);
     if (spec == std::end(operations))
     {
-        throw std::logic_error("Unknown operation");
+        return Result<std::string_view>::failure({ErrorCode::InvalidState, "Unknown operation"});
     }
 
-    return spec->spelling;
+    return Result<std::string_view>::success(spec->spelling);
 }
 } // namespace dh

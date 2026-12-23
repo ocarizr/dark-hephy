@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <future>
+#include <result/throwing_boundary.hpp>
 #include <stdexcept>
 #include <thread>
 
@@ -31,11 +32,12 @@ TEST_CLASS(DirectoryLogonTests)
 
         std::ifstream definition_file(definition, std::ios::binary);
         const std::string source{std::istreambuf_iterator<char>(definition_file), {}};
-        const auto file = dh::parse(source);
+        const auto file = dh::legacy::value_or_throw(dh::parse(source));
         constexpr dh::Capability capabilities[]{
             dh::Capability::Packaging, dh::Capability::PackageSceneSelection, dh::Capability::StrictPackage};
         const dh::EngineAdapter adapters[]{{"unreal", capabilities}};
-        const auto plan = dh::plan(file, "drop", adapters, dh::HostTarget::Windows);
+        const auto plan =
+            dh::legacy::value_or_throw(dh::plan(file, "drop", adapters, dh::HostTarget::Windows));
         const auto &effect = *plan.steps().back().publish;
         const auto &request = effect.request;
         dh::production::OperatorProfile profile(std::getenv(dh::production::profile_environment));

@@ -34,43 +34,48 @@ class EntryParser : public Grammar
 {
   public:
     EntryParser(std::string_view text, std::string_view file, const EntryObserver &observe);
-    Entry parse();
+    Result<Entry> parse();
 
   private:
     const EntryObserver &observe;
     const EntryNode *root = nullptr;
 
-    void notify(EntryStage stage, const EntryNode *node = nullptr, const EntryNode *parent = nullptr);
+    Result<void> notify(EntryStage stage, const EntryNode *node = nullptr, const EntryNode *parent = nullptr);
     EntryNode &append(EntryNode &parent, EntryKind kind, SourceLocation source);
-    void declaration(EntryNode &node);
-    void declaration_name(EntryNode &node, std::string_view expected = {});
-    void variable(EntryNode &node, const EntryNode *parent);
-    void parameter(EntryNode &node);
-    void import(EntryNode &node);
-    void engine(EntryNode &node);
-    void store(EntryNode &node);
-    void environment(EntryNode &node);
-    void requirement(EntryNode &node, const EntryNode &parent);
-    void content_policy(EntryNode &node);
-    void pipeline(EntryNode &node);
-    void step(EntryNode &node, const EntryNode &parent);
-    void build_options(EntryNode &node);
-    void publish(EntryNode &node);
-    void bundle(EntryNode &node);
-    void secret(EntryNode &node, std::string_view key, bool provider);
-    void channel(EntryNode &node);
-    void named_fields(EntryNode &node, EntryKind kind);
-    void array(EntryNode &node, EntryValue form, std::string_view expected);
-    void environment_source(EntryNode &field, const EntryNode &parent);
+    Result<void> declaration(EntryNode &node);
+    Result<void> declaration_name(EntryNode &node, std::string_view expected = {});
+    Result<void> variable(EntryNode &node, const EntryNode *parent);
+    Result<void> parameter(EntryNode &node);
+    Result<void> import(EntryNode &node);
+    Result<void> engine(EntryNode &node);
+    Result<void> store(EntryNode &node);
+    Result<void> store_field(EntryNode &node, const EntryField &spec, SourceLocation start);
+    Result<void> environment(EntryNode &node);
+    Result<void> requirement(EntryNode &node, const EntryNode &parent);
+    Result<void> content_policy(EntryNode &node);
+    Result<void> pipeline(EntryNode &node);
+    Result<void> pipeline_environment(EntryNode &node, SourceLocation start, bool &seen);
+    Result<void> pipeline_step(EntryNode &node, std::string_view spelling, SourceLocation start);
+    Result<void> step(EntryNode &node, const EntryNode &parent);
+    Result<void> build_options(EntryNode &node);
+    Result<void> publish(EntryNode &node);
+    Result<void> bundle(EntryNode &node);
+    Result<void> secret(EntryNode &node, std::string_view key, bool provider);
+    Result<void> channel(EntryNode &node);
+    Result<void> named_fields(EntryNode &node, EntryKind kind);
+    Result<void> array(EntryNode &node, EntryValue form, std::string_view expected);
+    Result<void> environment_source(EntryNode &field, const EntryNode &parent);
 
-    const EntryField &field(std::span<const EntryField> catalog, std::set<EntryKind> &seen,
-                            bool assignment = true);
-    void value(EntryNode &node, EntryValue form, std::string_view expected, const EntryNode &parent);
-    Located<Initializer> parse_value(EntryValue form, std::string_view expected);
-    Located<Initializer> string_field();
-    Located<Initializer> reference(std::string_view expected);
-    Located<Initializer> variable_read();
+    Result<const EntryField *> field(std::span<const EntryField> catalog, std::set<EntryKind> &seen,
+                                     bool assignment = true);
+    Result<void> value(EntryNode &node, EntryValue form, std::string_view expected, const EntryNode &parent);
+    Result<Located<Initializer>> parse_value(EntryValue form, std::string_view expected);
+    Result<Located<Initializer>> legacy_identifier();
+    Result<Located<Initializer>> boolean_field();
+    Result<Located<Initializer>> string_field();
+    Result<Located<Initializer>> reference(std::string_view expected);
+    Result<Located<Initializer>> variable_read();
     bool has_variable(EntryValue form);
-    void close(EntryNode &node, const EntryNode *parent = nullptr);
+    Result<void> close(EntryNode &node, const EntryNode *parent = nullptr);
 };
 } // namespace dh::syntax

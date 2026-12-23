@@ -2,6 +2,7 @@
 #include <artifacts/publication_compatibility.hpp>
 #include <models/json.hpp>
 #include <platform_contracts/legacy/paths.hpp>
+#include <result/throwing_boundary.hpp>
 #include <stdexcept>
 
 namespace dh::artifacts
@@ -74,13 +75,14 @@ ArchiveVersion editor_archive_version(const Manifest &manifest, const ZipExport 
     const auto &build = *origin.build;
     constexpr auto unavailable = "UGS archive evidence requires Windows";
     require_artifact_host(unavailable);
-    const auto channel = json_string(*manifest.logical_name) + json_string(origin.project.value_or("")) +
-                         json_string(origin.editor_stream_sha256.value_or("")) + json_string(build.engine) +
-                         json_string(build::role_name(build.role)) +
-                         json_string(build::configuration_name(build.configuration)) +
-                         json_string(build::platform_name(build.platform)) +
-                         json_string(build::architecture_name(build.architecture)) +
-                         json_string(build.target.value_or(""));
+    const auto channel =
+        json_string(*manifest.logical_name) + json_string(origin.project.value_or("")) +
+        json_string(origin.editor_stream_sha256.value_or("")) + json_string(build.engine) +
+        json_string(dh::legacy::value_or_throw(build::role_name(build.role))) +
+        json_string(dh::legacy::value_or_throw(build::configuration_name(build.configuration))) +
+        json_string(dh::legacy::value_or_throw(build::platform_name(build.platform))) +
+        json_string(dh::legacy::value_or_throw(build::architecture_name(build.architecture))) +
+        json_string(build.target.value_or(""));
     return {*origin.editor_code_changelist, origin.source_changelist,
             hash_artifact_text(channel, unavailable),
             hash_artifact_text(origin.editor_inputs_sha256.value_or("") +

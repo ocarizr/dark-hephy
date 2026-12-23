@@ -1,7 +1,6 @@
 #include "planning_context.hpp"
 #include <algorithm>
 #include <set>
-#include <stdexcept>
 #include <utility>
 
 namespace dh
@@ -56,51 +55,51 @@ WorkflowEnvironment ResolvedPlan::environment_selection() const
     return result;
 }
 
-std::string_view status_name(EnvironmentPlanStatus status)
+Result<std::string_view> status_name(EnvironmentPlanStatus status)
 {
     switch (status)
     {
     case EnvironmentPlanStatus::Uninspected:
-        return "uninspected";
+        return Result<std::string_view>::success("uninspected");
     case EnvironmentPlanStatus::Ready:
-        return "ready";
+        return Result<std::string_view>::success("ready");
     case EnvironmentPlanStatus::Preparable:
-        return "preparable";
+        return Result<std::string_view>::success("preparable");
     case EnvironmentPlanStatus::Blocked:
-        return "blocked";
+        return Result<std::string_view>::success("blocked");
     case EnvironmentPlanStatus::Unknown:
-        return "unknown";
+        return Result<std::string_view>::success("unknown");
     }
 
-    throw std::logic_error("Unknown environment plan status");
+    return Result<std::string_view>::failure({ErrorCode::InvalidState, "Unknown environment plan status"});
 }
 
-std::string_view disposition_name(DependencyDisposition disposition)
+Result<std::string_view> disposition_name(DependencyDisposition disposition)
 {
     switch (disposition)
     {
     case DependencyDisposition::Reused:
-        return "reused";
+        return Result<std::string_view>::success("reused");
     case DependencyDisposition::Preparable:
-        return "preparable";
+        return Result<std::string_view>::success("preparable");
     case DependencyDisposition::Blocked:
-        return "blocked";
+        return Result<std::string_view>::success("blocked");
     case DependencyDisposition::Denied:
-        return "denied";
+        return Result<std::string_view>::success("denied");
     case DependencyDisposition::Unknown:
-        return "unknown";
+        return Result<std::string_view>::success("unknown");
     }
 
-    throw std::logic_error("Unknown dependency disposition");
+    return Result<std::string_view>::failure({ErrorCode::InvalidState, "Unknown dependency disposition"});
 }
 
 namespace workflow_detail
 {
-std::string_view bind_pipeline_environment(const Definition &file, const Pipeline &pipeline)
+Result<std::string_view> bind_pipeline_environment(const Definition &file, const Pipeline &pipeline)
 {
     if (pipeline.environment && unbound(pipeline.environment->source))
     {
-        return environment::engine_default_recipe;
+        return Result<std::string_view>::success(environment::engine_default_recipe);
     }
 
     const auto selected = pipeline.selected_environment();
@@ -109,13 +108,16 @@ std::string_view bind_pipeline_environment(const Definition &file, const Pipelin
         const auto source = pipeline.environment->source;
         if (file.edition == DefinitionEdition::Format2)
         {
-            fail_reference(file, environment_kind, selected, source, file.environments);
+            return Result<std::string_view>::failure(
+                fail_reference(file, environment_kind, selected, source, file.environments));
         }
 
-        throw std::invalid_argument(at_source(source, "unknown environment '" + std::string(selected) + "'"));
+        return Result<std::string_view>::failure(
+            {ErrorCode::InvalidInput,
+             at_source(source, "unknown environment '" + std::string(selected) + "'")});
     }
 
-    return selected;
+    return Result<std::string_view>::success(selected);
 }
 
 std::vector<environment::Recipe> offline_environment_recipes(const Definition &file)
@@ -133,88 +135,149 @@ std::vector<environment::Recipe> offline_environment_recipes(const Definition &f
     return catalog;
 }
 
-void validate_environment_recipe(const Definition &file, std::span<const environment::Recipe> catalog,
-                                 const environment::RecipeId &id)
+namespace
+{
+Result<void> report_recipe_conflict(const Definition &file, const environment::RecipeConflict &reference)
+{
+    // Duplicate names are rejected by the parser and cannot enter the definition map.
+    const auto &path = reference.path;
+    if (path.size() < 2)
+    {
+        return Result<void>::failure({ErrorCode::InvalidState, "Missing environment inheritance path"});
+    }
+
+    const auto declaration = file.environments.find(path[path.size() - 2].name);
+    if (declaration == file.environments.end() || !declaration->second.parent)
+    {
+        return Result<void>::failure({ErrorCode::InvalidState, "Missing parent environment declaration"});
+    }
+
+    const auto &parent = *declaration->second.parent;
+    if (reference.issue == environment::RecipeIssue::missing)
+    {
+        if (file.edition == DefinitionEdition::Format2)
+        {
+            return Result<void>::failure(
+                fail_reference(file, environment_kind, parent.value.name, parent.source, file.environments));
+        }
+
+        return Result<void>::failure(
+            {ErrorCode::InvalidInput,
+             at_source(parent.source, "unknown parent environment '" + parent.value.name + "'")});
+    }
+
+    const auto start =
+        file.edition == DefinitionEdition::Format2 ? std::ranges::find(path, path.back()) : path.begin();
+    std::string message = "environment inheritance cycle: " + start->name;
+    for (auto node = start + 1; node != path.end(); ++node)
+    {
+        message += " -> " + node->name;
+    }
+
+    return Result<void>::failure({ErrorCode::InvalidInput, at_source(parent.source, message)});
+}
+
+Result<void> report_version_conflict(const Definition &file, const environment::RecipeId &id,
+                                     const environment::VersionConflict &conflict)
+{
+    const auto *inherited = &conflict.first.recipe.name;
+    const auto *local = &conflict.second.recipe.name;
+    if (file.edition == DefinitionEdition::Format2)
+    {
+        // Resolver witnesses are ordered by recipe ID. The first witness on the selected
+        // recipe's parent chain is the local declaration.
+        auto descendant = id.name;
+        while (descendant != *inherited && descendant != *local)
+        {
+            const auto declaration = file.environments.find(descendant);
+            if (declaration == file.environments.end() || !declaration->second.parent)
+            {
+                return Result<void>::failure(
+                    {ErrorCode::InvalidState, "Missing environment conflict witness"});
+            }
+
+            descendant = declaration->second.parent->value.name;
+        }
+
+        if (descendant == *inherited)
+        {
+            std::swap(inherited, local);
+        }
+    }
+
+    const auto recipe = file.environments.find(*local);
+    if (recipe == file.environments.end())
+    {
+        return Result<void>::failure({ErrorCode::InvalidState, "Missing environment conflict recipe"});
+    }
+
+    const auto requirement = recipe->second.requirements.find(conflict.id);
+    if (requirement == recipe->second.requirements.end())
+    {
+        return Result<void>::failure({ErrorCode::InvalidState, "Missing environment conflict requirement"});
+    }
+
+    const auto message = std::string("conflicting versions for ") +
+                         std::string(environment::kind_name(conflict.id.kind)) + " '" + conflict.id.name +
+                         "' in environments '" + *inherited + "' and '" + *local + "'";
+    return Result<void>::failure(
+        {ErrorCode::InvalidInput, at_source(requirement->second.version.source, message)});
+}
+} // namespace
+
+Result<void> validate_environment_recipe(const Definition &file, std::span<const environment::Recipe> catalog,
+                                         const environment::RecipeId &id)
 {
     const auto result = environment::resolve(catalog, std::span(&id, 1));
     if (const auto *reference = std::get_if<environment::RecipeConflict>(&result))
     {
-        // Duplicate names are rejected by the parser and cannot enter the definition map.
-        const auto &path = reference->path;
-        const auto &parent = *file.environments.at(path.at(path.size() - 2).name).parent;
-        if (reference->issue == environment::RecipeIssue::missing)
-        {
-            if (file.edition == DefinitionEdition::Format2)
-            {
-                fail_reference(file, environment_kind, parent.value.name, parent.source, file.environments);
-            }
-
-            throw std::invalid_argument(
-                at_source(parent.source, "unknown parent environment '" + parent.value.name + "'"));
-        }
-
-        const auto start =
-            file.edition == DefinitionEdition::Format2 ? std::ranges::find(path, path.back()) : path.begin();
-        std::string message = "environment inheritance cycle: " + start->name;
-        for (auto node = start + 1; node != path.end(); ++node)
-        {
-            message += " -> " + node->name;
-        }
-
-        throw std::invalid_argument(at_source(parent.source, message));
+        return report_recipe_conflict(file, *reference);
     }
 
     if (const auto *conflict = std::get_if<environment::VersionConflict>(&result))
     {
-        const auto *inherited = &conflict->first.recipe.name;
-        const auto *local = &conflict->second.recipe.name;
-        if (file.edition == DefinitionEdition::Format2)
-        {
-            // Resolver witnesses are ordered by recipe ID. The first witness on the selected
-            // recipe's parent chain is the local declaration.
-            auto descendant = id.name;
-            while (descendant != *inherited && descendant != *local)
-            {
-                descendant = file.environments.at(descendant).parent->value.name;
-            }
-
-            if (descendant == *inherited)
-            {
-                std::swap(inherited, local);
-            }
-        }
-
-        const auto &requirement = file.environments.at(*local).requirements.at(conflict->id);
-        const auto message = std::string("conflicting versions for ") +
-                             std::string(environment::kind_name(conflict->id.kind)) + " '" +
-                             conflict->id.name + "' in environments '" + *inherited + "' and '" + *local +
-                             "'";
-        throw std::invalid_argument(at_source(requirement.version.source, message));
+        return report_version_conflict(file, id, *conflict);
     }
+
+    if (!std::holds_alternative<environment::ResolvedEnvironment>(result))
+    {
+        return Result<void>::failure({ErrorCode::InvalidState, "Unexpected environment recipe resolution"});
+    }
+
+    return Result<void>::success();
 }
 
 namespace
 {
 template <typename Action>
-void apply_preparation(PlannedDependency &entry, std::vector<Action> &actions,
-                       std::variant<Action, provisioning::Unavailable> preparation, std::string_view reason)
+Result<void> apply_preparation(PlannedDependency &entry, std::vector<Action> &actions,
+                               std::variant<Action, provisioning::Unavailable> preparation,
+                               std::string_view reason)
 {
     if (auto *action = std::get_if<Action>(&preparation))
     {
         actions.push_back(std::move(*action));
         entry.disposition = DependencyDisposition::Preparable;
         entry.reason = reason;
-        return;
+        return Result<void>::success();
     }
 
-    auto &unavailable = std::get<provisioning::Unavailable>(preparation);
-    entry.disposition = unavailable.failure == provisioning::Failure::Denied ? DependencyDisposition::Denied
-                                                                             : DependencyDisposition::Blocked;
-    entry.reason = std::move(unavailable.reason);
+    auto *unavailable = std::get_if<provisioning::Unavailable>(&preparation);
+    if (!unavailable)
+    {
+        return Result<void>::failure({ErrorCode::InvalidState, "Missing preparation outcome"});
+    }
+
+    entry.disposition = unavailable->failure == provisioning::Failure::Denied
+                            ? DependencyDisposition::Denied
+                            : DependencyDisposition::Blocked;
+    entry.reason = std::move(unavailable->reason);
+
+    return Result<void>::success();
 }
 
-void evaluate_missing(PlannedDependency &entry, EnvironmentPlan &result, bool setup, bool unresolved,
-                      const PlanningOptions &options)
+Result<void> evaluate_missing(PlannedDependency &entry, EnvironmentPlan &result, bool setup, bool unresolved,
+                              const PlanningOptions &options)
 {
     if (!setup)
     {
@@ -226,10 +289,15 @@ void evaluate_missing(PlannedDependency &entry, EnvironmentPlan &result, bool se
     }
     else if (entry.dependency.machine_component && options.find_machine_installation)
     {
-        apply_preparation(entry, result.machine_installs,
-                          options.find_machine_installation(*entry.dependency.machine_component,
-                                                            entry.dependency.inspection.required),
-                          "The operator grant and verified payload cover this requirement");
+        auto apply_preparation_2_result =
+            apply_preparation(entry, result.machine_installs,
+                              options.find_machine_installation(*entry.dependency.machine_component,
+                                                                entry.dependency.inspection.required),
+                              "The operator grant and verified payload cover this requirement");
+        if (auto *error = apply_preparation_2_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
     }
     else if (entry.dependency.scope == DependencyScope::Checkout)
     {
@@ -248,17 +316,24 @@ void evaluate_missing(PlannedDependency &entry, EnvironmentPlan &result, bool se
     }
     else if (options.find_preparation)
     {
-        apply_preparation(entry, result.actions, options.find_preparation(entry.dependency),
-                          "The operator authorized preparation of this exact dependency");
+        auto apply_preparation_result =
+            apply_preparation(entry, result.actions, options.find_preparation(entry.dependency),
+                              "The operator authorized preparation of this exact dependency");
+        if (auto *error = apply_preparation_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
     }
     else
     {
         entry.reason = "No supported preparation is available";
     }
+
+    return Result<void>::success();
 }
 
-PlannedDependency evaluate_dependency(DependencyInspection dependency, EnvironmentPlan &result, bool setup,
-                                      bool unresolved, const PlanningOptions &options)
+Result<PlannedDependency> evaluate_dependency(DependencyInspection dependency, EnvironmentPlan &result,
+                                              bool setup, bool unresolved, const PlanningOptions &options)
 {
     PlannedDependency entry{std::move(dependency), DependencyDisposition::Blocked, {}};
     switch (entry.dependency.inspection.state)
@@ -277,12 +352,18 @@ PlannedDependency evaluate_dependency(DependencyInspection dependency, Environme
     case environment::InspectionState::incompatible:
         entry.reason = "The installed version needs manual correction";
         break;
-    case environment::InspectionState::missing:
-        evaluate_missing(entry, result, setup, unresolved, options);
+    case environment::InspectionState::missing: {
+        auto evaluate_missing_result = evaluate_missing(entry, result, setup, unresolved, options);
+        if (auto *error = evaluate_missing_result.error_if())
+        {
+            return Result<PlannedDependency>::failure(std::move(*error));
+        }
+
         break;
     }
+    }
 
-    return entry;
+    return Result<PlannedDependency>::success(std::move(entry));
 }
 
 EnvironmentPlanStatus readiness(const EnvironmentPlan &plan, bool unresolved, bool checkout_blocked)
@@ -308,8 +389,8 @@ EnvironmentPlanStatus readiness(const EnvironmentPlan &plan, bool unresolved, bo
 }
 } // namespace
 
-void plan_dependencies(EnvironmentPlan &result, const WorkflowEnvironment &selected,
-                       EnvironmentInspection evidence, const PlanningOptions &options)
+Result<void> plan_dependencies(EnvironmentPlan &result, const WorkflowEnvironment &selected,
+                               EnvironmentInspection evidence, const PlanningOptions &options)
 {
     const bool unresolved = !evidence.unresolved_recipe.empty();
     const bool checkout_blocked = !evidence.checkout_blocker.empty();
@@ -323,11 +404,19 @@ void plan_dependencies(EnvironmentPlan &result, const WorkflowEnvironment &selec
     std::ranges::sort(evidence.requirements, {}, &DependencyInspection::id);
     for (auto &dependency : evidence.requirements)
     {
-        result.requirements.push_back(
-            evaluate_dependency(std::move(dependency), result, selected.setup, unresolved, options));
+        auto evaluate_dependency_result =
+            evaluate_dependency(std::move(dependency), result, selected.setup, unresolved, options);
+        if (auto *error = evaluate_dependency_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        result.requirements.push_back(std::move(*evaluate_dependency_result.value_if()));
     }
 
     result.status = readiness(result, unresolved, checkout_blocked);
+
+    return Result<void>::success();
 }
 } // namespace workflow_detail
 

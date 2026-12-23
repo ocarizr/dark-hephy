@@ -1,5 +1,6 @@
 #include "build_evidence.hpp"
 #include <fstream>
+#include <result/throwing_boundary.hpp>
 #include <stdexcept>
 
 namespace dh::unreal_detail
@@ -36,11 +37,13 @@ void write_build_report(const fs::path &output, const UnrealTools &tools, const 
     const auto &spec = build.specification;
     stream << "{\"project\":" << json_string(utf8(project))
            << ",\"engine_root\":" << json_string(utf8(tools.root))
-           << ",\"role\":" << json_string(build::role_name(spec.role))
-           << ",\"configuration\":" << json_string(build::configuration_name(spec.configuration))
-           << ",\"platform\":" << json_string(build::platform_name(spec.platform));
+           << ",\"role\":" << json_string(dh::legacy::value_or_throw(build::role_name(spec.role)))
+           << ",\"configuration\":"
+           << json_string(dh::legacy::value_or_throw(build::configuration_name(spec.configuration)))
+           << ",\"platform\":"
+           << json_string(dh::legacy::value_or_throw(build::platform_name(spec.platform)));
     write_git_workspace(stream, tools.git_workspace);
-    auto identity = build.identity(unreal_provider);
+    auto identity = dh::legacy::value_or_throw(build.identity(unreal_provider));
     if (report.evidence)
     {
         identity.target = report.evidence->target;

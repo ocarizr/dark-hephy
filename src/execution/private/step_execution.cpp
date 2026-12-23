@@ -1,4 +1,5 @@
 #include <execution/step_execution.hpp>
+#include <result/throwing_boundary.hpp>
 #include <stdexcept>
 #include <workflow/planning.hpp>
 
@@ -13,7 +14,8 @@ bool requires_verification(const ResolvedPlan &plan,
     {
         if (step.package.content_policy)
         {
-            require_content_policy_scenes(*step.package.content_policy, !step.package.scenes.empty());
+            dh::legacy::value_or_throw(
+                require_content_policy_scenes(*step.package.content_policy, !step.package.scenes.empty()));
         }
     }
 

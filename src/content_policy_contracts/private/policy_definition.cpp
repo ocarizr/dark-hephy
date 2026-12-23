@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <content_policy/contracts/policy.hpp>
-#include <stdexcept>
 #include <utility>
 
 namespace dh::content
@@ -77,38 +76,45 @@ std::optional<Severity> parse_severity(std::string_view spelling)
     return found == std::end(severities) ? std::nullopt : std::optional{found->first};
 }
 
-std::string_view severity_name(Severity severity)
+Result<std::string_view> severity_name(Severity severity)
 {
     const auto found = std::ranges::find(severities, severity, &SeveritySpelling::first);
     if (found == std::end(severities))
     {
-        throw std::logic_error("Unknown content policy severity");
+        return Result<std::string_view>::failure(
+            {ErrorCode::InvalidState, "Unknown content policy severity"});
     }
 
-    return found->second;
+    return Result<std::string_view>::success(found->second);
 }
 
-std::variant<Policy, Issue> normalize_policy(Policy policy)
+Result<Policy> normalize_policy(Policy policy, const std::function<Error(const Issue &)> &diagnose)
 {
+    const auto invalid = [&](const Issue &issue) {
+        return Result<Policy>::failure(diagnose ? diagnose(issue)
+                                                : Error{ErrorCode::InvalidInput, std::string(issue.message)});
+    };
+
     if (const auto issue = normalize_paths(policy.restricted_paths, PolicyField::RestrictedPaths))
     {
-        return *issue;
+        return invalid(*issue);
     }
 
     if (const auto issue = normalize_paths(policy.allowed_paths, PolicyField::AllowedPaths))
     {
-        return *issue;
+        return invalid(*issue);
     }
 
     if (policy.restricted_content == Severity::Ignore && !policy.restricted_paths.empty())
     {
-        return Issue{"restricted_paths requires restricted_content = report or block",
-                     PolicyField::RestrictedContent};
+        return invalid({"restricted_paths requires restricted_content = report or block",
+                        PolicyField::RestrictedContent});
     }
 
     if (policy.restricted_content != Severity::Ignore && policy.restricted_paths.empty())
     {
-        return Issue{"restricted_content requires nonempty restricted_paths", PolicyField::RestrictedPaths};
+        return invalid(
+            {"restricted_content requires nonempty restricted_paths", PolicyField::RestrictedPaths});
     }
 
     for (size_t i = 0; i < policy.allowed_paths.size(); ++i)
@@ -118,17 +124,17 @@ std::variant<Policy, Issue> normalize_policy(Policy policy)
                 return rule != exception && policy_path_covers(rule, exception);
             }))
         {
-            return Issue{"allowed path must be strictly within a restricted directory",
-                         PolicyField::AllowedPaths, i};
+            return invalid({"allowed path must be strictly within a restricted directory",
+                            PolicyField::AllowedPaths, i});
         }
     }
 
     if (policy.editor_content == Severity::Ignore && policy.restricted_content == Severity::Ignore &&
         policy.unlisted_maps == Severity::Ignore)
     {
-        return Issue{"content_policy requires at least one report or block rule"};
+        return invalid({"content_policy requires at least one report or block rule"});
     }
 
-    return policy;
+    return Result<Policy>::success(std::move(policy));
 }
 } // namespace dh::content
