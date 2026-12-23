@@ -400,7 +400,7 @@ Result<MachineInstallResult> launch_managed(const MachineInstallRecipe &recipe, 
         return Result<MachineInstallResult>::failure(std::move(*error));
     }
 
-    auto still_active_result = check_cancellation(stop);
+    auto still_active_result = detail::check_cancellation(stop);
     if (auto *error = still_active_result.error_if())
     {
         return Result<MachineInstallResult>::failure(std::move(*error));

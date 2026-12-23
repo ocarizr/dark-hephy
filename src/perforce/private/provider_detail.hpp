@@ -12,6 +12,7 @@
 #include <models/json.hpp>
 #include <models/json_fields.hpp>
 #include <perforce/source.hpp>
+#include <platform_contracts/effects.hpp>
 #include <platform_contracts/files.hpp>
 #include <platform_contracts/paths.hpp>
 #include <platform_contracts/process.hpp>
@@ -77,6 +78,11 @@ Result<std::invoke_result_t<Operation>> inspect_artifact(Operation &&operation, 
     }
     catch (const std::runtime_error &)
     {
+        if (platform::cancellation_requested())
+        {
+            return Result<Value>::failure({ErrorCode::Cancelled, "Run cancelled"});
+        }
+
         return Result<Value>::failure({ErrorCode::DependencyFailure, std::string(diagnostic)});
     }
     catch (const std::invalid_argument &)
@@ -160,7 +166,8 @@ class Client
         auto result = parse_response(response, keys, allow_empty);
         if (auto *error = result.error_if())
         {
-            return Result<Rows>::failure(std::move(*error));
+            // Malformed process output is dependency evidence, not a CLI input error.
+            return Result<Rows>::failure(evidence_error(std::move(error->message)));
         }
 
         if (result.value_if()->empty() && !allow_empty)

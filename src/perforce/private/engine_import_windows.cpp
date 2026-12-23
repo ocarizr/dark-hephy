@@ -186,8 +186,6 @@ static Result<void> verify_import_row(const ImportRow &row, std::string_view pre
     constexpr auto mismatch =
         "Perforce engine import file inventory, revision or local content differs from attested evidence";
     const auto &[relative, hash, executable, submitted_at] = row;
-    const auto &row = *row_result.value_if();
-
     const auto entry = have.find(engine.depot + std::string(relative));
     if (relative.empty() || invalid_utf8(relative) || relative <= previous || entry == have.end() ||
         entry->second.change != submitted_at || entry->second.number != 1 ||
@@ -260,6 +258,7 @@ Result<void> check_import(const ImportManifest &manifest, const Client &client, 
             return Result<void>::failure(std::move(*error));
         }
 
+        const auto &row = *row_result.value_if();
         auto verified = verify_import_row(row, previous, root, engine, have, work, checkpoint);
         if (!verified)
         {
