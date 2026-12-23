@@ -101,9 +101,9 @@ struct ResolvedBuild
             return Result<build::Identity>::failure(std::move(*error));
         }
 
-        return Result<build::Identity>::success(std::string(engine), specification.role,
-                                                specification.configuration, specification.platform,
-                                                *architecture.value_if(), target);
+        return Result<build::Identity>::success(
+            build::Identity{std::string(engine), specification.role, specification.configuration,
+                            specification.platform, *architecture.value_if(), target});
     }
 
     bool operator==(const ResolvedBuild &) const = default;

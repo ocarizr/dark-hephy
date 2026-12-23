@@ -14,7 +14,8 @@ Result<Located<Initializer>> literal(Result<Located<std::string>> text)
     }
 
     auto &value = *text.value_if();
-    return Result<Located<Initializer>>::success(ScalarLiteral{std::move(value.value)}, value.source);
+    return Result<Located<Initializer>>::success(
+        Located<Initializer>{ScalarLiteral{std::move(value.value)}, value.source});
 }
 
 Result<Located<Initializer>> identifier(Result<Located<std::string>> text)
@@ -25,7 +26,8 @@ Result<Located<Initializer>> identifier(Result<Located<std::string>> text)
     }
 
     auto &value = *text.value_if();
-    return Result<Located<Initializer>>::success(BareInitializer{std::move(value.value)}, value.source);
+    return Result<Located<Initializer>>::success(
+        Located<Initializer>{BareInitializer{std::move(value.value)}, value.source});
 }
 
 bool accepts_variable(Form form)
@@ -136,8 +138,8 @@ Result<Located<Initializer>> EntryParser::legacy_identifier()
         return Result<Located<Initializer>>::failure(std::move(*error));
     }
 
-    return Result<Located<Initializer>>::success(BareInitializer{std::move(*word_result.value_if())},
-                                                 span(start, SourceToken::Identifier));
+    return Result<Located<Initializer>>::success(Located<Initializer>{
+        BareInitializer{std::move(*word_result.value_if())}, span(start, SourceToken::Identifier)});
 }
 
 Result<Located<Initializer>> EntryParser::boolean_field()
@@ -149,7 +151,8 @@ Result<Located<Initializer>> EntryParser::boolean_field()
     }
 
     const auto &value = *boolean.value_if();
-    return Result<Located<Initializer>>::success(ScalarLiteral{value.value}, value.source);
+    return Result<Located<Initializer>>::success(
+        Located<Initializer>{ScalarLiteral{value.value}, value.source});
 }
 
 Result<void> EntryParser::array(EntryNode &node, Form form, std::string_view expected)

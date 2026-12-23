@@ -372,7 +372,7 @@ Result<provisioning::Grant> ProfileReader::read_preparation_grant()
             return Result<Grant>::failure(std::move(*error));
         }
 
-        return Result<Grant>::success(*version, StagedDirectory{std::move(*path.value_if())});
+        return Result<Grant>::success(Grant{*version, StagedDirectory{std::move(*path.value_if())}});
     }
 
     if (text.payload.empty() || !valid_payload_pin(text.sha256))
@@ -396,9 +396,11 @@ Result<provisioning::Grant> ProfileReader::read_preparation_grant()
     auto &payload = *path.value_if();
     if (archive)
     {
-        return Result<Grant>::success(*version, ManagedArchive{std::move(payload), std::move(text.sha256)});
+        return Result<Grant>::success(
+            Grant{*version, ManagedArchive{std::move(payload), std::move(text.sha256)}});
     }
 
-    return Result<Grant>::success(*version, UnattendedInstaller{std::move(payload), std::move(text.sha256)});
+    return Result<Grant>::success(
+        Grant{*version, UnattendedInstaller{std::move(payload), std::move(text.sha256)}});
 }
 } // namespace dh::language

@@ -288,8 +288,6 @@ Result<void> EntryProjection::environment_requirement(const EntryEvent &event,
 
     return Result<void>::failure(error(
         event, "expected a version with one to four unsigned 32-bit decimal components", version.source));
-
-    return Result<void>::success();
 }
 
 namespace

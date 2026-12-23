@@ -74,7 +74,7 @@ can still propagate through the existing outer handlers.
   Formatting and the CLI and synthetic include isolation checks passed.
 
 Native Linux and macOS builds and runtime tests, ASan, and live Unreal, installer, and storage
-qualification were outside the local run. The existing macOS system exception ABI settings
+qualification were outside the initial local run. The existing macOS system exception ABI settings
 still apply.
 
 The CPP-08 inventory reproduced byte for byte at its historical revision. The same syntax-aware
@@ -82,3 +82,20 @@ scanner counted all nine dependency catches listed above in the CPP-09 owners. T
 compatibility header contains four temporary throws for the later callers. CLI rendering
 has two temporary throws for name rendering under its existing include boundary. Local command logs
 and TRX and JUnit reports are under the ignored `out/cpp09/` directory.
+
+
+## PR 109 portability correction
+
+The Ubuntu compiler rejected constructing aggregate payloads from separate arguments to
+`Result::success`. The affected calls now pass a brace-initialized payload, including build
+identity and specification, parser values and preparation grants. MSVC Debug also diagnosed an unreachable success return after the invalid
+environment-version failure. The local Debug build reproduced C4702 before the removal.
+[Initial hosted run](https://github.com/ocarizr/dark-hephy/actions/runs/51362808870)
+
+The corrected Windows v145 Debug build passed. All 21 native suites reported 259 tests
+passed and 11 opt-in skips. ENG-04 passed all six cases, and the focused language and
+typed parameter pytest selection passed all 55 cases. Debug and Release AddressSanitizer
+parity each verified 75 standalone public headers and the configured RTTI and exception modes.
+Clang 22.1.3 on Windows syntax-checked the corrected translation units and the UGS include
+chain with warnings as errors. Formatting and the zero-debt gate passed. The Ubuntu and
+macOS builds remain hosted checks.

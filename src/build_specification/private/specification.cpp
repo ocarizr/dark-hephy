@@ -252,6 +252,7 @@ Result<BuildSpecification> resolve(BuildOperation operation, const BuildOptions 
                  std::string(*configuration_spelling.value_if()) + " configuration"});
     }
 
-    return Result<BuildSpecification>::success(operation, role, configuration, platform, options.target);
+    return Result<BuildSpecification>::success(
+        BuildSpecification{operation, role, configuration, platform, options.target});
 }
 } // namespace dh::build
