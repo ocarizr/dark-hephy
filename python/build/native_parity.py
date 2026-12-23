@@ -340,7 +340,7 @@ def unix_options(msbuild, configuration, properties):
         configuration,
         *properties,
         "-t:Plan",
-        "-getProperty:CompileOptions,LinkOptions",
+        "-getProperty:CompileOptions,LinkOptions,Host",
         "-getItem:BuildSource",
     )
     compile_options = shlex.split(data["Properties"]["CompileOptions"])
@@ -356,6 +356,7 @@ def unix_options(msbuild, configuration, properties):
         [*compile_options, *mode_options],
         "evaluated Unix production mode",
         windows=False,
+        rtti=data["Properties"]["Host"] == "macos",
     )
     return compile_options, mode_options, link_options
 
@@ -380,7 +381,11 @@ def verify_modes(args, msbuild, host, observed, outputs, properties, views):
         )
         if args.build_log:
             verify_unix_commands(
-                args.build_log, compiler, observed, sanitize=args.sanitize
+                args.build_log,
+                compiler,
+                observed,
+                sanitize=args.sanitize,
+                rtti=host == "macos",
             )
 
         if args.analysis_log:
@@ -389,9 +394,20 @@ def verify_modes(args, msbuild, host, observed, outputs, properties, views):
                 observed,
                 sanitize=False,
                 analysis=True,
+                rtti=host == "macos",
             )
 
     verify_headers(observed["header"], host, compiler, views, options, mode)
+    if host == "macos" and args.configuration == "Release" and not args.sanitize:
+        verify_headers(
+            observed["header"],
+            host,
+            compiler,
+            views,
+            options,
+            ["-fno-rtti", "-fexceptions"],
+        )
+
     archives = [path for path in outputs.values() if path.suffix in {".a", ".lib"}]
     verify_compile_probes(
         compiler,
@@ -522,7 +538,7 @@ def main():
                         },
                         "archives": archives,
                         "compile_mode": {
-                            "runtime_type_information": False,
+                            "runtime_type_information": host == "macos",
                             "exceptions": True,
                             "sanitizer": args.sanitize,
                             "command_evidence": host == WINDOWS or bool(args.build_log),

@@ -6,7 +6,7 @@ These sections track versions in source. Published builds appear in [GitHub Rele
 
 ### Changed
 
-- Disable runtime type information in native production builds on Windows, Linux and macOS while retaining C++ exception handling.
+- Disable runtime type information in native Windows and Linux builds. macOS keeps RTTI for typed exceptions from the system C++ runtime. C++ exceptions stay enabled on all hosts.
 
 ## 0.6.26
 

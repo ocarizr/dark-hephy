@@ -21,7 +21,7 @@ def last_option(options, pattern):
     return next((flag for flag in reversed(options) if re.fullmatch(pattern, flag)), "")
 
 
-def check_mode(options, scope, *, windows):
+def check_mode(options, scope, *, windows, rtti=False):
     if windows:
         options = [option.lower() for option in options]
         require(
@@ -36,10 +36,11 @@ def check_mode(options, scope, *, windows):
         guard = f"/FI{MODE_HEADER}".lower()
         require(guard in options, scope, "missing compiler mode guard")
     else:
+        rtti_flag = "-frtti" if rtti else "-fno-rtti"
         require(
-            last_option(options, r"-f(no-)?rtti") == "-fno-rtti",
+            last_option(options, r"-f(no-)?rtti") == rtti_flag,
             scope,
-            "expected effective -fno-rtti",
+            f"expected effective {rtti_flag}",
         )
         require(
             last_option(options, r"-f(no-)?(cxx-)?exceptions") == "-fexceptions",
@@ -185,7 +186,9 @@ def unix_commands(path, executable):
             yield shlex.split(command)[1:]
 
 
-def verify_unix_compile_commands(commands, projection, *, sanitize, analysis):
+def verify_unix_compile_commands(
+    commands, projection, *, sanitize, analysis, rtti=False
+):
     found = set()
     for options in commands:
         separator = "--" if analysis else "-c"
@@ -197,7 +200,12 @@ def verify_unix_compile_commands(commands, projection, *, sanitize, analysis):
         source = (ROOT / "build" / source).resolve().relative_to(ROOT).as_posix()
         require(source not in found, source, "duplicate compile or analysis input")
         found.add(source)
-        check_mode(options[index + 1 :] if analysis else options, source, windows=False)
+        check_mode(
+            options[index + 1 :] if analysis else options,
+            source,
+            windows=False,
+            rtti=rtti,
+        )
         require(
             ("-fsanitize=address" in options) == sanitize,
             source,
@@ -272,9 +280,9 @@ def verify_unix_links(commands, projection, *, sanitize):
         )
 
 
-def verify_unix_commands(log, compiler, projection, *, sanitize):
+def verify_unix_commands(log, compiler, projection, *, sanitize, rtti=False):
     commands = list(unix_commands(log, compiler))
     verify_unix_compile_commands(
-        commands, projection, sanitize=sanitize, analysis=False
+        commands, projection, sanitize=sanitize, analysis=False, rtti=rtti
     )
     verify_unix_links(commands, projection, sanitize=sanitize)

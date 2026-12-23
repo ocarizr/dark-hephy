@@ -80,6 +80,12 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: msbuild DarkHephy.sln /m /p:Configuration=Release /p:Platform=x64 /p:RunCodeAnalysis=true
+      - name: Check macOS sources without RTTI
+        if: runner.os == 'macOS'
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '14.0'
+        shell: bash
+        run: dotnet msbuild build/native.proj -t:CheckRttiFree -p:Configuration=Release
       - name: Build native libraries and executables
         if: runner.os != 'Windows'
         env:

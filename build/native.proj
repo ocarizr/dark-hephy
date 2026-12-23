@@ -67,6 +67,11 @@
     <Exec Command="&quot;$(Analyzer)&quot; &quot;%(AnalysisSource.FullPath)&quot; -- $(CompileOptions) %(AnalysisSource.ModeOptions) %(AnalysisSource.IncludeOptions) -iquote &quot;$(NativeCheckout)/%(AnalysisSource.PrivateRoot)&quot;" />
   </Target>
 
+  <!-- Keep the Darwin source independent of RTTI without changing its linked exception ABI. -->
+  <Target Name="CheckRttiFree" DependsOnTargets="Plan;PrepareNativeIncludes">
+    <Exec Command="&quot;$(Compiler)&quot; $(CompileOptions) -fno-rtti -fexceptions %(BuildSource.IncludeOptions) -iquote &quot;$(NativeCheckout)/%(BuildSource.PrivateRoot)&quot; -fsyntax-only &quot;%(BuildSource.Identity)&quot;" />
+  </Target>
+
   <Target Name="Compile" DependsOnTargets="Plan;PrepareNativeIncludes">
     <RemoveDir Directories="$(ObjectDir);$(ArchiveDir)" />
     <MakeDir Directories="$(ObjectDir);$(ArchiveDir)" />

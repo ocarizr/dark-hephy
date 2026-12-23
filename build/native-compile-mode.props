@@ -2,6 +2,8 @@
   <PropertyGroup>
     <NativeModeHeader>$(MSBuildThisFileDirectory)native_compile_mode.hpp</NativeModeHeader>
     <NativeClangModeOptions>-fno-rtti -fexceptions</NativeClangModeOptions>
+    <!-- On Darwin, typed catches must match exception metadata in the system libc++. -->
+    <NativeClangModeOptions Condition="'$(Host)' == 'macos'">-frtti -fexceptions</NativeClangModeOptions>
   </PropertyGroup>
   <ItemGroup>
     <NativeStandaloneTarget Include="@(NativeTarget->WithMetadataValue('StandaloneProcess', 'true'))">

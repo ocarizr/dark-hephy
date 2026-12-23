@@ -90,7 +90,8 @@ $env:DARKHEPHY_BINARY = "out/windows-x64/Release/darkhephy.exe"
 python -m pytest python
 ```
 
-Production and its in-process consumers compile with RTTI disabled and C++ exceptions enabled.
+Production and its in-process consumers compile with C++ exceptions enabled. Windows and Linux disable
+RTTI. macOS retains RTTI for system C++ exceptions and runs a syntax-only check with RTTI disabled.
 Native parity verifies the evaluated compile mode, actual build inputs and standalone public headers.
 Use the [CPP-07 verification commands](cpp-07-production-rtti.md#reproduce) to retain compiler and linker evidence.
 

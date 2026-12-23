@@ -30,6 +30,7 @@ bool depends_on_rtti(const Base &value)
 POSITIVE_SOURCE = """\
 #include <artifacts/models/products.hpp>
 #include <execution/step_execution.hpp>
+#include <filesystem>
 #include <memory>
 #include <stdexcept>
 #include <string_view>
@@ -119,6 +120,21 @@ bool unwind(const ResolvedPlan &plan)
     return false;
 }
 
+template <class Exception>
+bool catches_system_filesystem_error()
+{
+    try
+    {
+        static_cast<void>(std::filesystem::file_size("missing-metadata"));
+    }
+    catch (const Exception &)
+    {
+        return true;
+    }
+
+    return false;
+}
+
 bool typed_editor_source(const SourceSnapshot &project)
 {
     const EditorSourceEvidence full{42, 17, "//fixture/main", project, {"engine", 11, "import"}, "inputs"};
@@ -147,7 +163,13 @@ int main()
         return 1;
     }
 
-    return dispatch(selected) && unwind(selected) ? 0 : 2;
+    if (!catches_system_filesystem_error<std::filesystem::filesystem_error>() ||
+        !catches_system_filesystem_error<std::runtime_error>())
+    {
+        return 2;
+    }
+
+    return dispatch(selected) && unwind(selected) ? 0 : 3;
 }
 """
 
@@ -198,26 +220,30 @@ def run_probe(command, directory, *, diagnostic=None, env=None):
 def verify_negative_probes(compiler, options, mode, directory, host):
     windows = host == WINDOWS
     syntax = "/Zs" if windows else "-fsyntax-only"
-    enabled = ["/GR", "/EHsc"] if windows else ["-frtti", "-fexceptions"]
+    rtti, exceptions, *guard = mode
+    enabled = "/GR" if windows else "-frtti"
+    disabled = "/GR-" if windows else "-fno-rtti"
     unit = directory / "control.cpp"
-    for name, expression in NEGATIVE.items():
+    for expression in NEGATIVE.values():
         unit.write_text(
             NEGATIVE_SOURCE.replace("@EXPRESSION@", expression), encoding="utf-8"
         )
-        run_probe([compiler, *options, *enabled, syntax, unit], directory)
+        run_probe([compiler, *options, enabled, exceptions, syntax, unit], directory)
         run_probe(
-            [compiler, *options, *mode, syntax, unit],
+            [compiler, *options, disabled, exceptions, syntax, unit],
             directory,
             diagnostic="C4541" if windows else "requires -frtti",
         )
 
     unit.write_text("int main() { return 0; }\n", encoding="utf-8")
-    no_rtti, exceptions, *guard = mode
+    reverse_rtti = disabled if host == "macos" else enabled
     invalid = [
-        (exceptions, *guard),
-        (*mode, enabled[0]),
-        (no_rtti, *guard, "/EHs-c-" if windows else "-fno-exceptions"),
+        (*mode, reverse_rtti),
+        (rtti, *guard, "/EHs-c-" if windows else "-fno-exceptions"),
     ]
+    if host != "macos":
+        invalid.append((exceptions, *guard))
+
     for flags in invalid:
         run_probe(
             [compiler, *options, *flags, syntax, unit],

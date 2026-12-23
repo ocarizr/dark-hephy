@@ -7,7 +7,7 @@ from compile_probe import MODE_HEADER
 
 
 @pytest.mark.parametrize(
-    ("windows", "valid", "rtti_enabled", "exceptions_disabled"),
+    ("windows", "valid", "reverse_rtti", "exceptions_disabled"),
     [
         (
             True,
@@ -24,11 +24,11 @@ from compile_probe import MODE_HEADER
     ],
 )
 def test_mode_requires_effective_switches(
-    windows, valid, rtti_enabled, exceptions_disabled
+    windows, valid, reverse_rtti, exceptions_disabled
 ):
     check_mode(valid, "production", windows=windows)
-    check_mode([rtti_enabled, *valid], "production", windows=windows)
-    for invalid in (valid[1:], [*valid, rtti_enabled], [*valid, exceptions_disabled]):
+    check_mode([reverse_rtti, *valid], "production", windows=windows)
+    for invalid in (valid[1:], [*valid, reverse_rtti], [*valid, exceptions_disabled]):
         with pytest.raises(ValueError, match="expected effective"):
             check_mode(invalid, "production", windows=windows)
 
@@ -41,3 +41,15 @@ def test_msvc_rejects_later_warning_or_exception_override(flag):
             "production",
             windows=True,
         )
+
+
+def test_macos_requires_rtti_and_exceptions_for_the_system_cxx_abi():
+    options = ["-frtti", "-fexceptions", "-include", str(MODE_HEADER)]
+    check_mode(options, "macos", windows=False, rtti=True)
+    for invalid in (
+        options[1:],
+        [*options, "-fno-rtti"],
+        [*options, "-fno-exceptions"],
+    ):
+        with pytest.raises(ValueError, match="expected effective"):
+            check_mode(invalid, "macos", windows=False, rtti=True)
