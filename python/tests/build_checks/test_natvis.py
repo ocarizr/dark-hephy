@@ -1,3 +1,4 @@
+import re
 from collections import Counter
 from pathlib import Path
 from xml.etree import ElementTree
@@ -10,6 +11,8 @@ NAMESPACE = "http://schemas.microsoft.com/vstudio/debugger/natvis/2010"
 VISUALIZER = ROOT / "build" / "DarkHephy.natvis"
 NS = {"n": NAMESPACE}
 STATEFUL_TYPES = {
+    "dh::Result<*>",
+    "dh::Result<void>",
     "dh::SourceLocation",
     "dh::artifacts::ArchiveDropReceipt",
     "dh::engine::EngineIdentity",
@@ -77,3 +80,29 @@ def test_payload_boundaries_expose_only_safe_fields(name, safe_items):
     expansion = node.find("n:Expand", NS)
     assert expansion is not None and expansion.get("HideRawView") == "true"
     assert {item.text for item in expansion.findall("n:Item", NS)} <= safe_items
+
+
+@pytest.mark.parametrize(
+    ("name", "safe_items"),
+    [
+        ("dh::Result<*>", {"storage._Which == 0", "storage._Tail._Head.code"}),
+        ("dh::Result<void>", {"storage._Which == 0", "storage._Tail._Head.code"}),
+        ("dh::Error", {"code"}),
+    ],
+)
+def test_shared_result_view_exposes_only_state_and_code(name, safe_items):
+    node = visualizers(VISUALIZER)[name]
+    expansion = node.find("n:Expand", NS)
+    assert expansion is not None and expansion.get("HideRawView") == "true"
+    assert {child.text for child in expansion} == safe_items
+    assert all(child.tag == f"{{{NAMESPACE}}}Item" for child in expansion)
+    summaries = node.findall("n:DisplayString", NS)
+    expressions = {
+        expression
+        for summary in summaries
+        for expression in re.findall(r"{([^{}]+)}", summary.text)
+    }
+    assert expressions <= safe_items
+    for expression in [*summaries, *expansion]:
+        if "storage._Tail._Head.code" in expression.text:
+            assert expression.get("Condition") == "storage._Which == 1"

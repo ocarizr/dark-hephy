@@ -1,5 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <AutoVisualizer xmlns="http://schemas.microsoft.com/vstudio/debugger/natvis/2010">
+  <!-- MSVC v145 variant layout. Expose only the active alternative and typed error code. -->
+  <Type Name="dh::Result&lt;void&gt;">
+    <DisplayString Condition="storage._Which == 0">Success (void)</DisplayString>
+    <DisplayString Condition="storage._Which == 1">Failure ({storage._Tail._Head.code})</DisplayString>
+    <DisplayString>Invalid result state</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Succeeded" Condition="storage._Which == 0 || storage._Which == 1">storage._Which == 0</Item>
+      <Item Name="Error code" Condition="storage._Which == 1">storage._Tail._Head.code</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::Result&lt;*&gt;">
+    <DisplayString Condition="storage._Which == 0">Success (value)</DisplayString>
+    <DisplayString Condition="storage._Which == 1">Failure ({storage._Tail._Head.code})</DisplayString>
+    <DisplayString>Invalid result state</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Has value" Condition="storage._Which == 0 || storage._Which == 1">storage._Which == 0</Item>
+      <Item Name="Error code" Condition="storage._Which == 1">storage._Tail._Head.code</Item>
+    </Expand>
+  </Type>
+  <Type Name="dh::Error">
+    <DisplayString>Error ({code})</DisplayString>
+    <Expand HideRawView="true">
+      <Item Name="Code">code</Item>
+    </Expand>
+  </Type>
+
   <Type Name="dh::source_control::Snapshot">
     <DisplayString>Source snapshot ({state})</DisplayString>
     <Expand HideRawView="true">

@@ -27,7 +27,16 @@ def test_all_public_paths_and_keys_match_the_audit():
         for declaration in parse_inventory(ROOT)
         if declaration.kind == "header" and declaration.detail == "true"
     }
-    assert headers == {path: key for _, _, _, _, path, key in rows}
+    _, _, additions = audit.partition("## Exports added after CPP-04\n")
+    added = dict(
+        re.findall(rf"^\| {column} \|", additions.split("\n## ", 1)[0], re.MULTILINE)
+    )
+    assert len(added) == 1
+    migrated = {path: key for _, _, _, _, path, key in rows}
+    assert migrated.keys().isdisjoint(added)
+    assert headers == migrated | added
+    assert len({key.casefold() for key in headers.values()}) == len(headers)
+    assert all((ROOT / path).is_file() for path in headers)
     assert sum(intermediate != path for _, _, intermediate, _, path, _ in rows) == 28
     for old, old_key, intermediate, intermediate_key, path, _ in rows:
         assert old_key == f"darkhephy/{intermediate_key}"
