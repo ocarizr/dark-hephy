@@ -7,20 +7,23 @@ namespace dh::provisioning::detail
 inline constexpr auto receipt_filename = ".darkhephy-preparation-v1";
 inline constexpr auto cancellation_reason = "Dependency preparation was cancelled";
 
-Action resolve(const environment::RequirementId &id, environment::Version version,
-               const std::filesystem::path &root, const Grants &grants, const Cancellation &stop = {});
-std::filesystem::path resolve_preparation_path(const std::filesystem::path &root,
-                                               const std::filesystem::path &path);
-std::filesystem::path payload_file(const std::filesystem::path &file);
+Result<Action> resolve(const environment::RequirementId &id, environment::Version version,
+                       const std::filesystem::path &root, const Grants &grants,
+                       const Cancellation &stop = {});
+Result<Action> revalidate_action(const Action &action, const std::filesystem::path &root,
+                                 const Grants &grants, const Cancellation &stop, std::string_view changed);
+Result<std::filesystem::path> resolve_preparation_path(const std::filesystem::path &root,
+                                                       const std::filesystem::path &path);
+Result<std::filesystem::path> payload_file(const std::filesystem::path &file);
 bool exists(const std::filesystem::path &path);
-void require_local_ntfs(const std::filesystem::path &root);
-std::string staged_source_identity(const std::filesystem::path &source, const Cancellation &stop);
-Action inspect_managed_payload(const environment::RequirementId &id, environment::Version version,
-                               const ManagedArchive &payload, const std::filesystem::path &root,
-                               const std::filesystem::path &destination, const Cancellation &stop);
-Action inspect_managed_payload(const environment::RequirementId &id, environment::Version version,
-                               const UnattendedInstaller &payload, const std::filesystem::path &root,
-                               const std::filesystem::path &destination, const Cancellation &stop);
+Result<void> require_local_ntfs(const std::filesystem::path &root);
+Result<std::string> staged_source_identity(const std::filesystem::path &source, const Cancellation &stop);
+Result<Action> inspect_managed_payload(const environment::RequirementId &id, environment::Version version,
+                                       const ManagedArchive &payload, const std::filesystem::path &root,
+                                       const std::filesystem::path &destination, const Cancellation &stop);
+Result<Action> inspect_managed_payload(const environment::RequirementId &id, environment::Version version,
+                                       const UnattendedInstaller &payload, const std::filesystem::path &root,
+                                       const std::filesystem::path &destination, const Cancellation &stop);
 std::optional<Unavailable> machine_install_host_blocker();
 std::string machine_layout_identity(const std::filesystem::path &directory, const Cancellation &stop = {});
 MachineInstallPreview select_machine_install(MachineComponent component,
@@ -35,8 +38,8 @@ MachineInstallResult execute_machine_install(const MachineInstallAction &action,
 void check_cancellation(const Cancellation &stop);
 std::string inventory(const std::filesystem::path &directory, bool installed, const Cancellation &stop = {},
                       bool flush = false);
-void scan_archive(const std::filesystem::path &archive, const std::filesystem::path &destination = {},
-                  const Cancellation &stop = {});
+Result<void> scan_archive(const std::filesystem::path &archive, const std::filesystem::path &destination = {},
+                          const Cancellation &stop = {});
 void run_installer(const std::filesystem::path &file, const std::filesystem::path &io,
                    const std::filesystem::path &installation, const Cancellation &stop);
 
@@ -61,7 +64,7 @@ struct MachineRecovery
     unsigned long boot_sequence{};
 };
 
-MachineRecovery decode_machine_recovery(std::span<const unsigned long> data);
+Result<MachineRecovery> decode_machine_recovery(std::span<const unsigned long> data);
 
 std::optional<MachineInstallResult> machine_recovery_gate(const MachineRecovery &record,
                                                           const MachineBoot &current, bool machine_phase);

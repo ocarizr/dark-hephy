@@ -10,6 +10,7 @@
 #include <platform_contracts/effects.hpp>
 #include <platform_contracts/legacy/paths.hpp>
 #include <platform_contracts/windows_files.hpp>
+#include <result/throwing_boundary.hpp>
 #include <set>
 #include <span>
 #include <stdexcept>
@@ -33,12 +34,12 @@ class ArtifactHash final : public FileHash
   public:
     void add(std::span<const unsigned char> bytes) override
     {
-        hash.add(bytes);
+        dh::legacy::value_or_throw(hash.add(bytes));
     }
 
     std::string finish() override
     {
-        const auto digest = hash.finish();
+        const auto digest = dh::legacy::value_or_throw(hash.finish());
         std::string result;
         result.reserve(digest.size() * 2);
         for (const auto byte : digest)
@@ -51,13 +52,14 @@ class ArtifactHash final : public FileHash
     }
 
   private:
-    platform::windows_files::Sha256 hash;
+    Sha256 hash = dh::legacy::value_or_throw(Sha256::create());
 };
 
 FileEvidence stream_file(const fs::path &source, const fs::path &target,
                          const std::function<void()> &checkpoint)
 {
-    const File read(source, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING);
+    const auto read =
+        dh::legacy::value_or_throw(File::open(source, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING));
     return stream_open_file(read, source, target, checkpoint);
 }
 
@@ -70,7 +72,7 @@ void verify_artifact_tree(const fs::path &from, const fs::path &to, const FileIn
     size_t observed = 0;
     for (const auto &entry : fs::recursive_directory_iterator(from))
     {
-        if (inspect_path(entry.path()) == PathKind::Directory)
+        if (dh::legacy::value_or_throw(inspect_path(entry.path())) == PathKind::Directory)
         {
             continue;
         }
@@ -114,17 +116,20 @@ FileEvidence stream_open_file(const File &read, const fs::path &source, const fs
     std::optional<File> write;
     if (!target.empty())
     {
-        write.emplace(target, GENERIC_WRITE, 0, CREATE_NEW);
+        write.emplace(dh::legacy::value_or_throw(File::open(target, GENERIC_WRITE, 0, CREATE_NEW)));
     }
 
     EvidenceStream stream;
-    stream.read = [&](std::span<unsigned char> buffer) { return read_bytes(read, source, buffer); };
+    stream.read = [&](std::span<unsigned char> buffer) {
+        return dh::legacy::value_or_throw(read_bytes(read, source, buffer));
+    };
     if (write)
     {
         stream.write = [&](std::span<const unsigned char> bytes) {
-            write_bytes(*write, bytes.data(), static_cast<std::uint32_t>(bytes.size()), target);
+            dh::legacy::value_or_throw(
+                write_bytes(*write, bytes.data(), static_cast<std::uint32_t>(bytes.size()), target));
         };
-        stream.flush = [&] { flush_file(*write, target); };
+        stream.flush = [&] { dh::legacy::value_or_throw(flush_file(*write, target)); };
     }
 
     ArtifactHash hash;

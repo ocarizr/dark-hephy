@@ -52,7 +52,7 @@ inline void verify_package_source(const std::filesystem::path &project, const Re
 {
     if (package.source_revision || package.project_snapshot)
     {
-        const auto current = inspect({project});
+        const auto current = dh::legacy::value_or_throw(inspect({project}));
         if (current.revision() != package.source_revision || current.perforce != package.project_snapshot)
         {
             throw std::runtime_error("Project source changed after planning the package");

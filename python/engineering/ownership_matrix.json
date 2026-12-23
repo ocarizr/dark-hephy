@@ -3,6 +3,7 @@
     "result": [],
     "models": ["result"],
     "platform_contracts": [
+      "result",
       "models"
     ],
     "platform_services": [
@@ -14,11 +15,13 @@
       "models"
     ],
     "environment": [
+      "result",
       "models",
       "build_specification",
       "platform_contracts"
     ],
     "provisioning": [
+      "result",
       "models",
       "environment",
       "platform_contracts",
@@ -37,6 +40,7 @@
       "platform_contracts"
     ],
     "source_evidence": [
+      "result",
       "models"
     ],
     "engine_contracts": [
@@ -118,11 +122,13 @@
       "platform_contracts"
     ],
     "git": [
+      "result",
       "source_evidence",
       "models",
       "platform_contracts"
     ],
     "perforce": [
+      "result",
       "source_evidence",
       "models",
       "artifacts:contract",
@@ -138,11 +144,13 @@
       "platform_contracts"
     ],
     "directory": [
+      "result",
       "artifacts:contract",
       "models",
       "platform_contracts"
     ],
     "http": [
+      "result",
       "artifacts:contract",
       "models",
       "platform_contracts"

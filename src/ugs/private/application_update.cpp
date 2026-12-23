@@ -4,7 +4,7 @@
 #include <artifacts/publication_compatibility.hpp>
 #include <fstream>
 #include <models/path_text.hpp>
-#include <platform_contracts/paths.hpp>
+#include <platform_contracts/legacy/paths.hpp>
 #include <result/throwing_boundary.hpp>
 
 namespace dh::ugs

@@ -1,3 +1,4 @@
+#include <result/throwing_boundary.hpp>
 #include <unreal/environment.hpp>
 
 #include "adapter_internals.hpp"
@@ -102,9 +103,9 @@ fs::path windows_sdk_root()
 
     constexpr auto key = L"SOFTWARE\\Microsoft\\Windows Kits\\Installed Roots";
     constexpr auto value = L"KitsRoot10";
-    const auto folder = platform::registry_string(
+    const auto folder = dh::legacy::value_or_throw(platform::registry_string(
         platform::RegistryHive::Machine, key, value, platform::RegistryString::Literal,
-        "Cannot read the registered Windows SDK root. Set DARKHEPHY_WINDOWS_SDK_ROOT.");
+        "Cannot read the registered Windows SDK root. Set DARKHEPHY_WINDOWS_SDK_ROOT."));
     return folder ? fs::path(*folder) : fs::path{};
 }
 
@@ -223,9 +224,9 @@ std::optional<unreal_detail::NetFxRegistration> netfx_registration(std::span<con
     {
         const auto key =
             std::wstring(root.prefix) + netfx_key + L"\\" + std::wstring(version.begin(), version.end());
-        const auto folder = platform::registry_string(
+        const auto folder = dh::legacy::value_or_throw(platform::registry_string(
             root.hive, key, L"KitsInstallationFolder", platform::RegistryString::Expandable,
-            "Cannot read the .NET Framework SDK registration in " + std::string(root.location));
+            "Cannot read the .NET Framework SDK registration in " + std::string(root.location)));
         if (folder && !folder->empty())
         {
             return unreal_detail::NetFxRegistration{*folder, root.location};
@@ -241,9 +242,9 @@ std::vector<std::string> netfx_subkeys(std::span<const NetFxRegistryRoot> roots)
     for (const auto &root : roots)
     {
         const auto path = std::wstring(root.prefix) + netfx_key;
-        const auto names = platform::registry_subkeys(
+        const auto names = dh::legacy::value_or_throw(platform::registry_subkeys(
             root.hive, path,
-            "Cannot enumerate .NET Framework SDK registrations in " + std::string(root.location));
+            "Cannot enumerate .NET Framework SDK registrations in " + std::string(root.location)));
         for (const auto &name : names)
         {
             versions.push_back(utf8(fs::path(name)));

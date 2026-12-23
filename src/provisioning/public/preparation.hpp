@@ -82,8 +82,8 @@ std::optional<MachineInstallResult> run_machine_install_phase(std::span<const Ma
 std::optional<MachineInstallResult> machine_recovery_blocker();
 
 // The caller supplies current operator policy, independently of the proposed action.
-Outcome prepare(const Action &action, const std::filesystem::path &root, const Grants &grants,
-                const Cancellation &stop = {});
+Result<Outcome> prepare(const Action &action, const std::filesystem::path &root, const Grants &grants,
+                        const Cancellation &stop = {});
 
 struct PreparationRecord
 {
@@ -91,20 +91,20 @@ struct PreparationRecord
     std::variant<Outcome, Unavailable> result;
 };
 
-using RootReader = std::function<std::filesystem::path()>;
-using GrantsReader = std::function<Grants()>;
+using RootReader = std::function<Result<std::filesystem::path>()>;
+using GrantsReader = std::function<Result<Grants>()>;
 
-Preview preview_dependency(const DependencyInspection &dependency, const RootReader &root,
-                           const GrantsReader &read_grants);
+Result<Preview> preview_dependency(const DependencyInspection &dependency, const RootReader &root,
+                                   const GrantsReader &read_grants);
 
-void prepare_dependencies(std::span<const Action> actions, const RootReader &root,
-                          const GrantsReader &read_grants, std::vector<PreparationRecord> &records,
-                          const Cancellation &cancelled = {});
+Result<void> prepare_dependencies(std::span<const Action> actions, const RootReader &root,
+                                  const GrantsReader &read_grants, std::vector<PreparationRecord> &records,
+                                  const Cancellation &cancelled = {});
 
-void activate_dependencies(std::span<const PlannedDependency> planned,
-                           std::span<const DependencyInspection> verified, std::string_view unresolved_recipe,
-                           const RootReader &read_root, platform::ProcessContext &process,
-                           bool checkout_pending = false);
+Result<void> activate_dependencies(std::span<const PlannedDependency> planned,
+                                   std::span<const DependencyInspection> verified,
+                                   std::string_view unresolved_recipe, const RootReader &read_root,
+                                   platform::ProcessContext &process, bool checkout_pending = false);
 
 struct MachineHandoff
 {
@@ -114,11 +114,11 @@ struct MachineHandoff
     std::function<void(const MachineInstallAction &, const MachineInstallResult &)> report;
 };
 
-void verify_machine_requirements(std::span<const DependencyInspection> requirements);
+Result<void> verify_machine_requirements(std::span<const DependencyInspection> requirements);
 std::vector<MachineComponent> machine_scope(std::span<const PlannedDependency> requirements);
 
 // The host invokes this work under its machine lock. A false result leaves recovery incomplete.
-bool prepare_machine_requirements(std::span<const PlannedDependency> planned,
-                                  std::span<const MachineInstallAction> actions,
-                                  const MachineHandoff &handoff, const MachineInstall &install);
+Result<bool> prepare_machine_requirements(std::span<const PlannedDependency> planned,
+                                          std::span<const MachineInstallAction> actions,
+                                          const MachineHandoff &handoff, const MachineInstall &install);
 } // namespace dh::provisioning

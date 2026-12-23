@@ -3,6 +3,7 @@
 #include <environment/dependency_inspection.hpp>
 #include <fstream>
 #include <platform_contracts/legacy/paths.hpp>
+#include <result/throwing_boundary.hpp>
 
 namespace
 {
@@ -66,8 +67,8 @@ int managed_worker(const fs::path &root, const fs::path &payload, const wchar_t 
             const auto result = dhp::detail::execute_machine_install(
                 action,
                 [&](auto) {
-                    return env::inspect(required,
-                                        dh::observe_custom_installation(target, env::RequirementKind::sdk));
+                    return env::inspect(required, dh::legacy::value_or_throw(dh::observe_custom_installation(
+                                                      target, env::RequirementKind::sdk)));
                 },
                 [&] {
                     return dhp::detail::run_machine_installer(action.install, target, stop, [&] {
@@ -130,7 +131,7 @@ int wmain(int argc, wchar_t **argv)
     const auto action = dhp::preview(sdk, dh::environment::VersionConstraint::exact(version), root, grants);
     if (const auto *prepared = std::get_if<dhp::Action>(&action))
     {
-        dhp::prepare(*prepared, root, grants);
+        dh::legacy::value_or_throw(dhp::prepare(*prepared, root, grants));
         return 0;
     }
 

@@ -6,6 +6,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <result/result.hpp>
 #include <span>
 #include <string>
 #include <string_view>
@@ -18,7 +19,10 @@ namespace dh::environment
 class VersionConstraint
 {
   public:
-    VersionConstraint(std::optional<Version> minimum = {}, std::optional<Version> maximum = {});
+    VersionConstraint() = default;
+    static VersionConstraint at_least(Version version);
+    static VersionConstraint at_most(Version version);
+    static auto between(Version minimum, Version maximum);
     static VersionConstraint exact(Version version);
     std::optional<Version> minimum() const;
     std::optional<Version> maximum() const;
@@ -27,14 +31,26 @@ class VersionConstraint
     auto operator<=>(const VersionConstraint &) const = default;
 
   private:
+    VersionConstraint(std::optional<Version> minimum, std::optional<Version> maximum);
     std::optional<Version> minimum_;
     std::optional<Version> maximum_;
 };
 
+inline auto VersionConstraint::between(Version minimum, Version maximum)
+{
+    if (minimum > maximum)
+    {
+        return Result<VersionConstraint>::failure(
+            {ErrorCode::InvalidInput, "Minimum version exceeds maximum version"});
+    }
+
+    return Result<VersionConstraint>::success(VersionConstraint{minimum, maximum});
+}
+
 std::optional<Version> parse_version(std::string_view text);
 std::string version_text(Version version);
 std::string version_text(const VersionConstraint &constraint);
-std::string_view kind_name(RequirementKind kind);
+Result<std::string_view> kind_name(RequirementKind kind);
 
 enum class InspectionState
 {
@@ -52,7 +68,7 @@ struct Inspection
 };
 
 Inspection inspect(const VersionConstraint &required, Observation observed);
-std::string_view state_name(InspectionState state);
+Result<std::string_view> state_name(InspectionState state);
 
 struct Requirement
 {
@@ -134,7 +150,7 @@ enum class MachineComponent
     NetFxSdk
 };
 
-const ResolvedEnvironment &require_resolved(const Resolution &resolution);
+Result<ResolvedEnvironment> require_resolved(Resolution resolution);
 bool uses_engine_environment(std::span<const Recipe> catalog, std::string_view selected);
 } // namespace dh::environment
 
@@ -180,12 +196,12 @@ struct Readiness
 };
 
 // These observers produce facts without consulting operator policy or modifying the worker.
-using ResolveEngineRecipe = std::function<EngineRecipe(std::span<const Recipe>)>;
-using ObserveEngineRequirement = std::function<std::optional<EngineRequirementObservation>(
+using ResolveEngineRecipe = std::function<Result<EngineRecipe>(std::span<const Recipe>)>;
+using ObserveEngineRequirement = std::function<Result<std::optional<EngineRequirementObservation>>(
     const RequirementId &, const VersionConstraint &)>;
 
-Readiness inspect_readiness(std::vector<Recipe> catalog, std::string_view selected,
-                            const std::filesystem::path &worker_root, bool preview,
-                            const ResolveEngineRecipe &resolve_engine = {},
-                            const ObserveEngineRequirement &observe_engine = {});
+Result<Readiness> inspect_readiness(std::vector<Recipe> catalog, std::string_view selected,
+                                    const std::filesystem::path &worker_root, bool preview,
+                                    const ResolveEngineRecipe &resolve_engine = {},
+                                    const ObserveEngineRequirement &observe_engine = {});
 } // namespace dh::environment

@@ -4,6 +4,7 @@
 #include <fstream>
 #include <platform_contracts/bounded_metadata.hpp>
 #include <ranges>
+#include <result/throwing_boundary.hpp>
 #include <sstream>
 #include <stdexcept>
 
@@ -451,7 +452,7 @@ Fields row_fields(std::string_view text)
 
 std::string read(const std::filesystem::path &path)
 {
-    return platform::read_metadata(path);
+    return legacy::metadata_or_throw(platform::read_metadata(path));
 }
 
 std::optional<BuildRole> role(std::string_view name)

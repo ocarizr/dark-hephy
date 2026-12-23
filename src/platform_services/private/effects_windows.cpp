@@ -9,7 +9,7 @@
 #include <io.h>
 #include <platform_contracts/effects.hpp>
 #include <platform_contracts/files.hpp>
-#include <platform_contracts/paths.hpp>
+#include <platform_contracts/legacy/paths.hpp>
 #include <platform_contracts/process.hpp>
 #include <platform_contracts/windows_observation.hpp>
 #include <stdexcept>
@@ -42,12 +42,14 @@ BOOL WINAPI cancel(DWORD event)
 }
 } // namespace
 
-void watch_cancellation()
+Result<void> watch_cancellation()
 {
     if (!SetConsoleCtrlHandler(cancel, TRUE))
     {
-        throw std::runtime_error("Could not enable run cancellation");
+        return Result<void>::failure({ErrorCode::IoFailure, "Could not enable run cancellation"});
     }
+
+    return Result<void>::success();
 }
 
 bool cancellation_requested() noexcept
@@ -55,32 +57,46 @@ bool cancellation_requested() noexcept
     return cancelled.load(std::memory_order_relaxed);
 }
 
-std::optional<std::string> environment_value(std::string_view name)
+Result<std::optional<std::string>> environment_value(std::string_view name)
 {
-    const auto key = from_utf8(name).wstring();
+    auto key = path_from_utf8(name);
+    if (!key || name.empty() || name.find('\0') != name.npos)
+    {
+        return Result<std::optional<std::string>>::failure(
+            {ErrorCode::InvalidInput, "Invalid environment input name"});
+    }
+
     for (DWORD size = 256;;)
     {
         std::wstring value(size, L'\0');
         SetLastError(ERROR_SUCCESS);
-        const auto length = GetEnvironmentVariableW(key.c_str(), value.data(), size);
+        const auto length = GetEnvironmentVariableW(key.value_if()->c_str(), value.data(), size);
         if (!length)
         {
             const auto error = GetLastError();
             if (error == ERROR_ENVVAR_NOT_FOUND)
             {
-                return {};
+                return Result<std::optional<std::string>>::success();
             }
 
             if (error != ERROR_SUCCESS)
             {
-                throw std::runtime_error("Cannot read public environment input");
+                return Result<std::optional<std::string>>::failure(
+                    {ErrorCode::IoFailure,
+                     "Cannot read public environment input (Windows error " + std::to_string(error) + ")"});
             }
         }
 
         if (length < size)
         {
             value.resize(length);
-            return path_utf8(value);
+            auto converted = path_to_utf8(value);
+            if (auto *error = converted.error_if())
+            {
+                return Result<std::optional<std::string>>::failure(std::move(*error));
+            }
+
+            return Result<std::optional<std::string>>::success(std::move(*converted.value_if()));
         }
 
         size = length;
@@ -196,12 +212,15 @@ std::unique_ptr<ExclusiveFileLock> ExclusiveFileLock::try_open(const std::filesy
     return std::unique_ptr<ExclusiveFileLock>(new ExclusiveFileLock(std::move(state)));
 }
 
-void binary_stdout()
+Result<void> binary_stdout()
 {
     if (_setmode(_fileno(stdout), _O_BINARY) == -1)
     {
-        throw std::runtime_error("Cannot select binary output for the UGS configuration preview");
+        return Result<void>::failure(
+            {ErrorCode::IoFailure, "Cannot select binary output for the UGS configuration preview"});
     }
+
+    return Result<void>::success();
 }
 
 ExclusiveWrite create_exclusive_file(const std::filesystem::path &path, std::string_view bytes)
@@ -217,7 +236,7 @@ ExclusiveWrite create_exclusive_file(const std::filesystem::path &path, std::str
     return written == bytes.size() && closed == 0 ? ExclusiveWrite::Complete : ExclusiveWrite::Incomplete;
 }
 
-PathKind inspect_path(const fs::path &path)
+Result<PathKind> inspect_path(const fs::path &path)
 {
     const auto attributes = GetFileAttributesW(platform::native_path_for_io(path).c_str());
     if (attributes == INVALID_FILE_ATTRIBUTES)
@@ -225,19 +244,28 @@ PathKind inspect_path(const fs::path &path)
         const auto error = GetLastError();
         if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
         {
-            return PathKind::Missing;
+            return Result<PathKind>::success(PathKind::Missing);
         }
 
-        throw fs::filesystem_error("Cannot inspect artifact path", path,
-                                   std::error_code(static_cast<int>(error), std::system_category()));
+        return Result<PathKind>::failure(
+            {ErrorCode::IoFailure,
+             "Cannot inspect artifact path (Windows error " + std::to_string(error) + ")"});
     }
 
     if (attributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE))
     {
-        throw std::invalid_argument("Linked or special artifact path: " + generic_path_utf8(path));
+        auto text = generic_path_to_utf8(path);
+        if (auto *error = text.error_if())
+        {
+            return Result<PathKind>::failure(std::move(*error));
+        }
+
+        return Result<PathKind>::failure(
+            {ErrorCode::InvalidInput, "Linked or special artifact path: " + *text.value_if()});
     }
 
-    return (attributes & FILE_ATTRIBUTE_DIRECTORY) ? PathKind::Directory : PathKind::File;
+    return Result<PathKind>::success((attributes & FILE_ATTRIBUTE_DIRECTORY) ? PathKind::Directory
+                                                                             : PathKind::File);
 }
 
 bool is_share_root(const fs::path &path)
@@ -252,41 +280,72 @@ bool host_path_less(const fs::path &left, const fs::path &right)
     return CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_LESS_THAN;
 }
 
-void with_session_lock(std::wstring_view name, const std::function<void()> &checkpoint,
-                       const std::function<void()> &work, std::string_view open_error,
-                       std::string_view acquire_error)
+Result<void> with_session_lock(std::wstring_view name, const std::function<Result<void>()> &checkpoint,
+                               const std::function<Result<void>()> &work, std::string_view open_error,
+                               std::string_view acquire_error)
 {
+    if (!checkpoint || !work)
+    {
+        return Result<void>::failure({ErrorCode::InvalidState, "Missing session lock callback"});
+    }
+
     const auto mutex = windows::own_handle(CreateMutexW(nullptr, FALSE, std::wstring(name).c_str()));
     if (!mutex)
     {
-        throw std::runtime_error(std::string(open_error));
+        const auto status = GetLastError();
+        return Result<void>::failure({ErrorCode::IoFailure, std::string(open_error) + " (Windows error " +
+                                                                std::to_string(status) + ")"});
     }
 
     DWORD result;
     do
     {
-        checkpoint();
+        auto allowed = checkpoint();
+        if (!allowed)
+        {
+            return allowed;
+        }
+
         result = WaitForSingleObject(mutex.get(), 250);
     } while (result == WAIT_TIMEOUT);
 
     if (result != WAIT_OBJECT_0 && result != WAIT_ABANDONED)
     {
-        throw std::runtime_error(std::string(acquire_error));
+        const auto status = GetLastError();
+        return Result<void>::failure({ErrorCode::IoFailure, std::string(acquire_error) + " (Windows error " +
+                                                                std::to_string(status) + ")"});
     }
 
-    const std::unique_ptr<void, decltype(&ReleaseMutex)> ownership(mutex.get(), ReleaseMutex);
-    work();
+    std::unique_ptr<void, decltype(&ReleaseMutex)> ownership(mutex.get(), ReleaseMutex);
+    auto worked = work();
+    if (!ReleaseMutex(ownership.release()))
+    {
+        const auto status = GetLastError();
+        const auto failure =
+            "Could not release the session lock (Windows error " + std::to_string(status) + ")";
+        if (auto *error = worked.error_if())
+        {
+            error->message += "; " + failure;
+        }
+        else
+        {
+            return Result<void>::failure({ErrorCode::IoFailure, failure});
+        }
+    }
+
+    return worked;
 }
 
-fs::path system_command_interpreter()
+Result<fs::path> system_command_interpreter()
 {
     const auto directory = windows_system_directory();
     if (!directory)
     {
-        throw std::runtime_error("Could not locate the Windows system command interpreter");
+        return Result<fs::path>::failure(
+            {ErrorCode::Unavailable, "Could not locate the Windows system command interpreter"});
     }
 
-    return *directory / "cmd.exe";
+    return Result<fs::path>::success(*directory / "cmd.exe");
 }
 
 bool same_path_component(const fs::path &left, const fs::path &right)

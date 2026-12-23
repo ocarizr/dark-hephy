@@ -39,6 +39,7 @@
     <NativeIncludeEdge Include="artifacts" Owner="directory" Scope="contracts" Public="true" />
     <NativeIncludeEdge Include="models" Owner="directory" />
     <NativeIncludeEdge Include="platform_contracts" Owner="directory" />
+    <NativeIncludeEdge Include="result" Owner="directory" />
     <NativeIncludeEdge Include="application" Owner="directory_test" />
     <NativeIncludeEdge Include="directory" Owner="directory_test" />
     <NativeIncludeEdge Include="language" Owner="directory_test" />
@@ -52,6 +53,7 @@
     <NativeIncludeEdge Include="source_evidence" Owner="engine_contracts" Public="true" />
     <NativeIncludeEdge Include="engine_contracts" Owner="engine_contracts_test" />
     <NativeIncludeEdge Include="platform_contracts" Owner="environment" />
+    <NativeIncludeEdge Include="result" Owner="environment" Public="true" ContractPublic="true" />
     <NativeIncludeEdge Include="environment" Owner="environment_contracts" Scope="contracts" />
     <NativeIncludeEdge Include="environment" Owner="environment_test" />
     <NativeIncludeEdge Include="engine_contracts" Owner="execution" Public="true" />
@@ -59,11 +61,13 @@
     <NativeIncludeEdge Include="execution" Owner="execution_test" />
     <NativeIncludeEdge Include="workflow" Owner="execution_test" />
     <NativeIncludeEdge Include="platform_contracts" Owner="git" />
+    <NativeIncludeEdge Include="result" Owner="git" Public="true" />
     <NativeIncludeEdge Include="source_evidence" Owner="git" Public="true" />
     <NativeIncludeEdge Include="git" Owner="git_test" />
     <NativeIncludeEdge Include="artifacts" Owner="http" Scope="contracts" Public="true" />
     <NativeIncludeEdge Include="models" Owner="http" />
     <NativeIncludeEdge Include="platform_contracts" Owner="http" />
+    <NativeIncludeEdge Include="result" Owner="http" />
     <NativeIncludeEdge Include="http" Owner="http_test" />
     <NativeIncludeEdge Include="artifacts" Owner="language" Scope="contracts" Public="true" />
     <NativeIncludeEdge Include="build_specification" Owner="language" Public="true" />
@@ -76,10 +80,13 @@
     <NativeIncludeEdge Include="language" Owner="language_test" />
     <NativeIncludeEdge Include="artifacts" Owner="perforce" Scope="contracts" />
     <NativeIncludeEdge Include="models" Owner="perforce" />
+    <NativeIncludeEdge Include="result" Owner="perforce" Public="true" />
+    <NativeIncludeEdge Include="result" Owner="perforce_test" />
     <NativeIncludeEdge Include="platform_contracts" Owner="perforce" />
     <NativeIncludeEdge Include="source_evidence" Owner="perforce" Public="true" />
     <NativeIncludeEdge Include="perforce" Owner="perforce_test" />
     <NativeIncludeEdge Include="models" Owner="platform_contracts" Public="true" />
+    <NativeIncludeEdge Include="result" Owner="platform_contracts" Public="true" />
     <NativeIncludeEdge Include="platform_contracts" Owner="platform_fixture" />
     <NativeIncludeEdge Include="models" Owner="platform_services" />
     <NativeIncludeEdge Include="platform_contracts" Owner="platform_services" />
@@ -87,6 +94,7 @@
     <NativeIncludeEdge Include="artifacts" Owner="provisioning" />
     <NativeIncludeEdge Include="environment" Owner="provisioning" Public="true" ContractPublic="true" />
     <NativeIncludeEdge Include="platform_contracts" Owner="provisioning" Public="true" />
+    <NativeIncludeEdge Include="result" Owner="provisioning" Public="true" ContractPublic="true" />
     <NativeIncludeEdge Include="artifacts" Owner="provisioning_test" />
     <NativeIncludeEdge Include="environment" Owner="provisioning_test" />
     <NativeIncludeEdge Include="platform_contracts" Owner="provisioning_test" />
@@ -100,6 +108,7 @@
     <NativeIncludeEdge Include="result" Owner="models" Public="true" />
     <NativeIncludeEdge Include="result" Owner="syntax" Public="true" />
     <NativeIncludeEdge Include="result" Owner="workflow" Public="true" />
+    <NativeIncludeEdge Include="result" Owner="source_evidence" Public="true" />
     <NativeIncludeEdge Include="result" Owner="result_test" Public="true" />
     <NativeIncludeEdge Include="result" Owner="application" Public="true" />
     <NativeIncludeEdge Include="result" Owner="artifacts" />
@@ -144,10 +153,13 @@
     <NativeIncludeEdge Include="language" Owner="workflow_test" />
     <NativeIncludeEdge Include="workflow" Owner="workflow_test" />
     <NativeIncludeEdge Include="provisioning" Owner="provisioning_test" />
+    <NativeIncludeEdge Include="result" Owner="provisioning_test" />
     <!-- The worker fixture's registered white-box header uses the public provisioning API. -->
     <NativeIncludeEdge Include="provisioning" Owner="provisioning_worker_fixture" />
+    <NativeIncludeEdge Include="result" Owner="provisioning_worker_fixture" />
   </ItemGroup>
   <ItemGroup>
+    <NativePrivateAccess Include="src/perforce/private" Owner="perforce_test" />
     <NativePrivateAccess Include="src/provisioning/private" Owner="provisioning_test" />
     <NativePrivateAccess Include="src/provisioning/private" Owner="provisioning_worker_fixture" />
     <NativePrivateAccess Include="src/unreal/private" Owner="unreal_test" />

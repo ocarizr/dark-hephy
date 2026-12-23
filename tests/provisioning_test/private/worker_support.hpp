@@ -1,4 +1,5 @@
 #pragma once
+#include <result/throwing_boundary.hpp>
 
 #include "setup_internals.hpp"
 #include <CppUnitTest.h>
@@ -32,6 +33,16 @@ fs::path fixture_binary(const fs::path &filename = "provisioning_fixture.exe");
 inline prep::Grants pinned_installer(const fs::path &path)
 {
     return {{sdk, {version, prep::UnattendedInstaller{path, dh::artifacts::measure(path).sha256}}}};
+}
+
+inline void fails_with(prep::Failure expected, const dh::Result<prep::Outcome> &result)
+{
+    Assert::IsTrue(result.error_if() && prep::preparation_failure(result.error_if()->code) == expected);
+}
+
+inline bool completed(const dh::Result<prep::Outcome> &result, prep::Outcome expected)
+{
+    return result.value_if() && *result.value_if() == expected;
 }
 
 template <typename Function> void fails_with(prep::Failure expected, Function operation)
@@ -78,7 +89,7 @@ struct Worker
 
     prep::Grants staged() const
     {
-        const auto payload = dh::dependency_installation(source, sdk);
+        const auto payload = dh::legacy::value_or_throw(dh::dependency_installation(source, sdk));
         write(payload / "include" / "fixture.h", "#define FIXTURE 1\n");
         write(payload / "version.txt", "3.2\n");
         return {{sdk, {version, prep::StagedDirectory{source}}}};

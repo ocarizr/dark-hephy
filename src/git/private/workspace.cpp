@@ -1,12 +1,10 @@
-#include "repository_metadata.hpp"
+#include "workspace_inputs.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <platform_contracts/effects.hpp>
-#include <platform_contracts/files.hpp>
 #include <platform_contracts/paths.hpp>
 #include <platform_contracts/process.hpp>
-#include <random>
 #include <set>
 #include <vector>
 
@@ -15,248 +13,41 @@ namespace dh::source_control
 namespace
 {
 namespace fs = std::filesystem;
-using namespace std::chrono_literals;
-using namespace std::string_view_literals;
+using namespace git_detail;
 
-class ObservationDirectory
+struct ObservationDirectory
 {
-  public:
-    explicit ObservationDirectory(const fs::path &workspace)
-    {
-        const auto temp = fs::canonical(fs::temp_directory_path());
-        const auto relative = temp.lexically_relative(workspace);
-        if (!relative.empty() && (relative == "." || *relative.begin() != ".."))
-        {
-            throw std::runtime_error("Git observation scratch is inside the workspace");
-        }
-
-        std::random_device random;
-        const auto candidate =
-            temp / ("darkhephy-git-" + std::to_string(random()) + "-" + std::to_string(random()));
-        if (!fs::create_directory(candidate))
-        {
-            throw std::runtime_error("Cannot reserve Git observation scratch");
-        }
-
-        path = candidate;
-    }
+    fs::path path;
 
     ~ObservationDirectory()
     {
-        std::error_code ignored;
-        fs::remove_all(path, ignored);
+        if (!path.empty())
+        {
+            std::error_code ignored;
+            fs::remove_all(path, ignored);
+        }
     }
 
-    fs::path path;
+    Result<Cleanliness> finish(Result<Cleanliness> evidence)
+    {
+        std::error_code status;
+        fs::remove_all(path, status);
+        path.clear();
+        if (!status)
+        {
+            return evidence;
+        }
+
+        auto cleanup = git_detail::metadata_error("Cannot remove Git observation scratch", status);
+        if (auto *error = evidence.error_if())
+        {
+            error->message += "; " + cleanup.message;
+            return evidence;
+        }
+
+        return Result<Cleanliness>::failure(std::move(cleanup));
+    }
 };
-
-std::string checked_output(const fs::path &git, const platform::ProcessContext &context, const fs::path &log,
-                           std::span<const std::string> arguments)
-{
-    if (platform::run_process({git, arguments, context, log, git.parent_path(), 8s}) != 0 ||
-        fs::file_size(log) > 32 * 1024 * 1024)
-    {
-        throw std::runtime_error("Git observation command did not complete");
-    }
-
-    return platform::read_file(log, "Cannot read Git observation");
-}
-
-void copy_if_present(const fs::path &from, const fs::path &to)
-{
-    if (fs::exists(fs::symlink_status(from)))
-    {
-        fs::copy_file(from, to);
-    }
-}
-
-void write_scratch(const fs::path &path, std::string_view bytes)
-{
-    if (platform::create_exclusive_file(path, bytes) != platform::ExclusiveWrite::Complete)
-    {
-        throw std::runtime_error("Cannot write Git observation scratch");
-    }
-}
-
-std::vector<std::string_view> records(std::string_view output)
-{
-    std::vector<std::string_view> result;
-    while (!output.empty())
-    {
-        const auto end = output.find('\0');
-        if (end == output.npos || end == 0)
-        {
-            throw std::runtime_error("Malformed Git observation");
-        }
-
-        result.push_back(output.substr(0, end));
-        output.remove_prefix(end + 1);
-    }
-
-    return result;
-}
-
-fs::path default_ignore_file(const platform::ProcessContext &context)
-{
-    const auto &environment = context.environment;
-    if (const auto config = environment.find("XDG_CONFIG_HOME"); config != environment.end())
-    {
-        return config->second / "git/ignore";
-    }
-
-    for (const auto *key : {"HOME", "USERPROFILE"})
-    {
-        if (const auto home = environment.find(key); home != environment.end())
-        {
-            return home->second / ".config/git/ignore";
-        }
-    }
-
-    return {};
-}
-
-platform::ProcessContext config_environment(const platform::ProcessContext &context)
-{
-    auto settings_context = context;
-    auto &environment = settings_context.environment;
-    for (const auto *name :
-         {"GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "HOME", "XDG_CONFIG_HOME", "GIT_OBJECT_DIRECTORY"})
-    {
-        environment.erase(name);
-    }
-
-    for (const auto *name : {"HOME", "USERPROFILE", "XDG_CONFIG_HOME"})
-    {
-        if (const auto value = platform::environment_value(name))
-        {
-            environment.emplace(name, from_utf8(*value));
-        }
-    }
-
-    return settings_context;
-}
-
-fs::path configured_ignore_file(const fs::path &root, std::string_view row, size_t split)
-{
-    if (split == row.npos || row.substr(split + 1).starts_with('~'))
-    {
-        throw std::runtime_error("Cannot resolve Git workspace exclude file");
-    }
-
-    return root / from_utf8(row.substr(split + 1));
-}
-
-std::set<std::string> configure_observation(const fs::path &git, const fs::path &scratch,
-                                            const fs::path &root, const fs::path &config,
-                                            const platform::ProcessContext &context,
-                                            std::vector<std::string> &arguments)
-{
-    const auto settings_context = config_environment(context);
-    // Config enumeration does not run filters, hooks, or repository commands.
-    const std::string query[]{"--git-dir=" + path_utf8(config), "config", "--no-includes", "--null",
-                              "--list"};
-    const auto values = checked_output(git, settings_context, scratch / "config.log", query);
-    auto ignore = default_ignore_file(settings_context);
-    std::set<std::string> filters;
-    for (const auto row : records(values))
-    {
-        const auto split = row.find('\n');
-        const auto key = row.substr(0, split);
-        constexpr std::array settings{"core.filemode"sv, "core.ignorecase"sv, "core.symlinks"sv,
-                                      "core.autocrlf"sv, "core.eol"sv,        "core.precomposeunicode"sv};
-        if (std::ranges::find(settings, key) != settings.end())
-        {
-            if (split == row.npos)
-            {
-                throw std::runtime_error("Git workspace setting has no value");
-            }
-
-            arguments.insert(arguments.end(),
-                             {"-c", std::string(key) + '=' + std::string(row.substr(split + 1))});
-        }
-        else if (key == "core.excludesfile")
-        {
-            ignore = configured_ignore_file(root, row, split);
-        }
-        else if (key.starts_with("filter.") && key.rfind('.') > 6)
-        {
-            filters.emplace(key.substr(7, key.rfind('.') - 7));
-        }
-        else if ((key.starts_with("extensions.") && key != "extensions.worktreeconfig") ||
-                 key.starts_with("include") || key == "core.sparsecheckout" || key == "core.attributesfile" ||
-                 (key == "core.repositoryformatversion" && row != "core.repositoryformatversion\n0"))
-        {
-            throw std::runtime_error("Git workspace configuration requires unsupported observation inputs");
-        }
-    }
-
-    if (!ignore.empty())
-    {
-        const auto excludes = scratch / "global-ignore";
-        copy_if_present(ignore, excludes);
-        arguments.insert(arguments.end(), {"-c", "core.excludesFile=" + path_utf8(excludes)});
-    }
-
-    return filters;
-}
-
-void verify_attributes(const fs::path &git, const fs::path &scratch, const platform::ProcessContext &context,
-                       std::vector<std::string> arguments, const std::set<std::string> &filters,
-                       const std::vector<std::string_view> &index)
-{
-    if (filters.empty())
-    {
-        return;
-    }
-
-    arguments.insert(arguments.end(), {"check-attr", "-z", "filter", "--"});
-    const auto prefix = arguments.size();
-    size_t batch = 0;
-    size_t length = 0;
-    const auto check = [&] {
-        if (arguments.size() > prefix)
-        {
-            const auto response = checked_output(
-                git, context, scratch / ("attributes-" + std::to_string(batch++) + ".log"), arguments);
-            const auto fields = records(response);
-            const auto count = arguments.size() - prefix;
-            if (fields.size() != 3 * count)
-            {
-                throw std::runtime_error("Incomplete Git attribute evidence");
-            }
-
-            for (size_t row = 0; row < count; ++row)
-            {
-                if (fields[row * 3 + 1] != "filter" || filters.contains(std::string(fields[row * 3 + 2])))
-                {
-                    throw std::runtime_error("Git cleanliness requires an external filter");
-                }
-            }
-
-            arguments.resize(prefix);
-            length = 0;
-        }
-    };
-    for (const auto row : index)
-    {
-        const auto tab = row.find('\t');
-        if (tab == row.npos)
-        {
-            throw std::runtime_error("Malformed Git index entry");
-        }
-
-        const auto path = row.substr(tab + 1);
-        if (length + path.size() > 8000)
-        {
-            check();
-        }
-
-        length += path.size() + 3;
-        arguments.emplace_back(path);
-    }
-
-    check();
-}
 
 struct GitStatusQuery
 {
@@ -267,45 +58,102 @@ struct GitStatusQuery
     unsigned nesting;
 };
 
-Cleanliness status(const GitStatusQuery &query);
+Result<Cleanliness> status(const GitStatusQuery &query);
 
-Cleanliness inspect_submodule(const GitStatusQuery &query, std::string_view path, std::string_view expected)
+Result<Cleanliness> observe_submodule_revision(const GitStatusQuery &query, const fs::path &root,
+                                               std::string_view expected)
 {
-    const auto directory = query.root / from_utf8(path);
-    if (!fs::exists(directory))
+    auto observed = git_head_revision(root);
+    if (auto *failure = observed.error_if())
     {
-        return Cleanliness::Dirty;
+        return Result<Cleanliness>::failure(std::move(*failure));
     }
 
-    if (fs::is_directory(directory) && fs::is_empty(directory))
-    {
-        return Cleanliness::Clean;
-    }
-
-    const auto root = fs::canonical(directory);
-    if (root != directory || !fs::exists(fs::symlink_status(root / ".git")) || query.nesting >= 8)
-    {
-        return Cleanliness::Unknown;
-    }
-
-    const auto revision = git_head_revision(root);
+    const auto &revision = *observed.value_if();
     if (!revision)
     {
-        return Cleanliness::Unknown;
+        return Result<Cleanliness>::success(Cleanliness::Unknown);
     }
 
     if (*revision != expected)
     {
-        return Cleanliness::Dirty;
+        return Result<Cleanliness>::success(Cleanliness::Dirty);
     }
 
-    return status({query.git, root, git_detail::repository(root), *revision, query.nesting + 1});
+    auto repository = git_detail::repository(root);
+    if (auto *failure = repository.error_if())
+    {
+        return Result<Cleanliness>::failure(std::move(*failure));
+    }
+
+    if (!*repository.value_if())
+    {
+        return Result<Cleanliness>::success(Cleanliness::Unknown);
+    }
+
+    return status({query.git, root, **repository.value_if(), *revision, query.nesting + 1});
 }
 
-Cleanliness index_and_submodules(const GitStatusQuery &query, std::string_view output)
+Result<Cleanliness> inspect_submodule(const GitStatusQuery &query, std::string_view path,
+                                      std::string_view expected)
+{
+    auto relative = platform::path_from_utf8(path);
+    if (auto *error = relative.error_if())
+    {
+        return Result<Cleanliness>::failure(std::move(*error));
+    }
+
+    const auto directory = query.root / *relative.value_if();
+    std::error_code error;
+    const auto info = fs::status(directory, error);
+    if (error == std::errc::no_such_file_or_directory)
+    {
+        return Result<Cleanliness>::success(Cleanliness::Dirty);
+    }
+
+    if (error)
+    {
+        return Result<Cleanliness>::failure(
+            git_detail::metadata_error("Cannot inspect Git submodule", error));
+    }
+
+    if (fs::is_directory(info) && fs::is_empty(directory, error))
+    {
+        return Result<Cleanliness>::success(Cleanliness::Clean);
+    }
+
+    if (error)
+    {
+        return Result<Cleanliness>::failure(
+            git_detail::metadata_error("Cannot inspect Git submodule contents", error));
+    }
+
+    const auto root = fs::canonical(directory, error);
+    if (error)
+    {
+        return Result<Cleanliness>::failure(
+            git_detail::metadata_error("Cannot resolve Git submodule", error));
+    }
+
+    auto marker = git_detail::entry_exists(root / ".git");
+    if (auto *failure = marker.error_if())
+    {
+        return Result<Cleanliness>::failure(std::move(*failure));
+    }
+
+    if (root != directory || !*marker.value_if() || query.nesting >= 8)
+    {
+        return Result<Cleanliness>::success(Cleanliness::Unknown);
+    }
+
+    return observe_submodule_revision(query, root, expected);
+}
+
+Result<Cleanliness> index_and_submodules(const GitStatusQuery &query,
+                                         const std::vector<std::string_view> &entries)
 {
     auto result = Cleanliness::Clean;
-    for (const auto row : records(output))
+    for (const auto row : entries)
     {
         if (!row.starts_with("H "))
         {
@@ -317,148 +165,393 @@ Cleanliness index_and_submodules(const GitStatusQuery &query, std::string_view o
         {
             const auto tab = row.find('\t');
             const auto hash_end = row.find(' ', 9);
-            const auto state =
-                tab == row.npos || hash_end >= tab
-                    ? Cleanliness::Unknown
-                    : inspect_submodule(query, row.substr(tab + 1), row.substr(9, hash_end - 9));
-            if (state == Cleanliness::Dirty)
+            if (tab == row.npos || hash_end >= tab)
+            {
+                result = Cleanliness::Unknown;
+                continue;
+            }
+
+            auto state = inspect_submodule(query, row.substr(tab + 1), row.substr(9, hash_end - 9));
+            if (!state || *state.value_if() == Cleanliness::Dirty)
             {
                 return state;
             }
 
-            if (state == Cleanliness::Unknown)
+            if (*state.value_if() == Cleanliness::Unknown)
             {
-                result = state;
+                result = Cleanliness::Unknown;
             }
         }
     }
 
-    return result;
+    return Result<Cleanliness>::success(result);
 }
 
-Cleanliness status(const GitStatusQuery &query)
+Result<void> populate_scratch(const fs::path &scratch, const GitStatusQuery &query)
 {
-    const auto &git = query.git;
-    const auto &root = query.root;
-    const auto &repo = query.repository;
-    const auto revision = query.revision;
-    if (fs::exists(fs::symlink_status(repo.directory / "config.worktree")))
+    std::error_code status;
+    for (const auto *directory : {"refs", "info", "objects"})
     {
-        return Cleanliness::Unknown;
-    }
-
-    const ObservationDirectory temporary(root);
-    const auto &scratch = temporary.path;
-    fs::create_directory(scratch / "refs");
-    fs::create_directory(scratch / "info");
-    fs::create_directory(scratch / "objects");
-    write_scratch(scratch / "HEAD", std::string(revision) + '\n');
-    const auto original_index = repo.directory / "index";
-    fs::copy_file(original_index, scratch / "index");
-    fs::last_write_time(scratch / "index", fs::last_write_time(original_index));
-    copy_if_present(repo.common / "info/exclude", scratch / "info/exclude");
-    copy_if_present(repo.common / "info/attributes", scratch / "info/attributes");
-
-    platform::ProcessContext context{
-        .environment = {{"GIT_CONFIG_NOSYSTEM", "1"},
-                        {"GIT_CONFIG_GLOBAL", scratch / "disabled-config"},
-                        {"GIT_ATTR_NOSYSTEM", "1"},
-                        {"GIT_TERMINAL_PROMPT", "0"},
-                        {"GIT_NO_LAZY_FETCH", "1"},
-                        {"GIT_OPTIONAL_LOCKS", "0"},
-                        {"GIT_OBJECT_DIRECTORY", fs::canonical(repo.common / "objects")},
-                        {"GIT_EXEC_PATH", git.parent_path()},
-                        {"HOME", scratch},
-                        {"XDG_CONFIG_HOME", scratch},
-                        {"LC_ALL", "C"}},
-        .cancelled = {},
-        .inherit_environment = false};
-    if (const auto system = platform::environment_value("SystemRoot"))
-    {
-        context.environment.emplace("SystemRoot", from_utf8(*system));
-    }
-
-    std::vector<std::string> arguments{"--no-optional-locks",
-                                       "--no-pager",
-                                       "--git-dir=" + path_utf8(scratch),
-                                       "--work-tree=" + path_utf8(root),
-                                       "-c",
-                                       "core.fsmonitor=false",
-                                       "-c",
-                                       "core.untrackedCache=false",
-                                       "-c",
-                                       "core.hooksPath=" + path_utf8(scratch / "disabled-hooks"),
-                                       "-c",
-                                       "core.quotePath=false",
-                                       "-c",
-                                       "protocol.allow=never"};
-    const auto filters = configure_observation(git, scratch, root, repo.directory, context, arguments);
-    const auto prefix = arguments.size();
-    arguments.insert(arguments.end(), {"diff", "--cached", "--raw", "-z", "--no-ext-diff", "--no-textconv",
-                                       "--ignore-submodules=none", "--no-renames"});
-    const auto staged = checked_output(git, context, scratch / "staged.log", arguments);
-    if (!staged.empty())
-    {
-        const auto entries = records(staged);
-        return entries.size() % 2 == 0 && entries.front().starts_with(':') ? Cleanliness::Dirty
-                                                                           : Cleanliness::Unknown;
-    }
-
-    arguments.resize(prefix);
-    arguments.insert(arguments.end(), {"ls-files", "-v", "--stage", "-z"});
-    const auto index = checked_output(git, context, scratch / "index.log", arguments);
-    arguments.resize(prefix);
-    verify_attributes(git, scratch, context, arguments, filters, records(index));
-
-    arguments.resize(prefix);
-    arguments.insert(arguments.end(), {"status", "--porcelain=v1", "-z", "--untracked-files=all",
-                                       "--ignore-submodules=all", "--no-renames"});
-    const auto changes = checked_output(git, context, scratch / "status.log", arguments);
-    const auto entries = records(changes);
-    if (!entries.empty())
-    {
-        if (std::ranges::any_of(entries, [](auto entry) { return entry.size() < 4 || entry[2] != ' '; }))
+        if (!fs::create_directory(scratch / directory, status))
         {
-            return Cleanliness::Unknown;
+            return Result<void>::failure(
+                git_detail::metadata_error("Cannot populate Git observation scratch", status));
+        }
+    }
+
+    auto head = write_scratch(scratch / "HEAD", std::string(query.revision) + '\n');
+    if (!head)
+    {
+        return head;
+    }
+
+    const auto original = query.repository.directory / "index";
+    const auto index = scratch / "index";
+    auto copied = copy_scratch(original, index);
+    if (!copied)
+    {
+        return copied;
+    }
+
+    const auto time = fs::last_write_time(original, status);
+    if (!status)
+    {
+        fs::last_write_time(index, time, status);
+    }
+
+    if (status)
+    {
+        return Result<void>::failure(
+            git_detail::metadata_error("Cannot preserve Git index timestamp", status));
+    }
+
+    for (const auto *relative : {"info/exclude", "info/attributes"})
+    {
+        auto entry = copy_if_present(query.repository.common / relative, scratch / relative);
+        if (!entry)
+        {
+            return entry;
+        }
+    }
+
+    return Result<void>::success();
+}
+
+Result<platform::ProcessContext> observation_context(const fs::path &scratch, const GitStatusQuery &query)
+{
+    std::error_code status;
+    auto objects = fs::canonical(query.repository.common / "objects", status);
+    if (status)
+    {
+        return Result<platform::ProcessContext>::failure(
+            git_detail::metadata_error("Cannot resolve Git object directory", status));
+    }
+
+    platform::ProcessContext context{.environment = {{"GIT_CONFIG_NOSYSTEM", "1"},
+                                                     {"GIT_CONFIG_GLOBAL", scratch / "disabled-config"},
+                                                     {"GIT_ATTR_NOSYSTEM", "1"},
+                                                     {"GIT_TERMINAL_PROMPT", "0"},
+                                                     {"GIT_NO_LAZY_FETCH", "1"},
+                                                     {"GIT_OPTIONAL_LOCKS", "0"},
+                                                     {"GIT_OBJECT_DIRECTORY", std::move(objects)},
+                                                     {"GIT_EXEC_PATH", query.git.parent_path()},
+                                                     {"HOME", scratch},
+                                                     {"XDG_CONFIG_HOME", scratch},
+                                                     {"LC_ALL", "C"}},
+                                     .cancelled = {},
+                                     .inherit_environment = false};
+    auto system = platform::environment_value("SystemRoot");
+    if (auto *error = system.error_if())
+    {
+        return Result<platform::ProcessContext>::failure(std::move(*error));
+    }
+
+    if (*system.value_if())
+    {
+        auto path = platform::path_from_utf8(**system.value_if());
+        if (auto *error = path.error_if())
+        {
+            return Result<platform::ProcessContext>::failure(std::move(*error));
         }
 
-        return Cleanliness::Dirty;
+        context.environment.emplace("SystemRoot", std::move(*path.value_if()));
     }
 
-    return index_and_submodules(query, index);
+    return Result<platform::ProcessContext>::success(std::move(context));
+}
+
+Result<std::vector<std::string>> observation_arguments(const fs::path &scratch, const fs::path &root)
+{
+    std::vector<std::string> args{"--no-optional-locks", "--no-pager"};
+    for (const auto &[prefix, path] : {std::pair{"--git-dir=", scratch}, std::pair{"--work-tree=", root}})
+    {
+        auto text = platform::path_to_utf8(path);
+        if (auto *error = text.error_if())
+        {
+            return Result<std::vector<std::string>>::failure(std::move(*error));
+        }
+
+        args.push_back(prefix + *text.value_if());
+    }
+
+    auto hooks = platform::path_to_utf8(scratch / "disabled-hooks");
+    if (auto *error = hooks.error_if())
+    {
+        return Result<std::vector<std::string>>::failure(std::move(*error));
+    }
+
+    args.insert(args.end(), {"-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c",
+                             "core.hooksPath=" + *hooks.value_if(), "-c", "core.quotePath=false", "-c",
+                             "protocol.allow=never"});
+    return Result<std::vector<std::string>>::success(std::move(args));
+}
+
+Result<Cleanliness> worktree(const GitStatusQuery &query, const fs::path &scratch,
+                             const platform::ProcessContext &context, std::vector<std::string> arguments,
+                             const std::set<std::string> &filters)
+{
+    const auto prefix = arguments.size();
+    arguments.insert(arguments.end(), {"ls-files", "-v", "--stage", "-z"});
+    auto index = checked_output(query.git, context, scratch / "index.log", arguments);
+    if (auto *error = index.error_if())
+    {
+        return Result<Cleanliness>::failure(std::move(*error));
+    }
+
+    auto indexed = records(*index.value_if());
+    if (auto *error = indexed.error_if())
+    {
+        return Result<Cleanliness>::failure(std::move(*error));
+    }
+
+    arguments.resize(prefix);
+    auto attributes = verify_attributes(query.git, scratch, context, arguments, filters, *indexed.value_if());
+    if (auto *error = attributes.error_if())
+    {
+        return Result<Cleanliness>::failure(std::move(*error));
+    }
+
+    arguments.insert(arguments.end(), {"status", "--porcelain=v1", "-z", "--untracked-files=all",
+                                       "--ignore-submodules=all", "--no-renames"});
+    auto changes = checked_output(query.git, context, scratch / "status.log", arguments);
+    if (auto *error = changes.error_if())
+    {
+        return Result<Cleanliness>::failure(std::move(*error));
+    }
+
+    auto entries = records(*changes.value_if());
+    if (auto *error = entries.error_if())
+    {
+        return Result<Cleanliness>::failure(std::move(*error));
+    }
+
+    if (!entries.value_if()->empty())
+    {
+        const auto invalid = std::ranges::any_of(
+            *entries.value_if(), [](auto entry) { return entry.size() < 4 || entry[2] != ' '; });
+        return Result<Cleanliness>::success(invalid ? Cleanliness::Unknown : Cleanliness::Dirty);
+    }
+
+    return index_and_submodules(query, *indexed.value_if());
+}
+
+Result<Cleanliness> observe(const GitStatusQuery &query, const fs::path &scratch)
+{
+    auto prepared = populate_scratch(scratch, query);
+    if (auto *error = prepared.error_if())
+    {
+        return Result<Cleanliness>::failure(std::move(*error));
+    }
+
+    auto context = observation_context(scratch, query);
+    if (auto *error = context.error_if())
+    {
+        return Result<Cleanliness>::failure(std::move(*error));
+    }
+
+    auto arguments = observation_arguments(scratch, query.root);
+    if (auto *error = arguments.error_if())
+    {
+        return Result<Cleanliness>::failure(std::move(*error));
+    }
+
+    auto &args = *arguments.value_if();
+    auto filters = configure_observation(query.git, scratch, query.root, query.repository.directory,
+                                         *context.value_if(), args);
+    if (auto *error = filters.error_if())
+    {
+        return Result<Cleanliness>::failure(std::move(*error));
+    }
+
+    const auto prefix = args.size();
+    args.insert(args.end(), {"diff", "--cached", "--raw", "-z", "--no-ext-diff", "--no-textconv",
+                             "--ignore-submodules=none", "--no-renames"});
+    auto staged = checked_output(query.git, *context.value_if(), scratch / "staged.log", args);
+    if (auto *error = staged.error_if())
+    {
+        return Result<Cleanliness>::failure(std::move(*error));
+    }
+
+    if (!staged.value_if()->empty())
+    {
+        auto rows = records(*staged.value_if());
+        if (auto *error = rows.error_if())
+        {
+            return Result<Cleanliness>::failure(std::move(*error));
+        }
+
+        const auto &entries = *rows.value_if();
+        return Result<Cleanliness>::success(entries.size() % 2 == 0 && entries.front().starts_with(':')
+                                                ? Cleanliness::Dirty
+                                                : Cleanliness::Unknown);
+    }
+
+    args.resize(prefix);
+    return worktree(query, scratch, *context.value_if(), std::move(args), *filters.value_if());
+}
+
+Result<Cleanliness> status(const GitStatusQuery &query)
+{
+    auto worktree_config = git_detail::entry_exists(query.repository.directory / "config.worktree");
+    if (auto *error = worktree_config.error_if())
+    {
+        return Result<Cleanliness>::failure(std::move(*error));
+    }
+
+    if (*worktree_config.value_if())
+    {
+        return Result<Cleanliness>::success(Cleanliness::Unknown);
+    }
+
+    auto reserved = reserve_observation_directory(query.root);
+    if (auto *error = reserved.error_if())
+    {
+        return Result<Cleanliness>::failure(std::move(*error));
+    }
+
+    ObservationDirectory temporary{std::move(*reserved.value_if())};
+    return temporary.finish(observe(query, temporary.path));
+}
+
+using IndexStamp = std::pair<std::uintmax_t, fs::file_time_type>;
+
+Result<IndexStamp> index_stamp(const fs::path &index)
+{
+    std::error_code status;
+    const auto size = fs::file_size(index, status);
+    if (status)
+    {
+        return Result<IndexStamp>::failure(metadata_error("Cannot inspect Git index size", status));
+    }
+
+    const auto time = fs::last_write_time(index, status);
+    if (status)
+    {
+        return Result<IndexStamp>::failure(metadata_error("Cannot inspect Git index timestamp", status));
+    }
+
+    return Result<IndexStamp>::success(size, time);
+}
+
+Result<Cleanliness> stable_status(const GitStatusQuery &query)
+{
+    const auto index = query.repository.directory / "index";
+    auto before = index_stamp(index);
+    if (auto *error = before.error_if())
+    {
+        return Result<Cleanliness>::failure(std::move(*error));
+    }
+
+    auto observed = status(query);
+    if (!observed)
+    {
+        return observed;
+    }
+
+    auto after = index_stamp(index);
+    if (auto *error = after.error_if())
+    {
+        return Result<Cleanliness>::failure(std::move(*error));
+    }
+
+    auto revision = git_head_revision(query.root);
+    if (auto *error = revision.error_if())
+    {
+        return Result<Cleanliness>::failure(std::move(*error));
+    }
+
+    if (*before.value_if() != *after.value_if() || *revision.value_if() != query.revision)
+    {
+        return Result<Cleanliness>::success(Cleanliness::Unknown);
+    }
+
+    return observed;
+}
+
+Result<Cleanliness> observe_workspace(const fs::path &root, const fs::path &executable,
+                                      std::string_view revision)
+{
+    if (!executable.is_absolute() || !platform::executable_file(executable))
+    {
+        return Result<Cleanliness>::success(Cleanliness::Unknown);
+    }
+
+    std::error_code status;
+    const auto workspace = fs::canonical(root, status);
+    if (status)
+    {
+        return Result<Cleanliness>::failure(metadata_error("Cannot resolve Git workspace", status));
+    }
+
+    const auto git = fs::canonical(executable, status);
+    if (status)
+    {
+        return Result<Cleanliness>::failure(metadata_error("Cannot resolve Git executable", status));
+    }
+
+    const auto relative = git.lexically_relative(workspace);
+    if (!relative.empty() && *relative.begin() != "..")
+    {
+        return Result<Cleanliness>::success(Cleanliness::Unknown);
+    }
+
+    auto repo = repository(root);
+    if (auto *error = repo.error_if())
+    {
+        return Result<Cleanliness>::failure(std::move(*error));
+    }
+
+    if (!*repo.value_if())
+    {
+        return Result<Cleanliness>::success(Cleanliness::Unknown);
+    }
+
+    return stable_status({git, workspace, **repo.value_if(), revision, 0});
 }
 } // namespace
 
 GitWorkspace inspect_git_workspace(const fs::path &root, const fs::path &executable)
 {
     GitWorkspace result;
-    try
+    auto revision = git_head_revision(root);
+    if (auto *error = revision.error_if())
     {
-        result.revision = git_head_revision(root);
-        if (result.revision && executable.is_absolute() && platform::executable_file(executable))
-        {
-            const auto git = fs::canonical(executable);
-            const auto workspace = fs::canonical(root);
-            const auto relative = git.lexically_relative(workspace);
-            if (relative.empty() || *relative.begin() == "..")
-            {
-                const auto repo = git_detail::repository(root);
-                const auto index = repo.directory / "index";
-                const auto stamp = [&] {
-                    return std::pair(fs::file_size(index), fs::last_write_time(index));
-                };
-                const auto before = stamp();
-                const auto observed = status({git, workspace, repo, *result.revision, 0});
-                if (stamp() == before && git_head_revision(root) == result.revision)
-                {
-                    result.cleanliness = observed;
-                }
-            }
-        }
+        result.observation_error = std::move(*error);
+        return result;
     }
-    catch (const std::runtime_error &)
+
+    result.revision = std::move(*revision.value_if());
+    if (result.revision)
     {
-        // Revision and cleanliness are independent observations.
+        auto observed = observe_workspace(root, executable, *result.revision);
+        if (auto *error = observed.error_if())
+        {
+            result.observation_error = std::move(*error);
+        }
+        else
+        {
+            result.cleanliness = *observed.value_if();
+        }
     }
 
     return result;

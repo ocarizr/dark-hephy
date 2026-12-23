@@ -78,19 +78,20 @@ std::string version_text(const VersionConstraint &constraint)
     return "any version";
 }
 
-std::string_view kind_name(RequirementKind kind)
+Result<std::string_view> kind_name(RequirementKind kind)
 {
     switch (kind)
     {
     case RequirementKind::tool:
-        return "tool";
+        return Result<std::string_view>::success("tool");
     case RequirementKind::sdk:
-        return "sdk";
+        return Result<std::string_view>::success("sdk");
     case RequirementKind::runtime:
-        return "runtime";
+        return Result<std::string_view>::success("runtime");
     }
 
-    throw std::logic_error("Unknown environment requirement kind");
+    return Result<std::string_view>::failure(
+        {ErrorCode::InvalidState, "Unknown environment requirement kind"});
 }
 
 Inspection inspect(const VersionConstraint &required, Observation observed)
@@ -120,30 +121,36 @@ Inspection inspect(const VersionConstraint &required, Observation observed)
     return {state, required, std::move(observed)};
 }
 
-std::string_view state_name(InspectionState state)
+Result<std::string_view> state_name(InspectionState state)
 {
     switch (state)
     {
     case InspectionState::satisfied:
-        return "satisfied";
+        return Result<std::string_view>::success("satisfied");
     case InspectionState::missing:
-        return "missing";
+        return Result<std::string_view>::success("missing");
     case InspectionState::incompatible:
-        return "incompatible";
+        return Result<std::string_view>::success("incompatible");
     case InspectionState::undetectable:
-        return "undetectable";
+        return Result<std::string_view>::success("undetectable");
     }
 
-    throw std::logic_error("Unknown inspection state");
+    return Result<std::string_view>::failure({ErrorCode::InvalidState, "Unknown inspection state"});
 }
 
 VersionConstraint::VersionConstraint(std::optional<Version> minimum, std::optional<Version> maximum)
     : minimum_(minimum), maximum_(maximum)
 {
-    if (minimum_ && maximum_ && *minimum_ > *maximum_)
-    {
-        throw std::invalid_argument("Minimum version exceeds maximum version");
-    }
+}
+
+VersionConstraint VersionConstraint::at_least(Version version)
+{
+    return {version, {}};
+}
+
+VersionConstraint VersionConstraint::at_most(Version version)
+{
+    return {{}, version};
 }
 
 VersionConstraint VersionConstraint::exact(Version version)
@@ -334,20 +341,27 @@ Resolution resolve(std::span<const Recipe> catalog, std::span<const RecipeId> se
     return traversal.combine();
 }
 
-const ResolvedEnvironment &require_resolved(const Resolution &resolution)
+Result<ResolvedEnvironment> require_resolved(Resolution resolution)
 {
-    if (const auto *resolved = std::get_if<ResolvedEnvironment>(&resolution))
+    if (auto *resolved = std::get_if<ResolvedEnvironment>(&resolution))
     {
-        return *resolved;
+        return Result<ResolvedEnvironment>::success(std::move(*resolved));
     }
 
     if (const auto *conflict = std::get_if<VersionConflict>(&resolution))
     {
-        throw std::invalid_argument(
-            "Conflicting versions for " + std::string(kind_name(conflict->id.kind)) + " '" +
-            conflict->id.name + "' in environments '" + conflict->first.recipe.name + "' (" +
-            version_text(conflict->first.versions) + ") and '" + conflict->second.recipe.name + "' (" +
-            version_text(conflict->second.versions) + ")");
+        auto kind = kind_name(conflict->id.kind);
+        if (auto *error = kind.error_if())
+        {
+            return Result<ResolvedEnvironment>::failure(std::move(*error));
+        }
+
+        return Result<ResolvedEnvironment>::failure(
+            {ErrorCode::InvalidInput,
+             "Conflicting versions for " + std::string(*kind.value_if()) + " '" + conflict->id.name +
+                 "' in environments '" + conflict->first.recipe.name + "' (" +
+                 version_text(conflict->first.versions) + ") and '" + conflict->second.recipe.name + "' (" +
+                 version_text(conflict->second.versions) + ")"});
     }
 
     if (const auto *recipe = std::get_if<RecipeConflict>(&resolution))
@@ -366,10 +380,11 @@ const ResolvedEnvironment &require_resolved(const Resolution &resolution)
         const auto issue = recipe->issue == RecipeIssue::cycle     ? "Environment inheritance cycle: "
                            : recipe->issue == RecipeIssue::missing ? "Unknown environment in: "
                                                                    : "Duplicate environment: ";
-        throw std::invalid_argument(issue + path);
+        return Result<ResolvedEnvironment>::failure({ErrorCode::InvalidInput, issue + path});
     }
 
-    throw std::logic_error("Unexpected refinement in a workflow environment");
+    return Result<ResolvedEnvironment>::failure(
+        {ErrorCode::InvalidState, "Unexpected refinement in a workflow environment"});
 }
 
 bool uses_engine_environment(std::span<const Recipe> catalog, std::string_view selected)

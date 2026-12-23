@@ -5,6 +5,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <result/result.hpp>
 #include <span>
 #include <string>
 #include <string_view>
@@ -43,14 +44,14 @@ struct ProcessRequest
 
 // Encodes one argument for the Windows CRT command-line parser.
 std::wstring quote_windows_argument(std::wstring_view value);
-int run_process(const ProcessRequest &request);
+Result<int> run_process(const ProcessRequest &request);
 
 // Keep ownership for the duration of the supplied work. A checkpoint may cancel a wait.
-void with_session_lock(std::wstring_view name, const std::function<void()> &checkpoint,
-                       const std::function<void()> &work, std::string_view open_error,
-                       std::string_view acquire_error);
-std::filesystem::path system_command_interpreter();
-std::optional<std::string> environment_value(std::string_view name);
+Result<void> with_session_lock(std::wstring_view name, const std::function<Result<void>()> &checkpoint,
+                               const std::function<Result<void>()> &work, std::string_view open_error,
+                               std::string_view acquire_error);
+Result<std::filesystem::path> system_command_interpreter();
+Result<std::optional<std::string>> environment_value(std::string_view name);
 
 // Read the CRT byte representation used by existing operator profile paths.
 std::optional<std::string> environment_bytes(std::string_view name);

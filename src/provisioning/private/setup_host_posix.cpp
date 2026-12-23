@@ -4,23 +4,25 @@ namespace dh::provisioning
 {
 namespace fs = std::filesystem;
 
-std::string detail::staged_source_identity(const fs::path &, const Cancellation &)
+Result<std::string> detail::staged_source_identity(const fs::path &, const Cancellation &)
 {
-    return {};
+    return Result<std::string>::success();
 }
 
-Action detail::inspect_managed_payload(const environment::RequirementId &, environment::Version,
-                                       const ManagedArchive &, const fs::path &, const fs::path &,
-                                       const Cancellation &)
+Result<Action> detail::inspect_managed_payload(const environment::RequirementId &, environment::Version,
+                                               const ManagedArchive &, const fs::path &, const fs::path &,
+                                               const Cancellation &)
 {
-    throw Error(Failure::Unavailable, "Managed archive and installer preparation require Windows x64");
+    return Result<Action>::failure(
+        {ErrorCode::Unavailable, "Managed archive and installer preparation require Windows x64"});
 }
 
-Action detail::inspect_managed_payload(const environment::RequirementId &, environment::Version,
-                                       const UnattendedInstaller &, const fs::path &, const fs::path &,
-                                       const Cancellation &)
+Result<Action> detail::inspect_managed_payload(const environment::RequirementId &, environment::Version,
+                                               const UnattendedInstaller &, const fs::path &,
+                                               const fs::path &, const Cancellation &)
 {
-    throw Error(Failure::Unavailable, "Managed archive and installer preparation require Windows x64");
+    return Result<Action>::failure(
+        {ErrorCode::Unavailable, "Managed archive and installer preparation require Windows x64"});
 }
 
 std::optional<Unavailable> detail::machine_install_host_blocker()
@@ -51,8 +53,9 @@ std::optional<MachineInstallResult> machine_recovery_blocker()
     return {};
 }
 
-void detail::require_local_ntfs(const fs::path &)
+Result<void> detail::require_local_ntfs(const fs::path &)
 {
+    return Result<void>::success();
 }
 
 std::string detail::machine_layout_identity(const fs::path &, const Cancellation &)
@@ -60,8 +63,8 @@ std::string detail::machine_layout_identity(const fs::path &, const Cancellation
     throw Error(Failure::Unavailable, "Managed machine installation requires Windows x64");
 }
 
-Outcome prepare(const Action &, const fs::path &, const Grants &, const Cancellation &)
+Result<Outcome> prepare(const Action &, const fs::path &, const Grants &, const Cancellation &)
 {
-    throw Error(Failure::Unavailable, "Preparing dependencies requires Windows x64");
+    return Result<Outcome>::failure({ErrorCode::Unavailable, "Preparing dependencies requires Windows x64"});
 }
 } // namespace dh::provisioning

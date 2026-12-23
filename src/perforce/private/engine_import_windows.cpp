@@ -1,4 +1,5 @@
 #include "provider_detail.hpp"
+#include <result/throwing_boundary.hpp>
 
 namespace dh::source_control
 {
@@ -199,7 +200,7 @@ Revisions ugs_engine_files(const Client &client, const fs::path &root, const Sco
 bool valid_ugs_workspace(const Client &client, const fs::path &root, const fs::path &work)
 {
     return fs::equivalent(root, client.root) &&
-           (work.empty() || (!in_workspace(work) && fs::create_directory(work)));
+           (work.empty() || (!dh::legacy::value_or_throw(in_workspace(work)) && fs::create_directory(work)));
 }
 
 constexpr std::string_view ugs_programs = "Engine/Source/Programs/UnrealGameSync";
@@ -252,15 +253,68 @@ std::string materialize_ugs_overlay(const fs::path &app_root, const Scope &app, 
 
     return approved;
 }
+
+Result<void> verify_editor_binding(const fs::path &client_root, const fs::path &root, const fs::path &project)
+{
+    std::error_code status;
+    const auto same = fs::equivalent(client_root, root, status);
+    auto workspace = in_workspace(project);
+    if (status || !workspace)
+    {
+        return Result<void>::failure(
+            {ErrorCode::IoFailure, "Cannot verify the Perforce stream for a UGS editor bundle"});
+    }
+
+    if (!same || !*workspace.value_if())
+    {
+        return Result<void>::failure(
+            {ErrorCode::DependencyFailure,
+             "UGS requires the engine and project in one verified Perforce stream root"});
+    }
+
+    return Result<void>::success();
+}
+
+Result<std::string> ugs_build_input_digest(const Revisions &have)
+{
+    std::string inputs;
+    for (const auto &[path, revision] : have)
+    {
+        auto local = platform::path_from_utf8(path);
+        if (auto *error = local.error_if())
+        {
+            return Result<std::string>::failure(std::move(*error));
+        }
+
+        const auto extension = local.value_if()->extension().wstring();
+        const bool asset =
+            _wcsicmp(extension.c_str(), L".uasset") == 0 || _wcsicmp(extension.c_str(), L".umap") == 0;
+        const bool config = _wcsicmp(local.value_if()->filename().c_str(), L"UnrealGameSync.ini") == 0;
+        if (!asset && !config)
+        {
+            inputs += path + '\t' + std::to_string(revision.number) + '\n';
+        }
+    }
+
+    return Result<std::string>::success(artifacts::sha256(inputs));
+}
 } // namespace
 
-std::optional<EngineImport> inspect_perforce_engine(const fs::path &root, GitRevisionView expected_engine)
+Result<std::optional<EngineImport>> inspect_perforce_engine(const fs::path &root,
+                                                            GitRevisionView expected_engine)
 {
     try
     {
-        if (!in_workspace(root))
+        auto workspace = in_workspace(root);
+        if (auto *error = workspace.error_if())
         {
-            fail("Engine is outside the operator-selected Perforce root");
+            return Result<std::optional<EngineImport>>::failure(std::move(*error));
+        }
+
+        if (!*workspace.value_if())
+        {
+            return Result<std::optional<EngineImport>>::failure(
+                {ErrorCode::InvalidInput, "Engine is outside the operator-selected Perforce root"});
         }
 
         const Client client;
@@ -274,38 +328,49 @@ std::optional<EngineImport> inspect_perforce_engine(const fs::path &root, GitRev
             qualify_snapshot(have, submitted(client, engine, change), change, {}, dirty(client, engine));
         if (evidence.state != State::Verified)
         {
-            fail("Perforce engine requires a complete, clean submitted Engine snapshot");
+            return Result<std::optional<EngineImport>>::failure(
+                {ErrorCode::DependencyFailure,
+                 "Perforce engine requires a complete, clean submitted Engine snapshot"});
         }
 
         check_import(manifest, client, root, engine, have, change, expected_engine);
         if (synced(client, engine) != have || dirty(client, engine))
         {
-            fail("Perforce engine snapshot changed during attestation");
+            return Result<std::optional<EngineImport>>::failure(
+                {ErrorCode::DependencyFailure, "Perforce engine snapshot changed during attestation"});
         }
 
-        return EngineImport{std::string(expected_engine.hex), change, manifest.sha256};
+        return Result<std::optional<EngineImport>>::success(
+            EngineImport{std::string(expected_engine.hex), change, manifest.sha256});
     }
-    catch (const EvidenceError &)
+    catch (const EvidenceError &error)
     {
-        throw;
+        return Result<std::optional<EngineImport>>::failure({ErrorCode::DependencyFailure, error.what()});
     }
-    catch (const std::exception &)
+    catch (const std::runtime_error &)
     {
-        // The paths and responses in this operation can contain private server and engine data.
-        fail(
-            "Perforce engine source is unverified. Check the clean sync and external pinned import evidence");
+        return Result<std::optional<EngineImport>>::failure(
+            {ErrorCode::DependencyFailure, "Perforce engine source is unverified. Check the clean sync and "
+                                           "external pinned import evidence"});
+    }
+    catch (const std::logic_error &)
+    {
+        return Result<std::optional<EngineImport>>::failure(
+            {ErrorCode::DependencyFailure, "Perforce engine source is unverified. Check the clean sync and "
+                                           "external pinned import evidence"});
     }
 }
 
-EditorSource inspect_ugs_source(const fs::path &project, const fs::path &root,
-                                GitRevisionView expected_engine)
+Result<EditorSource> inspect_ugs_source(const fs::path &project, const fs::path &root,
+                                        GitRevisionView expected_engine)
 {
     try
     {
         const Client client;
-        if (!fs::equivalent(client.root, root) || !in_workspace(project))
+        auto binding = verify_editor_binding(client.root, root, project);
+        if (auto *error = binding.error_if())
         {
-            fail("UGS requires the engine and project in one verified Perforce stream root");
+            return Result<EditorSource>::failure(std::move(*error));
         }
 
         const auto stream = scope(client, root);
@@ -313,13 +378,15 @@ EditorSource inspect_ugs_source(const fs::path &project, const fs::path &root,
         const auto have = synced(client, stream);
         if (have.empty())
         {
-            fail("UGS requires a complete synced stream");
+            return Result<EditorSource>::failure(
+                {ErrorCode::DependencyFailure, "UGS requires a complete synced stream"});
         }
 
         const auto project_evidence = inspect_perforce_project(project);
         if (project_evidence.state != State::Verified)
         {
-            fail("UGS requires a verified synced project");
+            return Result<EditorSource>::failure(
+                {ErrorCode::DependencyFailure, "UGS requires a verified synced project"});
         }
 
         const auto engine_scope = scope(client, root / "Engine");
@@ -334,34 +401,35 @@ EditorSource inspect_ugs_source(const fs::path &project, const fs::path &root,
         if (!code || *code > change || *code <= 0 || synced(client, stream) != have ||
             dirty(client, stream, compare))
         {
-            fail("UGS stream or engine identity is incomplete or changed during inspection");
+            return Result<EditorSource>::failure(
+                {ErrorCode::DependencyFailure,
+                 "UGS stream or engine identity is incomplete or changed during inspection"});
         }
 
         check_import(manifest, client, root, engine_scope, engine_have, engine_change, expected_engine);
 
-        std::string inputs;
-        for (const auto &[path, revision] : have)
+        auto inputs = ugs_build_input_digest(have);
+        if (auto *error = inputs.error_if())
         {
-            const auto local = from_utf8(path);
-            const auto extension = local.extension().wstring();
-            const bool asset =
-                _wcsicmp(extension.c_str(), L".uasset") == 0 || _wcsicmp(extension.c_str(), L".umap") == 0;
-            const bool config = _wcsicmp(local.filename().c_str(), L"UnrealGameSync.ini") == 0;
-            if (!asset && !config)
-            {
-                inputs += path + '\t' + std::to_string(revision.number) + '\n';
-            }
+            return Result<EditorSource>::failure(std::move(*error));
         }
 
-        return {change, *code, client.stream, project_evidence, engine, artifacts::sha256(inputs)};
+        return Result<EditorSource>::success(EditorSource{change, *code, client.stream, project_evidence,
+                                                          engine, std::move(*inputs.value_if())});
     }
-    catch (const EvidenceError &)
+    catch (const EvidenceError &error)
     {
-        throw;
+        return Result<EditorSource>::failure({ErrorCode::DependencyFailure, error.what()});
     }
-    catch (const std::exception &)
+    catch (const std::runtime_error &)
     {
-        fail("Cannot verify the Perforce stream for a UGS editor bundle");
+        return Result<EditorSource>::failure(
+            {ErrorCode::DependencyFailure, "Cannot verify the Perforce stream for a UGS editor bundle"});
+    }
+    catch (const std::logic_error &)
+    {
+        return Result<EditorSource>::failure(
+            {ErrorCode::DependencyFailure, "Cannot verify the Perforce stream for a UGS editor bundle"});
     }
 }
 

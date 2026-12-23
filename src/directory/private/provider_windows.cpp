@@ -6,6 +6,7 @@
 #include <models/json.hpp>
 #include <platform_contracts/legacy/paths.hpp>
 #include <platform_contracts/windows_files.hpp>
+#include <result/throwing_boundary.hpp>
 
 namespace fs = std::filesystem;
 
@@ -30,14 +31,14 @@ std::optional<std::string> verify_archive_drop(const fs::path &directory, const 
     const auto manifest_path = directory / archive_manifest_filename;
     const auto zip = directory / archive_name;
     const ArchiveReplayReadback readback{
-        [&](size_t limit) { return read_document(receipt, limit); },
+        [&](size_t limit) { return dh::legacy::value_or_throw(read_document(receipt, limit)); },
         [&](const auto &visit) {
             for (const auto &entry : fs::directory_iterator(directory))
             {
                 visit(entry.path());
             }
         },
-        [&](size_t limit) { return read_document(manifest_path, limit); },
+        [&](size_t limit) { return dh::legacy::value_or_throw(read_document(manifest_path, limit)); },
         [&] { return measure(zip, checkpoint); },
     };
     return verify_archive_replay(evidence, expected, readback, archive_name, directory);
@@ -77,7 +78,8 @@ void verify_receipt(const fs::path &directory, const std::string &expected, cons
                     const std::function<void()> &checkpoint)
 {
     const auto path = directory / receipt_filename;
-    const File file(path, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING);
+    const auto file =
+        dh::legacy::value_or_throw(File::open(path, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING));
     std::string actual(expected.size() + 1, '\0');
     DWORD count = 0;
     if (!ReadFile(file.get(), actual.data(), static_cast<DWORD>(actual.size()), &count, nullptr) ||
@@ -111,9 +113,10 @@ void stage_tree(const fs::path &work, const fs::path &source, const FileInventor
         verify_artifact_tree(data, {}, files, checkpoint);
         const auto marker = work / receipt_filename;
         {
-            const File file(marker, GENERIC_WRITE, 0, CREATE_NEW);
-            write_bytes(file, receipt.data(), static_cast<DWORD>(receipt.size()), marker);
-            flush_file(file, marker);
+            const auto file = dh::legacy::value_or_throw(File::open(marker, GENERIC_WRITE, 0, CREATE_NEW));
+            dh::legacy::value_or_throw(
+                write_bytes(file, receipt.data(), static_cast<DWORD>(receipt.size()), marker));
+            dh::legacy::value_or_throw(flush_file(file, marker));
         }
 
         if (checkpoint)
@@ -138,12 +141,12 @@ void stage_tree(const fs::path &work, const fs::path &source, const FileInventor
 
 void hold_archive_source(std::optional<File> &source, const ZipExport &archive, bool replay, bool moving)
 {
-    if (!replay || !moving || inspect_path(archive.path) != PathKind::Missing)
+    if (!replay || !moving || dh::legacy::value_or_throw(inspect_path(archive.path)) != PathKind::Missing)
     {
         // Hold a single source handle across verification and optional cleanup.
-        source.emplace(archive.path, GENERIC_READ | (moving ? DELETE : DWORD{0}), FILE_SHARE_READ,
-                       OPEN_EXISTING);
-        if (!archive.matches_file_identity(file_identity(*source, archive.path)))
+        source.emplace(dh::legacy::value_or_throw(File::open(
+            archive.path, GENERIC_READ | (moving ? DELETE : DWORD{0}), FILE_SHARE_READ, OPEN_EXISTING)));
+        if (!archive.matches_file_identity(dh::legacy::value_or_throw(file_identity(*source, archive.path))))
         {
             throw std::runtime_error("The original disposable ZIP was replaced: " +
                                      generic_path_utf8(archive.path));
@@ -168,8 +171,8 @@ void stage_archive(const ArchiveScratch &work, const fs::path &final, const File
         throw std::runtime_error("Verified ZIP changed before publication");
     }
 
-    write_document(drop / archive_manifest_filename, receipt.manifest);
-    write_document(drop / receipt_filename, receipt.serialize(predecessor));
+    dh::legacy::value_or_throw(write_document(drop / archive_manifest_filename, receipt.manifest));
+    dh::legacy::value_or_throw(write_document(drop / receipt_filename, receipt.serialize(predecessor)));
     verify_archive_drop(drop, filename, archive.archive, receipt, checkpoint);
     if (checkpoint)
     {
@@ -178,11 +181,11 @@ void stage_archive(const ArchiveScratch &work, const fs::path &final, const File
 
     try
     {
-        rename_exclusive(drop, final);
+        dh::legacy::value_or_throw(rename_exclusive(drop, final));
     }
     catch (const fs::filesystem_error &)
     {
-        if (inspect_path(final) != PathKind::Directory)
+        if (dh::legacy::value_or_throw(inspect_path(final)) != PathKind::Directory)
         {
             throw;
         }
@@ -262,12 +265,12 @@ PublicationLocation DirectoryProvider::commit(const PublicationRequest &request,
     const auto [key, receipt] = raw_drop_receipt(request.store, manifest, false);
     const auto root = fs::absolute(destination);
     check_artifact_directories(root, false);
-    DirectoryPins pins(root, validate_path_component);
-    const StoreLock lock(root / lock_filename, checkpoint);
+    auto pins = dh::legacy::value_or_throw(DirectoryPins::open(root, validate_path_component));
+    const auto lock = dh::legacy::value_or_throw(lock_store(root / lock_filename, checkpoint));
     const auto staging = root / private_directory;
     check_artifact_directories(staging, false);
     fs::create_directory(staging);
-    pins.pin(staging);
+    dh::legacy::value_or_throw(pins.pin(staging));
     const auto work = staging / key;
     const auto final = root / key;
     const auto location = [](const std::string &key, const fs::path &directory) {
@@ -276,7 +279,7 @@ PublicationLocation DirectoryProvider::commit(const PublicationRequest &request,
     const auto replay = [&](const std::string &committed_key,
                             const std::string &expected_receipt) -> std::optional<PublicationLocation> {
         const auto directory = root / committed_key;
-        const auto kind = inspect_path(directory);
+        const auto kind = dh::legacy::value_or_throw(inspect_path(directory));
         if (kind == PathKind::Missing)
         {
             return std::nullopt;
@@ -287,7 +290,7 @@ PublicationLocation DirectoryProvider::commit(const PublicationRequest &request,
             throw std::runtime_error("Conflicting artifact commit path: " + generic_path_utf8(directory));
         }
 
-        pins.pin(directory);
+        dh::legacy::value_or_throw(pins.pin(directory));
         verify_receipt(directory, expected_receipt, files, checkpoint);
         verify_artifact_tree(fs::absolute(product.stage()), {}, files, checkpoint);
         recover_staging(staging);
@@ -318,17 +321,17 @@ PublicationLocation DirectoryProvider::commit(const PublicationRequest &request,
     // A failed rename may have committed remotely. Leave staging alone and reconcile on retry.
     try
     {
-        rename_exclusive(work, final);
+        dh::legacy::value_or_throw(rename_exclusive(work, final));
     }
     catch (const fs::filesystem_error &)
     {
-        if (inspect_path(final) != PathKind::Directory)
+        if (dh::legacy::value_or_throw(inspect_path(final)) != PathKind::Directory)
         {
             throw;
         }
     }
 
-    pins.pin(final);
+    dh::legacy::value_or_throw(pins.pin(final));
     verify_receipt(final, receipt, files, {});
     return location(key, final);
 }
@@ -349,18 +352,19 @@ PublicationLocation DirectoryProvider::commit_archive(const PublicationRequest &
     const auto exports = archive->path.parent_path();
 
     // The original stage is neither transferred nor cleaned up by this provider.
-    const DirectoryPins export_pins(exports, validate_path_component, false);
+    const auto export_pins =
+        dh::legacy::value_or_throw(DirectoryPins::open(exports, validate_path_component, false));
     check_artifact_directories(root, false);
-    DirectoryPins pins(root, validate_path_component);
-    const StoreLock lock(root / lock_filename, checkpoint);
+    auto pins = dh::legacy::value_or_throw(DirectoryPins::open(root, validate_path_component));
+    const auto lock = dh::legacy::value_or_throw(lock_store(root / lock_filename, checkpoint));
     const auto builds = root / builds_directory;
     const auto staging = root / private_directory;
     check_artifact_directories(builds, false);
     check_artifact_directories(staging, false);
     fs::create_directory(builds);
     fs::create_directory(staging);
-    pins.pin(builds);
-    pins.pin(staging);
+    dh::legacy::value_or_throw(pins.pin(builds));
+    dh::legacy::value_or_throw(pins.pin(staging));
     recover_staging(staging);
 
     const auto receipt = archive_drop_receipt(request, manifest, *archive, name);
@@ -372,7 +376,7 @@ PublicationLocation DirectoryProvider::commit_archive(const PublicationRequest &
     }
 
     const auto final = builds / key;
-    const bool replay = inspect_path(final) != PathKind::Missing;
+    const bool replay = dh::legacy::value_or_throw(inspect_path(final)) != PathKind::Missing;
     std::optional<File> source;
     hold_archive_source(source, *archive, replay, moving);
 
@@ -392,7 +396,7 @@ PublicationLocation DirectoryProvider::commit_archive(const PublicationRequest &
         throw std::runtime_error("Verified ZIP changed before replay");
     }
 
-    pins.pin(final);
+    dh::legacy::value_or_throw(pins.pin(final));
     const auto predecessor = verify(final);
     PublicationLocation location{key, generic_path_utf8(final / receipt_filename)};
     promote_latest(options.latest, predecessor, work, staging, root, key, checkpoint);

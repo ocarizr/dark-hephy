@@ -1,7 +1,7 @@
 #include "distribution_detail.hpp"
 #include <artifacts/publication_compatibility.hpp>
 #include <models/path_text.hpp>
-#include <platform_contracts/paths.hpp>
+#include <platform_contracts/legacy/paths.hpp>
 #include <result/throwing_boundary.hpp>
 
 namespace dh::ugs
@@ -104,7 +104,8 @@ Archive resume_editor(const fs::path &source_root, const fs::path &project, cons
     const auto root = fs::canonical(source_root);
     const auto *source = bundle.full_source();
     if (!source || !editor.target || !bundle.game_target ||
-        editor.editor_code_changelist != source->code_change || ports.inspect(project, root) != *source)
+        editor.editor_code_changelist != source->code_change ||
+        dh::legacy::value_or_throw(ports.inspect(project, root)) != *source)
     {
         throw std::runtime_error("UGS resume requires the verified planned Editor source");
     }
@@ -142,7 +143,7 @@ Archive resume_editor(const fs::path &source_root, const fs::path &project, cons
         receipt.parent_path() / artifacts::zip_export_directory / from_utf8(filename), manifest,
         {receipt_number(zip, "bytes"), std::string(required_string(zip, "sha256"))}, checkpoint);
     if (archive.content.sha256 != required_string(fields, "content_sha256") ||
-        ports.inspect(project, root) != *source)
+        dh::legacy::value_or_throw(ports.inspect(project, root)) != *source)
     {
         throw std::invalid_argument("UGS Editor archive provenance changed during resume");
     }
@@ -164,7 +165,7 @@ EditorExport export_editor(const fs::path &root, const fs::path &project, const 
                            source_control::InspectBoundEditor inspect)
 {
     const auto *source = bundle.full_source();
-    if (!source || inspect(project, root) != *source)
+    if (!source || !inspect || dh::legacy::value_or_throw(inspect(project, root)) != *source)
     {
         throw std::runtime_error("UGS source changed after the editor build");
     }

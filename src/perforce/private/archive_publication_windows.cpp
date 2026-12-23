@@ -8,6 +8,14 @@ using namespace detail;
 
 namespace
 {
+void require_command(Result<void> result)
+{
+    if (auto *error = result.error_if())
+    {
+        throw EvidenceError(std::move(error->message));
+    }
+}
+
 constexpr unsigned archive_timeout_ms = 4 * 60 * 60 * 1000u;
 constexpr std::string_view marker = "darkhephy-archive-v1";
 
@@ -98,8 +106,20 @@ artifacts::FileEvidence read_archive(const Client &client, const std::string &pa
                                      const fs::path &scratch, const std::function<void()> &checkpoint)
 {
     const auto copy = scratch / "readback.zip";
-    client.write({"print", "-q", "-o", generic(copy), path + "#" + std::to_string(head.revision)},
-                 archive_timeout_ms);
+    auto printed = client.write(
+        {"print", "-q", "-o", generic(copy), path + "#" + std::to_string(head.revision)}, archive_timeout_ms);
+    if (!printed)
+    {
+        std::error_code cleanup;
+        fs::remove(copy, cleanup);
+        if (cleanup)
+        {
+            printed.error_if()->message += "; cannot remove incomplete Perforce readback";
+        }
+
+        require_command(std::move(printed));
+    }
+
     const auto file = artifacts::measure(copy, checkpoint);
     fs::remove(copy);
     return file;
@@ -175,13 +195,40 @@ std::string open_pending(const Client &client, const std::string &desc, const fs
     }
 
     const auto input = scratch / "change.form";
-    std::ofstream form(input, std::ios::binary);
-    form.exceptions(std::ios::badbit | std::ios::failbit);
-    form << "Change: new\nClient: " << client.name << "\nUser: " << client.user << "\nDescription:\n\t"
-         << desc << "\nFiles:\n";
-    form.close();
-    client.write({"change", "-i"}, small_command_timeout_ms, input);
-    fs::remove(input);
+    const auto form = "Change: new\nClient: " + client.name + "\nUser: " + client.user +
+                      "\nDescription:\n\t" + desc + "\nFiles:\n";
+    const auto written = platform::create_exclusive_file(input, form);
+    if (written == platform::ExclusiveWrite::CannotCreate)
+    {
+        fail("Cannot create Perforce publication changelist form");
+    }
+
+    if (written == platform::ExclusiveWrite::Incomplete)
+    {
+        std::error_code cleanup;
+        fs::remove(input, cleanup);
+        fail(cleanup ? "Cannot write or remove incomplete Perforce changelist form"
+                     : "Cannot write Perforce publication changelist form");
+    }
+
+    auto created = client.write({"change", "-i"}, small_command_timeout_ms, input);
+    std::error_code cleanup;
+    fs::remove(input, cleanup);
+    if (!created)
+    {
+        if (cleanup)
+        {
+            created.error_if()->message += "; cannot remove Perforce changelist form";
+        }
+
+        require_command(std::move(created));
+    }
+
+    if (cleanup)
+    {
+        fail("Cannot remove Perforce publication changelist form");
+    }
+
     pending = find_pending(client, desc);
     if (pending.empty())
     {
@@ -216,12 +263,12 @@ void stage_pending(const Client &client, const std::string &path, const fs::path
     const auto pending = open_pending(client, description(candidate), scratch);
     if (head)
     {
-        client.write({"sync", "-k", path + "#" + std::to_string(head->revision)});
-        client.write({"edit", "-c", pending, "-t", "binary+Fl", path});
+        require_command(client.write({"sync", "-k", path + "#" + std::to_string(head->revision)}));
+        require_command(client.write({"edit", "-c", pending, "-t", "binary+Fl", path}));
     }
     else
     {
-        client.write({"add", "-c", pending, "-t", "binary+Fl", generic(local)});
+        require_command(client.write({"add", "-c", pending, "-t", "binary+Fl", generic(local)}));
     }
 }
 
@@ -298,13 +345,50 @@ void verify_legacy_migration(const Client &client, Head head, const artifacts::F
     }
 }
 
+std::optional<std::string> verify_prior_archive(const Client &client, const std::string &path, Head head,
+                                                const artifacts::ArchiveVersion &version,
+                                                const fs::path &scratch,
+                                                const std::function<void()> &checkpoint)
+{
+    const auto prior = committed(client, path, head);
+    const auto bytes = read_archive(client, path, head, scratch, checkpoint);
+    if (prior)
+    {
+        if (bytes != prior->file)
+        {
+            fail("Perforce readback differs from trusted submission evidence");
+        }
+
+        if (artifacts::archive_update(version, prior->version) == artifacts::EditorArchiveDecision::Reuse)
+        {
+            return publication_receipt(path, head, *prior, true);
+        }
+    }
+    else
+    {
+        verify_legacy_migration(client, head, bytes, version);
+    }
+
+    return std::nullopt;
+}
+
 } // namespace
 
 std::string publish_archive(std::string_view depot_path, const artifacts::ZipExport &archive,
                             const artifacts::ArchiveVersion &version, const fs::path &scratch,
                             const std::function<void()> &checkpoint)
 {
-    validate_archive_publication_grant(depot_path, scratch);
+    auto grant = validate_archive_publication_grant(depot_path, scratch);
+    if (auto *error = grant.error_if())
+    {
+        if (error->code == ErrorCode::InvalidInput)
+        {
+            throw std::invalid_argument(std::move(error->message));
+        }
+
+        throw EvidenceError(std::move(error->message));
+    }
+
     const Client client(depot_path);
     const auto lock = lock_publisher(client.root);
     const std::string path(depot_path);
@@ -318,23 +402,9 @@ std::string publish_archive(std::string_view depot_path, const artifacts::ZipExp
     const auto head = archive_head(client, path);
     if (head)
     {
-        const auto prior = committed(client, path, *head);
-        const auto bytes = read_archive(client, path, *head, scratch, checkpoint);
-        if (prior)
+        if (auto reused = verify_prior_archive(client, path, *head, version, scratch, checkpoint))
         {
-            if (bytes != prior->file)
-            {
-                fail("Perforce readback differs from trusted submission evidence");
-            }
-
-            if (artifacts::archive_update(version, prior->version) == artifacts::EditorArchiveDecision::Reuse)
-            {
-                return publication_receipt(path, *head, *prior, true);
-            }
-        }
-        else
-        {
-            verify_legacy_migration(client, *head, bytes, version);
+            return std::move(*reused);
         }
     }
 
@@ -346,18 +416,19 @@ std::string publish_archive(std::string_view depot_path, const artifacts::ZipExp
         fail("Perforce ZIP HEAD changed while staging the submit");
     }
 
-    try
-    {
-        client.write({"submit", "-c", pending.change}, archive_timeout_ms);
-    }
-    catch (const std::runtime_error &)
-    {
-        // The client response can be lost after the server commits the change.
-    }
-
+    // The client response can be lost after the server commits the change.
+    const auto submission = client.write({"submit", "-c", pending.change}, archive_timeout_ms);
     const auto submitted = archive_head(client, path);
     if (!submitted || submitted == head)
     {
+        if (const auto *error = submission.error_if())
+        {
+            throw EvidenceError(
+                error->message +
+                "; Perforce submit did not advance the depot revision. Check the dedicated client "
+                "before retrying.");
+        }
+
         fail("Perforce submit did not advance the depot revision. Check the dedicated client before "
              "retrying.");
     }

@@ -1,7 +1,7 @@
 #include "adapter_internals.hpp"
 
 #include <cstdlib>
-#include <platform_contracts/paths.hpp>
+#include <platform_contracts/legacy/paths.hpp>
 
 namespace dh::unreal_detail
 {

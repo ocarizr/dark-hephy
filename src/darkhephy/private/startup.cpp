@@ -8,8 +8,9 @@
 #include <iostream>
 #include <perforce/source.hpp>
 #include <platform_contracts/effects.hpp>
-#include <platform_contracts/paths.hpp>
+#include <platform_contracts/legacy/paths.hpp>
 #include <platform_contracts/process.hpp>
+#include <result/throwing_boundary.hpp>
 #include <unreal/editor_bundle.hpp>
 #include <vector>
 
@@ -17,75 +18,143 @@ namespace
 {
 namespace fs = std::filesystem;
 
-dh::source_control::ProjectSource project_source(dh::source_control::ProjectQuery query)
+using namespace dh::source_control;
+
+dh::Result<ProjectSource> observe_git_project(const fs::path &git, ProjectInspection inspection)
 {
-    using namespace dh::source_control;
-    const auto &project = query.descriptor;
-    fs::path git;
-    try
+    if (inspection == ProjectInspection::Revision)
     {
-        if (!fs::is_regular_file(project))
-        {
-            if (dh::source_control::perforce_selected(project, false))
-            {
-                return {.perforce = dh::source_control::Snapshot{
-                            .diagnostic = "Perforce project descriptor is missing"}};
-            }
-
-            return {};
-        }
-
-        git = git_project_root(project);
-    }
-    catch (const fs::filesystem_error &)
-    {
-        return {};
+        auto revision = git_head_revision(git);
+        return dh::Result<ProjectSource>::success(
+            revision ? ProjectSource{.git_revision = std::move(*revision.value_if())} : ProjectSource{});
     }
 
-    if (dh::source_control::perforce_selected(project, !git.empty()))
+    auto configured = dh::platform::environment_value("DARKHEPHY_GIT");
+    if (!configured)
     {
-        return {.perforce = dh::source_control::inspect_perforce_project(project)};
+        return dh::Result<ProjectSource>::success();
     }
 
-    if (const auto *binding = std::getenv("DARKHEPHY_SOURCE");
-        binding && std::string_view(binding) == "directory")
+    auto executable = *configured.value_if() ? dh::platform::path_from_utf8(**configured.value_if())
+                                             : dh::Result<fs::path>::success();
+    if (!executable)
     {
-        return {};
+        return dh::Result<ProjectSource>::success();
     }
 
-    try
-    {
-        if (git.empty())
-        {
-            return {};
-        }
-
-        if (query.inspection == ProjectInspection::Revision)
-        {
-            return {.git_revision = git_head_revision(git)};
-        }
-
-        const auto configured = dh::platform::environment_value("DARKHEPHY_GIT");
-        auto evidence = inspect_git_workspace(git, configured ? dh::from_utf8(*configured) : fs::path{});
-        return {.git_revision = evidence.revision, .workspace = std::move(evidence)};
-    }
-    catch (const std::runtime_error &)
-    {
-        return {};
-    }
+    auto workspace = inspect_git_workspace(git, *executable.value_if());
+    return dh::Result<ProjectSource>::success(
+        ProjectSource{.git_revision = workspace.revision, .workspace = std::move(workspace)});
 }
 
-dh::source_control::EngineSource engine_source(dh::source_control::EngineQuery query)
+dh::Result<ProjectSource> project_source(ProjectQuery query)
 {
-    using namespace dh::source_control;
-    const auto git = fs::exists(fs::symlink_status(query.root / ".git"));
-    if (perforce_selected(query.root, git, true))
+    const auto &project = query.descriptor;
+    std::error_code status;
+    const bool regular = fs::is_regular_file(project, status);
+    if (status && status != std::errc::no_such_file_or_directory)
     {
-        auto imported = inspect_perforce_engine(query.root, query.pinned_revision);
-        return {imported->revision, std::move(imported)};
+        return dh::Result<ProjectSource>::success();
     }
 
-    return {git ? git_head_revision(query.root) : std::nullopt};
+    if (!regular)
+    {
+        auto selected = perforce_selected(project, false);
+        if (auto *error = selected.error_if())
+        {
+            return dh::Result<ProjectSource>::failure(std::move(*error));
+        }
+
+        ProjectSource result;
+        if (*selected.value_if())
+        {
+            result.perforce = Snapshot{.diagnostic = "Perforce project descriptor is missing"};
+        }
+
+        return dh::Result<ProjectSource>::success(std::move(result));
+    }
+
+    auto root = git_project_root(project);
+    if (!root)
+    {
+        return dh::Result<ProjectSource>::success();
+    }
+
+    const auto &git = *root.value_if();
+    auto selected = perforce_selected(project, git.has_value());
+    if (auto *error = selected.error_if())
+    {
+        return dh::Result<ProjectSource>::failure(std::move(*error));
+    }
+
+    if (*selected.value_if())
+    {
+        return dh::Result<ProjectSource>::success(
+            ProjectSource{.perforce = inspect_perforce_project(project)});
+    }
+
+    const auto *binding = std::getenv("DARKHEPHY_SOURCE");
+    if (!git || (binding && std::string_view(binding) == "directory"))
+    {
+        return dh::Result<ProjectSource>::success();
+    }
+
+    return observe_git_project(*git, query.inspection);
+}
+
+dh::Result<EngineSource> perforce_engine(EngineQuery query)
+{
+    auto inspected = inspect_perforce_engine(query.root, query.pinned_revision);
+    if (auto *error = inspected.error_if())
+    {
+        return dh::Result<EngineSource>::failure(std::move(*error));
+    }
+
+    auto &imported = *inspected.value_if();
+    if (!imported)
+    {
+        return dh::Result<EngineSource>::failure(
+            {dh::ErrorCode::Unavailable, "Perforce engine evidence is unavailable"});
+    }
+
+    return dh::Result<EngineSource>::success(EngineSource{imported->revision, std::move(imported)});
+}
+
+dh::Result<EngineSource> engine_source(EngineQuery query)
+{
+    std::error_code status;
+    const auto info = fs::symlink_status(query.root / ".git", status);
+    if (status && status != std::errc::no_such_file_or_directory)
+    {
+        return dh::Result<EngineSource>::failure(
+            {dh::ErrorCode::IoFailure, "Cannot inspect engine source metadata"});
+    }
+
+    const auto git = fs::exists(info);
+    auto selected = perforce_selected(query.root, git, true);
+    if (auto *error = selected.error_if())
+    {
+        return dh::Result<EngineSource>::failure(std::move(*error));
+    }
+
+    if (*selected.value_if())
+    {
+        return perforce_engine(query);
+    }
+
+    if (!git)
+    {
+        return dh::Result<EngineSource>::success();
+    }
+
+    auto revision = git_head_revision(query.root);
+    if (!revision)
+    {
+        return dh::Result<EngineSource>::failure(
+            {dh::ErrorCode::IoFailure, "Cannot inspect engine source metadata"});
+    }
+
+    return dh::Result<EngineSource>::success(EngineSource{std::move(*revision.value_if())});
 }
 
 dh::ugs::EditorPorts editor_ports()
@@ -120,7 +189,9 @@ dh::production::Providers make_providers()
         engine_source,
         editor_ports(),
         application_ports(),
-        dh::source_control::validate_archive_publication_grant,
+        [](std::string_view depot, const fs::path &output) {
+            dh::legacy::value_or_throw(dh::source_control::validate_archive_publication_grant(depot, output));
+        },
         dh::source_control::publish_archive,
         [](std::filesystem::path destination,
            const dh::artifacts::ZipExport *archive) -> std::unique_ptr<dh::artifacts::PublicationProvider> {
@@ -141,5 +212,6 @@ int dh::production::start(std::span<const std::string> arguments)
 {
     constexpr dh::EngineAdapter engines[]{dh::unreal_adapter};
     return dh::cli::command_line(arguments, dh::production::commands(engines, make_providers()), std::cout,
-                                 std::cerr, dh::platform::binary_stdout);
+                                 std::cerr,
+                                 [] { dh::legacy::value_or_throw(dh::platform::binary_stdout()); });
 }

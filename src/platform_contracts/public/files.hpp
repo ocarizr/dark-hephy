@@ -1,6 +1,7 @@
 #pragma once
 #include <filesystem>
 #include <memory>
+#include <result/result.hpp>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -34,5 +35,5 @@ class ExclusiveFileLock
     std::unique_ptr<State> state_;
 };
 
-std::string read_file(const std::filesystem::path &path, std::string_view open_failure);
+Result<std::string> read_file(const std::filesystem::path &path, std::string_view open_failure);
 } // namespace dh::platform

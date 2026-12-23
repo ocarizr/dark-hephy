@@ -11,6 +11,16 @@ namespace dh::cli
 {
 namespace fs = std::filesystem;
 
+static std::string_view environment_label(auto result)
+{
+    if (auto *error = result.error_if())
+    {
+        throw std::logic_error(std::move(error->message));
+    }
+
+    return *result.value_if();
+}
+
 std::string_view dependency_scope_name(DependencyScope scope)
 {
     switch (scope)
@@ -30,8 +40,9 @@ void print_dependency(std::ostream &out, const DependencyInspection &dependency)
 {
     const auto &id = dependency.id;
     const auto &result = dependency.inspection;
-    out << environment::state_name(result.state) << ' ' << environment::kind_name(id.kind) << ' ' << id.name
-        << " (required " << environment::version_text(result.required);
+    out << environment_label(environment::state_name(result.state)) << ' '
+        << environment_label(environment::kind_name(id.kind)) << ' ' << id.name << " (required "
+        << environment::version_text(result.required);
     if (result.detected.version)
     {
         out << ", detected " << environment::version_text(*result.detected.version);
@@ -95,10 +106,10 @@ void print_environment(std::ostream &out, const EnvironmentPlan &plan, bool json
     {
         const auto &id = entry.dependency.id;
         const auto &inspection = entry.dependency.inspection;
-        out << separator << "{\"kind\":" << json_string(environment::kind_name(id.kind))
+        out << separator << "{\"kind\":" << json_string(environment_label(environment::kind_name(id.kind)))
             << ",\"name\":" << json_string(id.name)
             << ",\"required_version\":" << json_string(environment::version_text(inspection.required))
-            << ",\"inspection\":" << json_string(environment::state_name(inspection.state))
+            << ",\"inspection\":" << json_string(environment_label(environment::state_name(inspection.state)))
             << ",\"disposition\":" << json_string(rendered_name(disposition_name(entry.disposition)))
             << ",\"detail\":" << json_string(inspection.detected.detail);
         if (entry.dependency.scope != DependencyScope::Worker)
@@ -155,7 +166,7 @@ static void print_setup_text(std::ostream &out, const EnvironmentPlan &plan, std
     for (const auto &action : plan.actions)
     {
         out << "  " << provisioning::action_name(action.provider) << ' '
-            << environment::kind_name(action.id.kind) << ' ' << action.id.name << ' '
+            << environment_label(environment::kind_name(action.id.kind)) << ' ' << action.id.name << ' '
             << environment::version_text(action.version) << " (read " << generic_path_utf8(action.source)
             << (provisioning::executes_payload(action.provider) ? ", execute installer" : "") << ", write "
             << generic_path_utf8(action.destination) << ")\n";
@@ -211,7 +222,7 @@ static void print_setup_json(std::ostream &out, const EnvironmentPlan &plan, std
     for (const auto &action : plan.actions)
     {
         out << separator << "{\"action\":" << json_string(provisioning::action_name(action.provider))
-            << ",\"kind\":" << json_string(environment::kind_name(action.id.kind))
+            << ",\"kind\":" << json_string(environment_label(environment::kind_name(action.id.kind)))
             << ",\"name\":" << json_string(action.id.name)
             << ",\"version\":" << json_string(environment::version_text(action.version))
             << ",\"effects\":[\"read\",\"write\""

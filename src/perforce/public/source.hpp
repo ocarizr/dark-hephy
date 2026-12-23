@@ -6,6 +6,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <result/result.hpp>
 #include <source_evidence/query.hpp>
 #include <string>
 #include <string_view>
@@ -53,21 +54,22 @@ inline Snapshot qualify_snapshot(const Revisions &have, const Revisions &expecte
     return {.state = State::Verified, .change = change, .code_change = code_change};
 }
 
-bool perforce_selected(const std::filesystem::path &path, bool git_detected,
-                       bool permit_external_git = false);
+Result<bool> perforce_selected(const std::filesystem::path &path, bool git_detected,
+                               bool permit_external_git = false);
 
-EditorSource inspect_ugs_source(const std::filesystem::path &project, const std::filesystem::path &root,
-                                GitRevisionView expected_engine);
+Result<EditorSource> inspect_ugs_source(const std::filesystem::path &project,
+                                        const std::filesystem::path &root, GitRevisionView expected_engine);
 
 UgsApplicationSource materialize_ugs_application(const std::filesystem::path &root,
                                                  GitRevisionView expected_engine,
                                                  const std::filesystem::path &work = {},
                                                  const std::function<void()> &checkpoint = {});
-void validate_archive_publication_grant(std::string_view depot_path, const std::filesystem::path &output);
+Result<void> validate_archive_publication_grant(std::string_view depot_path,
+                                                const std::filesystem::path &output);
 std::string publish_archive(std::string_view depot_path, const artifacts::ZipExport &archive,
                             const artifacts::ArchiveVersion &version, const std::filesystem::path &scratch,
                             const std::function<void()> &checkpoint = {});
 Snapshot inspect_perforce_project(const std::filesystem::path &project);
-std::optional<EngineImport> inspect_perforce_engine(const std::filesystem::path &root,
-                                                    GitRevisionView expected_engine);
+Result<std::optional<EngineImport>> inspect_perforce_engine(const std::filesystem::path &root,
+                                                            GitRevisionView expected_engine);
 } // namespace dh::source_control

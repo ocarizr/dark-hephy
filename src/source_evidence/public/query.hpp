@@ -2,6 +2,7 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <result/result.hpp>
 #include <source_evidence/git_revision.hpp>
 #include <source_evidence/snapshot.hpp>
 #include <string>
@@ -15,25 +16,26 @@ enum class Cleanliness
     Dirty,
 };
 
-inline std::string_view cleanliness_name(Cleanliness status)
+inline Result<std::string_view> cleanliness_name(Cleanliness status)
 {
     switch (status)
     {
     case Cleanliness::Clean:
-        return "clean";
+        return Result<std::string_view>::success("clean");
     case Cleanliness::Dirty:
-        return "dirty";
+        return Result<std::string_view>::success("dirty");
     case Cleanliness::Unknown:
-        return "unknown";
+        return Result<std::string_view>::success("unknown");
     }
 
-    throw std::invalid_argument("Unknown Git workspace cleanliness");
+    return Result<std::string_view>::failure({ErrorCode::InvalidInput, "Unknown Git workspace cleanliness"});
 }
 
 struct GitWorkspace
 {
     std::optional<std::string> revision{};
     Cleanliness cleanliness = Cleanliness::Unknown;
+    std::optional<Error> observation_error{};
 };
 
 struct ProjectSource
@@ -89,11 +91,11 @@ struct UgsApplicationQuery
     const std::function<void()> &checkpoint;
 };
 
-using InspectBoundEditor = EditorSource (*)(const std::filesystem::path &project,
-                                            const std::filesystem::path &root);
+using InspectBoundEditor = Result<EditorSource> (*)(const std::filesystem::path &project,
+                                                    const std::filesystem::path &root);
 using MaterializeUgsApplication = UgsApplicationSource (*)(UgsApplicationQuery);
-using InspectEngine = EngineSource (*)(EngineQuery);
-using InspectProject = ProjectSource (*)(ProjectQuery);
+using InspectEngine = Result<EngineSource> (*)(EngineQuery);
+using InspectProject = Result<ProjectSource> (*)(ProjectQuery);
 } // namespace dh::source_control
 
 namespace dh

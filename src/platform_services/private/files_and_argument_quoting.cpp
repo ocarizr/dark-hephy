@@ -2,8 +2,6 @@
 #include <fstream>
 #include <platform_contracts/files.hpp>
 #include <platform_contracts/process.hpp>
-#include <sstream>
-#include <stdexcept>
 
 namespace dh::platform
 {
@@ -17,18 +15,35 @@ std::optional<std::string> environment_bytes(std::string_view name)
     return {};
 }
 
-std::string read_file(const std::filesystem::path &path, std::string_view open_failure)
+Result<std::string> read_file(const std::filesystem::path &path, std::string_view open_failure)
 {
     std::ifstream input(path, std::ios::binary);
     if (!input)
     {
-        throw std::runtime_error(std::string(open_failure));
+        return Result<std::string>::failure({ErrorCode::IoFailure, std::string(open_failure)});
     }
 
-    input.exceptions(std::ios::badbit);
-    std::ostringstream contents;
-    contents << input.rdbuf();
-    return contents.str();
+    std::string contents;
+    char buffer[8192];
+    while (input.read(buffer, sizeof buffer))
+    {
+        contents.append(buffer, sizeof buffer);
+    }
+
+    if (input.bad() || !input.eof())
+    {
+        return Result<std::string>::failure({ErrorCode::IoFailure, std::string(open_failure)});
+    }
+
+    contents.append(buffer, static_cast<size_t>(input.gcount()));
+    input.clear();
+    input.close();
+    if (!input)
+    {
+        return Result<std::string>::failure({ErrorCode::IoFailure, std::string(open_failure)});
+    }
+
+    return Result<std::string>::success(std::move(contents));
 }
 
 std::wstring quote_windows_argument(std::wstring_view argument)

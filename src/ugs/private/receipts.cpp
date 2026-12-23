@@ -44,7 +44,7 @@ std::string pinned_receipt(const fs::path &root, const fs::path &output, const f
         throw std::invalid_argument("UGS resume requires a bounded receipt outside the source and run roots");
     }
 
-    const auto text = platform::read_metadata(receipt);
+    const auto text = legacy::metadata_or_throw(platform::read_metadata(receipt));
     if (text.size() != fs::file_size(receipt) || artifacts::sha256(text) != pin)
     {
         throw std::invalid_argument("UGS resume receipt differs from the independent operator SHA-256 pin");

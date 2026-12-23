@@ -1,6 +1,5 @@
 #include <memory>
 #include <platform_contracts/windows_observation.hpp>
-#include <stdexcept>
 #include <type_traits>
 #include <windows.h>
 
@@ -22,8 +21,9 @@ bool absent_registry_value(LSTATUS status)
 }
 } // namespace
 
-std::optional<std::wstring> registry_string(RegistryHive hive, const std::wstring &key, const wchar_t *name,
-                                            RegistryString format, std::string_view failure)
+Result<std::optional<std::wstring>> registry_string(RegistryHive hive, const std::wstring &key,
+                                                    const wchar_t *name, RegistryString format,
+                                                    std::string_view failure)
 {
     const DWORD flags = RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY |
                         (format == RegistryString::Expandable ? RRF_RT_REG_EXPAND_SZ : 0);
@@ -35,37 +35,41 @@ std::optional<std::wstring> registry_string(RegistryHive hive, const std::wstrin
     if (absent_registry_value(status) ||
         (format == RegistryString::Expandable && status == ERROR_UNSUPPORTED_TYPE))
     {
-        return std::nullopt;
+        return Result<std::optional<std::wstring>>::success();
     }
 
     if (status != ERROR_SUCCESS)
     {
-        throw std::runtime_error(std::string(failure));
+        return Result<std::optional<std::wstring>>::failure(
+            {ErrorCode::IoFailure, std::string(failure) + " (Windows error " + std::to_string(status) + ")"});
     }
 
     std::vector<wchar_t> value(bytes / sizeof(wchar_t) + 1);
-    if (read(value.data(), bytes) != ERROR_SUCCESS)
+    const auto copied = read(value.data(), bytes);
+    if (copied != ERROR_SUCCESS)
     {
-        throw std::runtime_error(std::string(failure));
+        return Result<std::optional<std::wstring>>::failure(
+            {ErrorCode::IoFailure, std::string(failure) + " (Windows error " + std::to_string(copied) + ")"});
     }
 
-    return std::wstring(value.data());
+    return Result<std::optional<std::wstring>>::success(std::wstring(value.data()));
 }
 
-std::vector<std::wstring> registry_subkeys(RegistryHive hive, const std::wstring &path,
-                                           std::string_view failure)
+Result<std::vector<std::wstring>> registry_subkeys(RegistryHive hive, const std::wstring &path,
+                                                   std::string_view failure)
 {
     HKEY opened{};
     const auto status =
         RegOpenKeyExW(native_hive(hive), path.c_str(), 0, KEY_READ | KEY_WOW64_64KEY, &opened);
     if (absent_registry_value(status))
     {
-        return {};
+        return Result<std::vector<std::wstring>>::success();
     }
 
     if (status != ERROR_SUCCESS)
     {
-        throw std::runtime_error(std::string(failure));
+        return Result<std::vector<std::wstring>>::failure(
+            {ErrorCode::IoFailure, std::string(failure) + " (Windows error " + std::to_string(status) + ")"});
     }
 
     const std::unique_ptr<std::remove_pointer_t<HKEY>, decltype(&RegCloseKey)> key(opened, RegCloseKey);
@@ -79,12 +83,14 @@ std::vector<std::wstring> registry_subkeys(RegistryHive hive, const std::wstring
             RegEnumKeyExW(key.get(), index, name.data(), &size, nullptr, nullptr, nullptr, nullptr);
         if (found == ERROR_NO_MORE_ITEMS)
         {
-            return names;
+            return Result<std::vector<std::wstring>>::success(std::move(names));
         }
 
         if (found != ERROR_SUCCESS)
         {
-            throw std::runtime_error(std::string(failure));
+            return Result<std::vector<std::wstring>>::failure(
+                {ErrorCode::IoFailure,
+                 std::string(failure) + " (Windows error " + std::to_string(found) + ")"});
         }
 
         names.emplace_back(name.data(), size);

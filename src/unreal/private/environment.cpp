@@ -1,5 +1,6 @@
 #include "adapter_internals.hpp"
 #include <algorithm>
+#include <result/throwing_boundary.hpp>
 #include <stdexcept>
 #include <unreal/environment.hpp>
 #include <unreal/targets.hpp>
@@ -205,7 +206,8 @@ Recipe source_recipe(std::span<const Capability> capabilities, bool builds_sourc
     constexpr Version minimum_netfx{4, 6, 0};
     constexpr Version minimum_dotnet{10, 0, 0};
     constexpr Version maximum_dotnet{10, 0, 99999};
-    const VersionConstraint dotnet10{minimum_dotnet, maximum_dotnet};
+    const auto dotnet10 =
+        dh::legacy::value_or_throw(VersionConstraint::between(minimum_dotnet, maximum_dotnet));
     const auto scope = tool_scope(capabilities);
     const bool builds = builds_source_editor || scope == ToolScope::Build || scope == ToolScope::Package;
     const bool packages = scope == ToolScope::Package;
@@ -215,19 +217,23 @@ Recipe source_recipe(std::span<const Capability> capabilities, bool builds_sourc
     Recipe result{{std::string(environment::engine_default_recipe)}, {}, {}, {}, {}};
     if (builds)
     {
-        result.requirements.insert(result.requirements.end(),
-                                   {{{RequirementKind::tool, msvc}, {minimum_compiler, maximum_compiler}},
-                                    {{RequirementKind::sdk, windows_sdk}, {minimum_sdk, maximum_sdk}},
-                                    {{RequirementKind::tool, unreal_dotnet}, dotnet10},
-                                    {{RequirementKind::runtime, unreal_dotnet_runtime}, dotnet10},
-                                    {{RequirementKind::tool, unreal_win64_platform}, {}},
-                                    {{RequirementKind::tool, unreal_source_dependencies}, {}},
-                                    {{RequirementKind::tool, unreal_build_tool}, {}}});
+        result.requirements.insert(
+            result.requirements.end(),
+            {{{RequirementKind::tool, msvc},
+              dh::legacy::value_or_throw(VersionConstraint::between(minimum_compiler, maximum_compiler))},
+             {{RequirementKind::sdk, windows_sdk},
+              dh::legacy::value_or_throw(VersionConstraint::between(minimum_sdk, maximum_sdk))},
+             {{RequirementKind::tool, unreal_dotnet}, dotnet10},
+             {{RequirementKind::runtime, unreal_dotnet_runtime}, dotnet10},
+             {{RequirementKind::tool, unreal_win64_platform}, {}},
+             {{RequirementKind::tool, unreal_source_dependencies}, {}},
+             {{RequirementKind::tool, unreal_build_tool}, {}}});
     }
 
     if (packages || builds_source_editor || has(Capability::EditorBuild))
     {
-        result.requirements.push_back({{RequirementKind::sdk, netfx_sdk}, {minimum_netfx}});
+        result.requirements.push_back(
+            {{RequirementKind::sdk, netfx_sdk}, VersionConstraint::at_least(minimum_netfx)});
     }
 
     if (packages || has(Capability::EditorBuild))

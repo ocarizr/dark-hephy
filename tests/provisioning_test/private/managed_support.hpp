@@ -1,4 +1,5 @@
 #pragma once
+#include <result/throwing_boundary.hpp>
 
 #include "worker_support.hpp"
 
@@ -31,7 +32,8 @@ struct ManagedFixture
 
     env::Inspection probe() const
     {
-        return env::inspect(action.required, dh::observe_custom_installation(destination, sdk.kind));
+        return env::inspect(action.required, dh::legacy::value_or_throw(
+                                                 dh::observe_custom_installation(destination, sdk.kind)));
     }
 
     prep::MachineInstallResult execute(const prep::Cancellation &stop = {}) const

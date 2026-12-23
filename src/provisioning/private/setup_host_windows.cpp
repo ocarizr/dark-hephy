@@ -365,15 +365,27 @@ std::map<fs::path, std::optional<artifacts::FileEvidence>> inspect_tree(
 
 std::string receipt(const Action &action, std::string_view tree)
 {
-    return std::string(action_name(action.provider)) + '\n' +
-           std::string(environment::kind_name(action.id.kind)) + '\n' + action.id.name + '\n' +
-           environment::version_text(action.version) + '\n' + action.identity + '\n' +
+    auto kind = environment::kind_name(action.id.kind);
+    if (auto *error = kind.error_if())
+    {
+        throw Error(Failure::Integrity, std::move(error->message));
+    }
+
+    return std::string(action_name(action.provider)) + '\n' + std::string(*kind.value_if()) + '\n' +
+           action.id.name + '\n' + environment::version_text(action.version) + '\n' + action.identity + '\n' +
            artifacts::sha256(tree) + '\n';
 }
 
 void verify(const Action &action, const fs::path &path)
 {
-    const auto observed = observe_custom_installation(path, action.id.kind);
+    auto observation = observe_custom_installation(path, action.id.kind);
+    if (auto *error = observation.error_if())
+    {
+        throw Error(Failure::Integrity,
+                    "Prepared dependency failed exact-version inspection. " + std::move(error->message));
+    }
+
+    const auto &observed = *observation.value_if();
     if (observed.state != environment::ObservationState::present || observed.version != action.version)
     {
         throw Error(Failure::Integrity,
@@ -406,7 +418,14 @@ void materialize(const Action &action, const fs::path &workspace, const fs::path
         }
         else
         {
-            detail::scan_archive(file, installation, stop);
+            auto scanned = detail::scan_archive(file, installation, stop);
+            if (auto *error = scanned.error_if())
+            {
+                const auto failure = error->code == ErrorCode::Cancelled           ? Failure::Cancelled
+                                     : error->code == ErrorCode::DependencyFailure ? Failure::Integrity
+                                                                                   : Failure::Unavailable;
+                throw Error(failure, std::move(error->message));
+            }
         }
 
         break;
@@ -415,7 +434,7 @@ void materialize(const Action &action, const fs::path &workspace, const fs::path
 }
 } // namespace
 
-void detail::require_local_ntfs(const fs::path &root)
+Result<void> detail::require_local_ntfs(const fs::path &root)
 {
     const auto drive = root.root_path();
     wchar_t format[16]{};
@@ -424,8 +443,10 @@ void detail::require_local_ntfs(const fs::path &root)
                                static_cast<unsigned long>(std::size(format))) ||
         std::wstring_view(format) != L"NTFS")
     {
-        throw Error(Failure::Unavailable, "Use a local fixed NTFS dependency root");
+        return Result<void>::failure({ErrorCode::Unavailable, "Use a local fixed NTFS dependency root"});
     }
+
+    return Result<void>::success();
 }
 
 void detail::check_cancellation(const Cancellation &stop)
@@ -475,83 +496,94 @@ std::string detail::machine_layout_identity(const fs::path &directory, const Can
     return artifacts::sha256(tree);
 }
 
-Outcome prepare(const Action &action, const fs::path &root, const Grants &grants, const Cancellation &stop)
+Result<Outcome> prepare(const Action &action, const fs::path &root, const Grants &grants,
+                        const Cancellation &stop)
 {
     try
     {
         detail::check_cancellation(stop);
-        auto current = detail::resolve(action.id, action.version, root, grants, stop);
-        if (current.provider != action.provider)
+        auto proposed = detail::revalidate_action(
+            action, root, grants, stop, "Preparation authorization, paths or payload changed. Preview again");
+        if (auto *error = proposed.error_if())
         {
-            throw Error(Failure::Denied, "The operator profile does not authorize the proposed provider");
+            return Result<Outcome>::failure(std::move(*error));
         }
 
-        if (current != action)
-        {
-            throw Error(Failure::Integrity,
-                        "Preparation authorization, paths or payload changed. Preview again");
-        }
-
+        const auto &current = *proposed.value_if();
         const auto parent = current.destination.parent_path();
         const auto name = control_prefix + current.destination.filename().wstring();
         const DirectoryPins pins(parent, true);
         const auto lock = acquire(parent / (name + L".lock"), stop);
-        current = detail::resolve(action.id, action.version, root, grants, stop);
-        if (current.provider != action.provider)
+        auto rechecked = detail::revalidate_action(
+            action, root, grants, stop, "Preparation inputs changed while waiting for the destination lock");
+        if (auto *error = rechecked.error_if())
         {
-            throw Error(Failure::Denied, "The operator profile does not authorize the proposed provider");
+            return Result<Outcome>::failure(std::move(*error));
         }
 
-        if (current != action)
-        {
-            throw Error(Failure::Integrity,
-                        "Preparation inputs changed while waiting for the destination lock");
-        }
-
+        const auto &locked = *rechecked.value_if();
         const auto workspace = parent / (name + L".stage");
-        if (detail::exists(current.destination))
+        if (detail::exists(locked.destination))
         {
-            const auto tree = detail::inventory(current.destination, true, stop);
-            if (!matches_record(current.destination / detail::receipt_filename, receipt(current, tree)))
+            const auto tree = detail::inventory(locked.destination, true, stop);
+            if (!matches_record(locked.destination / detail::receipt_filename, receipt(locked, tree)))
             {
-                throw Error(Failure::Conflict, "Existing dependency has no matching verified receipt: " +
-                                                   path_utf8(current.destination));
+                return Result<Outcome>::failure(
+                    {ErrorCode::InvalidState, "Existing dependency has no matching verified receipt: " +
+                                                  path_utf8(locked.destination)});
             }
 
-            verify(current, current.destination);
+            verify(locked, locked.destination);
             reclaim_committed_workspace(workspace);
-            return Outcome::Reused;
+            return Result<Outcome>::success(Outcome::Reused);
         }
 
         start_workspace(workspace);
         const auto staged = workspace / "io" / "installation";
-        fs::create_directories(staged);
-        materialize(current, workspace, staged, stop);
-        const auto tree = detail::inventory(staged, false, stop, true);
-        if ((current.provider == Provider::StagedDirectory && artifacts::sha256(tree) != current.identity))
+        std::error_code status;
+        fs::create_directories(staged, status);
+        if (status)
         {
-            throw Error(Failure::Integrity, "The staged dependency contents changed during preparation");
+            return Result<Outcome>::failure(
+                {ErrorCode::IoFailure, "Cannot create provisioning staging directory: " + status.message()});
         }
 
-        verify(current, staged);
-        write_record(staged / detail::receipt_filename, receipt(current, tree));
-        detail::check_cancellation(stop);
-        if (const auto error = platform::move_file(staged, current.destination, false))
+        materialize(locked, workspace, staged, stop);
+        const auto tree = detail::inventory(staged, false, stop, true);
+        if ((locked.provider == Provider::StagedDirectory && artifacts::sha256(tree) != locked.identity))
         {
-            throw fs::filesystem_error("Cannot publish verified dependency without replacing existing data",
-                                       current.destination, error);
+            return Result<Outcome>::failure(
+                {ErrorCode::DependencyFailure, "The staged dependency contents changed during preparation"});
+        }
+
+        verify(locked, staged);
+        write_record(staged / detail::receipt_filename, receipt(locked, tree));
+        detail::check_cancellation(stop);
+        if (const auto error = platform::move_file(staged, locked.destination, false))
+        {
+            return Result<Outcome>::failure(
+                {ErrorCode::IoFailure,
+                 "Cannot publish verified dependency without replacing existing data: " + error.message()});
         }
 
         reclaim_committed_workspace(workspace);
-        return Outcome::Installed;
+        return Result<Outcome>::success(Outcome::Installed);
     }
-    catch (const Error &)
+    catch (const Error &error)
     {
-        throw;
+        return Result<Outcome>::failure({error_code(error.failure), error.what()});
     }
-    catch (const std::exception &error)
+    catch (const std::filesystem::filesystem_error &error)
     {
-        throw Error(Failure::Unavailable, error.what());
+        return Result<Outcome>::failure({ErrorCode::IoFailure, error.what()});
+    }
+    catch (const std::invalid_argument &error)
+    {
+        return Result<Outcome>::failure({ErrorCode::Unavailable, error.what()});
+    }
+    catch (const std::runtime_error &error)
+    {
+        return Result<Outcome>::failure({ErrorCode::Unavailable, error.what()});
     }
 }
 } // namespace dh::provisioning

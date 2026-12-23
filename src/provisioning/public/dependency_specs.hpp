@@ -1,6 +1,7 @@
 #pragma once
 #include <environment/requirements_and_recipes.hpp>
 #include <filesystem>
+#include <result/result.hpp>
 
 namespace dh::provisioning
 {
@@ -138,6 +139,42 @@ enum class Failure
     Integrity,
     Cancelled
 };
+
+constexpr ErrorCode error_code(Failure failure)
+{
+    switch (failure)
+    {
+    case Failure::Denied:
+        return ErrorCode::InvalidInput;
+    case Failure::Conflict:
+        return ErrorCode::InvalidState;
+    case Failure::Integrity:
+        return ErrorCode::DependencyFailure;
+    case Failure::Cancelled:
+        return ErrorCode::Cancelled;
+    case Failure::Unavailable:
+        return ErrorCode::Unavailable;
+    }
+
+    return ErrorCode::Unavailable;
+}
+
+constexpr Failure preparation_failure(ErrorCode code)
+{
+    switch (code)
+    {
+    case ErrorCode::InvalidInput:
+        return Failure::Denied;
+    case ErrorCode::InvalidState:
+        return Failure::Conflict;
+    case ErrorCode::DependencyFailure:
+        return Failure::Integrity;
+    case ErrorCode::Cancelled:
+        return Failure::Cancelled;
+    default:
+        return Failure::Unavailable;
+    }
+}
 
 struct Unavailable
 {

@@ -1,5 +1,6 @@
 #include "provider_detail.hpp"
 #include <platform_contracts/bounded_metadata.hpp>
+#include <result/throwing_boundary.hpp>
 
 namespace dh::source_control
 {
@@ -148,7 +149,13 @@ bool ugs_configuration(const Revisions &have)
 
 bool has_unsupported_ugs_settings(const fs::path &path)
 {
-    const auto text = platform::read_metadata(path);
+    const auto metadata = platform::read_metadata(path);
+    if (!metadata)
+    {
+        fail("Cannot verify UnrealGameSync configuration");
+    }
+
+    const auto &text = *metadata.value_if();
     if (text.size() > small_output_limit || invalid_utf8(text) || text.find('\0') != text.npos)
     {
         fail("Cannot verify UnrealGameSync configuration");
@@ -202,7 +209,7 @@ Snapshot inspect_perforce_project(const fs::path &project)
 {
     try
     {
-        if (!in_workspace(project))
+        if (!dh::legacy::value_or_throw(in_workspace(project)))
         {
             fail("Project is outside the operator-selected Perforce root");
         }

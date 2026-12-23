@@ -11,7 +11,7 @@ void add_input(DefinitionRequest &request, std::string_view assignment)
 
 std::string_view snapshot_state(const SourceSnapshot &snapshot)
 {
-    return state_name(snapshot.state);
+    return dh::legacy::value_or_throw(state_name(snapshot.state));
 }
 
 bool has_qualified_build(std::span<const ResolvedStep> steps)

@@ -1,6 +1,7 @@
 #pragma once
 #include <platform_contracts/network_logon.hpp>
 #include <platform_contracts/process.hpp>
+#include <result/throwing_boundary.hpp>
 
 #include <algorithm>
 #include <application/publication_policy.hpp>
@@ -10,6 +11,18 @@
 
 namespace dh::production
 {
+inline int secret_worker_status(const platform::ProcessRequest &request)
+{
+    auto result = platform::run_process(request);
+    if (const auto *error = result.error_if();
+        error && (error->code == ErrorCode::Unavailable || error->code == ErrorCode::IoFailure))
+    {
+        return 1;
+    }
+
+    return dh::legacy::value_or_throw(std::move(result));
+}
+
 inline std::optional<fs::path> operator_file(std::string_view name, const fs::path &checkout)
 {
     const auto requested = from_utf8(name);
@@ -135,14 +148,14 @@ inline int consume_secret(const OperatorProfile &profile, const fs::path &defini
                                                  grant.version,
                                                  grant.identity,
                                                  path_utf8(*consumer)};
-        status = platform::run_process({invocation.python,
-                                        arguments,
-                                        {{}, context.cancelled},
-                                        {},
-                                        working_directory,
-                                        {},
-                                        {},
-                                        platform::ProcessOutput::Discard});
+        status = secret_worker_status({invocation.python,
+                                       arguments,
+                                       {{}, context.cancelled},
+                                       {},
+                                       working_directory,
+                                       {},
+                                       {},
+                                       platform::ProcessOutput::Discard});
     }
     catch (const std::exception &)
     {
@@ -195,15 +208,15 @@ inline void private_credential(const SecretInvocation &invocation, SecretProvide
                                                  grant.identifier,
                                                  grant.version,
                                                  grant.identity};
-        const int status = platform::run_process({invocation.python,
-                                                  arguments,
-                                                  {{}, context.cancelled},
-                                                  {},
-                                                  invocation.worker.parent_path(),
-                                                  std::chrono::milliseconds(secret_timeout_ms),
-                                                  {},
-                                                  platform::ProcessOutput::Discard,
-                                                  std::as_writable_bytes(std::span(response.value))});
+        const int status = secret_worker_status({invocation.python,
+                                                 arguments,
+                                                 {{}, context.cancelled},
+                                                 {},
+                                                 invocation.worker.parent_path(),
+                                                 std::chrono::milliseconds(secret_timeout_ms),
+                                                 {},
+                                                 platform::ProcessOutput::Discard,
+                                                 std::as_writable_bytes(std::span(response.value))});
         if (status != 0)
         {
             throw std::runtime_error(secret_unavailable);
@@ -236,7 +249,7 @@ inline std::unique_ptr<platform::NetworkLogon> logon_smb(const OperatorProfile &
     PrivateCredentialResponse response;
     private_credential(invocation, binding.provider, "--smb", response, context);
 
-    return platform::start_network_logon(response.value);
+    return dh::legacy::value_or_throw(platform::start_network_logon(response.value));
 }
 
 } // namespace dh::production

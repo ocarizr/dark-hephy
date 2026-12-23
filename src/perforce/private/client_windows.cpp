@@ -1,4 +1,5 @@
 #include "provider_detail.hpp"
+#include <result/throwing_boundary.hpp>
 
 namespace dh::source_control
 {
@@ -76,110 +77,6 @@ std::string_view field(const Row &row, std::string_view key)
 {
     const auto entry = row.find(key);
     return entry != row.end() ? std::string_view(entry->second) : std::string_view{};
-}
-
-std::string decode(std::string_view raw, bool description)
-{
-    if (!raw.starts_with('"'))
-    {
-        return std::string(raw);
-    }
-
-    raw.remove_prefix(1);
-    raw.remove_suffix(1);
-    std::string value;
-    for (size_t index = 0; index < raw.size(); ++index)
-    {
-        auto character = raw[index];
-        if (character == '\\')
-        {
-            if (++index == raw.size())
-            {
-                fail("Incomplete escaped Perforce evidence");
-            }
-
-            character = raw[index];
-            if (description && character == 'n')
-            {
-                character = '\n';
-            }
-            else if (description && character == 'r')
-            {
-                character = '\r';
-            }
-            else if (description && character == 't')
-            {
-                character = '\t';
-            }
-            else if (character != '\\' && character != '"' && character != '/')
-            {
-                fail("Unsupported escaped Perforce evidence");
-            }
-        }
-
-        value += character;
-    }
-
-    return value;
-}
-
-bool requested_field(std::span<const std::string_view> keys, std::string_view key)
-{
-    return std::ranges::find(keys, key) != keys.end() ||
-           (key.starts_with("View") && std::ranges::find(keys, "View0") != keys.end()) ||
-           (key.starts_with("LimitView") && std::ranges::find(keys, "LimitView0") != keys.end());
-}
-
-Rows parse_response(std::string_view text, std::span<const std::string_view> keys, bool allow_no_matches)
-{
-    Rows result;
-    while (!text.empty())
-    {
-        const auto end = text.find('\n');
-        if (end == text.npos)
-        {
-            fail("Incomplete Perforce command response");
-        }
-
-        auto parsed = json::json_fields(text.substr(0, end));
-        const auto *row_result = parsed.value_if();
-        if (!row_result)
-        {
-            fail("Malformed tagged Perforce read response");
-        }
-
-        const auto &row = *row_result;
-
-        text.remove_prefix(end + 1);
-        if (row.contains("severity"))
-        {
-            if (allow_no_matches && row.at("severity") == "2" && row.contains("generic") &&
-                row.at("generic") == perforce_empty)
-            {
-                continue;
-            }
-
-            fail("Perforce rejected the read or returned a warning");
-        }
-
-        Row selected;
-        for (const auto &[key, value] : row)
-        {
-            if (requested_field(keys, key))
-            {
-                selected.emplace(key, decode(value, key == "desc" || key == "Description"));
-            }
-        }
-
-        if (selected.empty())
-        {
-            fail("Perforce returned an unexpected read record");
-        }
-
-        result.push_back(std::move(selected));
-    }
-
-    return result;
 }
 
 fs::path external_file(const fs::path &root, std::string_view configured)
@@ -307,9 +204,10 @@ void Client::configure_process(std::string_view destination)
         external_file(root, setting(destination.empty() ? "P4TICKETS" : "DARKHEPHY_P4_PUBLISH_TICKETS"));
     if (!destination.empty() &&
         (_stricmp(name.c_str(), setting("P4CLIENT").c_str()) == 0 ||
-         _stricmp(user.c_str(), setting("P4USER").c_str()) == 0 || in_workspace(root) ||
+         _stricmp(user.c_str(), setting("P4USER").c_str()) == 0 ||
+         dh::legacy::value_or_throw(in_workspace(root)) ||
          artifacts::contains_physical_path(root, fs::canonical(from_utf8(setting(workspace_setting)))) ||
-         in_workspace(exe) || in_workspace(tickets) ||
+         dh::legacy::value_or_throw(in_workspace(exe)) || dh::legacy::value_or_throw(in_workspace(tickets)) ||
          fs::equivalent(tickets, from_utf8(setting("P4TICKETS")))))
     {
         fail("Perforce publication requires a separate identity, ticket and client outside the source "
@@ -366,7 +264,7 @@ void Client::validate_source(const Row &info, const Row &spec)
             spec, [](const auto &item) { return item.first.starts_with("View") && item.first != "View0"; }) ||
         spec.contains("AltRoots0") || spec.contains("StreamAtChange") ||
         (!field(spec, "Host").empty() &&
-         _stricmp(spec.at("Host").c_str(), info.at("clientHost").c_str()) != 0) ||
+         _stricmp(spec.at("Host").c_str(), std::string(field(info, "clientHost")).c_str()) != 0) ||
         !fs::equivalent(root, from_utf8(field(info, "clientRoot"))) ||
         !fs::equivalent(root, from_utf8(field(spec, "Root"))))
     {

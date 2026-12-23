@@ -7,14 +7,17 @@ Snapshot inspect_perforce_project(const std::filesystem::path &)
     return {.diagnostic = "Perforce source inspection requires a Windows worker"};
 }
 
-std::optional<EngineImport> inspect_perforce_engine(const std::filesystem::path &, GitRevisionView)
+Result<std::optional<EngineImport>> inspect_perforce_engine(const std::filesystem::path &, GitRevisionView)
 {
-    throw std::runtime_error("Perforce engine source inspection requires a Windows worker");
+    return Result<std::optional<EngineImport>>::failure(
+        {ErrorCode::Unavailable, "Perforce engine source inspection requires a Windows worker"});
 }
 
-EditorSource inspect_ugs_source(const std::filesystem::path &, const std::filesystem::path &, GitRevisionView)
+Result<EditorSource> inspect_ugs_source(const std::filesystem::path &, const std::filesystem::path &,
+                                        GitRevisionView)
 {
-    throw std::runtime_error("UGS editor bundles require a Windows Perforce worker");
+    return Result<EditorSource>::failure(
+        {ErrorCode::Unavailable, "UGS editor bundles require a Windows Perforce worker"});
 }
 
 UgsApplicationSource materialize_ugs_application(const std::filesystem::path &, GitRevisionView,

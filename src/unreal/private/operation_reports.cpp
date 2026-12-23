@@ -1,5 +1,6 @@
 #include "adapter_internals.hpp"
 #include <ostream>
+#include <result/throwing_boundary.hpp>
 #include <stdexcept>
 
 namespace dh::unreal_detail
@@ -39,7 +40,8 @@ void write_git_workspace(std::ostream &stream, const std::optional<source_contro
     if (workspace)
     {
         stream << ",\"project_source\":{\"provider\":\"git\",\"cleanliness\":"
-               << json_string(source_control::cleanliness_name(workspace->cleanliness));
+               << json_string(
+                      dh::legacy::value_or_throw(source_control::cleanliness_name(workspace->cleanliness)));
         if (workspace->revision)
         {
             stream << ",\"revision\":" << json_string(*workspace->revision);

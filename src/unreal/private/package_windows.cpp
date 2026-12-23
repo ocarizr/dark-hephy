@@ -265,7 +265,7 @@ artifacts::VerifiedProduct PackageProducts::verify(
     source_control::InspectProject inspect_project)
 {
     if (const auto &snapshot = options.project_snapshot;
-        snapshot && inspect_project({source}).perforce != snapshot)
+        snapshot && dh::legacy::value_or_throw(inspect_project({source})).perforce != snapshot)
     {
         throw std::runtime_error("Perforce project source changed during package verification");
     }

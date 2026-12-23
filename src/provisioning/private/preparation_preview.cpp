@@ -4,7 +4,8 @@
 #include <environment/dependency_inspection.hpp>
 #include <iterator>
 #include <platform_contracts/effects.hpp>
-#include <platform_contracts/legacy/paths.hpp>
+#include <platform_contracts/paths.hpp>
+#include <platform_contracts/publication_paths.hpp>
 #include <type_traits>
 
 namespace dh::provisioning
@@ -21,23 +22,42 @@ bool supported(const environment::RequirementId &id)
            id.name.find_first_not_of(name_characters) == std::string::npos;
 }
 
-Action resolve_staged(const environment::RequirementId &id, environment::Version version,
-                      const StagedDirectory &payload, const fs::path &relative, const fs::path &destination,
-                      const Cancellation &stop)
+Result<Action> resolve_staged(const environment::RequirementId &id, environment::Version version,
+                              const StagedDirectory &payload, const fs::path &relative,
+                              const fs::path &destination, const Cancellation &stop)
 {
     if (!payload.source_root.is_absolute())
     {
-        throw Error(Failure::Unavailable, "The staged dependency sourceRoot must be absolute");
+        return Result<Action>::failure(
+            {ErrorCode::Unavailable, "The staged dependency sourceRoot must be absolute"});
     }
 
-    auto source = detail::resolve_preparation_path(payload.source_root, relative);
+    auto resolved = detail::resolve_preparation_path(payload.source_root, relative);
+    if (auto *error = resolved.error_if())
+    {
+        return Result<Action>::failure(std::move(*error));
+    }
+
+    auto &source = *resolved.value_if();
     if (artifacts::contains_path(source, destination) || artifacts::contains_path(destination, source))
     {
-        throw Error(Failure::Unavailable, "The staged dependency and destination overlap");
+        return Result<Action>::failure(
+            {ErrorCode::Unavailable, "The staged dependency and destination overlap"});
     }
 
     auto identity = detail::staged_source_identity(source, stop);
-    const auto observed = observe_custom_installation(source, id.kind);
+    if (auto *error = identity.error_if())
+    {
+        return Result<Action>::failure(std::move(*error));
+    }
+
+    auto inspection = observe_custom_installation(source, id.kind);
+    if (auto *error = inspection.error_if())
+    {
+        return Result<Action>::failure(std::move(*error));
+    }
+
+    const auto &observed = *inspection.value_if();
     if (observed.state != environment::ObservationState::present || observed.version != version)
     {
         auto reason = "A matching staged dependency is unavailable. " + observed.detail;
@@ -46,10 +66,11 @@ Action resolve_staged(const environment::RequirementId &id, environment::Version
             reason += " (staged version " + environment::version_text(*observed.version) + ")";
         }
 
-        throw Error(Failure::Unavailable, std::move(reason));
+        return Result<Action>::failure({ErrorCode::Unavailable, std::move(reason)});
     }
 
-    return {id, version, std::move(source), destination, Provider::StagedDirectory, std::move(identity)};
+    return Result<Action>::success(Action{id, version, std::move(source), destination,
+                                          Provider::StagedDirectory, std::move(*identity.value_if())});
 }
 
 std::string machine_recipe_issue(const MachineInstallRecipe &recipe, const MachineInstallScope &expected,
@@ -82,23 +103,61 @@ std::string machine_recipe_issue(const MachineInstallRecipe &recipe, const Machi
 }
 } // namespace
 
-fs::path detail::resolve_preparation_path(const fs::path &root, const fs::path &relative)
+Result<fs::path> detail::resolve_preparation_path(const fs::path &root, const fs::path &relative)
 {
     if (!root.is_absolute() || root != root.lexically_normal())
     {
-        throw Error(Failure::Unavailable, "Use an existing absolute, normalized operator directory");
+        return Result<fs::path>::failure(
+            {ErrorCode::Unavailable, "Use an existing absolute, normalized operator directory"});
     }
 
-    const auto generic = relative.generic_u8string();
-    return artifacts::resolve_destination(root, root, std::string(generic.begin(), generic.end()));
+    auto generic = platform::generic_path_to_utf8(relative);
+    if (auto *error = generic.error_if())
+    {
+        return Result<fs::path>::failure(std::move(*error));
+    }
+
+    // CPP-11 Artifacts owns destination validation.
+    try
+    {
+        return Result<fs::path>::success(artifacts::resolve_destination(root, root, *generic.value_if()));
+    }
+    catch (const std::invalid_argument &error)
+    {
+        return Result<fs::path>::failure({ErrorCode::Unavailable, error.what()});
+    }
+    catch (const std::runtime_error &error)
+    {
+        return Result<fs::path>::failure({ErrorCode::Unavailable, error.what()});
+    }
 }
 
-fs::path detail::payload_file(const fs::path &file)
+Result<fs::path> detail::payload_file(const fs::path &file)
 {
-    artifacts::validate_path_component(path_utf8(file.filename()));
+    auto name = platform::path_to_utf8(file.filename());
+    if (auto *error = name.error_if())
+    {
+        return Result<fs::path>::failure(std::move(*error));
+    }
+
+    // CPP-11 Artifacts owns the component validator.
+    try
+    {
+        artifacts::validate_path_component(*name.value_if());
+    }
+    catch (const std::invalid_argument &error)
+    {
+        return Result<fs::path>::failure({ErrorCode::Unavailable, error.what()});
+    }
+
     const auto root = file.parent_path();
-    const auto parent = resolve_preparation_path(root, root);
-    return parent / file.filename();
+    auto parent = resolve_preparation_path(root, root);
+    if (!parent)
+    {
+        return parent;
+    }
+
+    return Result<fs::path>::success(*parent.value_if() / file.filename());
 }
 
 bool detail::exists(const fs::path &path)
@@ -106,37 +165,83 @@ bool detail::exists(const fs::path &path)
     return fs::exists(fs::symlink_status(path));
 }
 
-Action detail::resolve(const environment::RequirementId &id, environment::Version version,
-                       const fs::path &root, const Grants &grants, const Cancellation &stop)
+Result<Action> detail::resolve(const environment::RequirementId &id, environment::Version version,
+                               const fs::path &root, const Grants &grants, const Cancellation &stop)
 {
     if (!supported(id))
     {
-        throw Error(Failure::Unavailable, "No supported preparation for this requirement");
+        return Result<Action>::failure(
+            {ErrorCode::Unavailable, "No supported preparation for this requirement"});
     }
 
     const auto grant = grants.find(id);
     if (grant == grants.end() || grant->second.version != version)
     {
-        throw Error(Failure::Denied, "The operator profile does not authorize this preparation");
+        return Result<Action>::failure(
+            {ErrorCode::InvalidInput, "The operator profile does not authorize this preparation"});
     }
 
-    const auto relative = dependency_installation({}, id);
+    auto relative_path = dependency_installation({}, id);
+    if (auto *error = relative_path.error_if())
+    {
+        return Result<Action>::failure(std::move(*error));
+    }
+
+    const auto &relative = *relative_path.value_if();
     auto destination = detail::resolve_preparation_path(root, relative);
-    detail::require_local_ntfs(destination);
+    if (auto *error = destination.error_if())
+    {
+        return Result<Action>::failure(std::move(*error));
+    }
+
+    auto approved = detail::require_local_ntfs(*destination.value_if());
+    if (auto *error = approved.error_if())
+    {
+        return Result<Action>::failure(std::move(*error));
+    }
+
+    if (grant->second.payload.valueless_by_exception())
+    {
+        return Result<Action>::failure(
+            {ErrorCode::InvalidState, "The operator payload grant has no provider"});
+    }
 
     return std::visit(
-        [&](const auto &payload) -> Action {
+        [&](const auto &payload) -> Result<Action> {
             using Source = std::decay_t<decltype(payload)>;
             if constexpr (std::is_same_v<Source, StagedDirectory>)
             {
-                return resolve_staged(id, version, payload, relative, destination, stop);
+                return resolve_staged(id, version, payload, relative, *destination.value_if(), stop);
             }
             else
             {
-                return inspect_managed_payload(id, version, payload, root, destination, stop);
+                return inspect_managed_payload(id, version, payload, root, *destination.value_if(), stop);
             }
         },
         grant->second.payload);
+}
+
+Result<Action> detail::revalidate_action(const Action &action, const fs::path &root, const Grants &grants,
+                                         const Cancellation &stop, std::string_view changed)
+{
+    auto current = resolve(action.id, action.version, root, grants, stop);
+    if (!current)
+    {
+        return current;
+    }
+
+    if (current.value_if()->provider != action.provider)
+    {
+        return Result<Action>::failure(
+            {ErrorCode::InvalidInput, "The operator profile does not authorize the proposed provider"});
+    }
+
+    if (*current.value_if() != action)
+    {
+        return Result<Action>::failure({ErrorCode::DependencyFailure, std::string(changed)});
+    }
+
+    return current;
 }
 
 Preview preview(const environment::RequirementId &id, const environment::VersionConstraint &required,
@@ -148,24 +253,26 @@ Preview preview(const environment::RequirementId &id, const environment::Version
         return Unavailable{Failure::Unavailable, "No supported preparation for this requirement"};
     }
 
-    try
+    auto action = detail::resolve(id, *version, root, grants);
+    if (auto *error = action.error_if())
     {
-        auto action = detail::resolve(id, *version, root, grants);
-        if (detail::exists(action.destination))
-        {
-            return Unavailable{Failure::Conflict, "The dependency destination already exists"};
-        }
+        return Unavailable{preparation_failure(error->code), std::move(error->message)};
+    }
 
-        return action;
-    }
-    catch (const Error &error)
+    std::error_code status;
+    const auto destination = fs::symlink_status(action.value_if()->destination, status);
+    if (status && status != std::errc::no_such_file_or_directory)
     {
-        return Unavailable{error.failure, error.what()};
+        return Unavailable{Failure::Unavailable,
+                           "Cannot inspect dependency destination: " + status.message()};
     }
-    catch (const std::exception &error)
+
+    if (fs::exists(destination))
     {
-        return Unavailable{Failure::Unavailable, error.what()};
+        return Unavailable{Failure::Conflict, "The dependency destination already exists"};
     }
+
+    return std::move(*action.value_if());
 }
 
 MachineInstallPreview detail::select_machine_install(MachineComponent component,
@@ -233,20 +340,26 @@ MachineInstallPreview detail::select_machine_install(MachineComponent component,
     }
 
     const auto &[name, recipe] = *selected;
-    try
-    {
-        auto source = payload_file(recipe.payload.file);
-        detail::require_local_ntfs(source);
-        auto install = recipe;
-        install.payload.file = std::move(source);
-        return MachineInstallAction{name, std::move(install), required};
-    }
-    catch (const std::exception &error)
-    {
+    const auto unavailable_payload = [&](dh::Error &error) {
         return Unavailable{Failure::Unavailable, "Cannot verify the managed install payload for " + name +
                                                      ". Supply a readable absolute payload path. " +
-                                                     error.what()};
+                                                     std::move(error.message)};
+    };
+    auto source = payload_file(recipe.payload.file);
+    if (auto *error = source.error_if())
+    {
+        return unavailable_payload(*error);
     }
+
+    auto local = detail::require_local_ntfs(*source.value_if());
+    if (auto *error = local.error_if())
+    {
+        return unavailable_payload(*error);
+    }
+
+    auto install = recipe;
+    install.payload.file = std::move(*source.value_if());
+    return MachineInstallAction{name, std::move(install), required};
 }
 
 MachineInstallPreview preview_machine_install(MachineComponent component,

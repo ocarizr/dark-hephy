@@ -298,7 +298,7 @@ std::optional<MachineInstallResult> run_machine_install_phase(std::span<const Ma
     }
 }
 
-detail::MachineRecovery detail::decode_machine_recovery(std::span<const unsigned long> data)
+Result<detail::MachineRecovery> detail::decode_machine_recovery(std::span<const unsigned long> data)
 {
     using enum MachineRecoveryState;
     const bool legacy = data.size() == legacy_recovery_words && data.front() == legacy_recovery_schema;
@@ -306,8 +306,9 @@ detail::MachineRecovery detail::decode_machine_recovery(std::span<const unsigned
         data.size() == MachineRecoveryData{}.size() && data.front() == recovery_schema && data.back() != 0;
     if (!legacy && !current)
     {
-        throw Error(Failure::Integrity,
-                    "Managed installation recovery state is invalid. Quarantine and inspect the worker");
+        return Result<MachineRecovery>::failure(
+            {ErrorCode::DependencyFailure,
+             "Managed installation recovery state is invalid. Quarantine and inspect the worker"});
     }
 
     const auto state = static_cast<MachineRecoveryState>(data[1]);
@@ -320,10 +321,12 @@ detail::MachineRecovery detail::decode_machine_recovery(std::span<const unsigned
         (state == Restart ? !installer_restart_exit(data[6]) : data[6] != 0) || !components ||
         (components & ~supported_components) != 0)
     {
-        throw Error(Failure::Integrity,
-                    "Managed installation recovery state is invalid. Quarantine and inspect the worker");
+        return Result<MachineRecovery>::failure(
+            {ErrorCode::DependencyFailure,
+             "Managed installation recovery state is invalid. Quarantine and inspect the worker"});
     }
 
-    return {state, boot, data[6], components, legacy ? 0 : data.back()};
+    return Result<MachineRecovery>::success(
+        MachineRecovery{state, boot, data[6], components, legacy ? 0 : data.back()});
 }
 } // namespace dh::provisioning

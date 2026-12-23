@@ -39,12 +39,13 @@ TEST_CLASS(ManagedProvisioningTests)
         windows_sdk.id.name = "windows_sdk";
         windows_sdk.machine_component = prep::MachineComponent::WindowsSdk;
         facts.push_back(windows_sdk);
-        Assert::ExpectException<std::runtime_error>(
-            [&] { prep::prepare_machine_requirements(planned, actions, handoff, install); });
+        const auto mismatch = prep::prepare_machine_requirements(planned, actions, handoff, install);
+        Assert::IsTrue(mismatch.error_if() && mismatch.error_if()->code == dh::ErrorCode::DependencyFailure);
         Assert::IsTrue(launches == 0 && outcomes.empty());
 
         facts.pop_back();
-        Assert::IsFalse(prep::prepare_machine_requirements(planned, actions, handoff, install));
+        const auto incomplete = prep::prepare_machine_requirements(planned, actions, handoff, install);
+        Assert::IsTrue(incomplete.value_if() && !*incomplete.value_if());
         Assert::IsTrue(launches == 1 && probes == 2);
         Assert::IsTrue(outcomes == std::vector{RestartRequired});
     }

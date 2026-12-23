@@ -125,13 +125,17 @@
     <NativeSource Include="../src/unreal/private/ugs_tools_windows.cpp" Owner="unreal" Host="windows-x64" Reason="Invokes Unreal Windows UGS tools" />
     <NativeSource Include="../src/git/private/repository_metadata.cpp" Owner="git" />
     <NativeHeader Include="../src/git/private/repository_metadata.hpp" Owner="git" />
+    <NativeHeader Include="../src/git/private/workspace_inputs.hpp" Owner="git" />
     <NativeSource Include="../src/git/private/workspace.cpp" Owner="git" />
+    <NativeSource Include="../src/git/private/workspace_inputs.cpp" Owner="git" />
     <NativeHeader Include="../src/git/public/source.hpp" Owner="git" Public="true" />
     <NativeSource Include="../tests/git_test/private/workspace_test.cpp" Owner="git_test" />
+    <NativeSource Include="../src/perforce/private/tagged_response.cpp" Owner="perforce" />
     <NativeSource Include="../src/perforce/private/archive_publication.cpp" Owner="perforce" />
     <NativeSource Include="../src/perforce/private/archive_publication_windows.cpp" Owner="perforce" Host="windows-x64" Reason="Uses Windows source and publication effects" />
     <NativeSource Include="../src/perforce/private/client.cpp" Owner="perforce" />
     <NativeSource Include="../src/perforce/private/client_windows.cpp" Owner="perforce" Host="windows-x64" Reason="Uses Windows source and publication effects" />
+    <NativeHeader Include="../src/perforce/private/tagged_response.hpp" Owner="perforce" />
     <NativeHeader Include="../src/perforce/private/provider_detail.hpp" Owner="perforce" Host="windows-x64" Reason="Windows Perforce process and filesystem effects" />
     <NativeHeader Include="../src/perforce/private/command_binding.hpp" Owner="perforce" />
     <NativeSource Include="../src/perforce/private/provider_posix.cpp" Owner="perforce" Host="posix" Reason="Reports unsupported Perforce operations" />
@@ -327,8 +331,6 @@
     <NativeSource Include="../src/language/private/profile_preparation.cpp" Owner="language" />
     <NativeSource Include="../src/language/private/profile_secrets.cpp" Owner="language" />
     <NativeHeader Include="../src/language/private/profile_reader.hpp" Owner="language" />
-    <NativeSource Include="../src/language/private/source_path.cpp" Owner="language" />
-    <NativeHeader Include="../src/language/private/source_path.hpp" Owner="language" />
     <NativeSource Include="../src/language/private/resources.cpp" Owner="language" />
     <NativeSource Include="../src/language/private/scope.cpp" Owner="language" />
     <NativeSource Include="../src/language/private/types.cpp" Owner="language" />

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "command_binding.hpp"
+#include "tagged_response.hpp"
 #include <algorithm>
 #include <artifacts/contracts/file_readback.hpp>
 #include <artifacts/models/publication_options.hpp>
@@ -12,7 +13,7 @@
 #include <models/json_fields.hpp>
 #include <perforce/source.hpp>
 #include <platform_contracts/files.hpp>
-#include <platform_contracts/paths.hpp>
+#include <platform_contracts/legacy/paths.hpp>
 #include <platform_contracts/process.hpp>
 #include <ranges>
 #include <regex>
@@ -35,10 +36,7 @@ inline constexpr auto small_command_timeout_ms = 15000u;
 inline constexpr auto inventory_timeout_ms = 600000u;
 inline constexpr size_t small_output_limit = 1024 * 1024;
 inline constexpr size_t inventory_limit = 128 * small_output_limit;
-inline constexpr auto perforce_empty = "17";
 inline constexpr auto unused_config = ".darkhephy-unused-p4-config";
-using Row = std::map<std::string, std::string, std::less<>>;
-using Rows = std::vector<Row>;
 
 class EvidenceError : public std::runtime_error
 {
@@ -62,9 +60,6 @@ bool unambiguous_relative_path(std::string_view path);
 bool ssl_endpoint(std::string_view endpoint);
 std::int64_t number(std::string_view value);
 std::string_view field(const Row &row, std::string_view key);
-std::string decode(std::string_view raw, bool description);
-bool requested_field(std::span<const std::string_view> keys, std::string_view key);
-Rows parse_response(std::string_view text, std::span<const std::string_view> keys, bool allow_no_matches);
 fs::path external_file(const fs::path &root, std::string_view configured);
 bool opposite_update_path(std::string_view destination, std::string_view candidate);
 std::set<std::string, std::less<>> reviewed_publisher_paths(std::string_view destination);
@@ -159,17 +154,13 @@ class Client
         std::vector<std::string> args{"-p", port, "-u", user, "-c", name, "-ztag", "-Mj"};
         args.insert(args.end(), command.begin(), command.end());
         std::vector<std::byte> contents(capacity);
-        int exit_code = 1;
-        try
-        {
-            const auto timeout =
-                capacity == inventory_limit ? inventory_timeout_ms : small_command_timeout_ms;
-            auto invocation = request(args, timeout);
-            invocation.private_response = contents;
-            invocation.allow_empty_response = allow_empty;
-            exit_code = platform::run_process(invocation);
-        }
-        catch (const std::runtime_error &)
+        const auto timeout = capacity == inventory_limit ? inventory_timeout_ms : small_command_timeout_ms;
+        auto invocation = request(args, timeout);
+        invocation.private_response = contents;
+        invocation.allow_empty_response = allow_empty;
+        auto outcome = platform::run_process(invocation);
+        if (const auto *error = outcome.error_if();
+            error && error->code != ErrorCode::Unavailable && error->code != ErrorCode::IoFailure)
         {
             fail("Cannot launch the operator-selected Perforce client");
         }
@@ -177,32 +168,42 @@ class Client
         const auto end = std::ranges::find(contents, std::byte{});
         const std::string_view response(reinterpret_cast<const char *>(contents.data()),
                                         static_cast<size_t>(end - contents.begin()));
-        if (exit_code != 0 || invalid_utf8(response))
+        if (!outcome || *outcome.value_if() != 0 || invalid_utf8(response))
         {
             throw EvidenceError("Perforce " + command.front() +
                                 " read failed, timed out or exceeded its response limit");
         }
 
         auto result = parse_response(response, keys, allow_empty);
-        if (result.empty() && !allow_empty)
+        if (auto *error = result.error_if())
+        {
+            throw EvidenceError(std::move(error->message));
+        }
+
+        if (result.value_if()->empty() && !allow_empty)
         {
             fail("Perforce returned no evidence for the selected scope");
         }
 
-        return result;
+        return std::move(*result.value_if());
     }
 
-    void write(const std::vector<std::string> &command, unsigned timeout = small_command_timeout_ms,
-               const fs::path &input = {}) const
+    Result<void> write(const std::vector<std::string> &command, unsigned timeout = small_command_timeout_ms,
+                       const fs::path &input = {}) const
     {
         std::vector<std::string> args{"-p", port, "-u", user, "-c", name};
         args.insert(args.end(), command.begin(), command.end());
         auto invocation = request(args, timeout);
         invocation.private_input = input;
-        if (platform::run_process(invocation) != 0)
+        const auto outcome = platform::run_process(invocation);
+        if (!outcome || *outcome.value_if() != 0)
         {
-            throw EvidenceError("Perforce " + command.front() + " failed or its result is unknown");
+            return Result<void>::failure(
+                {ErrorCode::DependencyFailure,
+                 "Perforce " + command.front() + " failed or its result is unknown"});
         }
+
+        return Result<void>::success();
     }
 
     Row one(const std::vector<std::string> &command, std::initializer_list<std::string_view> keys) const

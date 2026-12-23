@@ -156,7 +156,13 @@ class MachineJournal
                         "Managed installation recovery state is invalid. Quarantine and inspect the worker");
         }
 
-        return detail::decode_machine_recovery(std::span(data).first(size / sizeof(data[0])));
+        auto decoded = detail::decode_machine_recovery(std::span(data).first(size / sizeof(data[0])));
+        if (auto *error = decoded.error_if())
+        {
+            throw Error(preparation_failure(error->code), std::move(error->message));
+        }
+
+        return std::move(*decoded.value_if());
     }
 
     void save(const detail::MachineRecovery &record)

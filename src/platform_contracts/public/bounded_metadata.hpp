@@ -1,18 +1,27 @@
 #pragma once
+
 #include <filesystem>
 #include <fstream>
-#include <stdexcept>
+#include <result/result.hpp>
 #include <string>
 
 namespace dh::platform
 {
-inline std::string read_metadata(const std::filesystem::path &path)
+inline Result<std::string> read_metadata(const std::filesystem::path &path)
 {
     constexpr auto max_metadata_size = 16u * 1024u * 1024u;
-    const auto size = std::filesystem::file_size(path);
+    std::error_code status;
+    const auto size = std::filesystem::file_size(path, status);
+    if (status)
+    {
+        return Result<std::string>::failure(
+            {ErrorCode::IoFailure, "Cannot read stable Unreal metadata: " + status.message()});
+    }
+
     if (size > max_metadata_size)
     {
-        throw std::runtime_error("Unreal metadata exceeds the read limit");
+        return Result<std::string>::failure(
+            {ErrorCode::InvalidInput, "Unreal metadata exceeds the read limit"});
     }
 
     std::ifstream input(path, std::ios::binary);
@@ -20,7 +29,14 @@ inline std::string read_metadata(const std::filesystem::path &path)
     if (!input.read(text.data(), static_cast<std::streamsize>(text.size())) ||
         input.peek() != std::char_traits<char>::eof() || input.bad())
     {
-        throw std::runtime_error("Cannot read stable Unreal metadata");
+        return Result<std::string>::failure({ErrorCode::IoFailure, "Cannot read stable Unreal metadata"});
+    }
+
+    input.clear();
+    input.close();
+    if (!input)
+    {
+        return Result<std::string>::failure({ErrorCode::IoFailure, "Cannot close Unreal metadata"});
     }
 
     if (text.starts_with("\xEF\xBB\xBF"))
@@ -28,6 +44,6 @@ inline std::string read_metadata(const std::filesystem::path &path)
         text.erase(0, 3);
     }
 
-    return text;
+    return Result<std::string>::success(std::move(text));
 }
 } // namespace dh::platform

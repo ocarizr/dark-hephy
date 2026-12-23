@@ -11,6 +11,27 @@ namespace dh::production
 namespace
 {
 constexpr auto engine_root_environment = "DARKHEPHY_ENGINE_ROOT";
+
+// CPP-11 Unreal and CPP-12 composition still expose throwing readiness callbacks.
+template <typename T, typename Work> dh::Result<T> inspect_unreal_dependency(Work work)
+{
+    try
+    {
+        return dh::Result<T>::success(work());
+    }
+    catch (const std::invalid_argument &error)
+    {
+        return dh::Result<T>::failure({ErrorCode::InvalidInput, error.what()});
+    }
+    catch (const std::logic_error &error)
+    {
+        return dh::Result<T>::failure({ErrorCode::InvalidState, error.what()});
+    }
+    catch (const std::runtime_error &error)
+    {
+        return dh::Result<T>::failure({ErrorCode::DependencyFailure, error.what()});
+    }
+}
 } // namespace
 
 fs::path engine_root(const WorkflowOptions &o)
@@ -20,7 +41,7 @@ fs::path engine_root(const WorkflowOptions &o)
         return o.engine;
     }
 
-    if (const auto path = platform::environment_value(engine_root_environment))
+    if (const auto path = dh::legacy::value_or_throw(platform::environment_value(engine_root_environment)))
     {
         return dh::from_utf8(*path);
     }
@@ -203,14 +224,16 @@ EnvironmentInspection inspect_workflow_environment(const WorkflowOptions &o, con
     if (!source_setup && !selected.capabilities.empty())
     {
         resolve_engine = [&](std::span<const environment::Recipe> catalog) {
-            engine = require_engine_root(o);
-            auto resolved =
-                resolve_selected_recipe(engine, selected, catalog, source_engine, checkout_actions);
-            dotnet_scope = resolved.dotnet_scope;
-            return environment::EngineRecipe{std::move(resolved.requirements),
-                                             resolved.distribution == UnrealDistribution::Source
-                                                 ? std::optional(resolved.recipe_version)
-                                                 : std::nullopt};
+            return inspect_unreal_dependency<environment::EngineRecipe>([&] {
+                engine = require_engine_root(o);
+                auto resolved =
+                    resolve_selected_recipe(engine, selected, catalog, source_engine, checkout_actions);
+                dotnet_scope = resolved.dotnet_scope;
+                return environment::EngineRecipe{std::move(resolved.requirements),
+                                                 resolved.distribution == UnrealDistribution::Source
+                                                     ? std::optional(resolved.recipe_version)
+                                                     : std::nullopt};
+            });
         };
     }
 
@@ -224,8 +247,8 @@ EnvironmentInspection inspect_workflow_environment(const WorkflowOptions &o, con
     const auto source_probe_scope = o.managed_setup_only && provisioning::has_machine_install_authority()
                                         ? UnrealSourceProbeScope::MachineHandoff
                                         : UnrealSourceProbeScope::Worker;
-    const auto observe = [&](const environment::RequirementId &id,
-                             const environment::VersionConstraint &versions)
+    const auto observe_unreal = [&](const environment::RequirementId &id,
+                                    const environment::VersionConstraint &versions)
         -> std::optional<environment::EngineRequirementObservation> {
         if (!source_engine)
         {
@@ -244,9 +267,14 @@ EnvironmentInspection inspect_workflow_environment(const WorkflowOptions &o, con
             observe_unreal_source_requirement(*source_engine, id, versions, source_probe_scope),
             component ? DependencyScope::Machine : DependencyScope::Checkout, component};
     };
-    auto evidence =
-        environment::inspect_readiness(application::workflow_environment_recipes(file), selected.recipe,
-                                       worker_dependency_root(), preview, resolve_engine, observe);
+    const auto observe = [&](const environment::RequirementId &id,
+                             const environment::VersionConstraint &versions) {
+        return inspect_unreal_dependency<std::optional<environment::EngineRequirementObservation>>(
+            [&] { return observe_unreal(id, versions); });
+    };
+    auto evidence = dh::legacy::value_or_throw(environment::inspect_readiness(
+        application::workflow_environment_recipes(file), selected.recipe,
+        dh::legacy::value_or_throw(worker_dependency_root()), preview, resolve_engine, observe));
     return {
         std::move(evidence.requirements), std::move(evidence.unresolved_recipe), {}, evidence.recipe_version};
 }

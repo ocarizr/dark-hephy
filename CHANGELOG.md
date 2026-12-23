@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.30
+
+### Changed
+
+- Adopt checked native results for platform I/O, process supervision, environment readiness and Git evidence. Preparation and Perforce propagate typed results through selected validation and observation paths.
+
 ## 0.6.29
 
 ### Changed
