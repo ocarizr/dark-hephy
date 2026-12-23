@@ -1,0 +1,264 @@
+"""Compile and run the native C++ mode controls against built production archives."""
+
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+
+from native_inventory import ROOT
+
+MODE_HEADER = ROOT / "build" / "native_compile_mode.hpp"
+WINDOWS = "windows-x64"
+HOST_CHECKS = {
+    WINDOWS: "defined(_MSC_VER) && defined(_M_X64) && !defined(__clang__)",
+    "linux": "defined(__clang__) && defined(__linux__) && defined(__x86_64__)",
+    "macos": "defined(__apple_build_version__) && defined(__aarch64__)",
+}
+NEGATIVE = {
+    "cast": "return dynamic_cast<const Derived *>(&value) != nullptr;",
+    "type": "return typeid(value) == typeid(Derived);",
+}
+NEGATIVE_SOURCE = """\
+#include <typeinfo>
+struct Base { virtual ~Base() = default; };
+struct Derived : Base {};
+bool depends_on_rtti(const Base &value)
+{
+    @EXPRESSION@
+}
+"""
+POSITIVE_SOURCE = """\
+#include <artifacts/models/products.hpp>
+#include <execution/step_execution.hpp>
+#include <memory>
+#include <stdexcept>
+#include <string_view>
+#include <workflow/planning.hpp>
+
+using namespace dh;
+
+class OperationPorts final : public engine::LowerPort, public engine::CollectPort
+{
+public:
+    explicit OperationPorts(int &destroyed) : destroyed(destroyed) {}
+    ~OperationPorts() override { ++destroyed; }
+
+    engine::LoweredOperation lower(const engine::LowerRequest &) const override
+    {
+        return {engine::Status::Ready, {engine::Action::PackageSelected}, {}, {},
+                engine::EvidenceKind::StrictPackage};
+    }
+
+    engine::Collection collect(engine::EvidenceKind kind,
+                               const engine::CompletedOperation &completed) const override
+    {
+        return engine::collect_evidence(kind, completed);
+    }
+
+private:
+    int &destroyed;
+};
+
+struct Unwind
+{
+    int &count;
+    ~Unwind() { ++count; }
+};
+
+bool dispatch(const ResolvedPlan &plan)
+{
+    int destroyed = 0;
+    std::unique_ptr<engine::CollectPort> collect = std::make_unique<OperationPorts>(destroyed);
+    // Keep both base pointers to the same object, including the adjusted collect pointer.
+    auto ports = std::make_unique<OperationPorts>(destroyed);
+    const engine::CollectPort &collector = *ports;
+    std::unique_ptr<engine::LowerPort> lower = std::move(ports);
+    const auto result = execution::execute(plan, {.engine = [&](execution::Step &step) {
+        step.run_engine({}, {}, "run", *lower, collector, [](const auto &, const auto &work) {
+            if (std::get<engine::Action>(work) != engine::Action::PackageSelected)
+            {
+                throw std::logic_error("unexpected work");
+            }
+
+            return engine::CompletedOperation{0, engine::PackageEvidence{"run/package", true}};
+        });
+        return 0;
+    }});
+    lower.reset();
+    collect.reset();
+    if (result.status != execution::Status::Succeeded || result.steps.size() != 1 || destroyed != 2)
+    {
+        return false;
+    }
+
+    const auto &record = result.steps.front().engine;
+    return record && std::get<engine::PackageEvidence>(record->evidence).inventory_verified;
+}
+
+bool unwind(const ResolvedPlan &plan)
+{
+    int destroyed = 0;
+    const auto failed = execution::execute(plan, {.engine = [&](execution::Step &) -> int {
+        const Unwind local{destroyed};
+        throw std::invalid_argument("authorization changed");
+    }});
+    if (failed.status != execution::Status::Failed || destroyed != 1 || !failed.failure)
+    {
+        return false;
+    }
+
+    try
+    {
+        std::rethrow_exception(failed.failure);
+    }
+    catch (const std::invalid_argument &error)
+    {
+        return std::string_view(error.what()) == "authorization changed";
+    }
+
+    return false;
+}
+
+bool typed_editor_source(const SourceSnapshot &project)
+{
+    const EditorSourceEvidence full{42, 17, "//fixture/main", project, {"engine", 11, "import"}, "inputs"};
+    const auto stamp = editor_source_stamp(full);
+    const auto summary = EditorSourceStamp::from_summary(42, 17);
+    const ResolvedEditorBundle bundle{"editor", 1, {}, stamp};
+    return stamp != summary && !summary.full_source() && bundle.full_source() &&
+           *bundle.full_source() == full && stamp.code_change() == 17;
+}
+
+int main()
+{
+    constexpr Capability capabilities[]{Capability::Packaging};
+    const EngineAdapter adapters[]{{"fixture", capabilities}};
+    const Definition definition{{"fixture", "Game.uproject"}, {{"qa", {{{Operation::Package}}}}}};
+    const SourceSnapshot snapshot{SourceSnapshotState::Verified, 42, 17, "source"};
+    const auto selected = plan(definition, "qa", adapters, HostTarget::Windows);
+    auto typed = definition;
+    typed.edition = DefinitionEdition::Format2;
+    const PlanningOptions options{.inspect_package_naming = [&](const auto &, auto) {
+        return PackageNamingEvidence{.project_snapshot = snapshot};
+    }};
+    const auto with_snapshot = plan(typed, "qa", adapters, HostTarget::Windows, options);
+    if (with_snapshot.steps().front().package.project_snapshot != snapshot || !typed_editor_source(snapshot))
+    {
+        return 1;
+    }
+
+    return dispatch(selected) && unwind(selected) ? 0 : 2;
+}
+"""
+
+
+def windows_compile_options(configuration, sanitize):
+    crt = "/MTd" if configuration == "Debug" else "/MT"
+    asan = ["/fsanitize=address", "/Z7"] if sanitize else []
+    return [
+        "/nologo",
+        "/std:c++20",
+        "/permissive-",
+        "/Zc:__cplusplus",
+        "/Zc:preprocessor",
+        "/W4",
+        "/WX",
+        "/D_MSVC_STL_HARDENING=1",
+        crt,
+        *asan,
+    ]
+
+
+def windows_mode_options():
+    return ["/GR-", "/EHsc", f"/FI{MODE_HEADER}"]
+
+
+def run_probe(command, directory, *, diagnostic=None, env=None):
+    result = subprocess.run(
+        command,
+        cwd=directory,
+        env=env,
+        capture_output=True,
+        text=True,
+        errors="replace",
+    )
+    output = result.stdout + result.stderr
+    if diagnostic is None and result.returncode == 0:
+        return
+
+    if diagnostic and result.returncode and diagnostic in output:
+        return
+
+    expected = f"diagnostic {diagnostic!r}" if diagnostic else "success"
+    raise ValueError(
+        f"{command}: expected {expected}, got {result.returncode}\n{output}"
+    )
+
+
+def verify_negative_probes(compiler, options, mode, directory, host):
+    windows = host == WINDOWS
+    syntax = "/Zs" if windows else "-fsyntax-only"
+    enabled = ["/GR", "/EHsc"] if windows else ["-frtti", "-fexceptions"]
+    unit = directory / "control.cpp"
+    for name, expression in NEGATIVE.items():
+        unit.write_text(
+            NEGATIVE_SOURCE.replace("@EXPRESSION@", expression), encoding="utf-8"
+        )
+        run_probe([compiler, *options, *enabled, syntax, unit], directory)
+        run_probe(
+            [compiler, *options, *mode, syntax, unit],
+            directory,
+            diagnostic="C4541" if windows else "requires -frtti",
+        )
+
+    unit.write_text("int main() { return 0; }\n", encoding="utf-8")
+    no_rtti, exceptions, *guard = mode
+    invalid = [
+        (exceptions, *guard),
+        (*mode, enabled[0]),
+        (no_rtti, *guard, "/EHs-c-" if windows else "-fno-exceptions"),
+    ]
+    for flags in invalid:
+        run_probe(
+            [compiler, *options, *flags, syntax, unit],
+            directory,
+            diagnostic="Dark Hephy native mode requires",
+        )
+
+    if windows:
+        run_probe(
+            [compiler, *options, *mode, syntax, unit],
+            directory,
+            env={**os.environ, "_CL_": "/GR"},
+            diagnostic="Dark Hephy native mode requires RTTI",
+        )
+
+
+def verify_compile_probes(compiler, options, mode, host, views, archives, link_options):
+    with TemporaryDirectory(prefix="darkhephy-mode-") as temporary:
+        directory = Path(temporary)
+        verify_negative_probes(compiler, options, mode, directory, host)
+        unit = directory / "behavior.cpp"
+        unit.write_text(
+            f"#if !({HOST_CHECKS[host]})\n#error Unexpected native host compiler\n#endif\n"
+            + POSITIVE_SOURCE,
+            encoding="utf-8",
+        )
+        windows = host == WINDOWS
+        binary = directory / ("behavior.exe" if windows else "behavior")
+        includes = [f"/I{view}" if windows else f"-I{view}" for view in views]
+        output = [f"/Fe{binary}"] if windows else ["-o", binary]
+        run_probe(
+            [
+                compiler,
+                *options,
+                *mode,
+                *includes,
+                unit,
+                *archives,
+                *link_options,
+                *output,
+            ],
+            directory,
+        )
+        run_probe([binary], directory)

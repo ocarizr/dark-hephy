@@ -164,7 +164,7 @@
     <NativeTarget Include="models" Kind="$(NativeKind_models)" Guid="$(NativeGuid_models)" />
     <NativeTarget Include="platform_contracts" Kind="$(NativeKind_platform_contracts)" Guid="$(NativeGuid_platform_contracts)" />
     <NativeTarget Include="provisioning" Kind="$(NativeKind_provisioning)" Guid="$(NativeGuid_provisioning)" />
-    <NativeTarget Include="provisioning_fixture" Kind="$(NativeKind_provisioning_fixture)" Guid="$(NativeGuid_provisioning_fixture)" Host="windows-x64" Reason="MSTest or its Windows provisioning executable fixture" />
+    <NativeTarget Include="provisioning_fixture" Kind="$(NativeKind_provisioning_fixture)" Guid="$(NativeGuid_provisioning_fixture)" Host="windows-x64" StandaloneProcess="true" Reason="Independent installer process with no product archives" />
     <NativeTarget Include="provisioning_test" Kind="$(NativeKind_provisioning_test)" Guid="$(NativeGuid_provisioning_test)" Host="windows-x64" Reason="MSTest or its Windows provisioning executable fixture" />
     <NativeTarget Include="provisioning_worker_fixture" Kind="$(NativeKind_provisioning_worker_fixture)" Guid="$(NativeGuid_provisioning_worker_fixture)" Host="windows-x64" Reason="MSTest or its Windows provisioning executable fixture" />
     <NativeTarget Include="engine_contracts" Kind="$(NativeKind_engine_contracts)" Guid="$(NativeGuid_engine_contracts)" />

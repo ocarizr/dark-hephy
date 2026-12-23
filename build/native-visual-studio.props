@@ -11,6 +11,13 @@
       <AdditionalIncludeDirectories Condition="'@(NativeWhiteBoxDirectory)' != ''">@(NativeWhiteBoxDirectory->'$(NativeCheckout)/%(Identity)');%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <ObjectFileName>$(IntDir)%(ObjectStem).obj</ObjectFileName>
     </ClCompile>
+    <!-- In-process tests and fixtures share C++ definitions with the production archives. -->
+    <WindowsModeSource Include="@(ClCompile)" />
+    <WindowsModeSource Remove="@(NativeStandaloneTarget)" MatchOnMetadata="Owner" />
+    <ClCompile Update="@(WindowsModeSource)">
+      <RuntimeTypeInfo>false</RuntimeTypeInfo>
+      <ForcedIncludeFiles>$(NativeModeHeader);%(ForcedIncludeFiles)</ForcedIncludeFiles>
+    </ClCompile>
     <ClInclude Include="@(NativeHeader->WithMetadataValue('Owner', '$(MSBuildProjectName)'))" />
     <ProjectReference Include="@(NativeEdge->WithMetadataValue('Owner', '$(MSBuildProjectName)'))" />
   </ItemGroup>

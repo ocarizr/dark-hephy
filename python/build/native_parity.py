@@ -5,11 +5,24 @@ from collections import Counter
 import json
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from xml.etree import ElementTree
 
+from command_evidence import (
+    check_mode,
+    unix_commands,
+    verify_unix_commands,
+    verify_unix_compile_commands,
+    verify_windows_commands,
+)
+from compile_probe import (
+    verify_compile_probes,
+    windows_compile_options,
+    windows_mode_options,
+)
 from native_inventory import (
     HOSTS,
     INCLUDE_EDGES,
@@ -148,7 +161,7 @@ def windows_project(items: dict, owner: str, kind: str, projection: Projection):
         projection["edge"].append((owner, item["Identity"].replace("\\", "/"), link))
 
 
-def windows_projection(msbuild, configuration):
+def windows_projection(msbuild, configuration, overrides=()):
     projection: Projection = {key: [] for key in ("target", "source", "header", "edge")}
     outputs = {}
     projects = solution_projects(configuration)
@@ -159,6 +172,7 @@ def windows_projection(msbuild, configuration):
             path,
             configuration,
             "-p:Platform=x64",
+            *overrides,
             "-getProperty:ConfigurationType,TargetPath,ProjectGuid,PlatformToolset,NativeIncludeDirectory",
             "-getItem:ClCompile,ClInclude,ProjectReference,Natvis",
         )
@@ -187,12 +201,13 @@ def windows_projection(msbuild, configuration):
     return projection, outputs
 
 
-def unix_projection(msbuild, configuration, host):
+def unix_projection(msbuild, configuration, host, properties=()):
     data = query(
         msbuild,
         "build/native.proj",
         configuration,
         "-t:Plan",
+        *properties,
         "-getProperty:OutputDir,ArchiveDir,Host",
         "-getItem:BuildTarget,BuildSource,BuildHeader,BuildEdge,Archive,LinkArchive",
     )
@@ -228,10 +243,10 @@ def unix_projection(msbuild, configuration, host):
     if errors:
         raise ValueError("\n".join(errors))
 
-    outputs = {
-        name: Path(properties["ArchiveDir"]) / f"lib{name}.a" for name in archives
-    }
-    outputs["darkhephy"] = Path(properties["OutputDir"]) / "darkhephy"
+    outputs = {name: Path(properties["ArchiveDir"]) / f"lib{name}.a" for name in linked}
+    for name in ("darkhephy", "platform_fixture"):
+        outputs[name] = Path(properties["OutputDir"]) / name
+
     return projection, outputs
 
 
@@ -300,7 +315,7 @@ def include_views(msbuild, configuration, *, public_only):
     }
 
 
-def verify_headers(headers, host, compiler, views):
+def verify_headers(headers, host, compiler, views, options, mode):
     with TemporaryDirectory(prefix="darkhephy-headers-") as directory:
         unit = Path(directory) / "header.cpp"
         for owner, header, public in sorted(headers):
@@ -310,32 +325,83 @@ def verify_headers(headers, host, compiler, views):
             key = public_key(header)
             view = views[owner]
             unit.write_text(f"#include <{key}>\n", encoding="utf-8")
-            if host == WINDOWS:
-                run(
-                    "cl.exe",
-                    "/nologo",
-                    "/std:c++20",
-                    "/permissive-",
-                    "/EHsc",
-                    "/Zc:__cplusplus",
-                    "/Zc:preprocessor",
-                    "/W4",
-                    "/WX",
-                    "/Zs",
-                    f"/I{view}",
-                    str(unit),
-                )
-            else:
-                run(
-                    compiler,
-                    "-std=c++20",
-                    "-Wall",
-                    "-Wextra",
-                    "-Werror",
-                    "-fsyntax-only",
-                    f"-I{view}",
-                    str(unit),
-                )
+            syntax = (
+                ["/Zs", f"/I{view}"]
+                if host == WINDOWS
+                else ["-fsyntax-only", f"-I{view}"]
+            )
+            run(compiler, *options, *mode, *syntax, str(unit))
+
+
+def unix_options(msbuild, configuration, properties):
+    data = query(
+        msbuild,
+        "build/native.proj",
+        configuration,
+        *properties,
+        "-t:Plan",
+        "-getProperty:CompileOptions,LinkOptions",
+        "-getItem:BuildSource",
+    )
+    compile_options = shlex.split(data["Properties"]["CompileOptions"])
+    link_options = shlex.split(data["Properties"]["LinkOptions"])
+    modes = {
+        source["ModeOptions"]
+        for source in data["Items"]["BuildSource"]
+        if source["Identity"].startswith("../src/")
+    }
+    (mode,) = modes
+    mode_options = shlex.split(mode)
+    check_mode(
+        [*compile_options, *mode_options],
+        "evaluated Unix production mode",
+        windows=False,
+    )
+    return compile_options, mode_options, link_options
+
+
+def verify_modes(args, msbuild, host, observed, outputs, properties, views):
+    if host == WINDOWS:
+        compiler = "cl.exe"
+        options = windows_compile_options(args.configuration, args.sanitize)
+        mode = windows_mode_options()
+        link_options = []
+        verify_windows_commands(
+            observed,
+            outputs,
+            args.configuration,
+            sanitize=args.sanitize,
+            analysis=args.msvc_analysis,
+        )
+    else:
+        compiler = args.compiler
+        options, mode, link_options = unix_options(
+            msbuild, args.configuration, properties
+        )
+        if args.build_log:
+            verify_unix_commands(
+                args.build_log, compiler, observed, sanitize=args.sanitize
+            )
+
+        if args.analysis_log:
+            verify_unix_compile_commands(
+                unix_commands(args.analysis_log, args.analyzer),
+                observed,
+                sanitize=False,
+                analysis=True,
+            )
+
+    verify_headers(observed["header"], host, compiler, views, options, mode)
+    archives = [path for path in outputs.values() if path.suffix in {".a", ".lib"}]
+    verify_compile_probes(
+        compiler,
+        options,
+        mode,
+        host,
+        [views["execution"], views["workflow"]],
+        archives,
+        link_options,
+    )
 
 
 def layout_issue(item: Declaration, test_support: set[str]) -> str | None:
@@ -396,6 +462,18 @@ def main():
         "--compiler", default="clang++", help="Unix compiler used for public headers"
     )
     parser.add_argument("--report", type=Path)
+    parser.add_argument(
+        "--output-directory", type=Path, help="Override the build output directory"
+    )
+    parser.add_argument("--sanitize", action="store_true")
+    parser.add_argument("--msvc-analysis", action="store_true")
+    parser.add_argument(
+        "--build-log", type=Path, help="Unix MSBuild normal-verbosity file log"
+    )
+    parser.add_argument(
+        "--analysis-log", type=Path, help="Unix Analyze normal-verbosity file log"
+    )
+    parser.add_argument("--analyzer", default="clang-tidy")
     args = parser.parse_args()
     try:
         host = HOST_BY_PLATFORM[sys.platform]
@@ -404,10 +482,26 @@ def main():
         expected = project(declarations, host)
         if host == WINDOWS:
             msbuild = [args.msbuild or "msbuild"]
-            observed, outputs = windows_projection(msbuild, args.configuration)
+            properties = [f"-p:EnableASAN={str(args.sanitize).lower()}"]
+            if args.output_directory:
+                properties.append(
+                    f"-p:OutDir={args.output_directory.resolve().as_posix()}/"
+                )
+
+            observed, outputs = windows_projection(
+                msbuild, args.configuration, properties
+            )
         else:
             msbuild = ["dotnet", "msbuild"]
-            observed, outputs = unix_projection(msbuild, args.configuration, host)
+            properties = [f"-p:Sanitize={str(args.sanitize).lower()}"]
+            if args.output_directory:
+                properties.append(
+                    f"-p:OutputDir={args.output_directory.resolve().as_posix()}"
+                )
+
+            observed, outputs = unix_projection(
+                msbuild, args.configuration, host, properties
+            )
 
         errors.extend(check_projection(host, expected, observed))
         archives, output_errors = verify_outputs(expected, outputs, host)
@@ -416,7 +510,7 @@ def main():
             raise ValueError("\n".join(errors))
 
         views = include_views(msbuild, args.configuration, public_only=True)
-        verify_headers(observed["header"], host, args.compiler, views)
+        verify_modes(args, msbuild, host, observed, outputs, properties, views)
         if args.report:
             args.report.write_text(
                 json.dumps(
@@ -427,6 +521,14 @@ def main():
                             key: sorted(rows) for key, rows in observed.items()
                         },
                         "archives": archives,
+                        "compile_mode": {
+                            "runtime_type_information": False,
+                            "exceptions": True,
+                            "sanitizer": args.sanitize,
+                            "command_evidence": host == WINDOWS or bool(args.build_log),
+                            "analysis_evidence": args.msvc_analysis
+                            or bool(args.analysis_log),
+                        },
                     },
                     indent=2,
                 )

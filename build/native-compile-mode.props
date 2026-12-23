@@ -1,0 +1,11 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <NativeModeHeader>$(MSBuildThisFileDirectory)native_compile_mode.hpp</NativeModeHeader>
+    <NativeClangModeOptions>-fno-rtti -fexceptions</NativeClangModeOptions>
+  </PropertyGroup>
+  <ItemGroup>
+    <NativeStandaloneTarget Include="@(NativeTarget->WithMetadataValue('StandaloneProcess', 'true'))">
+      <Owner>%(Identity)</Owner>
+    </NativeStandaloneTarget>
+  </ItemGroup>
+</Project>

@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.27
+
+### Changed
+
+- Disable runtime type information in native production builds on Windows, Linux and macOS while retaining C++ exception handling.
+
 ## 0.6.26
 
 ### Changed
