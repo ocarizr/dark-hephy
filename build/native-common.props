@@ -20,6 +20,7 @@
     <IntDir>$(OutDir)obj\$(MSBuildProjectName)\</IntDir>
   </PropertyGroup>
   <Import Project="native-include-settings.props" />
+  <Import Project="native-compile-mode.props" />
   <PropertyGroup>
     <NativeIncludeEntry>$(MSBuildProjectName)</NativeIncludeEntry>
     <NativeIncludeDirectory>$(NativeViewStore)/$(MSBuildProjectName)/$(NativeViewKey)</NativeIncludeDirectory>
@@ -33,6 +34,7 @@
     <ClCompile>
       <AdditionalIncludeDirectories>$(NativeIncludeDirectory);$(NativePrivateDirectory);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp20</LanguageStandard>
+      <ExceptionHandling>Sync</ExceptionHandling>
       <WarningLevel>Level4</WarningLevel>
       <TreatWarningAsError>true</TreatWarningAsError>
       <PreprocessorDefinitions>_MSVC_STL_HARDENING=1;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>

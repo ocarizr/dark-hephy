@@ -90,6 +90,11 @@ $env:DARKHEPHY_BINARY = "out/windows-x64/Release/darkhephy.exe"
 python -m pytest python
 ```
 
+Production and its in-process consumers compile with C++ exceptions enabled. Windows and Linux disable
+RTTI. macOS retains RTTI for system C++ exceptions and runs a syntax-only check with RTTI disabled.
+Native parity verifies the evaluated compile mode, actual build inputs and standalone public headers.
+Use the [CPP-07 verification commands](cpp-07-production-rtti.md#reproduce) to retain compiler and linker evidence.
+
 The shared MSVC settings enable level-four warnings as errors, standards-conforming preprocessing, the standard C++ version macro and STL hardening across all libraries. Use the x64 native tools environment and add `/p:EnableASAN=true` to a separate Release build to run MSVC AddressSanitizer. The native Unix driver accepts `-p:Sanitize=true`. Visual Studio loads the shared Natvis definitions for pipeline definitions, tool paths, command options and parser position.
 
 See [qualification reporting](milestone-7-eng05-qualification.md) for opt-in controls and TRX outcomes.

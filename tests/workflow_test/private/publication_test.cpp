@@ -234,12 +234,14 @@ pipeline qa { package { name = "build-${changelist}" } }
 )");
         constexpr dh::Capability capabilities[]{dh::Capability::Packaging};
         const dh::EngineAdapter descriptor{"studio", capabilities};
-        const dh::PlanningOptions observations{.inspect = [](const auto &) {
-            Assert::Fail(L"Readiness inspection ran before package name validation");
+        bool inspected = false;
+        const dh::PlanningOptions observations{.inspect = [&](const auto &) {
+            inspected = true;
             return dh::EnvironmentInspection{};
         }};
         Assert::ExpectException<std::invalid_argument>(
             [&] { dh::plan(file, "qa", std::span(&descriptor, 1), dh::HostTarget::Windows, observations); });
+        Assert::IsFalse(inspected, L"Readiness inspection ran before package name validation");
     }
 
     TEST_METHOD(PackageNamesUseEachProductAndPublicParameter)

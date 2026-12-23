@@ -80,12 +80,24 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: msbuild DarkHephy.sln /m /p:Configuration=Release /p:Platform=x64 /p:RunCodeAnalysis=true
+      - name: Check macOS sources without RTTI
+        if: runner.os == 'macOS'
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '14.0'
+        shell: bash
+        run: dotnet msbuild build/native.proj -t:CheckRttiFree -p:Configuration=Release
       - name: Build native libraries and executables
         if: runner.os != 'Windows'
         env:
           MACOSX_DEPLOYMENT_TARGET: '14.0'
         shell: bash
-        run: dotnet msbuild build/native.proj -p:Configuration=Release
+        run: |
+          mkdir -p out
+          dotnet msbuild build/native.proj -p:Configuration=Release '-flp:logfile=out/native-release.log;verbosity=normal'
+          dotnet msbuild build/native.proj -p:Configuration=Debug '-flp:logfile=out/native-debug.log;verbosity=normal'
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            dotnet msbuild build/native.proj -p:Configuration=Debug -p:Sanitize=true "-p:OutputDir=$PWD/out/macos/asan" '-flp:logfile=out/native-asan.log;verbosity=normal'
+          fi
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -135,7 +147,46 @@ jobs:
             Enter-VsDevShell -VsInstallPath $install -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
           }
 
-          python python/build/native_parity.py --report out/native-parity.json
+          if ($IsWindows) {
+            python python/build/native_parity.py --msvc-analysis --report out/native-parity.json
+            if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+            }
+
+            msbuild DarkHephy.sln /m /p:Configuration=Debug /p:Platform=x64
+            if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+            }
+
+            python python/build/native_parity.py --configuration Debug
+            if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+            }
+
+            $asan = "$(Get-Location)/out/windows-x64/asan"
+            msbuild DarkHephy.sln /m /p:Configuration=Release /p:Platform=x64 /p:EnableASAN=true "/p:OutDir=$asan/"
+            if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+            }
+
+            python python/build/native_parity.py --sanitize --output-directory $asan
+          } else {
+            python python/build/native_parity.py --build-log out/native-release.log --report out/native-parity.json
+            if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+            }
+
+            python python/build/native_parity.py --configuration Debug --build-log out/native-debug.log
+            if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+            }
+
+            if ($IsMacOS) {
+              python python/build/native_parity.py --configuration Debug --sanitize --output-directory out/macos/asan --build-log out/native-asan.log
+            }
+          }
+
+          exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         with:
           name: native-parity-${{ matrix.host }}
@@ -193,8 +244,10 @@ jobs:
       - name: Formatting and static analysis
         run: |
           python -m python.formatting.check_format
-          dotnet msbuild build/native.proj -t:Analyze -p:Analyzer=clang-tidy-18
+          mkdir -p out
+          dotnet msbuild build/native.proj -t:Analyze -p:Analyzer=clang-tidy-18 '-flp:logfile=out/native-analysis.log;verbosity=normal'
       - name: AddressSanitizer
         run: |
-          dotnet msbuild build/native.proj -p:Configuration=Debug -p:Sanitize=true
+          dotnet msbuild build/native.proj -p:Configuration=Debug -p:Sanitize=true '-flp:logfile=out/native-asan.log;verbosity=normal'
+          python python/build/native_parity.py --configuration Debug --sanitize --build-log out/native-asan.log --analysis-log out/native-analysis.log --analyzer clang-tidy-18
           DARKHEPHY_BINARY=out/linux/Debug/darkhephy python -m pytest python

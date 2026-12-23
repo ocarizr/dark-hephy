@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.27
+
+### Changed
+
+- Disable runtime type information in native Windows and Linux builds. macOS keeps RTTI for typed exceptions from the system C++ runtime. C++ exceptions stay enabled on all hosts.
+
 ## 0.6.26
 
 ### Changed

@@ -10,11 +10,13 @@
     <OutputDir>$(MSBuildProjectDirectory)/../out/$(Host)/$(Configuration)</OutputDir>
     <ArchiveDir>$(OutputDir)/archives</ArchiveDir>
     <ObjectDir>$(OutputDir)/objects</ObjectDir>
-    <Flags Condition="'$(Sanitize)' == 'true'">$(Flags) -fsanitize=address -fno-omit-frame-pointer</Flags>
-    <Options>-std=c++20 -Wall -Wextra -Werror $(Flags)</Options>
+    <LinkOptions Condition="'$(Sanitize)' == 'true'">-fsanitize=address</LinkOptions>
+    <SanitizerCompileOptions Condition="'$(Sanitize)' == 'true'">$(LinkOptions) -fno-omit-frame-pointer</SanitizerCompileOptions>
+    <CompileOptions>-std=c++20 -Wall -Wextra -Werror $(Flags) $(SanitizerCompileOptions)</CompileOptions>
   </PropertyGroup>
 
   <Import Project="native-inventory.props" />
+  <Import Project="native-compile-mode.props" />
   <Import Project="native-include-settings.props" />
   <Import Project="native-include-map.targets" />
   <Import Project="native-objects.props" />
@@ -41,6 +43,11 @@
         <IncludeOptions>-I&quot;$(NativeViewStore)/%(Owner)/$(NativeViewKey)&quot;</IncludeOptions>
         <PrivateRoot>$([System.String]::Copy('%(Identity)').Substring(3).Split('/').GetValue(0))/%(Owner)/private</PrivateRoot>
       </BuildSource>
+      <InProcessSource Include="@(BuildSource)" />
+      <InProcessSource Remove="@(NativeStandaloneTarget)" MatchOnMetadata="Owner" />
+      <BuildSource Update="@(InProcessSource)">
+        <ModeOptions>$(NativeClangModeOptions) -include &quot;$(NativeModeHeader)&quot;</ModeOptions>
+      </BuildSource>
       <BuildHeader Include="@(HostHeader)" />
       <BuildHeader Remove="@(InactiveTarget)" MatchOnMetadata="Owner" />
       <BuildEdge Include="@(HostEdge)" />
@@ -57,13 +64,18 @@
       <AnalysisSource Include="@(BuildSource)" Condition="$([System.String]::Copy('%(BuildSource.Identity)').StartsWith('../src/'))" />
     </ItemGroup>
     <Error Condition="'@(AnalysisSource)' == ''" Text="No native library or executable sources to analyze." />
-    <Exec Command="&quot;$(Analyzer)&quot; &quot;%(AnalysisSource.FullPath)&quot; -- $(Options) %(AnalysisSource.IncludeOptions) -iquote &quot;$(NativeCheckout)/%(AnalysisSource.PrivateRoot)&quot;" />
+    <Exec Command="&quot;$(Analyzer)&quot; &quot;%(AnalysisSource.FullPath)&quot; -- $(CompileOptions) %(AnalysisSource.ModeOptions) %(AnalysisSource.IncludeOptions) -iquote &quot;$(NativeCheckout)/%(AnalysisSource.PrivateRoot)&quot;" />
+  </Target>
+
+  <!-- Keep the Darwin source independent of RTTI without changing its linked exception ABI. -->
+  <Target Name="CheckRttiFree" DependsOnTargets="Plan;PrepareNativeIncludes">
+    <Exec Command="&quot;$(Compiler)&quot; $(CompileOptions) -fno-rtti -fexceptions %(BuildSource.IncludeOptions) -iquote &quot;$(NativeCheckout)/%(BuildSource.PrivateRoot)&quot; -fsyntax-only &quot;%(BuildSource.Identity)&quot;" />
   </Target>
 
   <Target Name="Compile" DependsOnTargets="Plan;PrepareNativeIncludes">
     <RemoveDir Directories="$(ObjectDir);$(ArchiveDir)" />
     <MakeDir Directories="$(ObjectDir);$(ArchiveDir)" />
-    <Exec Command="&quot;$(Compiler)&quot; $(Options) %(BuildSource.IncludeOptions) -iquote &quot;$(NativeCheckout)/%(BuildSource.PrivateRoot)&quot; -c &quot;%(BuildSource.Identity)&quot; -o &quot;$(ObjectDir)/%(BuildSource.ObjectStem).o&quot;" />
+    <Exec Command="&quot;$(Compiler)&quot; $(CompileOptions) %(BuildSource.ModeOptions) %(BuildSource.IncludeOptions) -iquote &quot;$(NativeCheckout)/%(BuildSource.PrivateRoot)&quot; -c &quot;%(BuildSource.Identity)&quot; -o &quot;$(ObjectDir)/%(BuildSource.ObjectStem).o&quot;" />
   </Target>
 
   <Target Name="CreateArchives" DependsOnTargets="Compile" Outputs="%(Archive.Identity)">
@@ -83,7 +95,7 @@
     <ItemGroup>
       <EntrySource Include="@(BuildSource->WithMetadataValue('Owner', 'darkhephy'))" />
     </ItemGroup>
-    <Exec Command="&quot;$(Compiler)&quot; $(Options) @(EntrySource->'&quot;$(ObjectDir)/%(ObjectStem).o&quot;', ' ') @(LinkArchive->'&quot;$(ArchiveDir)/lib%(Identity).a&quot;', ' ') -o &quot;$(OutputDir)/darkhephy&quot;" />
+    <Exec Command="&quot;$(Compiler)&quot; $(LinkOptions) @(EntrySource->'&quot;$(ObjectDir)/%(ObjectStem).o&quot;', ' ') @(LinkArchive->'&quot;$(ArchiveDir)/lib%(Identity).a&quot;', ' ') -o &quot;$(OutputDir)/darkhephy&quot;" />
     <ItemGroup>
       <PlatformFixture Include="@(BuildTarget)" Condition="'%(BuildTarget.Identity)' == 'platform_fixture'" />
       <PlatformFixtureSource Include="@(BuildSource->WithMetadataValue('Owner', 'platform_fixture'))" />
@@ -91,7 +103,7 @@
     <OrderArchives Targets="@(BuildTarget)" Edges="@(BuildEdge)" Entry="platform_fixture" Condition="'@(PlatformFixture)' != ''">
       <Output TaskParameter="Archives" ItemName="PlatformFixtureArchive" />
     </OrderArchives>
-    <Exec Command="&quot;$(Compiler)&quot; $(Options) @(PlatformFixtureSource->'&quot;$(ObjectDir)/%(ObjectStem).o&quot;', ' ') @(PlatformFixtureArchive->'&quot;$(ArchiveDir)/lib%(Identity).a&quot;', ' ') -o &quot;$(OutputDir)/platform_fixture&quot;" Condition="'@(PlatformFixture)' != ''" />
+    <Exec Command="&quot;$(Compiler)&quot; $(LinkOptions) @(PlatformFixtureSource->'&quot;$(ObjectDir)/%(ObjectStem).o&quot;', ' ') @(PlatformFixtureArchive->'&quot;$(ArchiveDir)/lib%(Identity).a&quot;', ' ') -o &quot;$(OutputDir)/platform_fixture&quot;" Condition="'@(PlatformFixture)' != ''" />
   </Target>
   <Target Name="Clean">
     <RemoveDir Directories="$(ObjectDir);$(ArchiveDir);$(NativeViewStore)" />

@@ -125,6 +125,8 @@ def test_native_rebuild_drops_removed_member(tmp_path):
     build.mkdir()
     for filename in (
         "native.proj",
+        "native-compile-mode.props",
+        "native_compile_mode.hpp",
         "native-include-map.cs",
         "native-include-map.targets",
         "native-include-settings.props",
