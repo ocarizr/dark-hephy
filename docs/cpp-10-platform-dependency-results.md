@@ -79,3 +79,17 @@ The historical audit remains available for each caller and host.
   20 static archives. All 75 public headers compiled independently. The actual
   compile and link checks verified /GR-, /EHsc, the typed result probe and the
   synthetic engine's Unreal-free link inputs.
+
+## PR 110 compiler portability correction
+
+Ubuntu 22.04 Clang rejected the captured structured binding in the managed
+installer preview diagnostic. The diagnostic now captures an ordinary reference
+to the recipe name. The recipe selection and diagnostic text are preserved.
+[Native health run](https://github.com/ocarizr/dark-hephy/actions/runs/51448054066)
+
+Clang 22.1.3 on Windows syntax-checked the corrected C++20 translation unit with
+warnings as errors, exceptions enabled and RTTI disabled. A C++17 compatibility
+control reproduced the structured-binding capture rejection and accepted the
+ordinary reference. The analyzed MSVC v145 Release Provisioning build passed,
+with 33 MSTest passes and two opt-in skips. The engineering and formatting
+checks passed locally.

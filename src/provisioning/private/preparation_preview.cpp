@@ -339,8 +339,9 @@ MachineInstallPreview detail::select_machine_install(MachineComponent component,
         return unavailable;
     }
 
-    const auto &[name, recipe] = *selected;
-    const auto unavailable_payload = [&](dh::Error &error) {
+    const auto &name = selected->first;
+    const auto &recipe = selected->second;
+    const auto unavailable_payload = [&name](dh::Error &error) {
         return Unavailable{Failure::Unavailable, "Cannot verify the managed install payload for " + name +
                                                      ". Supply a readable absolute payload path. " +
                                                      std::move(error.message)};
