@@ -18,7 +18,9 @@ TEST_CLASS(ManagedProvisioningTests)
             entered = true;
             return dh::Result<void>::success();
         });
-        Assert::IsTrue(result.error_if() && result.error_if()->code == dh::ErrorCode::InvalidInput);
+        const auto *error = result.error_if();
+        Assert::IsTrue(error && error->code == dh::ErrorCode::IoFailure &&
+                       error->message == "Cannot decode UTF-8 path");
         Assert::IsFalse(entered);
         Assert::IsTrue(fs::is_empty(worker.target));
     }
