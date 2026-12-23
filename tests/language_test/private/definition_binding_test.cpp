@@ -4,6 +4,7 @@
 #include <language/definition_binding.hpp>
 #include <limits>
 #include <stdexcept>
+#include <test_support/result_test/assertions.hpp>
 #include <type_traits>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -39,9 +40,21 @@ struct ModuleFixture
 };
 } // namespace
 
+using dh::testing::expect_failure;
+using dh::testing::expect_value;
+
 TEST_CLASS(LanguageTests)
 {
   public:
+    TEST_METHOD(ReportsContextualFailureBeforeLaterSyntax)
+    {
+        const auto result = dh::parse("format 1 engine unreal { unknown = true ! }");
+        const auto *error = result.error_if();
+        Assert::IsNotNull(error);
+        Assert::IsTrue(error->code == dh::ErrorCode::InvalidInput);
+        Assert::IsTrue(error->message.find("unknown") != std::string::npos);
+    }
+
     TEST_METHOD(ParsesTypedHttpMetadataAndRejectsSecretInterpolation)
     {
         constexpr std::string_view declaration = R"(format 2
@@ -54,11 +67,11 @@ store studio { provider = http endpoint = "https://studio.example/drops" method 
                body = { project = $project build = $build_number release = true } }
 pipeline build_only { build }
 )";
-        const auto file = dh::parse(declaration);
+        const auto file = expect_value(dh::parse(declaration));
         Assert::IsTrue(file.stores.contains("studio"));
         auto unsafe = std::string(declaration);
         unsafe.replace(unsafe.find("$build_number"), 13, "$upload_token");
-        Assert::ExpectException<std::invalid_argument>([&] { dh::parse(unsafe); });
+        expect_failure(dh::parse(unsafe));
     }
 
     TEST_METHOD(ParsesUgsEditorBundleAndRejectsUnstableNames)
@@ -68,26 +81,25 @@ pipeline build_only { build }
                              "pipeline artists { build { role = editor configuration = development } " +
                              std::string(step) + " }");
         };
-        Assert::AreEqual(size_t{2}, definition("editor_bundle { format = ugs name = \"Harbor-Editor\" }")
-                                        .pipelines.at("artists")
-                                        .steps.size());
-        Assert::ExpectException<std::invalid_argument>([&] { definition("editor_bundle { format = zip }"); });
-        Assert::ExpectException<std::invalid_argument>(
-            [&] { definition("editor_bundle { name = \"Harbor\" }"); });
-        Assert::ExpectException<std::invalid_argument>(
-            [&] { definition("editor_bundle { format = ugs name = \"$changelist\" }"); });
+        Assert::AreEqual(size_t{2},
+                         expect_value(definition("editor_bundle { format = ugs name = \"Harbor-Editor\" }"))
+                             .pipelines.at("artists")
+                             .steps.size());
+        expect_failure(definition("editor_bundle { format = zip }"));
+        expect_failure(definition("editor_bundle { name = \"Harbor\" }"));
+        expect_failure(definition("editor_bundle { format = ugs name = \"$changelist\" }"));
     }
 
     TEST_METHOD(PackageNameBindsPublicInputsAndBuildContext)
     {
-        const auto file = dh::parse(R"(format 2
+        const auto file = expect_value(dh::parse(R"(format 2
 engine unreal { project = "HarborGame.uproject" }
 parameter build_number { type = integer default = 42 }
 pipeline drops {
     let suffix = "qa"
     package { name = "${project}-${build_number}-${suffix}" }
 }
-)");
+)"));
         const auto &name = file.pipelines.at("drops").steps.at(0).package.name;
         Assert::IsTrue(name.has_value());
         Assert::IsTrue(name->value.literal == "-42-qa");
@@ -97,26 +109,22 @@ pipeline drops {
 
     TEST_METHOD(PackageNameIsOnlyAFormatTwoPackageField)
     {
-        Assert::ExpectException<std::invalid_argument>([] {
-            dh::parse(R"(format 1
+        expect_failure(dh::parse(R"(format 1
 engine unreal { project = "HarborGame.uproject" }
 pipeline drops { package { name = "release" } }
-)");
-        });
-        Assert::ExpectException<std::invalid_argument>([] {
-            dh::parse(R"(format 2
+)"));
+        expect_failure(dh::parse(R"(format 2
 engine unreal { project = "HarborGame.uproject" }
 pipeline drops { build { name = "release" } }
-)");
-        });
+)"));
     }
 
     TEST_METHOD(EngineBindingPreservesPortableSteps)
     {
-        auto unreal = dh::parse(
-            R"(format 1 engine unreal { project = "My Game/Game.uproject" } pipeline qa { validate package })");
-        auto studio =
-            dh::parse(R"(format 1 engine studio { project = "Game" } pipeline qa { validate package })");
+        auto unreal = expect_value(dh::parse(
+            R"(format 1 engine unreal { project = "My Game/Game.uproject" } pipeline qa { validate package })"));
+        auto studio = expect_value(
+            dh::parse(R"(format 1 engine studio { project = "Game" } pipeline qa { validate package })"));
         Assert::IsTrue(studio.engine.provider == "studio");
         Assert::IsTrue(unreal.engine.project == "My Game/Game.uproject");
         const auto &unreal_steps = unreal.pipelines.at("qa").steps;
@@ -128,8 +136,7 @@ pipeline drops { build { name = "release" } }
 
     TEST_METHOD(RejectsUnknownEdition)
     {
-        Assert::ExpectException<std::invalid_argument>(
-            [] { dh::parse("format 3 engine unreal { project = \"Game\" }"); });
+        expect_failure(dh::parse("format 3 engine unreal { project = \"Game\" }"));
     }
 
     TEST_METHOD(ParsesFormatTwoTypedValuesAndReferenceLocations)
@@ -148,7 +155,7 @@ engine unreal { project = "HarborGame/HarborGame.uproject"
     scenes = { harbor = "/Game/Maps/Harbor" night = "/Game/Maps/Night" } }
 store qa { provider = directory path = "out/\${build}" }
 )";
-        const auto file = dh::parse(source);
+        const auto file = expect_value(dh::parse(source));
         const auto &pipeline = file.pipelines.at("qa");
         const auto &steps = pipeline.steps;
         Assert::IsTrue(file.edition == dh::DefinitionEdition::Format2);
@@ -188,7 +195,7 @@ pipeline qa {
 }
 pipeline prod { let selected = $count validate }
 )";
-        const auto file = dh::parse(source, "Build.dh");
+        const auto file = expect_value(dh::parse(source, "Build.dh"));
         const auto &copy = file.globals.at("copy");
         const auto &qa = file.pipelines.at("qa").variables;
         const auto &prod = file.pipelines.at("prod").variables;
@@ -224,7 +231,7 @@ pipeline drop {
 }
 let later = development
 )";
-        const auto file = dh::parse(source, "Build.dh");
+        const auto file = expect_value(dh::parse(source, "Build.dh"));
         const auto &pipeline = file.pipelines.at("drop");
         const auto &package = pipeline.steps.at(0);
         Assert::IsTrue(pipeline.selected_environment() == "engine.default");
@@ -251,21 +258,21 @@ pipeline sample { build { configuration = $flavor target = $actual } }
         const auto read = [](std::string_view name) -> std::optional<std::string> {
             return name == "BUILD_FLAVOR" ? std::optional<std::string>{"shipping"} : std::nullopt;
         };
-        const auto file = parse(source, {}, {.explicit_values = {{"target", "Harbor"}}, .environment = read});
+        const auto file =
+            expect_value(parse(source, {}, {.explicit_values = {{"target", "Harbor"}}, .environment = read}));
         const auto &step = file.pipelines.at("sample").steps.at(0);
         Assert::IsTrue(step.build.configuration->value == build::BuildConfiguration::Shipping);
         Assert::IsTrue(step.build.target->value == "Harbor");
-        const auto overridden =
+        const auto overridden = expect_value(
             parse(source, {},
-                  {.explicit_values = {{"flavor", "debug"}, {"target", "Harbor"}}, .environment = read});
+                  {.explicit_values = {{"flavor", "debug"}, {"target", "Harbor"}}, .environment = read}));
         Assert::IsTrue(overridden.pipelines.at("sample").steps.at(0).build.configuration->value ==
                        build::BuildConfiguration::Debug);
-        Assert::ExpectException<std::invalid_argument>([&] { parse(source, {}, {.environment = read}); });
-        Assert::ExpectException<std::invalid_argument>([&] {
+        expect_failure(parse(source, {}, {.environment = read}));
+        expect_failure(
             parse(source, {},
-                  {.explicit_values = {{"flavor", "unknown"}, {"target", "Harbor"}}, .environment = read});
-        });
-        const auto structural = parse(source, {}, {.structural = true});
+                  {.explicit_values = {{"flavor", "unknown"}, {"target", "Harbor"}}, .environment = read}));
+        const auto structural = expect_value(parse(source, {}, {.structural = true}));
         Assert::IsTrue(structural.pipelines.at("sample").steps.at(0).build.target->source.token ==
                        SourceToken::UnboundInput);
     }
@@ -293,7 +300,7 @@ engine unreal { project = "Game.uproject" }
         fixture.write("settings/second.dh", R"(format 2 export let label = $helper let helper = "second")");
         fixture.write(entry, entry_source);
 
-        const auto definition = dh::parse(entry_source, fixture.root / entry);
+        const auto definition = expect_value(dh::parse(entry_source, fixture.root / entry));
         const auto &globals = definition.globals;
         Assert::AreEqual(size_t{2}, definition.modules.size());
         Assert::IsTrue(std::get<std::string>(*globals.at("from_first").value) == "first");
@@ -310,14 +317,13 @@ engine unreal { project = "Game.uproject" }
 
     TEST_METHOD(ScansInterpolationEscapesInTheSelectedFormat)
     {
-        const auto legacy = dh::parse(R"(format 1 engine unreal { project = "\\${name}" })");
+        const auto legacy = expect_value(dh::parse(R"(format 1 engine unreal { project = "\\${name}" })"));
         Assert::IsTrue(legacy.engine.project == R"(\${name})");
-        const auto explicit_format = dh::parse(R"(format 2 engine unreal { project = "\\\${name}/$name" })");
+        const auto explicit_format =
+            expect_value(dh::parse(R"(format 2 engine unreal { project = "\\\${name}/$name" })"));
         Assert::IsTrue(explicit_format.engine.project == R"(\${name}/$name)");
-        Assert::ExpectException<std::invalid_argument>(
-            [] { dh::parse(R"(format 1 engine unreal { project = "\${name}" })"); });
-        Assert::ExpectException<std::invalid_argument>(
-            [] { dh::parse(R"(format 2 engine unreal { project = "\\${name}" })"); });
+        expect_failure(dh::parse(R"(format 1 engine unreal { project = "\${name}" })"));
+        expect_failure(dh::parse(R"(format 2 engine unreal { project = "\\${name}" })"));
     }
 
     TEST_METHOD(InterpolatesPublicScalarsWithoutRescanningText)
@@ -339,15 +345,15 @@ engine unreal { project = "\\${tag}/\${literal}/${number}/${flag}_${role}_${conf
             ++reads;
             return "${unknown}$(literal)";
         };
-        const auto file =
-            dh::parse(source, {}, {.explicit_values = {{"second", "${other}"}}, .environment = environment});
+        const auto file = expect_value(
+            dh::parse(source, {}, {.explicit_values = {{"second", "${other}"}}, .environment = environment}));
         Assert::AreEqual(size_t{1}, reads);
         Assert::IsTrue(
             file.engine.project ==
             R"(\${unknown}$(literal)${other}/${literal}/-9223372036854775808/false_server_debuggame_windows)");
 
         reads = 0;
-        const auto repeated = dh::parse(source, {}, {.environment = environment});
+        const auto repeated = expect_value(dh::parse(source, {}, {.environment = environment}));
         Assert::AreEqual(size_t{1}, reads);
         Assert::IsTrue(std::get<std::string>(*repeated.globals.at("tag").value) ==
                        "${unknown}$(literal)${unknown}$(literal)");
@@ -355,10 +361,10 @@ engine unreal { project = "\\${tag}/\${literal}/${number}/${flag}_${role}_${conf
 
     TEST_METHOD(AcceptsPackageSelectionBeforeEngine)
     {
-        const auto file = dh::parse(R"(format 1
+        const auto file = expect_value(dh::parse(R"(format 1
 pipeline custom { package { scenes = ["night", "harbor"] strict = true boot = "harbor" } package }
 engine unreal { scenes = { harbor = "/Game/Harbor" night = "/Game/Night" } project = "Game.uproject" }
-)");
+)"));
         Assert::AreEqual(size_t{2}, file.pipelines.at("custom").steps.size());
     }
 
@@ -376,7 +382,7 @@ environment studio {
 }
 engine unreal { project = "Game.uproject" }
 )";
-        const auto file = dh::parse(source);
+        const auto file = expect_value(dh::parse(source));
         const auto &pipeline = file.pipelines.at("qa");
         const auto &studio = file.environments.at("studio");
         Assert::IsTrue(pipeline.selected_environment() == "studio");
@@ -406,7 +412,7 @@ pipeline build {
 }
 engine unreal { project = "Game.uproject" }
 )";
-        const auto file = dh::parse(source);
+        const auto file = expect_value(dh::parse(source));
         const auto &steps = file.pipelines.at("build").steps;
         Assert::AreEqual(size_t{4}, steps.size());
         Assert::IsTrue(steps[0].operation == dh::Operation::Build);
@@ -425,8 +431,7 @@ engine unreal { project = "Game.uproject" }
 
     TEST_METHOD(RejectsEmptyPipeline)
     {
-        Assert::ExpectException<std::invalid_argument>(
-            [] { dh::parse(R"(format 1 engine unreal { project = "X" } pipeline qa {})"); });
+        expect_failure(dh::parse(R"(format 1 engine unreal { project = "X" } pipeline qa {})"));
     }
 };
 
@@ -436,17 +441,7 @@ constexpr std::string_view studio = R"(format 2 engine studio { project = "Studi
 
 template <typename Action> void expect_diagnostic(Action action, std::string_view expected)
 {
-    try
-    {
-        action();
-    }
-    catch (const std::invalid_argument &issue)
-    {
-        Assert::IsTrue(std::string_view(issue.what()).find(expected) != std::string_view::npos);
-        return;
-    }
-
-    Assert::Fail(L"Expected a Language diagnostic");
+    expect_failure(action(), expected);
 }
 } // namespace
 
@@ -456,13 +451,13 @@ TEST_CLASS(LanguageSemanticsTests)
     TEST_METHOD(BindsTypedInputsAndPipelineShadowing)
     {
         const auto definition =
-            dh::parse(std::string(studio) + R"(
+            expect_value(dh::parse(std::string(studio) + R"(
 parameter role { type = role default = server }
 parameter label { type = string default = "server" }
 parameter recipe { type = environment default = @engine.default }
 pipeline release { environment = $recipe let role = game build { role = $role target = $label } }
 )",
-                      {}, {.explicit_values = {{"role", "editor"}, {"label", "StudioTarget"}}});
+                                   {}, {.explicit_values = {{"role", "editor"}, {"label", "StudioTarget"}}}));
         const auto &pipeline = definition.pipelines.at("release");
         Assert::IsTrue(std::get<dh::build::BuildRole>(*definition.globals.at("role").value) ==
                        dh::build::BuildRole::Editor);
@@ -475,16 +470,16 @@ pipeline release { environment = $recipe let role = game build { role = $role ta
     {
         expect_diagnostic(
             [] {
-                dh::parse(std::string(studio) +
-                          R"(parameter mode { type = role default = "server" } broken)");
+                return dh::parse(std::string(studio) +
+                                 R"(parameter mode { type = role default = "server" } broken)");
             },
             "expected role, got string");
-        expect_diagnostic([] { dh::parse(std::string(studio) + "let choice = @missing"); },
+        expect_diagnostic([] { return dh::parse(std::string(studio) + "let choice = @missing"); },
                           "unknown resource reference '@missing'");
         expect_diagnostic(
             [] {
-                dh::parse(std::string(studio) + "parameter choice { type = role default = $missing }", {},
-                          {.explicit_values = {{"choice", "editor"}}});
+                return dh::parse(std::string(studio) + "parameter choice { type = role default = $missing }",
+                                 {}, {.explicit_values = {{"choice", "editor"}}});
             },
             "unknown variable 'missing'");
     }
@@ -498,17 +493,19 @@ pipeline release { environment = $recipe let role = game build { role = $role ta
         const auto entry = files.root / "entry.dh";
         const auto prefix =
             std::string(studio) + R"(import "parts/shared.dh" as one import "parts/./shared.dh" as two )";
-        const auto definition = dh::parse(prefix + R"(let both = "${one.label}/${two.label}")", entry);
+        const auto definition =
+            expect_value(dh::parse(prefix + R"(let both = "${one.label}/${two.label}")", entry));
         Assert::AreEqual(size_t{1}, definition.modules.size());
         Assert::IsTrue(std::get<std::string>(*definition.globals.at("both").value) ==
                        "StudioStage/StudioStage");
-        expect_diagnostic([&] { dh::parse(prefix + "let leak = $two.hidden", entry); },
+        expect_diagnostic([&] { return dh::parse(prefix + "let leak = $two.hidden", entry); },
                           "variable 'hidden' is private in module 'two'");
-        expect_diagnostic([&] { dh::parse(prefix + R"(import "parts/missing.dh" as missing)", entry); },
-                          "cannot open module '");
-        expect_diagnostic([&] { dh::parse(prefix + R"(import "parts/shared.dh" as two)", entry); },
+        expect_diagnostic(
+            [&] { return dh::parse(prefix + R"(import "parts/missing.dh" as missing)", entry); },
+            "cannot open module '");
+        expect_diagnostic([&] { return dh::parse(prefix + R"(import "parts/shared.dh" as two)", entry); },
                           "duplicate module alias 'two'");
-        expect_diagnostic([&] { dh::parse(prefix + R"(import "/outside.dh" as outside)", entry); },
+        expect_diagnostic([&] { return dh::parse(prefix + R"(import "/outside.dh" as outside)", entry); },
                           "expected a relative .dh module path");
     }
 
@@ -518,31 +515,32 @@ pipeline release { environment = $recipe let role = game build { role = $role ta
 engine studio { project = "Studio.project" scenes = { shared = "/Studio/Stage" } }
 store shared { provider = directory path = "drops" }
 )";
-        expect_diagnostic([&] { dh::parse(std::string(resources) + "let choice = @shared"); },
+        expect_diagnostic([&] { return dh::parse(std::string(resources) + "let choice = @shared"); },
                           "ambiguous resource initializer '@shared' names scene, store");
-        const auto definition =
-            dh::parse(std::string(resources) + "parameter choice { type = scene default = @shared }");
+        const auto definition = expect_value(
+            dh::parse(std::string(resources) + "parameter choice { type = scene default = @shared }"));
         Assert::IsTrue(std::get<dh::ResourceValue>(*definition.globals.at("choice").value).kind ==
                        dh::ValueType::Scene);
     }
 
     TEST_METHOD(ChecksCyclesSecretsAndProfileStructure)
     {
-        expect_diagnostic([] { dh::parse(std::string(studio) + R"(let a = "${b}" let b = $a)"); },
+        expect_diagnostic([] { return dh::parse(std::string(studio) + R"(let a = "${b}" let b = $a)"); },
                           "cyclic variable binding: a -> b -> a");
         expect_diagnostic(
             [] {
-                dh::parse(R"(format 2
+                return dh::parse(R"(format 2
 secret_store keys { provider = azure_key_vault }
 secret token { store = @keys }
 engine studio { project = "${token}" }
 )");
             },
             "cannot interpolate secret input 'token'");
-        expect_diagnostic([] { dh::parse_host_profile(R"({"schema":1,"schema":1})"); },
+        expect_diagnostic([] { return dh::parse_host_profile(R"({"schema":1,"schema":1})"); },
                           "duplicate profile field: schema");
-        expect_diagnostic([] { dh::parse_host_profile(R"({"schema":1,"stores":{"qa":{"method":"post"}}})"); },
-                          "Invalid HTTP publication grant");
+        expect_diagnostic(
+            [] { return dh::parse_host_profile(R"({"schema":1,"stores":{"qa":{"method":"post"}}})"); },
+            "Invalid HTTP publication grant");
     }
 };
 } // namespace tests

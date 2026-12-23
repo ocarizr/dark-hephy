@@ -25,12 +25,12 @@ bool names_resource(const Definition &file, ValueType kind, std::string_view nam
     }
 }
 
-ResourceValue bind_resource(const Definition &file, std::string name, std::optional<ValueType> expected,
-                            const VariableSource &source)
+Result<ResourceValue> bind_resource(const Definition &file, std::string name,
+                                    std::optional<ValueType> expected, const VariableSource &source)
 {
     if (expected && names_resource(file, *expected, name))
     {
-        return {*expected, std::move(name)};
+        return Result<ResourceValue>::success(ResourceValue{*expected, std::move(name)});
     }
 
     ValueType inferred = ValueType::Scene;
@@ -40,45 +40,62 @@ ResourceValue bind_resource(const Definition &file, std::string name, std::optio
         if (names_resource(file, kind, name))
         {
             kinds += kinds.empty() ? "" : ", ";
-            kinds += type_name(kind);
+            auto type_name_4_result = type_name(kind);
+            if (auto *error = type_name_4_result.error_if())
+            {
+                return Result<ResourceValue>::failure(std::move(*error));
+            }
+
+            kinds += std::move(*type_name_4_result.value_if());
             inferred = kind;
         }
     }
 
     if (expected)
     {
-        if (std::ranges::find(resource_kinds, *expected) == std::end(resource_kinds))
+        auto spelling = type_name(*expected);
+        if (auto *error = spelling.error_if())
         {
-            binding_error(source, "expected " + std::string(type_name(*expected)) +
-                                      ", got resource reference '@" + name + "'");
+            return Result<ResourceValue>::failure(std::move(*error));
         }
 
-        if (kinds.empty() && !file.pipelines.contains(name))
+        const std::string required(*spelling.value_if());
+        if (!is_resource_type(*expected))
         {
-            binding_error(source, "unknown " + std::string(type_name(*expected)) + " '" + name + "'");
+            return Result<ResourceValue>::failure(
+                binding_error(source, "expected " + required + ", got resource reference '@" + name + "'"));
         }
 
-        if (file.pipelines.contains(name))
+        const bool pipeline = file.pipelines.contains(name);
+        if (kinds.empty() && !pipeline)
+        {
+            return Result<ResourceValue>::failure(
+                binding_error(source, "unknown " + required + " '" + name + "'"));
+        }
+
+        if (pipeline)
         {
             kinds += kinds.empty() ? "pipeline" : ", pipeline";
         }
 
-        binding_error(source, "expected " + std::string(type_name(*expected)) + " reference, but '" + name +
-                                  "' is declared as " + kinds);
+        return Result<ResourceValue>::failure(binding_error(
+            source, "expected " + required + " reference, but '" + name + "' is declared as " + kinds));
     }
 
     if (kinds.empty())
     {
-        binding_error(source, "unknown resource reference '@" + name + "'");
+        return Result<ResourceValue>::failure(
+            binding_error(source, "unknown resource reference '@" + name + "'"));
     }
 
     if (kinds.find(',') != std::string::npos)
     {
-        binding_error(source, "ambiguous resource initializer '@" + name + "' names " + kinds +
-                                  "; use a typed parameter");
+        return Result<ResourceValue>::failure(binding_error(source, "ambiguous resource initializer '@" +
+                                                                        name + "' names " + kinds +
+                                                                        "; use a typed parameter"));
     }
 
-    return {inferred, std::move(name)};
+    return Result<ResourceValue>::success(ResourceValue{inferred, std::move(name)});
 }
 
 bool is_resource_type(ValueType type)

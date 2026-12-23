@@ -5,6 +5,7 @@
 #include <limits>
 #include <models/json_fields.hpp>
 #include <models/utf8.hpp>
+#include <result/throwing_boundary.hpp>
 #include <set>
 #include <stdexcept>
 
@@ -127,7 +128,8 @@ size_t verify_tests(const std::vector<json::Fields> &tests, const json::Fields &
     std::set<std::string_view> paths;
     for (const auto &test : tests)
     {
-        const auto path = json::require_string_field(test, "fullTestPath", "Invalid Automation field: ");
+        const auto path = dh::legacy::metadata_or_throw(
+            json::require_string_field(test, "fullTestPath", "Invalid Automation field: "));
         if (!paths.insert(path).second)
         {
             throw std::runtime_error("Duplicate test path in Automation report");
@@ -175,7 +177,7 @@ unsigned report_count(std::string_view text, std::istream &log)
         throw std::runtime_error("Automation index.json is not UTF-8");
     }
 
-    const auto summary = json::json_fields(text);
+    const auto summary = dh::legacy::metadata_or_throw(json::json_fields(text));
     if (count_field(summary, "failed") != 0 || count_field(summary, "notRun") != 0 ||
         count_field(summary, "inProcess") != 0)
     {
@@ -188,7 +190,7 @@ unsigned report_count(std::string_view text, std::istream &log)
         throw std::runtime_error("Automation report is missing its tests array");
     }
 
-    const auto tests = json::json_objects(entries->second);
+    const auto tests = dh::legacy::metadata_or_throw(json::json_objects(entries->second));
     const auto passed = verify_tests(tests, summary);
     verify_log(log, tests.size());
     return static_cast<unsigned>(passed);

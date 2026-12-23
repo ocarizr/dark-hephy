@@ -4,7 +4,8 @@ This audit covers tracked handwritten C++ under `src/` and `tests/` at CPP-07's 
 `31888fa394cc47081353c59fd0efc2dcc01852e9`. The [site inventory](cpp-08-exception-sites.md)
 lists occurrences by domain, file, function or declaration, and gives line links at that commit.
 The [shared result contract](cpp-08-result-contract.md) is available for CPP-09 through CPP-12.
-Those tasks own the changes to production flow. [Phase F roadmap](milestone-7-engineering.md#phase-f--c-conventions-rtti-and-explicit-errors)
+Those tasks own the changes to production flow. The [CPP-09 reconciliation](cpp-09-core-results.md)
+records the migrated core sites and the remaining dependency boundaries. [Phase F roadmap](milestone-7-engineering.md#phase-f--c-conventions-rtti-and-explicit-errors)
 
 ## Reproduce the counts
 

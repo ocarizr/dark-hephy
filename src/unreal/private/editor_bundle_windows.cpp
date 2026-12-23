@@ -8,6 +8,7 @@
 #include <iterator>
 #include <models/path_text.hpp>
 #include <platform_contracts/legacy/paths.hpp>
+#include <result/throwing_boundary.hpp>
 #include <set>
 #include <stdexcept>
 
@@ -36,7 +37,7 @@ std::string lower(std::string value)
 
 std::string_view required_string(const metadata::Fields &fields, std::string_view key)
 {
-    return json::require_string_field(fields, key, missing_string);
+    return dh::legacy::metadata_or_throw(json::require_string_field(fields, key, missing_string));
 }
 
 } // namespace
@@ -182,7 +183,7 @@ void check_version(const metadata::Fields &version, std::int64_t code)
 std::string editor_build_id(const fs::path &stage, const source_control::EditorSource &source)
 {
     const auto text = metadata::read(stage / "Engine/Binaries/Win64/UnrealEditor.version");
-    const auto version = metadata::json_fields(text);
+    const auto version = dh::legacy::metadata_or_throw(metadata::json_fields(text));
     check_version(version, source.code_change);
     return std::string(required_string(version, "BuildId"));
 }
@@ -191,7 +192,7 @@ void inspect_modules(const fs::path &file, std::string_view build_id,
                      std::set<std::string, std::less<>> &modules)
 {
     const auto text = metadata::read(file);
-    const auto manifest = metadata::json_fields(text);
+    const auto manifest = dh::legacy::metadata_or_throw(metadata::json_fields(text));
     if (required_string(manifest, "BuildId") != build_id || !manifest.contains("Modules"))
     {
         throw std::runtime_error("Unreal Editor module manifest BuildId differs from the editor");
@@ -202,14 +203,15 @@ void inspect_modules(const fs::path &file, std::string_view build_id,
     if (fs::exists(classes_file))
     {
         const auto classes_text = metadata::read(classes_file);
-        const auto classes = metadata::json_fields(classes_text);
+        const auto classes = dh::legacy::metadata_or_throw(metadata::json_fields(classes_text));
         if (required_string(classes, "BuildId") != build_id || !classes.contains("Modules"))
         {
             throw std::runtime_error("Unreal Editor native class manifest differs from its module manifest");
         }
     }
 
-    for (const auto &[module, value] : metadata::json_fields(manifest.at("Modules")))
+    for (const auto &[module, value] :
+         dh::legacy::metadata_or_throw(metadata::json_fields(manifest.at("Modules"))))
     {
         const auto binary = required_string({{"path", value}}, "path");
         artifacts::validate_path_component(binary);
@@ -383,16 +385,17 @@ void collect_runtime(const fs::path &root, const fs::path &work, const fs::path 
                      const std::function<void()> &checkpoint)
 {
     const auto text = metadata::read(receipt_path(stage, project_dir, target));
-    const auto receipt = metadata::json_fields(text);
+    const auto receipt = dh::legacy::metadata_or_throw(metadata::json_fields(text));
     if (required_string(receipt, "TargetName") != target || required_string(receipt, "Platform") != "Win64" ||
         required_string(receipt, "Configuration") != "Development")
     {
         throw std::runtime_error("UGS build receipt does not match its requested target");
     }
 
-    check_version(metadata::json_fields(receipt.at("Version")), code);
+    check_version(dh::legacy::metadata_or_throw(metadata::json_fields(receipt.at("Version"))), code);
     require_binary(stage, receipt_relative(required_string(receipt, "Launch"), project_dir));
-    for (const auto &product : metadata::json_objects(receipt.at("BuildProducts")))
+    for (const auto &product :
+         dh::legacy::metadata_or_throw(metadata::json_objects(receipt.at("BuildProducts"))))
     {
         const auto type = required_string(product, "Type");
         if (type == "Executable" || type == "DynamicLibrary" || type == "RequiredResource")
@@ -401,7 +404,8 @@ void collect_runtime(const fs::path &root, const fs::path &work, const fs::path 
         }
     }
 
-    for (const auto &dependency : metadata::json_objects(receipt.at("RuntimeDependencies")))
+    for (const auto &dependency :
+         dh::legacy::metadata_or_throw(metadata::json_objects(receipt.at("RuntimeDependencies"))))
     {
         stage_dependency(root, work, stage, project_dir, dependency, checkpoint);
     }
@@ -411,10 +415,10 @@ void require_declared_modules(const fs::path &descriptor_path,
                               const std::set<std::string, std::less<>> &modules)
 {
     const auto descriptor_text = metadata::read(descriptor_path);
-    const auto descriptor = metadata::json_fields(descriptor_text);
+    const auto descriptor = dh::legacy::metadata_or_throw(metadata::json_fields(descriptor_text));
     if (const auto declared = descriptor.find("Modules"); declared != descriptor.end())
     {
-        for (const auto &module : metadata::json_objects(declared->second))
+        for (const auto &module : dh::legacy::metadata_or_throw(metadata::json_objects(declared->second)))
         {
             const auto type = required_string(module, "Type");
             if ((type.starts_with("Runtime") || type.starts_with("Editor") || type == "DeveloperTool") &&
@@ -471,10 +475,12 @@ class EditorBundleVerification
         require_binary(stage, "Engine/Binaries/DotNET/AutomationTool/AutomationTool.dll");
         require_binary(stage, project_dir / "Intermediate/TargetInfo.json");
         const auto build_version = metadata::read(stage / "Engine/Build/Build.version");
-        check_version(metadata::json_fields(build_version), source.code_change);
+        check_version(dh::legacy::metadata_or_throw(metadata::json_fields(build_version)),
+                      source.code_change);
         const auto id = editor_build_id(stage, source);
         const auto editor_receipt_text = metadata::read(receipt_path(stage, project_dir, *editor.target));
-        const auto version = metadata::json_fields(metadata::json_fields(editor_receipt_text).at("Version"));
+        const auto version = dh::legacy::metadata_or_throw(metadata::json_fields(
+            dh::legacy::metadata_or_throw(metadata::json_fields(editor_receipt_text)).at("Version")));
         if (required_string(version, "BuildId") != id)
         {
             throw std::runtime_error("Unreal Editor receipt BuildId differs from its binary version");

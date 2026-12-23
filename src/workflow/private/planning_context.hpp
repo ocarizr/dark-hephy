@@ -1,5 +1,4 @@
 #pragma once
-#include <stdexcept>
 #include <workflow/planning.hpp>
 
 namespace dh::workflow_detail
@@ -19,8 +18,8 @@ constexpr SymbolKind content_policy_kind{content::policy_keyword, "content polic
                                          content::policy_reference_type};
 constexpr std::string_view pipeline_kind = "pipeline";
 
-[[noreturn]] void fail_reference(const Definition &file, const SymbolKind &expected, std::string_view name,
-                                 SourceLocation source, const auto &candidates)
+Error fail_reference(const Definition &file, const SymbolKind &expected, std::string_view name,
+                     SourceLocation source, const auto &candidates)
 {
     const bool engine_default = name == environment::engine_default_recipe;
     const std::pair<std::string_view, bool> matches[]{
@@ -70,8 +69,19 @@ constexpr std::string_view pipeline_kind = "pipeline";
         }
     }
 
-    throw std::invalid_argument(at_source(source, message));
+    return {ErrorCode::InvalidInput, at_source(source, message)};
 }
+
+// These dependencies still use exceptions. Translate at the call until CPP-11/12
+// move the originating API to an explicit result.
+Result<void> check_logical_name(std::string_view name);
+Result<EditorBundleSelection> read_selection(const PlanningPolicy &policy, const Definition &file,
+                                             PlanningPolicy::Steps steps, size_t index, HostTarget host);
+Result<ArchiveBinding> bind_selected_archive(const PlanningPolicy &policy, const Definition &file,
+                                             PlanningPolicy::Steps steps, size_t index, HostTarget host,
+                                             const std::string &store);
+Result<void> validate_selected_archive(const PlanningPolicy &policy, const Definition &file,
+                                       PlanningPolicy::Steps steps, size_t index, HostTarget host);
 
 struct CapabilityRequirement
 {
@@ -79,12 +89,13 @@ struct CapabilityRequirement
     SourceLocation source{};
 };
 
-std::vector<Step> workflow_steps(const Definition &file, std::string_view name);
-std::string_view bind_pipeline_environment(const Definition &file, const Pipeline &pipeline);
+Result<std::vector<Step>> workflow_steps(const Definition &file, std::string_view name);
+Result<std::string_view> bind_pipeline_environment(const Definition &file, const Pipeline &pipeline);
 std::vector<environment::Recipe> offline_environment_recipes(const Definition &file);
-void validate_environment_recipe(const Definition &file, std::span<const environment::Recipe> catalog,
-                                 const environment::RecipeId &selected);
-void require_step_capabilities(const Step &step, const EngineAdapter &adapter, ResolvedStep &resolved);
+Result<void> validate_environment_recipe(const Definition &file, std::span<const environment::Recipe> catalog,
+                                         const environment::RecipeId &selected);
+Result<void> require_step_capabilities(const Step &step, const EngineAdapter &adapter,
+                                       ResolvedStep &resolved);
 
 struct PlanStepContext
 {
@@ -98,27 +109,27 @@ struct PlanStepContext
     const PlanningPolicy &policy;
 };
 
-ResolvedStep resolve_step(const PlanStepContext &context);
-void resolve_publication(const PlanStepContext &context, ResolvedStep &resolved);
-EditorBundleSelection select_editor_bundle(const PlanStepContext &context);
-void attach_build_target(ResolvedBuild &build, std::string target);
-void attach_bundle_target(const Step &step, const EditorBundleSelection &selection, ResolvedStep &resolved,
-                          std::string target);
-ResolvedPackageOptions bind_package(const Definition &file, const PackageOptions &options);
-void resolve_package_name(const Step &step, const EngineResource &engine, const ResolvedBuild &build,
-                          const PackageNamingRules &rules, PackageNamingEvidence evidence,
-                          ResolvedPackageOptions &package);
+Result<ResolvedStep> resolve_step(const PlanStepContext &context);
+Result<void> resolve_publication(const PlanStepContext &context, ResolvedStep &resolved);
+Result<EditorBundleSelection> select_editor_bundle(const PlanStepContext &context);
+Result<void> attach_build_target(ResolvedBuild &build, std::string target);
+Result<void> attach_bundle_target(const Step &step, const EditorBundleSelection &selection,
+                                  ResolvedStep &resolved, std::string target);
+Result<ResolvedPackageOptions> bind_package(const Definition &file, const PackageOptions &options);
+Result<void> resolve_package_name(const Step &step, const EngineResource &engine, const ResolvedBuild &build,
+                                  const PackageNamingRules &rules, PackageNamingEvidence evidence,
+                                  ResolvedPackageOptions &package);
 bool has_explicit_build_request(const Step &step);
 using StoreIterator = decltype(Definition::stores)::const_iterator;
-StoreIterator bind_publish_store(const Definition &file, const Step &step);
-void require_game_package_producer(const Step &publication, const Step *package);
-std::optional<artifacts::ArchivePublication> bind_archive_publication(const Step &step, const Step *package,
-                                                                      const StorePlanningFacts &facts);
-SecretBinding bind_secret(const Definition &file, const Located<std::string> &reference);
-SecretBinding bind_secret(const Definition &file, const Step &step);
+Result<StoreIterator> bind_publish_store(const Definition &file, const Step &step);
+Result<void> require_game_package_producer(const Step &publication, const Step *package);
+Result<std::optional<artifacts::ArchivePublication>> bind_archive_publication(
+    const Step &step, const Step *package, const StorePlanningFacts &facts);
+Result<SecretBinding> bind_secret(const Definition &file, const Located<std::string> &reference);
+Result<SecretBinding> bind_secret(const Definition &file, const Step &step);
 StorePlanningFacts store_facts(const Definition &file, StoreIterator store, const PlanningPolicy &policy);
-void validate_workflow_steps(const Definition &file, const std::vector<Step> &steps, HostTarget host,
-                             const PlanningPolicy &policy);
-void plan_dependencies(EnvironmentPlan &result, const WorkflowEnvironment &selected,
-                       EnvironmentInspection evidence, const PlanningOptions &options);
+Result<void> validate_workflow_steps(const Definition &file, const std::vector<Step> &steps, HostTarget host,
+                                     const PlanningPolicy &policy);
+Result<void> plan_dependencies(EnvironmentPlan &result, const WorkflowEnvironment &selected,
+                               EnvironmentInspection evidence, const PlanningOptions &options);
 } // namespace dh::workflow_detail

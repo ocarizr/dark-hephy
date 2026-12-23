@@ -5,6 +5,7 @@
 #include <limits>
 #include <models/json.hpp>
 #include <models/utf8.hpp>
+#include <result/throwing_boundary.hpp>
 #include <stdexcept>
 #include <type_traits>
 
@@ -106,11 +107,14 @@ std::string zip_filename(std::string_view stem)
 
 std::string identity_json(const build::Identity &identity)
 {
-    auto result = "{\"engine\":" + json_string(identity.engine) +
-                  ",\"role\":" + json_string(build::role_name(identity.role)) +
-                  ",\"configuration\":" + json_string(build::configuration_name(identity.configuration)) +
-                  ",\"platform\":" + json_string(build::platform_name(identity.platform)) +
-                  ",\"architecture\":" + json_string(build::architecture_name(identity.architecture));
+    auto result =
+        "{\"engine\":" + json_string(identity.engine) +
+        ",\"role\":" + json_string(dh::legacy::value_or_throw(build::role_name(identity.role))) +
+        ",\"configuration\":" +
+        json_string(dh::legacy::value_or_throw(build::configuration_name(identity.configuration))) +
+        ",\"platform\":" + json_string(dh::legacy::value_or_throw(build::platform_name(identity.platform))) +
+        ",\"architecture\":" +
+        json_string(dh::legacy::value_or_throw(build::architecture_name(identity.architecture)));
     if (identity.target)
     {
         result += ",\"target\":" + json_string(*identity.target);

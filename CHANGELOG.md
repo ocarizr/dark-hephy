@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.29
+
+### Changed
+
+- Core native operations return typed failures for invalid definitions, build requests, policy rules, workflow plans and model metadata. CLI diagnostics and exit codes stay compatible.
+
 ## 0.6.28
 
 ### Added

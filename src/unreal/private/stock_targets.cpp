@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <platform_contracts/legacy/paths.hpp>
+#include <result/throwing_boundary.hpp>
 #include <stdexcept>
 
 namespace dh::unreal_discovery
@@ -34,7 +35,8 @@ std::optional<UnrealDiscoveredTarget> stock_receipt(const fs::path &root, const 
     std::string stem(name);
     if (config != BuildConfiguration::Development)
     {
-        stem += "-" + std::string(platform.name) + "-" + std::string(configuration_label(config));
+        stem += "-" + std::string(platform.name) + "-" +
+                std::string(dh::legacy::value_or_throw(configuration_label(config)));
     }
 
     const auto receipt = directory / (stem + ".target");
@@ -44,14 +46,14 @@ std::optional<UnrealDiscoveredTarget> stock_receipt(const fs::path &root, const 
     }
 
     const auto text = metadata::read(receipt);
-    const auto fields = metadata::json_fields(text);
+    const auto fields = dh::legacy::metadata_or_throw(metadata::json_fields(text));
     const auto version = fields.find("Version");
     if (version == fields.end())
     {
         return std::nullopt;
     }
 
-    const auto version_fields = metadata::json_fields(version->second);
+    const auto version_fields = dh::legacy::metadata_or_throw(metadata::json_fields(version->second));
     if (!version_fields.contains("Changelist") || version_fields.at("Changelist") != changelist)
     {
         return std::nullopt;

@@ -1,18 +1,18 @@
 #include "planning_context.hpp"
 #include <algorithm>
 #include <set>
-#include <stdexcept>
 #include <utility>
 
 namespace dh
 {
 namespace workflow_detail
 {
-std::vector<Step> workflow_steps(const Definition &file, std::string_view name)
+Result<std::vector<Step>> workflow_steps(const Definition &file, std::string_view name)
 {
     if (name == preflight_workflow)
     {
-        return {{Operation::BuildEditor}, {Operation::Validate}, {Operation::Test}};
+        return Result<std::vector<Step>>::success(
+            std::vector<Step>{{Operation::BuildEditor}, {Operation::Validate}, {Operation::Test}});
     }
 
     for (const auto &operation : operations)
@@ -20,21 +20,22 @@ std::vector<Step> workflow_steps(const Definition &file, std::string_view name)
         if (operation.spelling == name && name != build_workflow &&
             std::ranges::find(builtin_workflows, name) != std::end(builtin_workflows))
         {
-            return {{operation.operation}};
+            return Result<std::vector<Step>>::success(std::vector<Step>{{operation.operation}});
         }
     }
 
     if (auto entry = file.pipelines.find(name); entry != file.pipelines.end())
     {
-        return entry->second.steps;
+        return Result<std::vector<Step>>::success(entry->second.steps);
     }
 
     if (name == build_workflow)
     {
-        return {{Operation::Build}};
+        return Result<std::vector<Step>>::success(std::vector<Step>{{Operation::Build}});
     }
 
-    throw std::invalid_argument("Unknown workflow: " + std::string(name));
+    return Result<std::vector<Step>>::failure(
+        {ErrorCode::InvalidInput, "Unknown workflow: " + std::string(name)});
 }
 } // namespace workflow_detail
 

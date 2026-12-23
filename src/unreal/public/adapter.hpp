@@ -5,6 +5,7 @@
 #include <functional>
 #include <map>
 #include <platform_contracts/process.hpp>
+#include <result/throwing_boundary.hpp>
 #include <source_evidence/snapshot.hpp>
 #include <string>
 #include <unreal/package_evidence.hpp>
@@ -19,7 +20,8 @@ inline constexpr Capability unreal_capabilities[]{Capability::EditorBuild, Capab
                                                   Capability::Packaging};
 inline constexpr PackageNamingRules unreal_package_naming{
     "Unreal", [](const ResolvedBuild &build) {
-        return build.target && *build.target == "Unreal" + build::role_label(build.specification.role);
+        return build.target && *build.target == "Unreal" + dh::legacy::value_or_throw(
+                                                               build::role_label(build.specification.role));
     }};
 inline constexpr EngineAdapter unreal_adapter{unreal_provider, unreal_capabilities, unreal_package_naming};
 

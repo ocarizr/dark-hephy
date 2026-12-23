@@ -1,6 +1,7 @@
 #pragma once
 
 #include <application/publication_policy.hpp>
+#include <result/throwing_boundary.hpp>
 
 namespace dh::production::planning
 {
@@ -51,7 +52,7 @@ inline EditorBundleSelection select_editor_bundle(const Definition &file, std::s
                                      "build without in-place setup"));
     }
 
-    const auto variant = bind_build_request(*producer, host);
+    const auto variant = dh::legacy::value_or_throw(bind_build_request(*producer, host));
     if (variant.role != build::BuildRole::Editor ||
         variant.configuration != build::BuildConfiguration::Development)
     {

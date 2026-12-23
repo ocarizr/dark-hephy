@@ -3,6 +3,7 @@
 #include "target_metadata.hpp"
 #include <fstream>
 #include <platform_contracts/legacy/paths.hpp>
+#include <result/throwing_boundary.hpp>
 #include <stdexcept>
 
 namespace fs = std::filesystem;
@@ -43,13 +44,14 @@ void validate_named_receipt(const unreal_target_metadata::Fields &fields, const 
     namespace metadata = unreal_target_metadata;
     const auto &spec = variant.specification;
     const auto field = [&](std::string_view key) { return metadata::json_string(fields, key).value_or(""); };
-    const auto identity = variant.identity(unreal_provider);
+    const auto identity = dh::legacy::value_or_throw(variant.identity(unreal_provider));
     const auto architecture = field("Architecture");
     const auto receipt_project = field("Project");
     if (field("TargetName") != *variant.target || metadata::role(field("TargetType")) != spec.role ||
         metadata::configuration(field("Configuration")) != spec.configuration ||
         field("Platform") != platform ||
-        (!architecture.empty() && architecture != build::architecture_name(identity.architecture)) ||
+        (!architecture.empty() &&
+         architecture != dh::legacy::value_or_throw(build::architecture_name(identity.architecture))) ||
         (receipt_project.empty()
              ? !stock_target
              : !fs::equivalent(receipt.parent_path() / from_utf8(receipt_project), project)))
@@ -68,8 +70,8 @@ fs::path named_package_receipt(const UnrealTools &tools, const ResolvedBuild &va
     auto stem = *variant.target;
     if (spec.configuration != build::BuildConfiguration::Development)
     {
-        stem +=
-            "-" + std::string(platform) + "-" + std::string(build::configuration_label(spec.configuration));
+        stem += "-" + std::string(platform) + "-" +
+                std::string(dh::legacy::value_or_throw(build::configuration_label(spec.configuration)));
     }
 
     const auto binaries = fs::path("Binaries") / platform;
@@ -84,7 +86,7 @@ fs::path named_package_receipt(const UnrealTools &tools, const ResolvedBuild &va
     }
 
     const auto text = metadata::read(receipt);
-    const auto fields = metadata::json_fields(text);
+    const auto fields = dh::legacy::metadata_or_throw(metadata::json_fields(text));
     const auto field = [&](std::string_view key) { return metadata::json_string(fields, key).value_or(""); };
     validate_named_receipt(fields, variant, project, receipt, platform, stock_target);
 
@@ -142,11 +144,13 @@ void write_package_report(const fs::path &output, const UnrealTools &tools, cons
     file.exceptions(std::ios::badbit | std::ios::failbit);
     const auto &spec = variant.specification;
     file << "{\"target\":" << json_string(*variant.target)
-         << ",\"role\":" << json_string(build::role_name(spec.role))
-         << ",\"configuration\":" << json_string(build::configuration_name(spec.configuration))
-         << ",\"platform\":" << json_string(build::platform_name(spec.platform))
+         << ",\"role\":" << json_string(dh::legacy::value_or_throw(build::role_name(spec.role)))
+         << ",\"configuration\":"
+         << json_string(dh::legacy::value_or_throw(build::configuration_name(spec.configuration)))
+         << ",\"platform\":" << json_string(dh::legacy::value_or_throw(build::platform_name(spec.platform)))
          << ",\"native_platform\":" << json_string(unreal_detail::build_platform_name(host))
-         << ",\"identity\":" << artifacts::identity_json(variant.identity(unreal_provider))
+         << ",\"identity\":"
+         << artifacts::identity_json(dh::legacy::value_or_throw(variant.identity(unreal_provider)))
          << ",\"stage\":" << json_string(package_stage_directory)
          << ",\"archive\":" << json_string(package_archive_directory)
          << ",\"outcome\":" << json_string(outcome);
@@ -259,8 +263,10 @@ void unreal_detail::check_package_variant(const build::BuildSpecification &spec,
         spec.configuration != BuildConfiguration::Shipping &&
         spec.configuration != BuildConfiguration::DebugGame)
     {
-        throw std::invalid_argument("Unreal packaging does not support " +
-                                    std::string(configuration_name(spec.configuration)) + " configuration");
+        throw std::invalid_argument(
+            "Unreal packaging does not support " +
+            std::string(dh::legacy::value_or_throw(configuration_name(spec.configuration))) +
+            " configuration");
     }
 
     if ((!options.scenes.empty() || options.boot || options.strict.value_or(false)) &&
@@ -307,9 +313,10 @@ engine::CompletedOperation unreal_detail::legacy_package_result(int exit_code,
 
         std::ofstream file(report, std::ios::binary);
         file.exceptions(std::ios::badbit | std::ios::failbit);
-        const ResolvedBuild legacy{build::resolve(build::BuildOperation::Package, {}, target)};
-        file << "{\"name\":" << json_string(*step.package.name)
-             << ",\"identity\":" << artifacts::identity_json(legacy.identity(unreal_provider))
+        const ResolvedBuild legacy{
+            dh::legacy::value_or_throw(build::resolve(build::BuildOperation::Package, {}, target))};
+        file << "{\"name\":" << json_string(*step.package.name) << ",\"identity\":"
+             << artifacts::identity_json(dh::legacy::value_or_throw(legacy.identity(unreal_provider)))
              << ",\"archive\":\".\",\"outcome\":" << json_string(succeeded ? "succeeded" : "failed")
              << ",\"exit_code\":" << exit_code << "}\n";
         file.close();

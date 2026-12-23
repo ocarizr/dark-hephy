@@ -6,6 +6,7 @@
 #include <perforce/source.hpp>
 #include <platform_contracts/files.hpp>
 #include <platform_contracts/legacy/paths.hpp>
+#include <result/throwing_boundary.hpp>
 #include <sstream>
 #include <stdexcept>
 
@@ -298,8 +299,11 @@ TEST_CLASS(UnrealTests)
         const std::array<std::uint64_t, 2> partitions{1, 9};
         const auto packages = dh::parse_io_store_listing(io, "Harbor", "Harbor-Windows", 2, partitions);
         Assert::IsTrue(pak.at("/waves/maps/quay").map && packages.at("/waves/maps/quay").map);
-        const auto policy = std::get<dh::content::Policy>(dh::content::normalize_policy(
-            {.restricted_content = dh::content::Severity::Report, .restricted_paths = {"/Waves/Maps/"}}));
+        const auto normalized = dh::content::normalize_policy(
+            {.restricted_content = dh::content::Severity::Report, .restricted_paths = {"/Waves/Maps/"}});
+        const auto *value = normalized.value_if();
+        Assert::IsNotNull(value);
+        const auto policy = *value;
         for (const auto *inventory : {&pak, &packages})
         {
             const auto findings = dh::unreal_content_findings(policy, inventory->begin()->first);
@@ -357,8 +361,9 @@ TEST_CLASS(UnrealTests)
         const dh::UnrealTools tools{{}, "dotnet", "AutomationTool.dll", "Fixture Engine"};
         const auto check = [&](BuildRole role, BuildConfiguration configuration, dh::HostTarget host,
                                const char *target, const char *platform, const char *config) {
-            const dh::ResolvedBuild build{resolve(BuildOperation::Build, {role, configuration}, host),
-                                          std::string(target)};
+            const dh::ResolvedBuild build{
+                dh::legacy::value_or_throw(resolve(BuildOperation::Build, {role, configuration}, host)),
+                std::string(target)};
             const auto args = dh::unreal_detail::build_arguments(tools, build, host, "Game Dir/Game.uproject",
                                                                  "Output Dir/manifest.xml");
             Assert::IsTrue(args ==
@@ -524,7 +529,8 @@ TEST_CLASS(UnrealTests)
         options.scenes.push_back({"harbor", "/Game/Harbor", {}});
         options.boot = options.scenes.front();
         options.strict = true;
-        const auto spec = resolve(BuildOperation::Package, {{}, BuildConfiguration::Shipping}, host);
+        const auto spec = dh::legacy::value_or_throw(
+            resolve(BuildOperation::Package, {{}, BuildConfiguration::Shipping}, host));
         try
         {
             qualify(spec, options);
@@ -547,7 +553,8 @@ TEST_CLASS(UnrealTests)
         options.strict = true;
         for (const auto role : {BuildRole::Client, BuildRole::Server})
         {
-            const auto spec = resolve(BuildOperation::Package, {role, BuildConfiguration::Development}, host);
+            const auto spec = dh::legacy::value_or_throw(
+                resolve(BuildOperation::Package, {role, BuildConfiguration::Development}, host));
             try
             {
                 qualify(spec, options);

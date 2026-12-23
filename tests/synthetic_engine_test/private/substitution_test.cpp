@@ -3,6 +3,7 @@
 #include <application/workflow_use_cases.hpp>
 #include <chrono>
 #include <fstream>
+#include <result/throwing_boundary.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 
@@ -91,7 +92,8 @@ struct Fixture
 
     application::WorkflowPlanning observe(const Definition &file)
     {
-        resolve_adapter(catalog, file.engine.provider, file.engine.provider_source);
+        dh::legacy::value_or_throw(
+            resolve_adapter(catalog, file.engine.provider, file.engine.provider_source));
         observed = adapter.probe({installation, HostTarget::Windows, true,
                                   request.definition.file.parent_path() / file.engine.project});
         return {observed.adapter,

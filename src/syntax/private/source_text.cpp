@@ -1,5 +1,4 @@
 #include <models/utf8.hpp>
-#include <stdexcept>
 #include <syntax/lexer.hpp>
 
 namespace dh::syntax
@@ -27,33 +26,50 @@ bool Lexer::explicit_values() const
     return edition == DefinitionEdition::Format2;
 }
 
-DefinitionEdition Lexer::read_edition()
+Result<DefinitionEdition> Lexer::read_edition()
 {
     const auto start = offset;
-    const auto number = [&] {
-        expect("format");
+    const auto number = [&]() -> Result<std::string_view> {
+        auto expect_result = expect("format");
+        if (auto *error = expect_result.error_if())
+        {
+            return Result<std::string_view>::failure(std::move(*error));
+        }
+
         const auto version = bare_token();
         if (version != definition_format_version && version != format_two_version)
         {
-            fail("expected format 1 or format 2");
+            return Result<std::string_view>::failure(fail("expected format 1 or format 2"));
         }
 
         offset += version.size();
-        return version;
+        return Result<std::string_view>::success(version);
     };
 
-    if (number() == format_two_version)
+    auto number_2_result = number();
+    if (auto *error = number_2_result.error_if())
+    {
+        return Result<DefinitionEdition>::failure(std::move(*error));
+    }
+
+    const auto version = std::move(*number_2_result.value_if());
+    if (version == format_two_version)
     {
         edition = DefinitionEdition::Format2;
         offset = start;
-        number();
+        auto number_result = number();
+        if (auto *error = number_result.error_if())
+        {
+            return Result<DefinitionEdition>::failure(std::move(*error));
+        }
+
         if (const auto invalid = invalid_utf8(input))
         {
-            fail("invalid UTF-8", {*invalid + 1});
+            return Result<DefinitionEdition>::failure(fail("invalid UTF-8", {*invalid + 1}));
         }
     }
 
-    return edition;
+    return Result<DefinitionEdition>::success(edition);
 }
 
 SourceLocation Lexer::location()
@@ -67,24 +83,24 @@ SourceLocation Lexer::span(SourceLocation start, SourceToken kind) const
     return explicit_values() ? SourceLocation{start.byte, offset + 1 - start.byte, kind} : start;
 }
 
-[[noreturn]] void Lexer::variable_error(std::string_view message, SourceLocation source) const
+Error Lexer::variable_error(std::string_view message, SourceLocation source) const
 {
-    throw std::invalid_argument(variable_diagnostic({source, std::string(source_file)}, message));
+    return {ErrorCode::InvalidInput, variable_diagnostic({source, source_file}, message)};
 }
 
-[[noreturn]] void Lexer::fail(const std::string &message, SourceLocation source) const
+Error Lexer::fail(const std::string &message, SourceLocation source) const
 {
     if (module_file || diagnose_variable_source)
     {
-        variable_error(message, source);
+        return variable_error(message, source);
     }
 
-    throw std::invalid_argument(at_source(source, message));
+    return {ErrorCode::InvalidInput, at_source(source, message)};
 }
 
-[[noreturn]] void Lexer::fail(const std::string &message) const
+Error Lexer::fail(const std::string &message) const
 {
-    fail(message, {offset + 1});
+    return fail(message, {offset + 1});
 }
 
 } // namespace dh::syntax

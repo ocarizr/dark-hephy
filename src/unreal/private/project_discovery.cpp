@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <platform_contracts/legacy/paths.hpp>
+#include <result/throwing_boundary.hpp>
 #include <stdexcept>
 
 namespace dh::unreal_discovery
@@ -184,7 +185,7 @@ std::string read_project_descriptor(const fs::path &project)
 
 metadata::Fields parse_project_descriptor(std::string_view text)
 {
-    auto descriptor = metadata::json_fields(text);
+    auto descriptor = dh::legacy::metadata_or_throw(metadata::json_fields(text));
     check_descriptor_version(descriptor);
     return descriptor;
 }

@@ -2,6 +2,7 @@
 #include <artifacts/publication_compatibility.hpp>
 #include <models/path_text.hpp>
 #include <platform_contracts/paths.hpp>
+#include <result/throwing_boundary.hpp>
 
 namespace dh::ugs
 {
@@ -16,13 +17,14 @@ bool matches_editor_project(const json::Fields &fields, const source_control::Ed
                             std::string_view name, std::uint64_t project_cl, std::uint64_t stream_cl)
 {
     return receipt_number(fields, "schema") == 1 &&
-           json::match_string_fields(fields,
-                                     {{"product", "editor_bundle"},
-                                      {"format", "ugs"},
-                                      {"name", name},
-                                      {"source_provider", "perforce"},
-                                      {"source_revision", std::to_string(project_cl)}},
-                                     missing_string) &&
+           dh::legacy::metadata_or_throw(
+               json::match_string_fields(fields,
+                                         {{"product", "editor_bundle"},
+                                          {"format", "ugs"},
+                                          {"name", name},
+                                          {"source_provider", "perforce"},
+                                          {"source_revision", std::to_string(project_cl)}},
+                                         missing_string)) &&
            project_cl > 0 && project_cl <= stream_cl && source.project.change &&
            project_cl <= static_cast<std::uint64_t>(*source.project.change) &&
            stream_cl <= static_cast<std::uint64_t>(source.stream_change) &&
@@ -38,26 +40,27 @@ bool matches_editor_import(const json::Fields &fields, const source_control::Edi
 {
     return receipt_number(fields, "engine_import_changelist") ==
                static_cast<std::uint64_t>(source.engine.change) &&
-           json::match_string_fields(fields,
-                                     {{"engine_revision", source.engine.revision},
-                                      {"engine_import_sha256", source.engine.attestation_sha256},
-                                      {"editor_stream_sha256", stream_hash},
-                                      {"editor_inputs_sha256", source.build_inputs_sha256}},
-                                     missing_string);
+           dh::legacy::metadata_or_throw(
+               json::match_string_fields(fields,
+                                         {{"engine_revision", source.engine.revision},
+                                          {"engine_import_sha256", source.engine.attestation_sha256},
+                                          {"editor_stream_sha256", stream_hash},
+                                          {"editor_inputs_sha256", source.build_inputs_sha256}},
+                                         missing_string));
 }
 
 bool matches_editor_variant(const json::Fields &build, std::string_view target, std::string_view engine_build,
                             std::string_view provider)
 {
-    return json::match_string_fields(build,
-                                     {{"target", target},
-                                      {"engine_build", engine_build},
-                                      {"engine", provider},
-                                      {"role", "editor"},
-                                      {"configuration", "development"},
-                                      {"platform", "windows"},
-                                      {"architecture", "x64"}},
-                                     missing_string);
+    return dh::legacy::metadata_or_throw(json::match_string_fields(build,
+                                                                   {{"target", target},
+                                                                    {"engine_build", engine_build},
+                                                                    {"engine", provider},
+                                                                    {"role", "editor"},
+                                                                    {"configuration", "development"},
+                                                                    {"platform", "windows"},
+                                                                    {"architecture", "x64"}},
+                                                                   missing_string));
 }
 
 static artifacts::FileInventory retained_editor_files(const json::Fields &fields, const fs::path &root,
@@ -66,7 +69,7 @@ static artifacts::FileInventory retained_editor_files(const json::Fields &fields
                                                       EditorPayloadPath eligible)
 {
     artifacts::FileInventory files;
-    for (const auto &row : json::json_objects(fields.at("files")))
+    for (const auto &row : dh::legacy::metadata_or_throw(json::json_objects(fields.at("files"))))
     {
         checkpoint();
         const auto path = required_string(row, "path");
@@ -107,9 +110,9 @@ Archive resume_editor(const fs::path &source_root, const fs::path &project, cons
     }
 
     const auto text = pinned_receipt(root, output, receipt, receipt_pin);
-    const auto fields = json::json_fields(text);
-    const auto build = json::json_fields(fields.at("identity"));
-    const auto zip = json::json_fields(fields.at("archive"));
+    const auto fields = dh::legacy::metadata_or_throw(json::json_fields(text));
+    const auto build = dh::legacy::metadata_or_throw(json::json_fields(fields.at("identity")));
+    const auto zip = dh::legacy::metadata_or_throw(json::json_fields(fields.at("archive")));
     const auto filename = artifacts::zip_filename(bundle.name);
     const auto relative = fs::canonical(project).lexically_relative(root);
     const auto project_dir = relative.parent_path();

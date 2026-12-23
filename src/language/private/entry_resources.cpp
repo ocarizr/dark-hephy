@@ -1,6 +1,5 @@
 #include "entry_projection.hpp"
 #include <environment/requirements_and_recipes.hpp>
-#include <stdexcept>
 
 namespace dh::language
 {
@@ -20,11 +19,11 @@ bool is_deferred(SourceLocation source)
 }
 } // namespace
 
-void EntryProjection::store(const EntryEvent &event)
+Result<void> EntryProjection::store(const EntryEvent &event)
 {
     if (event.stage == Stage::Keyword)
     {
-        return;
+        return Result<void>::success();
     }
 
     const auto &name = *event.root->name;
@@ -33,164 +32,117 @@ void EntryProjection::store(const EntryEvent &event)
     {
         if (!result.stores.try_emplace(name.value).second)
         {
-            error(event, "duplicate store: " + name.value, name.source);
+            return Result<void>::failure(error(event, "duplicate store: " + name.value, name.source));
         }
 
-        return;
+        return Result<void>::success();
     }
 
-    auto &store = result.stores.at(name.value);
+    const auto found = result.stores.find(name.value);
+    if (found == result.stores.end())
+    {
+        return Result<void>::failure({ErrorCode::InvalidState, "Missing store declaration"});
+    }
+
+    auto &store = found->second;
     if (event.stage == Stage::Value)
     {
-        store_field(event, store);
+        auto store_field_result = store_field(event, store);
+        if (auto *error = store_field_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
     }
     else if (event.stage == Stage::Close && node.kind == Kind::Store)
     {
-        validate_store(event, store);
+        auto validate_store_result = validate_store(event, store);
+        if (auto *error = validate_store_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
     }
     else if (event.stage == Stage::Open && (node.kind == Kind::Body || node.kind == Kind::Headers) &&
              !store.http)
     {
         store.http.emplace();
     }
+
+    return Result<void>::success();
 }
 
-void EntryProjection::store_field(const EntryEvent &event, StoreResource &store)
+Result<void> EntryProjection::store_field(const EntryEvent &event, StoreResource &store)
 {
     const auto &node = *event.node;
     switch (node.kind)
     {
     case Kind::Provider:
     case Kind::Path: {
-        auto field = string(*node.value);
+        auto string_2_result = string(*node.value);
+        if (auto *error = string_2_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        auto field = std::move(*string_2_result.value_if());
         if (field.value.empty() && !is_deferred(field.source))
         {
-            error(event, "expected a nonempty store field", field.source);
+            return Result<void>::failure(error(event, "expected a nonempty store field", field.source));
         }
 
         (node.kind == Kind::Provider ? store.provider : store.path) = std::move(field);
         break;
     }
     case Kind::Credential:
-        store.credential = string(*node.value);
-        break;
-    case Kind::Transfer: {
-        const auto transfer = spelling(*node.value);
-        if (transfer != "copy" && transfer != "move")
-        {
-            error(event, "unknown directory transfer: " + transfer, node.value->source);
-        }
-
-        store.archive.transfer =
-            transfer == "move" ? artifacts::DirectoryTransfer::Move : artifacts::DirectoryTransfer::Copy;
-        break;
-    }
+        return assign_field(store.credential, string(*node.value));
+    case Kind::Transfer:
     case Kind::Latest:
-        store.archive.latest = std::get<bool>(std::get<ScalarLiteral>(node.value->value));
-        break;
-    default:
+        return directory_field(event, store);
+    default: {
         if (!store.http)
         {
             store.http.emplace();
         }
 
-        http_field(event, *store.http);
-        break;
-    }
-}
-
-void EntryProjection::http_field(const EntryEvent &event, HttpStore &http)
-{
-    const auto &node = *event.node;
-    const auto &value = *node.value;
-    auto &options = http.options;
-    switch (node.kind)
-    {
-    case Kind::Endpoint:
-        options.endpoint = spelling(value);
-        break;
-    case Kind::Method:
-        options.method = http_method(event);
-        break;
-    case Kind::Authorization:
-        http.authorization = string(value);
-        break;
-    case Kind::FileField:
-        options.file_field = spelling(value);
-        break;
-    case Kind::MetadataField:
-        options.metadata_field = spelling(value);
-        break;
-    case Kind::DigestHeader:
-        options.digest_header = spelling(value);
-        break;
-    case Kind::SizeHeader:
-        options.size_header = spelling(value);
-        break;
-    case Kind::Encoding:
-        if (spelling(value) != "json")
+        auto http_field_result = http_field(event, *store.http);
+        if (auto *error = http_field_result.error_if())
         {
-            error(event, "HTTP encoding must be json when specified");
-        }
-
-        options.json = true;
-        break;
-    case Kind::Header: {
-        const auto header = spelling(value);
-        if (!artifacts::valid_custom_header(node.name->value, header) ||
-            !options.headers.emplace(node.name->value, header).second)
-        {
-            error(event, "Invalid or duplicate HTTP request header");
+            return Result<void>::failure(std::move(*error));
         }
 
         break;
     }
-    case Kind::Property:
-        http_property(event, http);
-        break;
-    default:
-        throw std::logic_error("Expected an HTTP store field");
-    }
-}
-
-artifacts::HttpMethod EntryProjection::http_method(const EntryEvent &event)
-{
-    const auto &value = *event.node->value;
-    const auto method = spelling(value);
-    if (method != "post" && method != "put")
-    {
-        error(event, "HTTP method must be post or put", value.source);
     }
 
-    return method == "post" ? artifacts::HttpMethod::Post : artifacts::HttpMethod::Put;
+    return Result<void>::success();
 }
 
-void EntryProjection::http_property(const EntryEvent &event, HttpStore &http)
+Result<void> EntryProjection::directory_field(const EntryEvent &event, StoreResource &store)
 {
     const auto &node = *event.node;
-    const auto &value = *node.value;
-    Located<std::variant<VariableValue, BuildContextVariable>> property;
-    if (std::holds_alternative<VariableReference>(value.value))
+    if (node.kind == Kind::Latest)
     {
-        deferred(value);
-        property.source = value.source;
-    }
-    else if (const auto *scalar = std::get_if<ScalarLiteral>(&value.value))
-    {
-        property = {lower_scalar(*scalar), {value.source.byte}};
-    }
-    else
-    {
-        error(event, "Expected a public scalar or variable in HTTP body", value.source);
+        return assign_field(store.archive.latest, read_boolean(*node.value));
     }
 
-    if (!http.body.emplace(node.name->value, std::move(property)).second)
+    auto spelling_result = spelling(*node.value);
+    if (auto *error = spelling_result.error_if())
     {
-        error(event, "Duplicate HTTP body property");
+        return Result<void>::failure(std::move(*error));
     }
+
+    const auto &transfer = *spelling_result.value_if();
+    if (transfer != "copy" && transfer != "move")
+    {
+        return Result<void>::failure(
+            error(event, "unknown directory transfer: " + transfer, node.value->source));
+    }
+
+    store.archive.transfer =
+        transfer == "move" ? artifacts::DirectoryTransfer::Move : artifacts::DirectoryTransfer::Copy;
+    return Result<void>::success();
 }
 
-void EntryProjection::validate_store(const EntryEvent &event, const StoreResource &store)
+Result<void> EntryProjection::validate_store(const EntryEvent &event, const StoreResource &store)
 {
     const auto &node = *event.root;
     const bool format_two = event.edition == DefinitionEdition::Format2;
@@ -199,76 +151,55 @@ void EntryProjection::validate_store(const EntryEvent &event, const StoreResourc
         if (!format_two || store.path.source.token != SourceToken::String ||
             !artifacts::valid_depot_path(store.path.value) || node.children.size() != 2)
         {
-            error(event, "Perforce store requires format 2 and a literal depot path");
+            return Result<void>::failure(
+                error(event, "Perforce store requires format 2 and a literal depot path"));
         }
 
-        return;
+        return Result<void>::success();
     }
 
     if (store.provider.value == artifacts::http_provider && format_two)
     {
-        validate_http_store(event, store);
-        validate_http(event, *store.http);
-        return;
+        auto validate_http_store_result = validate_http_store(event, store);
+        if (auto *error = validate_http_store_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        auto validate_http_result = validate_http(event, *store.http);
+        if (auto *error = validate_http_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        return Result<void>::success();
     }
 
     if (store.http)
     {
-        error(event, "HTTP fields require provider = http");
+        return Result<void>::failure(error(event, "HTTP fields require provider = http"));
     }
 
     if (!has(node, Kind::Provider) || !has(node, Kind::Path))
     {
         if (format_two)
         {
-            error(event, has(node, Kind::Provider) ? "missing required field: path"
-                                                   : "missing required field: provider");
+            return Result<void>::failure(error(event, has(node, Kind::Provider)
+                                                          ? "missing required field: path"
+                                                          : "missing required field: provider"));
         }
 
-        error(event, "store requires provider and path");
+        return Result<void>::failure(error(event, "store requires provider and path"));
     }
+
+    return Result<void>::success();
 }
 
-void EntryProjection::validate_http_store(const EntryEvent &event, const StoreResource &store)
-{
-    const auto &node = *event.root;
-    if (!store.http || !has(node, Kind::Method) ||
-        !artifacts::valid_http_endpoint(store.http->options.endpoint) || has(node, Kind::Path) ||
-        has(node, Kind::Transfer) || has(node, Kind::Latest) || has(node, Kind::Credential))
-    {
-        error(event, "HTTP store requires a literal HTTPS endpoint and method");
-    }
-}
-
-namespace
-{
-bool valid_http_body_fields(const EntryNode &node, const HttpStore &store)
-{
-    const auto &options = store.options;
-    return !(has(node, Kind::Body) && options.file_field.empty()) &&
-           (!has(node, Kind::FileField) || artifacts::valid_http_field(options.file_field)) &&
-           (!options.json || (!options.file_field.empty() && !store.body.contains(options.file_field))) &&
-           (!has(node, Kind::MetadataField) || (!options.json && !options.file_field.empty())) &&
-           artifacts::valid_http_field(options.metadata_field) &&
-           (options.json || options.metadata_field != options.file_field);
-}
-} // namespace
-
-void EntryProjection::validate_http(const EntryEvent &event, const HttpStore &http)
-{
-    if (!valid_http_body_fields(*event.root, http) ||
-        !artifacts::valid_http_field(http.options.digest_header) ||
-        !artifacts::valid_http_field(http.options.size_header))
-    {
-        error(event, "Invalid HTTP body fields or response header contract");
-    }
-}
-
-void EntryProjection::environment(const EntryEvent &event)
+Result<void> EntryProjection::environment(const EntryEvent &event)
 {
     if (event.stage == Stage::Keyword)
     {
-        return;
+        return Result<void>::success();
     }
 
     const auto &node = *event.node;
@@ -278,24 +209,44 @@ void EntryProjection::environment(const EntryEvent &event)
         if (event.stage == Stage::Open &&
             !result.environments.try_emplace(name.value, EnvironmentDeclaration{name.source, {}, {}}).second)
         {
-            error(event, "duplicate environment '" + name.value + "'", name.source);
+            return Result<void>::failure(
+                error(event, "duplicate environment '" + name.value + "'", name.source));
         }
 
-        return;
+        return Result<void>::success();
     }
 
-    auto &environment = result.environments.at(name.value);
+    const auto found = result.environments.find(name.value);
+    if (found == result.environments.end())
+    {
+        return Result<void>::failure({ErrorCode::InvalidState, "Missing environment declaration"});
+    }
+
+    auto &environment = found->second;
     if (node.kind == Kind::Parent)
     {
-        environment.parent = reference<environment::RecipeId>(*node.value);
+        auto reference_result = reference<environment::RecipeId>(*node.value);
+        if (auto *error = reference_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        environment.parent = std::move(*reference_result.value_if());
     }
     else if (event.stage == Stage::Open || event.stage == Stage::Value)
     {
-        environment_requirement(event, environment);
+        auto environment_requirement_result = environment_requirement(event, environment);
+        if (auto *error = environment_requirement_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
     }
+
+    return Result<void>::success();
 }
 
-void EntryProjection::environment_requirement(const EntryEvent &event, EnvironmentDeclaration &environment)
+Result<void> EntryProjection::environment_requirement(const EntryEvent &event,
+                                                      EnvironmentDeclaration &environment)
 {
     const auto &node = *event.node;
     const auto kind =
@@ -306,72 +257,99 @@ void EntryProjection::environment_requirement(const EntryEvent &event, Environme
         if (environment.requirements.contains(id))
         {
             const auto spelling = node.kind == Kind::Tool ? "tool" : "sdk";
-            error(event, "duplicate " + std::string(spelling) + " requirement '" + id.name + "'",
-                  node.name->source);
+            return Result<void>::failure(
+                error(event, "duplicate " + std::string(spelling) + " requirement '" + id.name + "'",
+                      node.name->source));
         }
 
-        return;
+        return Result<void>::success();
     }
 
-    const auto version = string(*node.value);
+    auto string_result = string(*node.value);
+    if (auto *error = string_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    const auto version = std::move(*string_result.value_if());
     if (is_deferred(version.source))
     {
         environment.requirements.emplace(std::move(id),
                                          EnvironmentRequirement{node.name->source, {{}, version.source}});
-        return;
+        return Result<void>::success();
     }
 
     if (const auto parsed = environment::parse_version(version.value))
     {
         environment.requirements.emplace(
             std::move(id), EnvironmentRequirement{node.name->source, {*parsed, version.source}});
-        return;
+        return Result<void>::success();
     }
 
-    error(event, "expected a version with one to four unsigned 32-bit decimal components", version.source);
+    return Result<void>::failure(error(
+        event, "expected a version with one to four unsigned 32-bit decimal components", version.source));
 }
 
 namespace
 {
-Kind policy_kind(content::PolicyField field)
+Result<Kind> policy_kind(content::PolicyField field)
 {
     switch (field)
     {
     case content::PolicyField::EditorContent:
-        return Kind::EditorContent;
+        return Result<Kind>::success(Kind::EditorContent);
     case content::PolicyField::RestrictedContent:
-        return Kind::RestrictedContent;
+        return Result<Kind>::success(Kind::RestrictedContent);
     case content::PolicyField::UnlistedMaps:
-        return Kind::UnlistedMaps;
+        return Result<Kind>::success(Kind::UnlistedMaps);
     case content::PolicyField::RestrictedPaths:
-        return Kind::RestrictedPaths;
+        return Result<Kind>::success(Kind::RestrictedPaths);
     case content::PolicyField::AllowedPaths:
-        return Kind::AllowedPaths;
+        return Result<Kind>::success(Kind::AllowedPaths);
     }
 
-    throw std::logic_error("Unknown content policy field");
+    return Result<Kind>::failure({ErrorCode::InvalidState, "Unknown content policy field"});
 }
 
-SourceLocation policy_location(const EntryNode &policy, const content::Issue &issue, SourceLocation cursor)
+Result<SourceLocation> policy_location(const EntryNode &policy, const content::Issue &issue,
+                                       SourceLocation cursor)
 {
     if (issue.field)
     {
-        const auto field = std::ranges::find(policy.children, policy_kind(*issue.field), &EntryNode::kind);
+        auto policy_kind_result = policy_kind(*issue.field);
+        if (auto *error = policy_kind_result.error_if())
+        {
+            return Result<SourceLocation>::failure(std::move(*error));
+        }
+
+        const auto kind = std::move(*policy_kind_result.value_if());
+        const auto field = std::ranges::find(policy.children, kind, &EntryNode::kind);
         if (field != policy.children.end())
         {
-            return issue.path_index ? field->children.at(*issue.path_index).source : field->source;
+            if (issue.path_index)
+            {
+                if (*issue.path_index >= field->children.size())
+                {
+                    return Result<SourceLocation>::failure(
+                        {ErrorCode::InvalidState, "Invalid content policy path index"});
+                }
+
+                return Result<SourceLocation>::success(field->children[*issue.path_index].source);
+            }
+
+            return Result<SourceLocation>::success(field->source);
         }
     }
 
-    return cursor;
+    return Result<SourceLocation>::success(cursor);
 }
 } // namespace
 
-void EntryProjection::content_policy(const EntryEvent &event)
+Result<void> EntryProjection::content_policy(const EntryEvent &event)
 {
     if (event.stage == Stage::Keyword)
     {
-        return;
+        return Result<void>::success();
     }
 
     const auto &name = *event.root->name;
@@ -380,30 +358,51 @@ void EntryProjection::content_policy(const EntryEvent &event)
         if (!result.content_policies.try_emplace(name.value, Located<content::Policy>{{}, name.source})
                  .second)
         {
-            error(event, "duplicate content_policy '" + name.value + "'", name.source);
+            return Result<void>::failure(
+                error(event, "duplicate content_policy '" + name.value + "'", name.source));
         }
 
-        return;
+        return Result<void>::success();
     }
 
-    auto &policy = result.content_policies.at(name.value).value;
+    const auto found = result.content_policies.find(name.value);
+    if (found == result.content_policies.end())
+    {
+        return Result<void>::failure({ErrorCode::InvalidState, "Missing policy declaration"});
+    }
+
+    auto &policy = found->second.value;
     if (event.stage == Stage::Value)
     {
-        policy_field(event, policy);
+        auto policy_field_result = policy_field(event, policy);
+        if (auto *error = policy_field_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
     }
     else if (event.stage == Stage::Close)
     {
-        auto normalized = content::normalize_policy(std::move(policy));
-        if (const auto *issue = std::get_if<content::Issue>(&normalized))
+        auto normalized = content::normalize_policy(std::move(policy), [&](const content::Issue &issue) {
+            auto location = policy_location(*event.root, issue, event.cursor);
+            if (auto *failure = location.error_if())
+            {
+                return std::move(*failure);
+            }
+
+            return error(event, issue.message, *location.value_if());
+        });
+        if (auto *failure = normalized.error_if())
         {
-            error(event, issue->message, policy_location(*event.root, *issue, event.cursor));
+            return Result<void>::failure(std::move(*failure));
         }
 
-        policy = std::get<content::Policy>(std::move(normalized));
+        policy = std::move(*normalized.value_if());
     }
+
+    return Result<void>::success();
 }
 
-void EntryProjection::policy_field(const EntryEvent &event, content::Policy &policy)
+Result<void> EntryProjection::policy_field(const EntryEvent &event, content::Policy &policy)
 {
     const auto &node = *event.node;
     if (node.kind == Kind::RestrictedPaths || node.kind == Kind::AllowedPaths)
@@ -411,18 +410,31 @@ void EntryProjection::policy_field(const EntryEvent &event, content::Policy &pol
         auto &paths = node.kind == Kind::RestrictedPaths ? policy.restricted_paths : policy.allowed_paths;
         for (const auto &path : node.children)
         {
-            paths.push_back(spelling(*path.value));
+            auto spelling_2_result = spelling(*path.value);
+            if (auto *error = spelling_2_result.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+
+            paths.push_back(std::move(*spelling_2_result.value_if()));
         }
 
-        return;
+        return Result<void>::success();
     }
 
-    const auto literal = spelling(*node.value);
+    auto spelling_result = spelling(*node.value);
+    if (auto *error = spelling_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    const auto literal = std::move(*spelling_result.value_if());
     const auto severity = content::parse_severity(literal);
     if (!severity)
     {
-        error(event, "unknown content policy severity '" + literal + "'; expected ignore, report or block",
-              node.value->source);
+        return Result<void>::failure(error(
+            event, "unknown content policy severity '" + literal + "'; expected ignore, report or block",
+            node.value->source));
     }
 
     switch (node.kind)
@@ -437,15 +449,17 @@ void EntryProjection::policy_field(const EntryEvent &event, content::Policy &pol
         policy.unlisted_maps = *severity;
         break;
     default:
-        throw std::logic_error("Expected a content policy severity");
+        return Result<void>::failure({ErrorCode::InvalidState, "Expected a content policy severity"});
     }
+
+    return Result<void>::success();
 }
 
-void EntryProjection::secret(const EntryEvent &event)
+Result<void> EntryProjection::secret(const EntryEvent &event)
 {
     if (event.stage != Stage::Open && event.stage != Stage::Value)
     {
-        return;
+        return Result<void>::success();
     }
 
     const auto &name = *event.root->name;
@@ -454,23 +468,30 @@ void EntryProjection::secret(const EntryEvent &event)
     {
         if (store ? result.secret_stores.contains(name.value) : result.secret_inputs.contains(name.value))
         {
-            error(event,
-                  std::string(store ? "duplicate secret store '" : "duplicate secret input '") + name.value +
-                      "'",
-                  name.source);
+            return Result<void>::failure(
+                error(event,
+                      std::string(store ? "duplicate secret store '" : "duplicate secret input '") +
+                          name.value + "'",
+                      name.source));
         }
 
-        return;
+        return Result<void>::success();
     }
 
     const auto &value = *event.node->value;
-    auto text = spelling(value);
+    auto spelling_result = spelling(value);
+    if (auto *error = spelling_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    auto text = std::move(*spelling_result.value_if());
     if (store)
     {
         const auto provider = secret_provider(text);
         if (!provider)
         {
-            error(event, "unsupported secret store provider");
+            return Result<void>::failure(error(event, "unsupported secret store provider"));
         }
 
         result.secret_stores.emplace(name.value, Located<SecretProvider>{*provider, value.source});
@@ -479,10 +500,12 @@ void EntryProjection::secret(const EntryEvent &event)
     {
         if (text == environment::engine_default_recipe)
         {
-            error(event, "expected an unqualified secret alias", value.source);
+            return Result<void>::failure(error(event, "expected an unqualified secret alias", value.source));
         }
 
         result.secret_inputs.emplace(name.value, Located<std::string>{std::move(text), value.source});
     }
+
+    return Result<void>::success();
 }
 } // namespace dh::language

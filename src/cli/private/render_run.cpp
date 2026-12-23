@@ -1,4 +1,5 @@
 #include "render.hpp"
+#include "render_names.hpp"
 #include <models/json.hpp>
 #include <ostream>
 
@@ -47,11 +48,11 @@ void print_run_path(std::ostream &out, std::ostream &error, const RunPath &event
     switch (event.kind)
     {
     case RunPathKind::OperationOutput:
-        out << operation_name(event.operation) << " -> " << event.path << std::endl;
+        out << rendered_name(operation_name(event.operation)) << " -> " << event.path << std::endl;
         break;
     case RunPathKind::PublicationReceipt:
     case RunPathKind::UgsArchive:
-        out << operation_name(event.operation) << " -> " << event.path << '\n';
+        out << rendered_name(operation_name(event.operation)) << " -> " << event.path << '\n';
         break;
     case RunPathKind::SourceToolsPreparation:
         out << "Preparing Unreal source engine tools -> " << event.path << std::endl;
@@ -93,10 +94,14 @@ application::RunReports run_reports(std::ostream &out, std::ostream &error)
                                   const auto &result) { print_machine_install(out, action, result); },
         .notice = [&out, &error](RunNotice event) { print_notice(out, error, event); },
         .path = [&out, &error](const RunPath &event) { print_run_path(out, error, event); },
-        .failed = [&error](Operation operation) { error << operation_name(operation) << " failed\n"; },
+        .failed =
+            [&error](Operation operation) {
+                error << rendered_name(operation_name(operation)) << " failed\n";
+            },
         .verify_retained_bundle =
             [&out](Operation operation) {
-                out << operation_name(operation) << " -> verify retained UGS Editor bundle" << std::endl;
+                out << rendered_name(operation_name(operation)) << " -> verify retained UGS Editor bundle"
+                    << std::endl;
             },
         .archive = [&out](const auto &archive) { print_archive_export(out, archive); },
     };

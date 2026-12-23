@@ -1,4 +1,5 @@
 #include "manifest_encoding.hpp"
+#include <result/throwing_boundary.hpp>
 #include <set>
 #include <stdexcept>
 
@@ -104,9 +105,9 @@ void validate_build(const Manifest &manifest)
             throw std::invalid_argument("Invalid artifact build identity");
         }
 
-        build::configuration_name(identity.configuration);
-        build::platform_name(identity.platform);
-        build::architecture_name(identity.architecture);
+        dh::legacy::value_or_throw(build::configuration_name(identity.configuration));
+        dh::legacy::value_or_throw(build::platform_name(identity.platform));
+        dh::legacy::value_or_throw(build::architecture_name(identity.architecture));
     }
 }
 

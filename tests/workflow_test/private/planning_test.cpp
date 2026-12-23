@@ -22,6 +22,18 @@ dh::Definition qa_definition()
 TEST_CLASS(WorkflowTests)
 {
   public:
+    TEST_METHOD(UnknownWorkflowIsATypedFailure)
+    {
+        const auto input = dh::parse("format 1 engine unreal { project = \"Game.uproject\" }");
+        const auto *file = input.value_if();
+        Assert::IsNotNull(file);
+        const auto result = dh::plan(*file, "missing", adapters, dh::HostTarget::Windows);
+        const auto *error = result.error_if();
+        Assert::IsNotNull(error);
+        Assert::IsTrue(error->code == dh::ErrorCode::InvalidInput);
+        Assert::AreEqual(std::string("Unknown workflow: missing"), error->message);
+    }
+
     TEST_METHOD(PreflightBuildsValidatesAndTestsInOrder)
     {
         const std::vector<dh::ResolvedStep> expected{
@@ -35,7 +47,7 @@ TEST_CLASS(WorkflowTests)
             {dh::Operation::Validate, {dh::Capability::AssetValidation}},
             {dh::Operation::Test, {dh::Capability::AutomationTests}}};
         const auto preview =
-            dh::plan(qa_definition(), dh::preflight_workflow, adapters, dh::HostTarget::Linux);
+            expect_value(dh::plan(qa_definition(), dh::preflight_workflow, adapters, dh::HostTarget::Linux));
         Assert::IsTrue(preview.steps() == expected);
         Assert::IsTrue(preview.host() == dh::HostTarget::Linux);
     }
@@ -51,8 +63,8 @@ TEST_CLASS(WorkflowTests)
             return "CustomGame";
         };
         const auto inspect = [](const auto &) { return dh::EnvironmentInspection{}; };
-        const auto plan = dh::plan(file, "build", adapters, dh::HostTarget::Windows,
-                                   {.inspect = inspect, .qualify_build = qualify});
+        const auto plan = expect_value(dh::plan(file, "build", adapters, dh::HostTarget::Windows,
+                                                {.inspect = inspect, .qualify_build = qualify}));
         Assert::AreEqual(size_t{1}, plan.steps().size());
         Assert::IsTrue(plan.steps().front().build->target == "CustomGame");
         bool verified = false;
@@ -67,7 +79,7 @@ TEST_CLASS(WorkflowTests)
         Assert::AreEqual(19, status);
 
         file.pipelines.emplace("build", dh::Pipeline{{{dh::Operation::Validate}}});
-        const auto custom = dh::plan(file, "build", adapters, dh::HostTarget::Windows);
+        const auto custom = expect_value(dh::plan(file, "build", adapters, dh::HostTarget::Windows));
         Assert::IsTrue(custom.steps().front().operation == dh::Operation::Validate);
     }
 
@@ -129,12 +141,12 @@ environment studio { extends = $base tool python { version = $pin } }
 store qa { provider = directory path = $output })"};
         for (const auto example : examples)
         {
-            const auto file = dh::parse(std::string(example) + std::string(resources));
+            const auto file = expect_value(dh::parse(std::string(example) + std::string(resources)));
             const auto qualify = [](const BuildSpecification &spec, const dh::ResolvedPackageOptions &) {
                 return spec.target.value_or("HarborEditor");
             };
-            const auto plan = dh::plan(file, "qa_drop", std::span(&harbor_adapter, 1),
-                                       dh::HostTarget::Windows, {.qualify_build = qualify});
+            const auto plan = expect_value(dh::plan(file, "qa_drop", std::span(&harbor_adapter, 1),
+                                                    dh::HostTarget::Windows, {.qualify_build = qualify}));
             const auto &steps = plan.steps();
             Assert::IsTrue(plan.engine().project == "HarborGame/HarborGame.uproject");
             Assert::IsTrue(plan.environment().recipe == "studio");
@@ -163,7 +175,8 @@ store qa { provider = directory path = $output })"};
             Assert::IsTrue(steps[2].publish->request.store == "qa" &&
                            steps[2].publish->path == "artifacts/qa");
             Assert::AreEqual(size_t{2}, steps[2].publish->package_step);
-            Assert::IsTrue(steps[2].publish->request.planned_build == steps[1].build->identity("unreal"));
+            Assert::IsTrue(steps[2].publish->request.planned_build ==
+                           expect_value(steps[1].build->identity("unreal")));
             Assert::IsTrue(
                 steps[2].publish->request.product ==
                 dh::artifacts::ProductDescriptor{dh::artifacts::GamePackage{dh::build::BuildRole::Game}});
@@ -182,52 +195,67 @@ engine unreal { project = "Game.uproject" scenes = { harbor = "/Game/Maps/Harbor
         const auto expected = "byte " + std::to_string(source.find("@shared") + 1) +
                               ": expected a scene reference, but 'shared' is declared as store, environment, "
                               "pipeline; available scenes: @harbor";
-        try
-        {
-            dh::validate_bindings(dh::parse(source), dh::HostTarget::Windows);
-        }
-        catch (const std::invalid_argument &error)
-        {
-            Assert::AreEqual(expected.c_str(), error.what());
-            return;
-        }
-
-        Assert::Fail(L"Expected the wrong-kind scene reference to fail");
+        const auto result = dh::validate_bindings(expect_value(dh::parse(source)), dh::HostTarget::Windows);
+        const auto *error = result.error_if();
+        Assert::IsNotNull(error);
+        Assert::IsTrue(error->code == dh::ErrorCode::InvalidInput);
+        Assert::AreEqual(expected, error->message);
     }
 
     TEST_METHOD(BuildBindingsUseTheSuppliedHost)
     {
-        const auto file = dh::parse(
+        const auto file = expect_value(dh::parse(
             R"(format 1 engine unreal { project = "Game.uproject" }
-               pipeline qa { build { platform = "macos" } package { platform = "macos" } })");
-        dh::validate_bindings(file, dh::HostTarget::MacOS);
-        Assert::ExpectException<std::invalid_argument>(
-            [&] { dh::validate_bindings(file, dh::HostTarget::Linux); });
+               pipeline qa { build { platform = "macos" } package { platform = "macos" } })"));
+        expect_value(dh::validate_bindings(file, dh::HostTarget::MacOS));
+        expect_failure(dh::validate_bindings(file, dh::HostTarget::Linux));
     }
 
     TEST_METHOD(BuildSpecificationsStopPlanningBeforeEnvironmentInspection)
     {
-        const auto file = dh::parse(
+        const auto file = expect_value(dh::parse(
             R"(format 1 engine unreal { project = "Game.uproject" }
-               pipeline qa { setup validate package { role = "server" } })");
+               pipeline qa { setup validate package { role = "server" } })"));
         bool inspected = false;
         const auto inspect =
             [&](const dh::WorkflowEnvironment &) -> std::optional<dh::EnvironmentInspection> {
             inspected = true;
             return std::nullopt;
         };
-        Assert::ExpectException<std::invalid_argument>(
-            [&] { dh::plan(file, "qa", adapters, dh::current_host_target(), {.inspect = inspect}); });
+        expect_failure(dh::plan(file, "qa", adapters, dh::current_host_target(), {.inspect = inspect}));
+        Assert::IsFalse(inspected);
+    }
+
+    TEST_METHOD(BuildFailureKeepsItsFieldSpanAndPrecedesReadiness)
+    {
+        constexpr std::string_view source = R"(format 2
+engine unreal { project = "Game.uproject" }
+pipeline qa { package { role = editor } publish { to = @missing } }
+)";
+        const auto file = expect_value(dh::parse(source));
+        bool inspected = false;
+        const auto inspect =
+            [&](const dh::WorkflowEnvironment &) -> std::optional<dh::EnvironmentInspection> {
+            inspected = true;
+            return std::nullopt;
+        };
+        const auto result = dh::plan(file, "qa", adapters, dh::HostTarget::Windows, {.inspect = inspect});
+        const auto *error = result.error_if();
+        Assert::IsNotNull(error);
+        Assert::IsTrue(error->code == dh::ErrorCode::InvalidInput);
+        const auto expected =
+            "byte " + std::to_string(source.find("editor") + 1) + ": The editor role cannot be packaged";
+        Assert::AreEqual(expected, error->message);
         Assert::IsFalse(inspected);
     }
 
     TEST_METHOD(PassesOrderedQualifiedStepsAndExactSpecsToEnvironmentInspection)
     {
         using namespace dh::build;
-        const auto file = dh::parse(
+        const auto file = expect_value(dh::parse(
             R"(format 1 engine unreal { project = "Game.uproject" }
                pipeline qa { setup build { role = "client" configuration = "test" }
-               package { role = "server" configuration = "shipping" } package })");
+               package { role = "server" configuration = "shipping" } package })"));
         const std::vector expected{BuildSpecification{BuildOperation::Build, BuildRole::Client,
                                                       BuildConfiguration::Test, TargetPlatform::MacOS},
                                    BuildSpecification{BuildOperation::Package, BuildRole::Server,
@@ -249,8 +277,8 @@ engine unreal { project = "Game.uproject" scenes = { harbor = "/Game/Maps/Harbor
                            BuildConfiguration::Development);
             return dh::EnvironmentInspection{};
         };
-        const auto plan = dh::plan(file, "qa", adapters, dh::HostTarget::MacOS,
-                                   {.inspect = inspect, .qualify_build = qualify});
+        const auto plan = expect_value(dh::plan(file, "qa", adapters, dh::HostTarget::MacOS,
+                                                {.inspect = inspect, .qualify_build = qualify}));
         Assert::IsTrue(plan.steps()[1].build->target == "ClientTarget");
         Assert::IsTrue(plan.steps()[2].build->target == "ServerTarget");
         bool verified = false;
@@ -269,9 +297,9 @@ engine unreal { project = "Game.uproject" scenes = { harbor = "/Game/Maps/Harbor
     TEST_METHOD(ChangingOnlyEngineResourcePreservesPortableStepsAndExecutionOrder)
     {
         auto file = qa_definition();
-        const auto unreal = dh::plan(file, "qa", adapters, dh::HostTarget::Windows);
+        const auto unreal = expect_value(dh::plan(file, "qa", adapters, dh::HostTarget::Windows));
         file.engine = {"studio", "Game"};
-        const auto studio = dh::plan(file, "qa", adapters, dh::HostTarget::Windows);
+        const auto studio = expect_value(dh::plan(file, "qa", adapters, dh::HostTarget::Windows));
 
         const std::vector<dh::ResolvedStep> expected{
             {dh::Operation::Validate, {dh::Capability::AssetValidation}},
@@ -303,29 +331,23 @@ engine unreal { project = "Game.uproject" scenes = { harbor = "/Game/Maps/Harbor
         file.pipelines.at("qa").steps.push_back({dh::Operation::Test});
 
         size_t started = 0;
-        std::string diagnostic;
-        try
+        const auto result = dh::plan(file, "qa", adapters, dh::HostTarget::Windows);
+        if (const auto *resolved = result.value_if())
         {
-            const auto resolved = dh::plan(file, "qa", adapters, dh::HostTarget::Windows);
-            dh::execute_plan(resolved, [&](const dh::ResolvedStep &, size_t) {
+            dh::execute_plan(*resolved, [&](const dh::ResolvedStep &, size_t) {
                 ++started;
                 return 0;
             });
         }
-        catch (const std::invalid_argument &error)
-        {
-            diagnostic = error.what();
-        }
 
-        Assert::IsTrue(diagnostic ==
+        expect_failure(result,
                        "Engine provider studio cannot perform test: missing capability automation_tests");
         Assert::AreEqual(size_t{0}, started);
     }
 
     TEST_METHOD(UnknownWorkflowFails)
     {
-        Assert::ExpectException<std::invalid_argument>(
-            [] { dh::plan(qa_definition(), "missing", adapters, dh::HostTarget::Windows); });
+        expect_failure(dh::plan(qa_definition(), "missing", adapters, dh::HostTarget::Windows));
     }
 };
 } // namespace tests

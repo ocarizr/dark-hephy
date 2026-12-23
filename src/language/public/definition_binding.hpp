@@ -2,6 +2,7 @@
 #include <functional>
 #include <language/definition.hpp>
 #include <provisioning/dependency_specs.hpp>
+#include <result/result.hpp>
 #include <set>
 #include <string_view>
 
@@ -55,7 +56,7 @@ struct HostProfile
     provisioning::MachineInstallPolicy machine_install;
 };
 
-HostProfile parse_host_profile(std::string_view text);
+Result<HostProfile> parse_host_profile(std::string_view text);
 
 struct Inputs
 {
@@ -64,7 +65,7 @@ struct Inputs
     bool structural = false;
 };
 
-void add_input(decltype(Inputs::explicit_values) &inputs, std::string_view assignment);
-Definition parse(std::string_view text, const std::filesystem::path &entry_file = {},
-                 const Inputs &inputs = {});
+Result<void> add_input(decltype(Inputs::explicit_values) &inputs, std::string_view assignment);
+Result<Definition> parse(std::string_view text, const std::filesystem::path &entry_file = {},
+                         const Inputs &inputs = {});
 } // namespace dh

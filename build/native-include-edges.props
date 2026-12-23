@@ -17,6 +17,7 @@
     <NativeIncludeEdge Include="platform_contracts" Owner="artifacts_test" Public="true" />
     <NativeIncludeEdge Include="models" Owner="build_specification" Public="true" />
     <NativeIncludeEdge Include="build_specification" Owner="build_test" />
+    <NativeIncludeEdge Include="models" Owner="build_test" />
     <NativeIncludeEdge Include="application" Owner="cli" Public="true" />
     <NativeIncludeEdge Include="models" Owner="cli" />
     <NativeIncludeEdge Include="cli" Owner="cli_test" />
@@ -92,7 +93,25 @@
     <NativeIncludeEdge Include="artifacts" Owner="provisioning_worker_fixture" />
     <NativeIncludeEdge Include="environment" Owner="provisioning_worker_fixture" />
     <NativeIncludeEdge Include="platform_contracts" Owner="provisioning_worker_fixture" />
-    <NativeIncludeEdge Include="result" Owner="result_test" />
+    <NativeIncludeEdge Include="result" Owner="build_specification" Public="true" />
+    <NativeIncludeEdge Include="result" Owner="content_policy" Public="true" ContractPublic="true" />
+    <NativeIncludeEdge Include="result" Owner="engine_contracts" Public="true" />
+    <NativeIncludeEdge Include="result" Owner="language" Public="true" />
+    <NativeIncludeEdge Include="result" Owner="models" Public="true" />
+    <NativeIncludeEdge Include="result" Owner="syntax" Public="true" />
+    <NativeIncludeEdge Include="result" Owner="workflow" Public="true" />
+    <NativeIncludeEdge Include="result" Owner="result_test" Public="true" />
+    <NativeIncludeEdge Include="result" Owner="application" Public="true" />
+    <NativeIncludeEdge Include="result" Owner="artifacts" />
+    <NativeIncludeEdge Include="result" Owner="darkhephy" />
+    <NativeIncludeEdge Include="result" Owner="directory_test" />
+    <NativeIncludeEdge Include="result" Owner="execution" />
+    <NativeIncludeEdge Include="result" Owner="execution_test" />
+    <NativeIncludeEdge Include="result" Owner="synthetic_engine_test" />
+    <NativeIncludeEdge Include="result" Owner="ugs" />
+    <NativeIncludeEdge Include="result" Owner="ugs_test" />
+    <NativeIncludeEdge Include="result" Owner="unreal" Public="true" />
+    <NativeIncludeEdge Include="result" Owner="unreal_test" />
     <NativeIncludeEdge Include="models" Owner="syntax" Public="true" />
     <NativeIncludeEdge Include="syntax" Owner="syntax_test" />
     <NativeIncludeEdge Include="application" Owner="synthetic_engine_test" />
@@ -133,5 +152,6 @@
     <NativePrivateAccess Include="src/provisioning/private" Owner="provisioning_worker_fixture" />
     <NativePrivateAccess Include="src/unreal/private" Owner="unreal_test" />
     <NativeTestInclude Include="test_support/artifacts_test/archive_fixture.hpp" Header="../tests/artifacts_test/support/archive_fixture.hpp" Consumers="artifacts_test,directory_test,http_test" Host="windows-x64" />
+    <NativeTestInclude Include="test_support/result_test/assertions.hpp" Header="../tests/result_test/support/assertions.hpp" Consumers="result_test,build_test,language_test,syntax_test,workflow_test" Host="windows-x64" />
   </ItemGroup>
 </Project>

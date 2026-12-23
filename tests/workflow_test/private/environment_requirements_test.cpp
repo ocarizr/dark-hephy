@@ -7,20 +7,20 @@ TEST_CLASS(WorkflowEnvironmentTests)
   public:
     TEST_METHOD(EnvironmentBindingsAcceptCompatibleInheritedPinsAndGuardUninspectedExecution)
     {
-        const auto file = dh::parse(R"(format 1
+        const auto file = expect_value(dh::parse(R"(format 1
 pipeline default_qa { environment = "engine.default" validate }
 pipeline custom_qa { environment = "child" validate }
 pipeline prepare { setup }
 environment child { extends = "parent" tool kit { version = "3.1.0" } }
 environment parent { extends = "engine.default" tool kit { version = "3.1" } }
 engine unreal { project = "Game.uproject" }
-)");
-        dh::validate_bindings(file);
-        const auto legacy = dh::plan(file, "default_qa", adapters, dh::HostTarget::Windows);
+)"));
+        expect_value(dh::validate_bindings(file));
+        const auto legacy = expect_value(dh::plan(file, "default_qa", adapters, dh::HostTarget::Windows));
         Assert::IsTrue(legacy.steps().at(0).operation == dh::Operation::Validate);
         for (const auto name : {"custom_qa", "prepare"})
         {
-            const auto preview = dh::plan(file, name, adapters, dh::HostTarget::Windows);
+            const auto preview = expect_value(dh::plan(file, name, adapters, dh::HostTarget::Windows));
             Assert::IsTrue(preview.environment().status == dh::EnvironmentPlanStatus::Uninspected);
             size_t started = 0;
             Assert::ExpectException<std::invalid_argument>([&] {
@@ -32,20 +32,19 @@ engine unreal { project = "Game.uproject" }
             Assert::AreEqual(size_t{0}, started);
         }
 
-        Assert::ExpectException<std::invalid_argument>(
-            [&] { dh::plan(file, "setup", adapters, dh::HostTarget::Windows); });
+        expect_failure(dh::plan(file, "setup", adapters, dh::HostTarget::Windows));
     }
 
     TEST_METHOD(PreparationRequiresSetupAndOnlyDefersMissingDependencies)
     {
         using enum dh::environment::RequirementKind;
         using enum dh::environment::ObservationState;
-        const auto file = dh::parse(R"(format 1
+        const auto file = expect_value(dh::parse(R"(format 1
 engine unreal { project = "Game.uproject" }
 environment studio { }
 pipeline check_studio { environment = "studio" validate }
 pipeline setup_studio { environment = "studio" setup }
-)");
+)"));
         const dh::environment::Version version{1, 2};
         const auto required = dh::environment::VersionConstraint::exact(version);
         const auto inspect = [&](const dh::WorkflowEnvironment &selected) {
@@ -66,14 +65,14 @@ pipeline setup_studio { environment = "studio" setup }
                 dependency.id, version, "stage", "active", dh::provisioning::Provider::StagedDirectory, {}};
         };
 
-        const auto blocked = dh::plan(file, "check_studio", adapters, dh::HostTarget::Windows,
-                                      {.inspect = inspect, .find_preparation = prepare});
+        const auto blocked = expect_value(dh::plan(file, "check_studio", adapters, dh::HostTarget::Windows,
+                                                   {.inspect = inspect, .find_preparation = prepare}));
         Assert::IsTrue(blocked.environment().status == dh::EnvironmentPlanStatus::Blocked);
         Assert::IsTrue(blocked.environment().actions.empty());
         Assert::AreEqual(size_t{0}, preparation_requests);
 
-        const auto preparable = dh::plan(file, "setup_studio", adapters, dh::HostTarget::Windows,
-                                         {.inspect = inspect, .find_preparation = prepare});
+        const auto preparable = expect_value(dh::plan(file, "setup_studio", adapters, dh::HostTarget::Windows,
+                                                      {.inspect = inspect, .find_preparation = prepare}));
         const auto &environment = preparable.environment();
         Assert::IsTrue(environment.status == dh::EnvironmentPlanStatus::Preparable);
         Assert::AreEqual(size_t{1}, preparation_requests);
@@ -86,7 +85,7 @@ pipeline setup_studio { environment = "studio" setup }
     {
         using namespace dh;
         using namespace dh::provisioning;
-        const auto file = dh::parse(R"(format 1
+        const auto file = expect_value(dh::parse(R"(format 1
 engine studio { project = "Game.uproject" scenes = { harbor = "/Game/Harbor" } }
 store qa { provider = "directory" path = "out" }
 pipeline qa {
@@ -95,8 +94,8 @@ pipeline qa {
     package { scenes = ["harbor"] strict = true }
     publish { to = "qa" }
 }
-)");
-        const auto resolved = dh::plan(
+)"));
+        const auto resolved = expect_value(dh::plan(
             file, "qa", adapters, HostTarget::Windows,
             {.inspect =
                  [](const WorkflowEnvironment &) {
@@ -138,7 +137,7 @@ pipeline qa {
                           {"pinned.exe", {}},
                           {"/quiet"}},
                          {}};
-                 }});
+                 }}));
         Assert::IsTrue(resolved.environment().status == EnvironmentPlanStatus::Preparable);
         const auto &installs = resolved.environment().machine_installs;
         Assert::AreEqual(size_t{3}, installs.size());
@@ -162,14 +161,14 @@ pipeline qa {
 
     TEST_METHOD(ExecutesEnvironmentBeforeDependentOperationsAndKeepsStepNumbers)
     {
-        const auto file = dh::parse(R"(format 1
+        const auto file = expect_value(dh::parse(R"(format 1
 engine unreal { project = "Game.uproject" }
 environment studio {}
 pipeline qa { environment = "studio" setup validate package }
-)");
-        const auto resolved = dh::plan(
+)"));
+        const auto resolved = expect_value(dh::plan(
             file, "qa", adapters, dh::HostTarget::Windows,
-            {.inspect = [](const dh::WorkflowEnvironment &) { return dh::EnvironmentInspection{}; }});
+            {.inspect = [](const dh::WorkflowEnvironment &) { return dh::EnvironmentInspection{}; }}));
         bool verified = false;
         std::vector<size_t> started;
         const auto perform = [&](const dh::ResolvedStep &, size_t step) {

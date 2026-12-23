@@ -1,7 +1,6 @@
 #include "planning_context.hpp"
 #include <algorithm>
 #include <set>
-#include <stdexcept>
 #include <utility>
 
 namespace dh
@@ -36,19 +35,19 @@ const EnvironmentPlan &ResolvedPlan::environment() const
     return environment_plan;
 }
 
-std::string_view host_target_name(HostTarget target)
+Result<std::string_view> host_target_name(HostTarget target)
 {
     switch (target)
     {
     case HostTarget::Windows:
-        return "windows";
+        return Result<std::string_view>::success("windows");
     case HostTarget::Linux:
-        return "linux";
+        return Result<std::string_view>::success("linux");
     case HostTarget::MacOS:
-        return "macos";
+        return Result<std::string_view>::success("macos");
     }
 
-    throw std::logic_error("Unknown host target");
+    return Result<std::string_view>::failure({ErrorCode::InvalidState, "Unknown host target"});
 }
 
 } // namespace dh

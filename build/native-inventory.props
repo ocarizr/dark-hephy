@@ -222,6 +222,7 @@
     <NativeSource Include="../src/application/private/command_inputs.cpp" Owner="application" />
     <NativeSource Include="../src/cli/private/render_workflow.cpp" Owner="cli" />
     <NativeSource Include="../src/cli/private/render_run.cpp" Owner="cli" />
+    <NativeHeader Include="../src/cli/private/render_names.hpp" Owner="cli" />
     <NativeSource Include="../src/cli/private/render_source.cpp" Owner="cli" />
     <NativeSource Include="../src/cli/private/render_environment.cpp" Owner="cli" />
     <NativeSource Include="../src/cli/private/render_package.cpp" Owner="cli" />
@@ -313,6 +314,7 @@
     <NativeSource Include="../src/syntax/private/entry_values.cpp" Owner="syntax" />
     <NativeSource Include="../src/language/private/entry_binding.cpp" Owner="language" />
     <NativeSource Include="../src/language/private/entry_resources.cpp" Owner="language" />
+    <NativeSource Include="../src/language/private/entry_http.cpp" Owner="language" />
     <NativeSource Include="../src/language/private/entry_steps.cpp" Owner="language" />
     <NativeSource Include="../src/syntax/private/grammar.cpp" Owner="syntax" />
     <NativeSource Include="../src/syntax/private/lexer.cpp" Owner="syntax" />
@@ -322,6 +324,11 @@
     <NativeSource Include="../src/language/private/interpolation.cpp" Owner="language" />
     <NativeSource Include="../src/language/private/modules.cpp" Owner="language" />
     <NativeSource Include="../src/language/private/profile.cpp" Owner="language" />
+    <NativeSource Include="../src/language/private/profile_preparation.cpp" Owner="language" />
+    <NativeSource Include="../src/language/private/profile_secrets.cpp" Owner="language" />
+    <NativeHeader Include="../src/language/private/profile_reader.hpp" Owner="language" />
+    <NativeSource Include="../src/language/private/source_path.cpp" Owner="language" />
+    <NativeHeader Include="../src/language/private/source_path.hpp" Owner="language" />
     <NativeSource Include="../src/language/private/resources.cpp" Owner="language" />
     <NativeSource Include="../src/language/private/scope.cpp" Owner="language" />
     <NativeSource Include="../src/language/private/types.cpp" Owner="language" />
@@ -379,6 +386,7 @@
     <NativeSource Include="../tests/unreal_test/private/environment_test.cpp" Owner="unreal_test" />
     <NativeSource Include="../tests/unreal_test/private/targets_test.cpp" Owner="unreal_test" />
     <NativeSource Include="../tests/result_test/private/contract_test.cpp" Owner="result_test" />
+    <NativeHeader Include="../tests/result_test/support/assertions.hpp" Owner="result_test" />
     <NativeSource Include="../tests/engine_contracts_test/private/capabilities_test.cpp" Owner="engine_contracts_test" />
     <NativeSource Include="../tests/unreal_test/private/operation_test.cpp" Owner="unreal_test" />
     <NativeSource Include="../tests/unreal_test/private/adapter_test.cpp" Owner="unreal_test" />
@@ -442,6 +450,7 @@
     <NativeHeader Include="../src/environment/public/contracts/observation.hpp" Owner="environment" Public="true" />
     <NativeHeader Include="../src/artifacts/public/contracts/package_options.hpp" Owner="artifacts" Public="true" />
     <NativeHeader Include="../src/result/public/result.hpp" Owner="result" Public="true" />
+    <NativeHeader Include="../src/result/public/throwing_boundary.hpp" Owner="result" Public="true" />
     <NativeHeader Include="../src/engine_contracts/public/binding.hpp" Owner="engine_contracts" Public="true" />
     <NativeHeader Include="../src/engine_contracts/public/adapter.hpp" Owner="engine_contracts" Public="true" />
     <NativeHeader Include="../src/unreal/public/editor_bundle.hpp" Owner="unreal" Public="true" />

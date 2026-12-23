@@ -10,33 +10,66 @@ using namespace workflow_detail;
 
 namespace
 {
-void qualify_step_build(const Step &step, ResolvedStep &resolved, const QualifyBuildTarget &qualify)
+Result<std::string> qualify_target(const QualifyBuildTarget &qualify, const build::BuildSpecification &spec,
+                                   const ResolvedPackageOptions &package,
+                                   std::optional<SourceLocation> source)
 {
-    if (!resolved.build || !has_explicit_build_request(step))
-    {
-        return;
-    }
-
     if (!qualify)
     {
-        throw std::invalid_argument(at_source(step.source, "Build target qualification is unavailable"));
+        return Result<std::string>::failure({ErrorCode::Unavailable, std::bad_function_call{}.what()});
     }
 
     try
     {
-        auto &build = *resolved.build;
-        attach_build_target(build, qualify(build.specification, resolved.package));
+        return Result<std::string>::success(qualify(spec, package));
     }
     catch (const std::invalid_argument &error)
     {
-        throw std::invalid_argument(at_source(step.source, error.what()));
+        return Result<std::string>::failure(
+            {ErrorCode::InvalidInput, source ? at_source(*source, error.what()) : error.what()});
     }
 }
 
-void complete_step(const PlanStepContext &context, ResolvedStep &resolved, const PlanningOptions &options)
+Result<void> qualify_step_build(const Step &step, ResolvedStep &resolved, const QualifyBuildTarget &qualify)
+{
+    if (!resolved.build || !has_explicit_build_request(step))
+    {
+        return Result<void>::success();
+    }
+
+    if (!qualify)
+    {
+        return Result<void>::failure(
+            {ErrorCode::InvalidInput, at_source(step.source, "Build target qualification is unavailable")});
+    }
+
+    auto &build = *resolved.build;
+    auto qualify_target_result = qualify_target(qualify, build.specification, resolved.package, step.source);
+    if (auto *error = qualify_target_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    auto target = std::move(*qualify_target_result.value_if());
+    auto attached = attach_build_target(build, std::move(target));
+    if (auto *error = attached.error_if())
+    {
+        return Result<void>::failure({ErrorCode::InvalidInput, at_source(step.source, error->message)});
+    }
+
+    return Result<void>::success();
+}
+
+Result<void> complete_step(const PlanStepContext &context, ResolvedStep &resolved,
+                           const PlanningOptions &options)
 {
     const auto &step = context.steps[context.index];
-    qualify_step_build(step, resolved, options.qualify_build);
+    auto qualify_step_build_result = qualify_step_build(step, resolved, options.qualify_build);
+    if (auto *error = qualify_step_build_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
     if (step.operation == Operation::Package && context.file.edition == DefinitionEdition::Format2)
     {
         const auto parts =
@@ -45,70 +78,167 @@ void complete_step(const PlanStepContext &context, ResolvedStep &resolved, const
         const auto evidence = options.inspect_package_naming
                                   ? options.inspect_package_naming(*resolved.build, parts)
                                   : PackageNamingEvidence{};
-        resolve_package_name(step, context.file.engine, *resolved.build, context.adapter.package_naming,
-                             evidence, resolved.package);
+        auto resolve_package_name_result =
+            resolve_package_name(step, context.file.engine, *resolved.build, context.adapter.package_naming,
+                                 evidence, resolved.package);
+        if (auto *error = resolve_package_name_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
     }
     else if (step.operation == Operation::EditorBundle)
     {
-        const auto selection = select_editor_bundle(context);
-        const auto game = build::resolve(build::BuildOperation::Build, {}, context.host);
-        attach_bundle_target(step, selection, resolved, options.qualify_build(game, {}));
+        auto select_editor_bundle_result = select_editor_bundle(context);
+        if (auto *error = select_editor_bundle_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        const auto selection = std::move(*select_editor_bundle_result.value_if());
+        auto resolve_result = build::resolve(build::BuildOperation::Build, {}, context.host);
+        if (auto *error = resolve_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        const auto game = std::move(*resolve_result.value_if());
+        auto qualify_target_result = qualify_target(options.qualify_build, game, {}, {});
+        if (auto *error = qualify_target_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        auto target = std::move(*qualify_target_result.value_if());
+        auto attach_bundle_target_result = attach_bundle_target(step, selection, resolved, std::move(target));
+        if (auto *error = attach_bundle_target_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
         if (options.inspect_editor_source)
         {
             resolved.editor_bundle->source = options.inspect_editor_source();
-            context.prior.at(selection.build_step - 1).build->editor_code_changelist =
+            context.prior[selection.build_step - 1].build->editor_code_changelist =
                 resolved.editor_bundle->source->code_change();
         }
     }
+
+    return Result<void>::success();
 }
-} // namespace
 
-ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const EngineAdapter> adapters,
-                  HostTarget host, const PlanningOptions &options)
+Result<std::string_view> choose_recipe(const Definition &file, std::string_view name, PlanningScope scope)
 {
-    if (file.has_unbound_inputs)
+    const auto pipeline = file.pipelines.find(name);
+    if (pipeline == file.pipelines.end())
     {
-        throw std::invalid_argument("Planning requires bound public inputs");
+        return Result<std::string_view>::success(environment::engine_default_recipe);
     }
 
-    const auto &adapter = resolve_adapter(adapters, file.engine.provider, file.engine.provider_source);
-    const auto steps = workflow_steps(file, name);
-    ResolvedPlan result(name, file.engine, host);
-    result.environment_plan.recipe = environment::engine_default_recipe;
-    if (options.scope == PlanningScope::Definition)
+    auto selected = bind_pipeline_environment(file, pipeline->second);
+    if (auto *error = selected.error_if())
     {
-        validate_bindings(file, host, options.policy);
-    }
-    else
-    {
-        validate_workflow_steps(file, steps, host, options.policy);
+        return Result<std::string_view>::failure(std::move(*error));
     }
 
-    if (const auto pipeline = file.pipelines.find(name); pipeline != file.pipelines.end())
+    const auto recipe = *selected.value_if();
+    if (scope == PlanningScope::Workflow && file.edition == DefinitionEdition::Format2 &&
+        recipe != environment::engine_default_recipe)
     {
-        const auto recipe = bind_pipeline_environment(file, pipeline->second);
-        if (options.scope == PlanningScope::Workflow && file.edition == DefinitionEdition::Format2 &&
-            recipe != environment::engine_default_recipe)
-        {
+        auto checked =
             validate_environment_recipe(file, offline_environment_recipes(file), {std::string(recipe)});
+        if (auto *error = checked.error_if())
+        {
+            return Result<std::string_view>::failure(std::move(*error));
         }
-
-        result.environment_plan.recipe = recipe;
     }
 
+    return selected;
+}
+
+Result<void> build_steps(const Definition &file, const std::vector<Step> &steps,
+                         std::vector<ResolvedStep> &planned, HostTarget host, const EngineAdapter &adapter,
+                         const PlanningOptions &options)
+{
     size_t package_step = 0;
     for (size_t index = 0; index < steps.size(); ++index)
     {
-        const auto &step = steps[index];
-        const PlanStepContext context{file, steps,   result.resolved_steps, index, package_step,
-                                      host, adapter, options.policy};
+        const PlanStepContext context{file,         steps, planned, index,
+                                      package_step, host,  adapter, options.policy};
         auto resolved = resolve_step(context);
-        complete_step(context, resolved, options);
-        result.resolved_steps.push_back(std::move(resolved));
-        if (step.operation == Operation::Package)
+        if (auto *error = resolved.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        auto &step = *resolved.value_if();
+        auto completed = complete_step(context, step, options);
+        if (!completed)
+        {
+            return completed;
+        }
+
+        planned.push_back(std::move(step));
+        if (steps[index].operation == Operation::Package)
         {
             package_step = index + 1;
         }
+    }
+
+    return Result<void>::success();
+}
+} // namespace
+
+struct workflow_detail::PlanBuilder
+{
+    static Result<ResolvedPlan> build(const Definition &, std::string_view, std::span<const EngineAdapter>,
+                                      HostTarget, const PlanningOptions &);
+};
+
+Result<ResolvedPlan> workflow_detail::PlanBuilder::build(const Definition &file, std::string_view name,
+                                                         std::span<const EngineAdapter> adapters,
+                                                         HostTarget host, const PlanningOptions &options)
+{
+    if (file.has_unbound_inputs)
+    {
+        return Result<ResolvedPlan>::failure(
+            {ErrorCode::InvalidInput, "Planning requires bound public inputs"});
+    }
+
+    auto resolve_adapter_result =
+        resolve_adapter(adapters, file.engine.provider, file.engine.provider_source);
+    if (auto *error = resolve_adapter_result.error_if())
+    {
+        return Result<ResolvedPlan>::failure(std::move(*error));
+    }
+
+    const auto adapter = std::move(*resolve_adapter_result.value_if());
+    auto workflow_steps_result = workflow_steps(file, name);
+    if (auto *error = workflow_steps_result.error_if())
+    {
+        return Result<ResolvedPlan>::failure(std::move(*error));
+    }
+
+    const auto steps = std::move(*workflow_steps_result.value_if());
+    ResolvedPlan result(name, file.engine, host);
+    auto bindings = options.scope == PlanningScope::Definition
+                        ? validate_bindings(file, host, options.policy)
+                        : validate_workflow_steps(file, steps, host, options.policy);
+    if (auto *error = bindings.error_if())
+    {
+        return Result<ResolvedPlan>::failure(std::move(*error));
+    }
+
+    auto recipe = choose_recipe(file, name, options.scope);
+    if (auto *error = recipe.error_if())
+    {
+        return Result<ResolvedPlan>::failure(std::move(*error));
+    }
+
+    result.environment_plan.recipe = *recipe.value_if();
+    auto planned = build_steps(file, steps, result.resolved_steps, host, *adapter, options);
+    if (auto *error = planned.error_if())
+    {
+        return Result<ResolvedPlan>::failure(std::move(*error));
     }
 
     if (options.inspect)
@@ -116,11 +246,23 @@ ResolvedPlan plan(const Definition &file, std::string_view name, std::span<const
         const auto selected = result.environment_selection();
         if (auto evidence = options.inspect(selected))
         {
-            plan_dependencies(result.environment_plan, selected, std::move(*evidence), options);
+            auto plan_dependencies_result =
+                plan_dependencies(result.environment_plan, selected, std::move(*evidence), options);
+            if (auto *error = plan_dependencies_result.error_if())
+            {
+                return Result<ResolvedPlan>::failure(std::move(*error));
+            }
         }
     }
 
-    return result;
+    return Result<ResolvedPlan>::success(std::move(result));
+}
+
+Result<ResolvedPlan> plan(const Definition &file, std::string_view name,
+                          std::span<const EngineAdapter> adapters, HostTarget host,
+                          const PlanningOptions &options)
+{
+    return workflow_detail::PlanBuilder::build(file, name, adapters, host, options);
 }
 
 } // namespace dh

@@ -1,5 +1,6 @@
 #include "manifest_encoding.hpp"
 #include <models/json.hpp>
+#include <result/throwing_boundary.hpp>
 
 namespace dh::artifacts
 {
@@ -99,7 +100,7 @@ ContentIdentity identify_content(const Manifest &manifest)
                      ",\"product\":" + json_string(product_name(manifest.product));
     if (const auto *game = std::get_if<GamePackage>(&manifest.product))
     {
-        canonical += ",\"role\":" + json_string(build::role_name(game->role));
+        canonical += ",\"role\":" + json_string(dh::legacy::value_or_throw(build::role_name(game->role)));
     }
 
     canonical += ",\"files\":" + files_json(manifest.files) + '}';

@@ -2,6 +2,7 @@
 #include <artifacts/publication_compatibility.hpp>
 #include <fstream>
 #include <platform_contracts/bounded_metadata.hpp>
+#include <result/throwing_boundary.hpp>
 
 namespace dh::ugs::detail
 {
@@ -18,12 +19,19 @@ void write_text(const fs::path &path, std::string_view data)
 
 std::uint64_t receipt_number(const json::Fields &fields, std::string_view key)
 {
-    return json::unsigned_field(fields, key, "Invalid number in the pinned UGS receipt");
+    if (!fields.contains(key))
+    {
+        // Preserve the established native lookup diagnostic at this receipt boundary.
+        (void)fields.at(key);
+    }
+
+    return dh::legacy::value_or_throw(
+        json::unsigned_field(fields, key, "Invalid number in the pinned UGS receipt"));
 }
 
 std::string_view required_string(const json::Fields &fields, std::string_view key)
 {
-    return json::require_string_field(fields, key, missing_string);
+    return dh::legacy::metadata_or_throw(json::require_string_field(fields, key, missing_string));
 }
 
 std::string pinned_receipt(const fs::path &root, const fs::path &output, const fs::path &receipt,

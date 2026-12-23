@@ -1,6 +1,7 @@
 #include "selected_package.hpp"
 #include "target_metadata.hpp"
 #include <platform_contracts/legacy/paths.hpp>
+#include <result/throwing_boundary.hpp>
 
 namespace dh::unreal_detail
 {
@@ -21,14 +22,14 @@ bool matches_staged_binary(const metadata::Fields &fields, std::string_view arch
         return false;
     }
 
-    const auto observed = metadata::json_fields(version->second);
+    const auto observed = dh::legacy::metadata_or_throw(metadata::json_fields(version->second));
     const auto equals = [&](std::string_view key, unsigned number) {
         const auto found = observed.find(key);
         return found != observed.end() && found->second == std::to_string(number);
     };
     const auto build_id = metadata::json_string(observed, "BuildId");
     const auto binary = receipt.parent_path() / executable.filename();
-    if (architecture != dh::build::architecture_name(identity.architecture) ||
+    if (architecture != dh::legacy::value_or_throw(dh::build::architecture_name(identity.architecture)) ||
         !equals("MajorVersion", engine_identity.version.major) ||
         !equals("MinorVersion", engine_identity.version.minor) ||
         !equals("PatchVersion", engine_identity.version.patch) ||
@@ -68,7 +69,7 @@ bool matches_staged_receipt(const fs::path &receipt, const fs::path &project, co
 {
     require_plain_path(receipt);
     const auto text = metadata::read(receipt);
-    const auto fields = metadata::json_fields(text);
+    const auto fields = dh::legacy::metadata_or_throw(metadata::json_fields(text));
     const auto field = [&](std::string_view key) { return metadata::json_string(fields, key).value_or(""); };
     const auto architecture = field("Architecture");
     if ((named || supports_io_store(build)) &&
@@ -86,7 +87,8 @@ bool matches_staged_receipt(const fs::path &receipt, const fs::path &project, co
     return field("TargetName") == target && field("Platform") == "Win64" &&
            metadata::role(field("TargetType")) == identity.role &&
            metadata::configuration(field("Configuration")) == identity.configuration &&
-           (architecture.empty() || architecture == dh::build::architecture_name(identity.architecture));
+           (architecture.empty() ||
+            architecture == dh::legacy::value_or_throw(dh::build::architecture_name(identity.architecture)));
 }
 
 } // namespace
@@ -99,7 +101,8 @@ StagedGame staged_game(const fs::path &stage, const fs::path &project, const dh:
     auto binary = name;
     if (configuration != BuildConfiguration::Development)
     {
-        binary += "-Win64-" + std::string(dh::build::configuration_label(configuration));
+        binary += "-Win64-" +
+                  std::string(dh::legacy::value_or_throw(dh::build::configuration_label(configuration)));
     }
 
     const auto platform_root = stage / windows_game_stage;
@@ -136,7 +139,9 @@ std::optional<std::string> staged_target(const fs::path &engine, const fs::path 
     std::string suffix;
     if (identity.configuration != dh::build::BuildConfiguration::Development)
     {
-        suffix = "-Win64-" + std::string(dh::build::configuration_label(identity.configuration));
+        suffix =
+            "-Win64-" +
+            std::string(dh::legacy::value_or_throw(dh::build::configuration_label(identity.configuration)));
     }
 
     std::set<std::string> targets;

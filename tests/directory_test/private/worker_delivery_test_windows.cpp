@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <future>
+#include <result/throwing_boundary.hpp>
 #include <stdexcept>
 #include <thread>
 
@@ -23,7 +24,7 @@ TEST_CLASS(DirectoryWorkerTests)
     {
         Fixture fixture;
         const auto definition = fixture.root / "Build.dh";
-        const auto file =
+        const auto file = dh::legacy::value_or_throw(
             dh::parse(R"(format 2
 parameter branch { type = string default = "local" }
 parameter build_number { type = integer default = 1 }
@@ -32,11 +33,12 @@ store qa { provider = directory path = "artifacts/${branch}/${build_number}" }
 let verify = true
 pipeline drop { package { scenes = [@harbor] strict = $verify } publish { to = @qa } }
 )",
-                      definition, {.explicit_values = {{"branch", "preview"}, {"build_number", "42"}}});
+                      definition, {.explicit_values = {{"branch", "preview"}, {"build_number", "42"}}}));
         constexpr dh::Capability capabilities[]{
             dh::Capability::Packaging, dh::Capability::PackageSceneSelection, dh::Capability::StrictPackage};
         const dh::EngineAdapter adapters[]{{"studio", capabilities}};
-        const auto plan = dh::plan(file, "drop", adapters, dh::HostTarget::Windows);
+        const auto plan =
+            dh::legacy::value_or_throw(dh::plan(file, "drop", adapters, dh::HostTarget::Windows));
         const auto &publication = *plan.steps().back().publish;
         Assert::IsTrue(publication.path == "artifacts/preview/42");
         Assert::AreEqual(size_t{1}, publication.package_step);

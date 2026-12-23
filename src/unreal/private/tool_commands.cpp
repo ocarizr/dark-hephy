@@ -1,5 +1,6 @@
 #include "adapter_internals.hpp"
 #include <platform_contracts/legacy/paths.hpp>
+#include <result/throwing_boundary.hpp>
 #include <stdexcept>
 
 namespace fs = std::filesystem;
@@ -19,8 +20,8 @@ std::vector<std::string> build_arguments(const UnrealTools &tools, const Resolve
 {
     const auto &spec = build.specification;
     if (spec.operation != build::BuildOperation::Build ||
-        build::resolve(spec.operation, {spec.role, spec.configuration, spec.platform, spec.target}, host) !=
-            spec ||
+        dh::legacy::value_or_throw(build::resolve(
+            spec.operation, {spec.role, spec.configuration, spec.platform, spec.target}, host)) != spec ||
         (spec.target && spec.target != build.target))
     {
         throw std::logic_error("Expected a native Unreal build specification");
@@ -31,7 +32,7 @@ std::vector<std::string> build_arguments(const UnrealTools &tools, const Resolve
         return {utf8(build_tool_path(tools.root)),
                 *build.target,
                 std::string(build_platform_name(host)),
-                std::string(build::configuration_label(spec.configuration)),
+                std::string(dh::legacy::value_or_throw(build::configuration_label(spec.configuration))),
                 "-Project=" + utf8(project),
                 work_without_makefile,
                 wait_for_unreal_build,
@@ -78,26 +79,27 @@ std::vector<std::string> package_variant_arguments(const ResolvedBuild &variant,
     using namespace build;
     const auto &spec = variant.specification;
     if (spec.operation != BuildOperation::Package ||
-        resolve(spec.operation, {spec.role, spec.configuration, spec.platform, spec.target}, host) != spec ||
+        dh::legacy::value_or_throw(resolve(
+            spec.operation, {spec.role, spec.configuration, spec.platform, spec.target}, host)) != spec ||
         (spec.target && spec.target != variant.target))
     {
         throw std::logic_error("Expected a native Unreal package specification");
     }
 
     const bool server = spec.role == BuildRole::Server;
-    std::vector<std::string> args{"BuildCookRun",
-                                  "-project=" + utf8(project),
-                                  (server ? "-serverplatform=" : "-platform=") +
-                                      std::string(build_platform_name(host)),
-                                  (server ? "-serverconfig=" : "-clientconfig=") +
-                                      std::string(build::configuration_label(spec.configuration)),
-                                  "-build",
-                                  "-cook",
-                                  "-stage",
-                                  "-pak",
-                                  "-package",
-                                  "-unattended",
-                                  "-nop4"};
+    std::vector<std::string> args{
+        "BuildCookRun",
+        "-project=" + utf8(project),
+        (server ? "-serverplatform=" : "-platform=") + std::string(build_platform_name(host)),
+        (server ? "-serverconfig=" : "-clientconfig=") +
+            std::string(dh::legacy::value_or_throw(build::configuration_label(spec.configuration))),
+        "-build",
+        "-cook",
+        "-stage",
+        "-pak",
+        "-package",
+        "-unattended",
+        "-nop4"};
     if (variant.target)
     {
         args.emplace_back("-target=" + *variant.target);
@@ -130,7 +132,8 @@ std::vector<std::string> package_variant_arguments(const ResolvedBuild &variant,
 std::vector<std::string> package_arguments(const std::string &project, const std::string &archive,
                                            HostTarget target)
 {
-    const ResolvedBuild legacy{build::resolve(build::BuildOperation::Package, {}, target)};
+    const ResolvedBuild legacy{
+        dh::legacy::value_or_throw(build::resolve(build::BuildOperation::Package, {}, target))};
     return unreal_detail::package_variant_arguments(legacy, target, from_utf8(project), {},
                                                     from_utf8(archive));
 }

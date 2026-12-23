@@ -1,7 +1,6 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
-#include <stdexcept>
 #include <syntax/lexer.hpp>
 #include <utility>
 
@@ -40,38 +39,38 @@ bool token_boundary(std::string_view text)
            definition_punctuation.find(text.front()) != std::string_view::npos;
 }
 
-std::string_view token_name(SourceToken kind)
+Result<std::string_view> token_name(SourceToken kind)
 {
     switch (kind)
     {
     case SourceToken::Identifier:
-        return "an identifier";
+        return Result<std::string_view>::success("an identifier");
     case SourceToken::String:
-        return "a string";
+        return Result<std::string_view>::success("a string");
     case SourceToken::Reference:
-        return "a reference";
+        return Result<std::string_view>::success("a reference");
     case SourceToken::VariableReference:
-        return "a variable reference";
+        return Result<std::string_view>::success("a variable reference");
     case SourceToken::StringTemplate:
-        return "a string template";
+        return Result<std::string_view>::success("a string template");
     case SourceToken::UnboundInput:
-        return "an unbound input";
+        return Result<std::string_view>::success("an unbound input");
     case SourceToken::Boolean:
-        return "a boolean";
+        return Result<std::string_view>::success("a boolean");
     case SourceToken::Integer:
-        return "an integer";
+        return Result<std::string_view>::success("an integer");
     case SourceToken::Array:
-        return "an array";
+        return Result<std::string_view>::success("an array");
     case SourceToken::Object:
-        return "an object";
+        return Result<std::string_view>::success("an object");
     case SourceToken::End:
-        return "end of input";
+        return Result<std::string_view>::success("end of input");
     case SourceToken::Other:
     case SourceToken::Unspecified:
-        return "unexpected syntax";
+        return Result<std::string_view>::success("unexpected syntax");
     }
 
-    throw std::logic_error("Unknown source token");
+    return Result<std::string_view>::failure({ErrorCode::InvalidState, "Unknown source token"});
 }
 
 } // namespace
@@ -113,8 +112,8 @@ std::string_view Lexer::bare_token()
     return text.substr(0, length);
 }
 
-VariableReference Lexer::named_reference(std::string_view token, SourceLocation source,
-                                         std::string_view error)
+Result<VariableReference> Lexer::named_reference(std::string_view token, SourceLocation source,
+                                                 std::string_view error)
 {
     const auto dot = token.find('.');
     auto name = token;
@@ -127,22 +126,29 @@ VariableReference Lexer::named_reference(std::string_view token, SourceLocation 
 
     if (!valid_identifier(name) || (dot != std::string_view::npos && !valid_identifier(alias)))
     {
-        variable_error(std::string(error), source);
+        return Result<VariableReference>::failure(variable_error(std::string(error), source));
     }
 
-    return {std::string(alias), std::string(name), {source, std::string(source_file)}};
+    return Result<VariableReference>::success(
+        VariableReference{std::string(alias), std::string(name), {source, std::string(source_file)}});
 }
 
-VariableReference Lexer::variable_reference()
+Result<VariableReference> Lexer::variable_reference()
 {
     const auto start = location();
-    const auto token = bare_token().substr(1);
+    const auto bare = bare_token();
+    if (!bare.starts_with('$'))
+    {
+        return Result<VariableReference>::failure(wrong_type("a variable reference"));
+    }
+
+    const auto token = bare.substr(1);
     offset += 1 + token.size();
     return named_reference(token, span(start, SourceToken::VariableReference),
                            "invalid variable reference: expected $name or $alias.name");
 }
 
-VariableReference Lexer::interpolation()
+Result<VariableReference> Lexer::interpolation()
 {
     const SourceLocation start{offset + 1};
     offset += interpolation_opener.size();
@@ -150,7 +156,8 @@ VariableReference Lexer::interpolation()
     const auto end = text.find_first_of("}\"\r\n");
     if (end == std::string_view::npos || text[end] != '}')
     {
-        variable_error("unclosed interpolation: expected '}'", start);
+        return Result<VariableReference>::failure(
+            variable_error("unclosed interpolation: expected '}'", start));
     }
 
     offset += end + 1;
@@ -158,118 +165,145 @@ VariableReference Lexer::interpolation()
                            "invalid interpolation: expected ${name} or ${alias.name}");
 }
 
-std::int64_t Lexer::integer_literal(std::string_view token)
+Result<std::int64_t> Lexer::integer_literal(std::string_view token)
 {
     const auto integer = parse_integer(token);
     if (!integer)
     {
-        fail("invalid integer literal");
+        return Result<std::int64_t>::failure(fail("invalid integer literal"));
     }
 
-    return *integer;
+    return Result<std::int64_t>::success(*integer);
 }
 
-SourceToken Lexer::value_kind(bool validate_integer)
+Result<SourceToken> Lexer::value_kind(bool validate_integer)
 {
     const auto text = remaining();
     if (text.empty())
     {
-        return SourceToken::End;
+        return Result<SourceToken>::success(SourceToken::End);
     }
 
     if (text.starts_with('['))
     {
-        return SourceToken::Array;
+        return Result<SourceToken>::success(SourceToken::Array);
     }
 
     if (text.starts_with('{'))
     {
-        return SourceToken::Object;
+        return Result<SourceToken>::success(SourceToken::Object);
     }
 
     if (text.starts_with('"'))
     {
-        return SourceToken::String;
+        return Result<SourceToken>::success(SourceToken::String);
     }
 
     if (text.starts_with('@'))
     {
-        return SourceToken::Reference;
+        return Result<SourceToken>::success(SourceToken::Reference);
     }
 
     if (text.starts_with('$'))
     {
-        return SourceToken::VariableReference;
+        return Result<SourceToken>::success(SourceToken::VariableReference);
     }
 
     return bare_kind(validate_integer);
 }
 
-SourceToken Lexer::bare_kind(bool validate_integer)
+Result<SourceToken> Lexer::bare_kind(bool validate_integer)
 {
     const auto token = bare_token();
     if (token == "true" || token == "false")
     {
-        return SourceToken::Boolean;
+        return Result<SourceToken>::success(SourceToken::Boolean);
     }
 
     if (!token.empty() && (ascii_digit(token.front()) || token.front() == '-'))
     {
         if (validate_integer)
         {
-            integer_literal(token);
+            auto integer_literal_result = integer_literal(token);
+            if (auto *error = integer_literal_result.error_if())
+            {
+                return Result<SourceToken>::failure(std::move(*error));
+            }
         }
 
-        return SourceToken::Integer;
+        return Result<SourceToken>::success(SourceToken::Integer);
     }
 
     if (!token.empty() && (ascii_lower(token.front()) || (token.front() >= 'A' && token.front() <= 'Z')))
     {
-        return SourceToken::Identifier;
+        return Result<SourceToken>::success(SourceToken::Identifier);
     }
 
-    return SourceToken::Other;
+    return Result<SourceToken>::success(SourceToken::Other);
 }
 
-[[noreturn]] void Lexer::wrong_type(std::string_view expected)
+Error Lexer::wrong_type(std::string_view expected)
 {
     const auto start = location();
-    const auto kind = value_kind();
-    const auto message = "expected " + std::string(expected) + ", got " + std::string(token_name(kind));
-    if (kind == SourceToken::VariableReference)
+    auto kind_result = value_kind();
+    if (auto *error = kind_result.error_if())
     {
-        variable_error(message, start);
+        return std::move(*error);
     }
 
-    fail(message, start);
+    const auto kind = *kind_result.value_if();
+    auto description = token_name(kind);
+    if (auto *error = description.error_if())
+    {
+        return std::move(*error);
+    }
+
+    const auto message =
+        "expected " + std::string(expected) + ", got " + std::string(*description.value_if());
+    return kind == SourceToken::VariableReference ? variable_error(message, start) : fail(message, start);
 }
 
-Located<std::string> Lexer::identifier_value(std::string_view expected)
+Result<Located<std::string>> Lexer::identifier_value(std::string_view expected)
 {
     const auto start = location();
     const auto token = bare_token();
     if (!valid_identifier(token))
     {
-        if (value_kind() == SourceToken::Identifier)
+        auto value_kind_result = value_kind();
+        if (auto *error = value_kind_result.error_if())
         {
-            fail("expected " + std::string(expected) + ", got an invalid identifier", start);
+            return Result<Located<std::string>>::failure(std::move(*error));
         }
 
-        wrong_type(expected);
+        if (std::move(*value_kind_result.value_if()) == SourceToken::Identifier)
+        {
+            return Result<Located<std::string>>::failure(
+                fail("expected " + std::string(expected) + ", got an invalid identifier", start));
+        }
+
+        return Result<Located<std::string>>::failure(wrong_type(expected));
     }
 
     offset += token.size();
-    return {std::string(token), span(start, SourceToken::Identifier)};
+    return Result<Located<std::string>>::success(
+        Located<std::string>{std::string(token), span(start, SourceToken::Identifier)});
 }
 
-Located<std::string> Lexer::string_value()
+Result<Located<std::string>> Lexer::string_value()
 {
     const auto start = location();
-    auto value = quoted();
-    return {std::move(value), span(start, SourceToken::String)};
+    auto quoted_result = quoted();
+    if (auto *error = quoted_result.error_if())
+    {
+        return Result<Located<std::string>>::failure(std::move(*error));
+    }
+
+    auto value = std::move(*quoted_result.value_if());
+    return Result<Located<std::string>>::success(
+        Located<std::string>{std::move(value), span(start, SourceToken::String)});
 }
 
-Located<std::string> Lexer::reference_value(std::string_view expected)
+Result<Located<std::string>> Lexer::reference_value(std::string_view expected)
 {
     if (!explicit_values())
     {
@@ -279,18 +313,20 @@ Located<std::string> Lexer::reference_value(std::string_view expected)
     const auto start = location();
     if (!remaining().starts_with('@'))
     {
-        wrong_type(expected);
+        return Result<Located<std::string>>::failure(wrong_type(expected));
     }
 
     const auto token = bare_token().substr(1);
     if (token != engine_default_reference && !valid_identifier(token))
     {
-        fail("invalid reference: expected @ followed by a name or " + std::string(engine_default_reference),
-             start);
+        return Result<Located<std::string>>::failure(fail(
+            "invalid reference: expected @ followed by a name or " + std::string(engine_default_reference),
+            start));
     }
 
     offset += 1 + token.size();
-    return {std::string(token), span(start, SourceToken::Reference)};
+    return Result<Located<std::string>>::success(
+        Located<std::string>{std::string(token), span(start, SourceToken::Reference)});
 }
 
 std::string_view Lexer::remaining()
@@ -319,11 +355,17 @@ std::string_view Lexer::remaining()
     return input.substr(offset);
 }
 
-std::string Lexer::word()
+Result<std::string> Lexer::word()
 {
     if (explicit_values())
     {
-        return identifier_value("an identifier").value;
+        auto identifier_value_result = identifier_value("an identifier");
+        if (auto *error = identifier_value_result.error_if())
+        {
+            return Result<std::string>::failure(std::move(*error));
+        }
+
+        return Result<std::string>::success((std::move(*identifier_value_result.value_if())).value);
     }
 
     remaining();
@@ -337,47 +379,55 @@ std::string Lexer::word()
 
     if (offset == start || !std::islower(static_cast<unsigned char>(input[start])))
     {
-        fail("expected identifier");
+        return Result<std::string>::failure(fail("expected identifier"));
     }
 
-    return std::string(input.substr(start, offset - start));
+    return Result<std::string>::success(std::string(input.substr(start, offset - start)));
 }
 
-void Lexer::expect(std::string_view token)
+Result<void> Lexer::expect(std::string_view token)
 {
     if (!remaining().starts_with(token))
     {
-        fail("expected " + std::string(token));
+        return Result<void>::failure(fail("expected " + std::string(token)));
     }
 
     offset += token.size();
     if (std::isalnum(static_cast<unsigned char>(token.back())) && offset < input.size() &&
         (std::isalnum(static_cast<unsigned char>(input[offset])) || input[offset] == '_'))
     {
-        fail("missing token boundary");
+        return Result<void>::failure(fail("missing token boundary"));
     }
+
+    return Result<void>::success();
 }
 
-void Lexer::expect_value_delimiter(std::string_view delimiter, std::string_view expected)
+Result<void> Lexer::expect_value_delimiter(std::string_view delimiter, std::string_view expected)
 {
     if (explicit_values() && !remaining().starts_with(delimiter))
     {
-        wrong_type(expected);
+        return Result<void>::failure(wrong_type(expected));
     }
 
-    expect(delimiter);
+    auto expect_result = expect(delimiter);
+    if (auto *error = expect_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    return Result<void>::success();
 }
 
-std::string Lexer::quoted(std::vector<Interpolation> *interpolations)
+Result<std::string> Lexer::quoted(std::vector<Interpolation> *interpolations)
 {
     if (!remaining().starts_with('"'))
     {
         if (explicit_values())
         {
-            wrong_type("a string");
+            return Result<std::string>::failure(wrong_type("a string"));
         }
 
-        fail("expected a string");
+        return Result<std::string>::failure(fail("expected a string"));
     }
 
     ++offset;
@@ -389,69 +439,100 @@ std::string Lexer::quoted(std::vector<Interpolation> *interpolations)
         {
             if (!interpolations)
             {
-                variable_error(R"(expected a literal string; use \${ for literal text)", start);
+                return Result<std::string>::failure(
+                    variable_error(R"(expected a literal string; use \${ for literal text)", start));
             }
 
-            interpolations->push_back({value.size(), interpolation()});
+            auto interpolation_result = interpolation();
+            if (auto *error = interpolation_result.error_if())
+            {
+                return Result<std::string>::failure(std::move(*error));
+            }
+
+            interpolations->push_back({value.size(), std::move(*interpolation_result.value_if())});
             continue;
         }
 
         const char c = input[offset++];
         if (c == '"')
         {
-            return value;
+            return Result<std::string>::success(value);
         }
 
         if (static_cast<unsigned char>(c) < 32)
         {
-            fail("control character in string", explicit_values() ? start : SourceLocation{offset + 1});
+            return Result<std::string>::failure(
+                fail("control character in string", explicit_values() ? start : SourceLocation{offset + 1}));
         }
 
         if (c == '\\')
         {
-            read_escape(value, start);
+            auto read_escape_result = read_escape(value, start);
+            if (auto *error = read_escape_result.error_if())
+            {
+                return Result<std::string>::failure(std::move(*error));
+            }
+
             continue;
         }
 
         value += c;
     }
 
-    fail("unterminated string");
+    return Result<std::string>::failure(fail("unterminated string"));
 }
 
-void Lexer::read_escape(std::string &value, SourceLocation start)
+Result<void> Lexer::read_escape(std::string &value, SourceLocation start)
 {
     if (explicit_values() && input.substr(offset).starts_with(interpolation_opener))
     {
         value += interpolation_opener;
         offset += interpolation_opener.size();
-        return;
+        return Result<void>::success();
     }
 
     if (offset == input.size() || (input[offset] != '\\' && input[offset] != '"' && input[offset] != '/'))
     {
-        fail("unsupported string escape",
-             explicit_values() && offset < input.size() ? start : SourceLocation{offset + 1});
+        return Result<void>::failure(
+            fail("unsupported string escape",
+                 explicit_values() && offset < input.size() ? start : SourceLocation{offset + 1}));
     }
 
     value += input[offset++];
+
+    return Result<void>::success();
 }
 
-Located<bool> Lexer::boolean_value()
+Result<Located<bool>> Lexer::boolean_value()
 {
     const auto start = location();
-    if (explicit_values() && value_kind() != SourceToken::Boolean)
+    if (explicit_values())
     {
-        wrong_type("a boolean");
+        auto value_kind_result = value_kind();
+        if (auto *error = value_kind_result.error_if())
+        {
+            return Result<Located<bool>>::failure(std::move(*error));
+        }
+
+        const auto kind = std::move(*value_kind_result.value_if());
+        if (kind != SourceToken::Boolean)
+        {
+            return Result<Located<bool>>::failure(wrong_type("a boolean"));
+        }
     }
 
     const bool enabled = remaining().starts_with("true");
     if (!enabled && !remaining().starts_with("false"))
     {
-        fail("expected a boolean", start);
+        return Result<Located<bool>>::failure(fail("expected a boolean", start));
     }
 
-    expect(enabled ? "true" : "false");
-    return {enabled, span(start, SourceToken::Boolean)};
+    auto expect_result = expect(enabled ? "true" : "false");
+    if (auto *error = expect_result.error_if())
+    {
+        return Result<Located<bool>>::failure(std::move(*error));
+    }
+
+    return Result<Located<bool>>::success(Located<bool>{enabled, span(start, SourceToken::Boolean)});
 }
 } // namespace dh::syntax

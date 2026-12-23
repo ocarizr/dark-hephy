@@ -2,7 +2,6 @@
 #include <algorithm>
 #include <cstdint>
 #include <span>
-#include <stdexcept>
 #include <syntax/lexer.hpp>
 #include <type_traits>
 #include <utility>
@@ -36,32 +35,72 @@ constexpr ParameterType value_types[]{{ValueType::String, "string"},
                                       {ValueType::Scene, "scene"},
                                       {ValueType::ContentPolicy, content::policy_keyword}};
 
-std::string_view type_name(ValueType type)
+Result<std::string_view> type_name(ValueType type)
 {
-    return std::ranges::find(value_types, type, &ParameterType::field)->spelling;
+    const auto found = std::ranges::find(value_types, type, &ParameterType::field);
+    if (found == std::end(value_types))
+    {
+        return Result<std::string_view>::failure({ErrorCode::InvalidState, "Unknown parameter type"});
+    }
+
+    return Result<std::string_view>::success(found->spelling);
 }
 
 template <typename Value>
-std::optional<Value> enum_member(std::span<const Value> members, std::string_view spelling,
-                                 std::string_view (*name)(Value))
+Result<std::optional<Value>> enum_member(std::span<const Value> members, std::string_view spelling,
+                                         Result<std::string_view> (*name)(Value))
 {
-    const auto match = std::ranges::find(members, spelling, name);
-    return match == members.end() ? std::nullopt : std::optional{*match};
+    for (const auto member : members)
+    {
+        auto member_name = name(member);
+        if (auto *error = member_name.error_if())
+        {
+            return Result<std::optional<Value>>::failure(std::move(*error));
+        }
+
+        if (*member_name.value_if() == spelling)
+        {
+            return Result<std::optional<Value>>::success(member);
+        }
+    }
+
+    return Result<std::optional<Value>>::success(std::nullopt);
 }
 
-std::optional<VariableValue> typed_enum(ValueType type, std::string_view spelling)
+Result<std::optional<VariableValue>> typed_enum(ValueType type, std::string_view spelling)
 {
     switch (type)
     {
-    case ValueType::Role:
-        return enum_member<build::BuildRole>(build_roles, spelling, build::role_name);
-    case ValueType::Configuration:
-        return enum_member<build::BuildConfiguration>(build_configurations, spelling,
-                                                      build::configuration_name);
-    case ValueType::Platform:
-        return enum_member<build::TargetPlatform>(build_platforms, spelling, build::platform_name);
+    case ValueType::Role: {
+        auto match = enum_member<build::BuildRole>(build_roles, spelling, build::role_name);
+        if (auto *error = match.error_if())
+        {
+            return Result<std::optional<VariableValue>>::failure(std::move(*error));
+        }
+
+        return Result<std::optional<VariableValue>>::success(*match.value_if());
+    }
+    case ValueType::Configuration: {
+        auto match =
+            enum_member<build::BuildConfiguration>(build_configurations, spelling, build::configuration_name);
+        if (auto *error = match.error_if())
+        {
+            return Result<std::optional<VariableValue>>::failure(std::move(*error));
+        }
+
+        return Result<std::optional<VariableValue>>::success(*match.value_if());
+    }
+    case ValueType::Platform: {
+        auto match = enum_member<build::TargetPlatform>(build_platforms, spelling, build::platform_name);
+        if (auto *error = match.error_if())
+        {
+            return Result<std::optional<VariableValue>>::failure(std::move(*error));
+        }
+
+        return Result<std::optional<VariableValue>>::success(*match.value_if());
+    }
     default:
-        return {};
+        return Result<std::optional<VariableValue>>::success(std::optional<VariableValue>{});
     }
 }
 
@@ -133,121 +172,201 @@ std::optional<SecretProvider> secret_provider(std::string_view name)
 
 namespace
 {
-[[noreturn]] void initializer_error(std::string_view file, std::string_view message, SourceLocation source)
+Error initializer_error(std::string_view file, std::string_view message, SourceLocation source)
 {
-    throw std::invalid_argument(syntax::variable_diagnostic({source, std::string(file)}, message));
+    return {ErrorCode::InvalidInput, syntax::variable_diagnostic({source, std::string(file)}, message)};
 }
 
-VariableValue enum_initializer(std::string_view file, std::string_view spelling,
-                               std::optional<ValueType> expected, SourceLocation source)
+Result<VariableValue> enum_initializer(std::string_view file, std::string_view spelling,
+                                       std::optional<ValueType> expected, SourceLocation source)
 {
     if (expected)
     {
-        if (auto value = typed_enum(*expected, spelling))
+        auto typed_enum_result = typed_enum(*expected, spelling);
+        if (auto *error = typed_enum_result.error_if())
         {
-            return std::move(*value);
+            return Result<VariableValue>::failure(std::move(*error));
         }
 
-        initializer_error(file,
-                          "expected " + std::string(type_name(*expected)) + ", got bare identifier '" +
-                              std::string(spelling) + "'",
-                          source);
+        if (auto value = std::move(*typed_enum_result.value_if()))
+        {
+            return Result<VariableValue>::success(std::move(*value));
+        }
+
+        auto type_name_result = type_name(*expected);
+        if (auto *error = type_name_result.error_if())
+        {
+            return Result<VariableValue>::failure(std::move(*error));
+        }
+
+        return Result<VariableValue>::failure(
+            initializer_error(file,
+                              "expected " + std::string(*type_name_result.value_if()) +
+                                  ", got bare identifier '" + std::string(spelling) + "'",
+                              source));
     }
 
-    const auto role = enum_member<build::BuildRole>(build_roles, spelling, build::role_name);
-    const auto configuration =
+    auto role_match = enum_member<build::BuildRole>(build_roles, spelling, build::role_name);
+    if (auto *error = role_match.error_if())
+    {
+        return Result<VariableValue>::failure(std::move(*error));
+    }
+
+    auto configuration_match =
         enum_member<build::BuildConfiguration>(build_configurations, spelling, build::configuration_name);
-    const auto platform = enum_member<build::TargetPlatform>(build_platforms, spelling, build::platform_name);
+    if (auto *error = configuration_match.error_if())
+    {
+        return Result<VariableValue>::failure(std::move(*error));
+    }
+
+    auto platform_match = enum_member<build::TargetPlatform>(build_platforms, spelling, build::platform_name);
+    if (auto *error = platform_match.error_if())
+    {
+        return Result<VariableValue>::failure(std::move(*error));
+    }
+
+    const auto &role = *role_match.value_if();
+    const auto &configuration = *configuration_match.value_if();
+    const auto &platform = *platform_match.value_if();
     if ((role.has_value() + configuration.has_value() + platform.has_value()) > 1)
     {
-        initializer_error(file,
-                          "ambiguous enum initializer '" + std::string(spelling) + "'; use a typed parameter",
-                          source);
+        return Result<VariableValue>::failure(initializer_error(
+            file, "ambiguous enum initializer '" + std::string(spelling) + "'; use a typed parameter",
+            source));
     }
 
     if (role)
     {
-        return *role;
+        return Result<VariableValue>::success(*role);
     }
 
     if (configuration)
     {
-        return *configuration;
+        return Result<VariableValue>::success(*configuration);
     }
 
     if (platform)
     {
-        return *platform;
+        return Result<VariableValue>::success(*platform);
     }
 
-    initializer_error(file, "unknown enum initializer '" + std::string(spelling) + "'", source);
+    return Result<VariableValue>::failure(
+        initializer_error(file, "unknown enum initializer '" + std::string(spelling) + "'", source));
 }
 
 } // namespace
 
-void set_initializer(Variable &variable, Located<Initializer> initializer, std::string_view file)
+Result<void> set_initializer(Variable &variable, Located<Initializer> initializer, std::string_view file)
 {
     if (auto *reference = std::get_if<VariableReference>(&initializer.value))
     {
         variable.reference = std::move(*reference);
-        return;
+        return Result<void>::success();
     }
 
     if (auto *value = std::get_if<StringTemplate>(&initializer.value))
     {
         if (variable.declared_type && *variable.declared_type != ValueType::String)
         {
-            initializer_error(file,
-                              "expected " + std::string(type_name(*variable.declared_type)) + ", got string",
-                              initializer.source);
+            auto type_name_3_result = type_name(*variable.declared_type);
+            if (auto *error = type_name_3_result.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+
+            return Result<void>::failure(initializer_error(
+                file, "expected " + std::string(*type_name_3_result.value_if()) + ", got string",
+                initializer.source));
         }
 
         variable.string_template = std::move(*value);
-        return;
+        return Result<void>::success();
     }
 
     if (auto *resource = std::get_if<Located<std::string>>(&initializer.value))
     {
         variable.resource_literal = std::move(*resource);
-        return;
+        return Result<void>::success();
     }
 
     if (const auto *bare = std::get_if<BareInitializer>(&initializer.value))
     {
-        variable.value = enum_initializer(file, bare->spelling, variable.declared_type, initializer.source);
-        return;
+        auto enum_initializer_result =
+            enum_initializer(file, bare->spelling, variable.declared_type, initializer.source);
+        if (auto *error = enum_initializer_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        variable.value = std::move(*enum_initializer_result.value_if());
+        return Result<void>::success();
     }
 
-    auto value = lower_scalar(std::get<ScalarLiteral>(std::move(initializer.value)));
+    auto *scalar = std::get_if<ScalarLiteral>(&initializer.value);
+    if (!scalar)
+    {
+        return Result<void>::failure({ErrorCode::InvalidState, "Expected a scalar initializer"});
+    }
+
+    auto value = lower_scalar(std::move(*scalar));
     if (variable.declared_type && value_type(value) != *variable.declared_type)
     {
-        initializer_error(file,
-                          "expected " + std::string(type_name(*variable.declared_type)) + ", got " +
-                              std::string(type_name(value_type(value))),
-                          initializer.source);
+        auto type_name_2_result = type_name(*variable.declared_type);
+        if (auto *error = type_name_2_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        auto type_name_result = type_name(value_type(value));
+        if (auto *error = type_name_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        return Result<void>::failure(
+            initializer_error(file,
+                              "expected " + std::string(*type_name_2_result.value_if()) + ", got " +
+                                  std::string(*type_name_result.value_if()),
+                              initializer.source));
     }
 
     variable.value = std::move(value);
+
+    return Result<void>::success();
 }
 
-[[noreturn]] void binding_error(const VariableSource &source, std::string_view message)
+Error binding_error(const VariableSource &source, std::string_view message)
 {
-    throw std::invalid_argument(syntax::variable_diagnostic(source, message));
+    return {ErrorCode::InvalidInput, syntax::variable_diagnostic(source, message)};
 }
 
-void require_type(const VariableValue &value, ValueType expected, const VariableSource &source)
+Result<void> require_type(const VariableValue &value, ValueType expected, const VariableSource &source)
 {
     const auto actual = value_type(value);
     if (actual != expected)
     {
-        auto message =
-            "expected " + std::string(type_name(expected)) + ", got " + std::string(type_name(actual));
+        auto type_name_2_result = type_name(expected);
+        if (auto *error = type_name_2_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        auto type_name_result = type_name(actual);
+        if (auto *error = type_name_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        auto message = "expected " + std::string(std::move(*type_name_2_result.value_if())) + ", got " +
+                       std::string(std::move(*type_name_result.value_if()));
         if (const auto *resource = std::get_if<ResourceValue>(&value))
         {
             message += " reference '@" + resource->name + "'";
         }
 
-        binding_error(source, message);
+        return Result<void>::failure(binding_error(source, message));
     }
+
+    return Result<void>::success();
 }
 } // namespace dh::language

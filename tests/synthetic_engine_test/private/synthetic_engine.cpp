@@ -1,5 +1,6 @@
 #include "synthetic_engine.hpp"
 #include <fstream>
+#include <stdexcept>
 
 namespace dh::conformance
 {
@@ -188,7 +189,13 @@ engine::ProbeResult SyntheticEngine::probe(const engine::ProbeRequest &request) 
 
 engine::LoweredOperation SyntheticEngine::lower(const engine::LowerRequest &request) const
 {
-    const auto operation = operation_name(request.bound.operation);
+    const auto spelling = operation_name(request.bound.operation);
+    if (const auto *error = spelling.error_if())
+    {
+        throw std::logic_error(error->message);
+    }
+
+    const auto operation = *spelling.value_if();
     events.push_back("lower " + std::string(operation));
     const auto contract = recipe(request.bound.operation);
     if (!contract || selected_package(request.bound.package))
@@ -219,7 +226,13 @@ engine::LoweredOperation SyntheticEngine::lower(const engine::LowerRequest &requ
 
         const auto &bound = *request.bound.build;
         args.push_back(*variant->target);
-        args.emplace_back(build::configuration_name(bound.specification.configuration));
+        const auto configuration = build::configuration_name(bound.specification.configuration);
+        if (const auto *error = configuration.error_if())
+        {
+            throw std::invalid_argument(error->message);
+        }
+
+        args.emplace_back(*configuration.value_if());
     }
 
     return {Status::Ready,

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <platform_contracts/legacy/paths.hpp>
+#include <result/throwing_boundary.hpp>
 #include <stdexcept>
 
 namespace dh::unreal_discovery
@@ -72,7 +73,7 @@ bool inspect_distribution(UnrealEngineLifecycle &evidence, const fs::path &root)
     try
     {
         const auto version = metadata::read(root / build_version);
-        const auto fields = metadata::json_fields(version);
+        const auto fields = dh::legacy::metadata_or_throw(metadata::json_fields(version));
         if (!fields.contains("MajorVersion") || fields.at("MajorVersion") != "5")
         {
             throw std::runtime_error(
@@ -155,7 +156,7 @@ void inspect_editor_module(UnrealEngineLifecycle &evidence, const fs::path &modu
         try
         {
             const auto manifest = metadata::read(modules);
-            const auto fields = metadata::json_fields(manifest);
+            const auto fields = dh::legacy::metadata_or_throw(metadata::json_fields(manifest));
             evidence.editor_build_id = metadata::json_string(fields, "BuildId");
         }
         catch (const std::runtime_error &)

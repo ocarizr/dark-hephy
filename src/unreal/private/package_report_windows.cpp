@@ -2,6 +2,7 @@
 #include <iostream>
 #include <platform_contracts/legacy/paths.hpp>
 #include <ranges>
+#include <result/throwing_boundary.hpp>
 #include <sstream>
 
 namespace dh::unreal_detail
@@ -45,13 +46,13 @@ ContentReport write_content_report(const fs::path &output, const dh::ResolvedCon
                               : "null")
            << ",\n\"policy\":{\"name\":" << json_string(selection.name) << ','
            << json_string(content::editor_content_field) << ':'
-           << json_string(content::severity_name(policy.editor_content)) << ','
+           << json_string(dh::legacy::value_or_throw(content::severity_name(policy.editor_content))) << ','
            << json_string(content::restricted_content_field) << ':'
-           << json_string(content::severity_name(policy.restricted_content));
+           << json_string(dh::legacy::value_or_throw(content::severity_name(policy.restricted_content)));
     if (map_check)
     {
         report << ',' << json_string(content::unlisted_maps_field) << ':'
-               << json_string(content::severity_name(policy.unlisted_maps));
+               << json_string(dh::legacy::value_or_throw(content::severity_name(policy.unlisted_maps)));
     }
 
     write_sequence(report, content::restricted_paths_field, policy.restricted_paths);
@@ -77,11 +78,11 @@ ContentReport write_content_report(const fs::path &output, const dh::ResolvedCon
 
         for (const auto &finding : findings)
         {
-            report << (count == 0 ? "" : ",") << "\n{\"package_id\":" << json_string(id)
-                   << ",\"kind\":" << json_string(content::finding_kind_name(finding.kind))
+            report << (count == 0 ? "" : ",") << "\n{\"package_id\":" << json_string(id) << ",\"kind\":"
+                   << json_string(dh::legacy::value_or_throw(content::finding_kind_name(finding.kind)))
                    << ",\"matched_path\":" << json_string(finding.path)
-                   << ",\"reason\":" << json_string(finding.reason)
-                   << ",\"severity\":" << json_string(content::severity_name(finding.severity))
+                   << ",\"reason\":" << json_string(finding.reason) << ",\"severity\":"
+                   << json_string(dh::legacy::value_or_throw(content::severity_name(finding.severity)))
                    << ",\"expected\":" << (expected.contains(id) ? "true" : "false") << ",\"evidence\":";
             write_observed_evidence(report, evidence);
             report << '}';
@@ -130,7 +131,7 @@ void write_inventory(const fs::path &output, const SelectedPackageBuild &build,
 {
     using dh::PackageContainer;
     const auto format = inventory.mode.value_or(requested);
-    const auto config = dh::build::configuration_label(identity.configuration);
+    const auto config = dh::legacy::value_or_throw(dh::build::configuration_label(identity.configuration));
     std::ostringstream report;
     report << "{\n\"schema\":1,\n\"status\":" << json_string(status)
            << ",\n\"engine\":" << json_string(build.label) << ",\n\"mode\":"
@@ -142,9 +143,11 @@ void write_inventory(const fs::path &output, const SelectedPackageBuild &build,
            << json_string(dh::unreal_detail::package_container_name(requested)) << ",\n\"container\":"
            << (inventory.mode ? json_string(dh::unreal_detail::package_container_name(*inventory.mode))
                               : "null")
-           << ",\n\"role\":" << json_string(dh::build::role_name(identity.role))
-           << ",\n\"configuration\":" << json_string(dh::build::configuration_name(identity.configuration))
-           << ",\n\"platform\":" << json_string(dh::build::platform_name(identity.platform))
+           << ",\n\"role\":" << json_string(dh::legacy::value_or_throw(dh::build::role_name(identity.role)))
+           << ",\n\"configuration\":"
+           << json_string(dh::legacy::value_or_throw(dh::build::configuration_name(identity.configuration)))
+           << ",\n\"platform\":"
+           << json_string(dh::legacy::value_or_throw(dh::build::platform_name(identity.platform)))
            << ",\n\"identity\":" << dh::artifacts::identity_json(identity);
     dh::unreal_detail::write_git_workspace(report, workspace);
     if (identity.target)

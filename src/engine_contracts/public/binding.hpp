@@ -8,9 +8,9 @@
 #include <models/operation.hpp>
 #include <models/source_location.hpp>
 #include <optional>
+#include <result/result.hpp>
 #include <source_evidence/snapshot.hpp>
 #include <span>
-#include <stdexcept>
 #include <vector>
 
 namespace dh
@@ -60,14 +60,17 @@ struct ResolvedContentPolicy
     bool operator==(const ResolvedContentPolicy &) const = default;
 };
 
-inline void require_content_policy_scenes(const ResolvedContentPolicy &selection, bool has_scenes)
+inline Result<void> require_content_policy_scenes(const ResolvedContentPolicy &selection, bool has_scenes)
 {
     if (!has_scenes)
     {
-        throw std::invalid_argument(
-            at_source(selection.source, "package uses content_policy @" + selection.name +
-                                            "; content policy enforcement requires explicit scenes"));
+        return Result<void>::failure(
+            {ErrorCode::InvalidInput,
+             at_source(selection.source, "package uses content_policy @" + selection.name +
+                                             "; content policy enforcement requires explicit scenes")});
     }
+
+    return Result<void>::success();
 }
 
 struct ResolvedPackageOptions
@@ -90,14 +93,17 @@ struct ResolvedBuild
     std::optional<std::string> target{};
     std::optional<std::int64_t> editor_code_changelist{};
 
-    build::Identity identity(std::string_view engine) const
+    Result<build::Identity> identity(std::string_view engine) const
     {
-        return {std::string(engine),
-                specification.role,
-                specification.configuration,
-                specification.platform,
-                build::native_architecture(specification.platform),
-                target};
+        auto architecture = build::native_architecture(specification.platform);
+        if (auto *error = architecture.error_if())
+        {
+            return Result<build::Identity>::failure(std::move(*error));
+        }
+
+        return Result<build::Identity>::success(
+            build::Identity{std::string(engine), specification.role, specification.configuration,
+                            specification.platform, *architecture.value_if(), target});
     }
 
     bool operator==(const ResolvedBuild &) const = default;

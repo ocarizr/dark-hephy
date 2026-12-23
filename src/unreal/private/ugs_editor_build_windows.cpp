@@ -1,5 +1,6 @@
 #include "adapter_internals.hpp"
 #include "ugs_editor.hpp"
+#include <result/throwing_boundary.hpp>
 
 #include <algorithm>
 #include <fstream>
@@ -88,7 +89,7 @@ std::string graph(const ResolvedBuild &editor, const ResolvedEditorBundle &bundl
 
 build::Identity ugs_editor_identity(const ResolvedBuild &editor, std::int64_t code_change)
 {
-    auto identity = editor.identity(unreal_provider);
+    auto identity = dh::legacy::value_or_throw(editor.identity(unreal_provider));
     identity.engine_build = "5.9.0-" + std::to_string(code_change);
     return identity;
 }
