@@ -102,6 +102,15 @@ TEST_CLASS(StagedProvisioningTests)
         Assert::IsTrue(child.environment.empty());
     }
 
+    TEST_METHOD(InventoryReportsMissingInputAsIoFailure)
+    {
+        const Worker worker;
+        const auto result = prep::detail::inventory(worker.source / "missing", false);
+        Assert::IsTrue(result.error_if() && result.error_if()->code == dh::ErrorCode::IoFailure);
+        Assert::IsTrue(result.error_if()->message.find("Cannot pin provisioning directory") !=
+                       std::string::npos);
+    }
+
     TEST_METHOD(RequiresExplicitInstallerGrantAndConfinesRealInstaller)
     {
         require_standard_installer_worker();
@@ -115,17 +124,8 @@ TEST_CLASS(StagedProvisioningTests)
         fails_with(prep::Failure::Denied, prep::prepare(action, worker.target, legacy));
         fails_with(prep::Failure::Denied, prep::prepare(action, worker.target, {}));
 
-        try
-        {
-            Assert::IsTrue(completed(prep::prepare(action, worker.target, grants), prep::Outcome::Installed));
-            Assert::IsTrue(completed(prep::prepare(action, worker.target, grants), prep::Outcome::Reused));
-        }
-        catch (const prep::Error &error)
-        {
-            Assert::Fail(
-                std::wstring(error.what(), error.what() + std::char_traits<char>::length(error.what()))
-                    .c_str());
-        }
+        Assert::IsTrue(completed(prep::prepare(action, worker.target, grants), prep::Outcome::Installed));
+        Assert::IsTrue(completed(prep::prepare(action, worker.target, grants), prep::Outcome::Reused));
 
         Assert::IsFalse(fs::exists(worker.directory / "unexpected-write.txt"));
         Assert::IsTrue(dh::observe_custom_requirement(worker.target, sdk).version == version);

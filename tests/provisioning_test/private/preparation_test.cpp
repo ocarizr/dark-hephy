@@ -102,11 +102,12 @@ TEST_CLASS(ProvisioningTests)
                            rejected.error_if()->code == dh::ErrorCode::DependencyFailure);
         }
 
-        const auto current = prep::detail::current_machine_boot();
+        const auto current = dh::legacy::value_or_throw(prep::detail::current_machine_boot());
         Assert::IsFalse(current.id == prep::detail::MachineBootId{});
-        Assert::IsTrue(current.id == prep::detail::current_machine_boot().id);
+        Assert::IsTrue(current.id == dh::legacy::value_or_throw(prep::detail::current_machine_boot()).id);
         Assert::IsTrue(current.sequence > 0);
-        Assert::AreEqual(current.sequence, prep::detail::current_machine_boot().sequence);
+        Assert::AreEqual(current.sequence,
+                         dh::legacy::value_or_throw(prep::detail::current_machine_boot()).sequence);
     }
 
     TEST_METHOD(ManagedInstallerReceivesWindowsAndProfileFolders)
@@ -347,7 +348,7 @@ TEST_CLASS(ProvisioningTests)
     {
         using enum prep::MachineInstallOutcome;
         const Worker worker;
-        if (prep::has_machine_install_authority())
+        if (dh::legacy::value_or_throw(prep::has_machine_install_authority()))
         {
             Assert::Fail(
                 L"[DarkHephy qualification skipped] This denial case requires a standard Windows worker.");
@@ -355,8 +356,7 @@ TEST_CLASS(ProvisioningTests)
 
         const auto unprotected_profile = worker.source / "profile.json";
         write(unprotected_profile, R"({"schema":1})");
-        fails_with(prep::Failure::Denied,
-                   [&] { static_cast<void>(prep::read_machine_install_profile(unprotected_profile)); });
+        fails_with(prep::Failure::Denied, prep::read_machine_install_profile(unprotected_profile));
         const ManagedFixture installer(fixture_binary(), worker.target, "success");
         bool entered = false;
         const auto result = prep::run_machine_install_phase({}, [&](const auto &) {
@@ -385,7 +385,7 @@ TEST_CLASS(ProvisioningTests)
                          L"disposable elevated worker.");
         }
 
-        Assert::IsTrue(prep::has_machine_install_authority(),
+        Assert::IsTrue(dh::legacy::value_or_throw(prep::has_machine_install_authority()),
                        L"Blocked: managed installer qualification requires an elevated worker.");
         const fs::path payload(protected_fixture);
         Assert::IsTrue(fs::is_regular_file(payload), L"Blocked: managed installer fixture is missing.");
@@ -420,15 +420,16 @@ TEST_CLASS(ProvisioningTests)
                          L"disposable elevated worker.");
         }
 
-        Assert::IsTrue(prep::has_machine_install_authority(),
+        Assert::IsTrue(dh::legacy::value_or_throw(prep::has_machine_install_authority()),
                        L"Blocked: managed installer qualification requires an elevated worker.");
 
         const fs::path payload(protected_fixture);
         Assert::IsTrue(fs::is_regular_file(payload), L"Blocked: managed installer fixture is missing.");
         Assert::IsTrue(dh::artifacts::measure(payload).sha256 ==
                        dh::artifacts::measure(fixture_binary()).sha256);
-        Assert::IsFalse(prep::machine_recovery_blocker().has_value(), L"Use a clean disposable worker");
-        const auto boot = prep::detail::current_machine_boot();
+        Assert::IsFalse(dh::legacy::value_or_throw(prep::machine_recovery_blocker()).has_value(),
+                        L"Use a clean disposable worker");
+        const auto boot = dh::legacy::value_or_throw(prep::detail::current_machine_boot());
         Assert::IsTrue(boot.full && boot.sequence > 1, L"Start the disposable guest with Restart");
 
         const Worker worker;
@@ -451,13 +452,13 @@ TEST_CLASS(ProvisioningTests)
         });
         Assert::IsFalse(entered);
         Assert::IsTrue(early && early->outcome == RestartRequired);
-        const auto standard = prep::machine_recovery_blocker();
+        const auto standard = dh::legacy::value_or_throw(prep::machine_recovery_blocker());
         Assert::IsTrue(standard && standard->outcome == RestartRequired);
 
         // Decrement the fixture's saved boot sequence to simulate a reboot.
         simulate_recovery_after_restart(boot.sequence);
 
-        const auto post_boot = prep::machine_recovery_blocker();
+        const auto post_boot = dh::legacy::value_or_throw(prep::machine_recovery_blocker());
         Assert::IsTrue(post_boot && post_boot->outcome == Failed);
         const std::array unrelated{prep::MachineComponent::VcRuntime};
         const auto wrong_scope =
@@ -468,7 +469,7 @@ TEST_CLASS(ProvisioningTests)
             return fixture.probe().state == env::InspectionState::satisfied;
         });
         Assert::IsFalse(recovered.has_value(), recovered ? dh::from_utf8(recovered->reason).c_str() : L"");
-        Assert::IsFalse(prep::machine_recovery_blocker().has_value());
+        Assert::IsFalse(dh::legacy::value_or_throw(prep::machine_recovery_blocker()).has_value());
     }
 
     TEST_METHOD(IndependentProcessContentionAndAbruptExitRecoverSafely)

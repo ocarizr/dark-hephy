@@ -3,19 +3,20 @@
 The draft starts at 5509388 (0.6.29) and declares patch version 0.6.30. The
 [CPP-08 inventory](cpp-08-exception-sites.md) continues to describe its CPP-07 base. The
 same syntax-aware scanner reproduced that inventory byte for byte and measured the table
-below. Indirect calls through failure helpers and implicit C++ library failures are
-outside the token counts.
+below. The initial draft column records the first CPP-10 commit before Provisioning and
+Perforce completion. Indirect effects and standard-library failures were reviewed at
+their call sites.
 
-| Owner | CPP-08 throw / catch / try / noexcept | CPP-10 draft throw / catch / try / noexcept |
-| --- | ---: | ---: |
-| Platform contracts | 17 / 2 / 2 / 4 | 0 / 5 / 5 / 3 |
-| Platform services | 45 / 1 / 1 / 7 | 0 / 0 / 0 / 7 |
-| Environment contracts | 6 / 0 / 0 / 0 | 0 / 0 / 0 / 0 |
-| Environment | 1 / 2 / 2 / 0 | 0 / 0 / 0 / 0 |
-| Provisioning | 88 / 16 / 11 / 1 | 55 / 23 / 13 / 1 |
-| Source evidence | 2 / 0 / 0 / 0 | 0 / 0 / 0 / 0 |
-| Git | 11 / 1 / 1 / 0 | 0 / 1 / 1 / 0 |
-| Perforce | 13 / 10 / 6 / 0 | 10 / 9 / 3 / 0 |
+| Owner | CPP-08 throw / catch / try / noexcept | Initial CPP-10 throw / catch / try / noexcept | CPP-10 completion throw / catch / try / noexcept |
+| --- | ---: | ---: | ---: |
+| Platform contracts | 17 / 2 / 2 / 4 | 0 / 5 / 5 / 3 | 0 / 5 / 5 / 3 |
+| Platform services | 45 / 1 / 1 / 7 | 0 / 0 / 0 / 7 | 0 / 0 / 0 / 7 |
+| Environment contracts | 6 / 0 / 0 / 0 | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 |
+| Environment | 1 / 2 / 2 / 0 | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 |
+| Provisioning | 88 / 16 / 11 / 1 | 55 / 23 / 13 / 1 | 0 / 12 / 8 / 1 |
+| Source evidence | 2 / 0 / 0 / 0 | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 |
+| Git | 11 / 1 / 1 / 0 | 0 / 1 / 1 / 0 | 0 / 1 / 1 / 0 |
+| Perforce | 13 / 10 / 6 / 0 | 10 / 9 / 3 / 0 | 0 / 3 / 2 / 0 |
 
 The immediate CPP-09 base differs from CPP-08 by one Perforce tagged JSON catch and try.
 The tagged response reader checks the shared JSON result, narrows its output to
@@ -37,19 +38,34 @@ after acquiring the destination lock. USTAR extraction checks reads, writes and 
 status and removes a failed member. Recovery decoding retains the stored state,
 component bits, exit code and boot sequence.
 
-## Remaining boundaries
+## Audit reconciliation
 
-| Owner | Work remaining in the draft |
+Provisioning now propagates checked status from directory pins, lock acquisition,
+directory traversal, record writes, restricted token and job setup, child exit and
+diagnostic reads, protected profiles, and registry operations. Recovery preserves
+missing journal data as an optional value and keeps restart, cancellation, interrupted,
+and partial-install states distinct. A committed receipt continues to authorize
+reuse when private staging debris cannot be reclaimed safely. Its owner marker
+supports the next reclamation.
+
+Perforce validates endpoint, client, and ticket isolation with owned, redacted results.
+Read and write failures propagate without quoting the child response or operator
+credentials. Scope and numeric parsing distinguish no matching records, malformed
+evidence, and a known revision. The project observation projects a failed inspection
+into its existing unavailable snapshot. Engine and editor inspection return checked
+failures. A submit request issues one write and then verifies the exact depot head,
+its changelist evidence, and the retained bytes before returning a receipt. Failed
+application materialization reclaims its newly reserved scratch. A failed archive
+read preserves the primary failure if cleanup also fails.
+
+| Boundary | Owner and handoff |
 | --- | --- |
-| Provisioning, CPP-10 | Protected machine inputs, journal effects, installer launch and supervision, and Windows staging inventory and reclamation still contain owned exception paths. A typed preparation entry point and typed recovery decoding cover part of those paths. |
-| Perforce, CPP-10 | Client binding, snapshot and import internals still use the existing evidence exception, along with parts of UGS application materialization and publication. The scanner counts the words in the helpers and misses calls to them. |
-| Artifacts, Directory/SMB, HTTP, Unreal and UGS, CPP-11 | Their pending callers translate checked Platform and source observations at the existing exception boundary. The Platform directory pin and lock catches cover the existing throwing validators and checkpoints. The Unreal source setup callbacks still require their dependency translation. |
-| Application, CLI rendering and composition, CPP-12 | The checked Environment and Provisioning results feed the existing CLI presentation and control flow. The operator profile callback still translates the Application read and the readiness callbacks still translate Unreal errors. |
+| Standard-library path conversion and Git scratch randomness | Platform Contracts and Git catch at the dependency calls. Existing noexcept declarations cover handle moves, cleanup, and status accessors. |
+| Artifact payload resolution, component policy, measurement, copy, hashing, and archive version policy | CPP-11 Artifacts owns the file evidence APIs. Provisioning and Perforce translate failures at the calls. The Artifact checkpoint still uses the existing void callback and exception adapter to abort an in-progress copy immediately. |
+| UGS application source, publication, and other workflow effects | CPP-11 UGS and Unreal still consume throwing callback ports. Composition adapts the checked Perforce results there. CPP-11 Directory/SMB and HTTP retain their existing effect adapters. |
+| Protected profile parsing, managed setup probes and work callbacks, CLI rendering | CPP-12 Application and composition own these callback implementations. Provisioning checks native results before invoking the callbacks and translates legacy failures at the callback boundary. |
 
-Repository-owned failure paths in the first two rows remain open under CPP-10.
-The historical audit remains available for each caller and host.
-
-## Local verification
+## Initial draft verification
 
 - The Platform Services red build reported MSVC C2039 when the new tests called
   result accessors on the old string-returning APIs. The Environment red build exposed
@@ -93,3 +109,13 @@ control reproduced the structured-binding capture rejection and accepted the
 ordinary reference. The analyzed MSVC v145 Release Provisioning build passed,
 with 33 MSTest passes and two opt-in skips. The engineering and formatting
 checks passed locally.
+
+## Completion validation
+
+The completion changes use the controlled Provisioning process and recovery
+fixtures and add cases for malformed installer argument encoding, unreadable
+provisioning inventory, and invalid or overflowing Perforce numeric evidence.
+ENG-05 qualification reports track opt-in Windows installation and recovery,
+Perforce, Unreal, SMB, and HTTP cases separately. Native macOS and Linux results
+are recorded by the PR's hosted health matrix. Windows-host projections check
+the graph independently of those runner results.

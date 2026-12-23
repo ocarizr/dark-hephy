@@ -14,6 +14,31 @@ namespace env = dh::environment;
 constexpr env::Version fixture_version{3, 2};
 constexpr auto fixture_component = dhp::MachineComponent::WindowsSdk;
 
+dhp::MachineInstallResult launch_fixture(const dhp::MachineInstallAction &action, const fs::path &target,
+                                         const fs::path &journal, std::string_view recipe,
+                                         const dhp::Cancellation &stop)
+{
+    auto result = dhp::detail::run_machine_installer(action.install, target, stop, [&] {
+        std::ofstream log(journal, std::ios::app);
+        if (!(log << recipe << '\n'))
+        {
+            return dh::Result<void>::failure({dh::ErrorCode::IoFailure, "Cannot record fixture launch"});
+        }
+
+        return dh::Result<void>::success();
+    });
+    if (const auto *error = result.error_if())
+    {
+        return dhp::MachineInstallResult{error->code == dh::ErrorCode::Cancelled
+                                             ? dhp::MachineInstallOutcome::Cancelled
+                                             : dhp::MachineInstallOutcome::Failed,
+                                         {},
+                                         error->message};
+    }
+
+    return std::move(*result.value_if());
+}
+
 int managed_worker(const fs::path &root, const fs::path &payload, const wchar_t *worker, const wchar_t *mode)
 {
     constexpr int installed = 10;
@@ -49,10 +74,9 @@ int managed_worker(const fs::path &root, const fs::path &payload, const wchar_t 
         return fs::exists(cancel);
     };
     int status = failed;
-    try
-    {
-        dhp::detail::with_machine_install_lock(lock.c_str(), false, stop, [&] {
-            dhp::detail::verify_machine_install_inputs(
+    auto locked =
+        dhp::detail::with_machine_install_lock(lock.c_str(), false, stop, [&]() -> dh::Result<void> {
+            auto approved = dhp::detail::verify_machine_install_inputs(
                 action,
                 [&] {
                     auto current = policy;
@@ -64,18 +88,18 @@ int managed_worker(const fs::path &root, const fs::path &payload, const wchar_t 
                     return current;
                 },
                 stop);
+            if (!approved)
+            {
+                return approved;
+            }
+
             const auto result = dhp::detail::execute_machine_install(
                 action,
                 [&](auto) {
                     return env::inspect(required, dh::legacy::value_or_throw(dh::observe_custom_installation(
                                                       target, env::RequirementKind::sdk)));
                 },
-                [&] {
-                    return dhp::detail::run_machine_installer(action.install, target, stop, [&] {
-                        std::ofstream(root / "launches", std::ios::app) << recipe << '\n';
-                    });
-                },
-                stop);
+                [&] { return launch_fixture(action, target, root / "launches", recipe, stop); }, stop);
             using enum dhp::MachineInstallOutcome;
             if (result.outcome == Installed)
             {
@@ -89,18 +113,19 @@ int managed_worker(const fs::path &root, const fs::path &payload, const wchar_t 
             {
                 status = cancelled;
             }
+
+            return dh::Result<void>::success();
         });
-    }
-    catch (const dhp::Error &error)
+    if (auto *error = locked.error_if())
     {
-        if (error.failure == dhp::Failure::Cancelled)
+        if (error->code == dh::ErrorCode::Cancelled)
         {
             return cancelled;
         }
 
-        if (error.failure != dhp::Failure::Denied)
+        if (error->code != dh::ErrorCode::InvalidInput)
         {
-            throw;
+            dh::legacy::throw_result_error(*error);
         }
     }
 

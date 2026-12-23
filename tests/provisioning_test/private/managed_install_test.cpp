@@ -7,6 +7,22 @@ namespace tests
 TEST_CLASS(ManagedProvisioningTests)
 {
   public:
+    TEST_METHOD(ManagedProcessRejectsInvalidEncodingBeforeLaunchCallback)
+    {
+        const Worker worker;
+        const ManagedFixture installer(fixture_binary(), worker.target, "success");
+        auto recipe = installer.action.install;
+        recipe.arguments.emplace_back("\xff");
+        bool entered = false;
+        const auto result = prep::detail::run_machine_installer(recipe, worker.target, {}, [&] {
+            entered = true;
+            return dh::Result<void>::success();
+        });
+        Assert::IsTrue(result.error_if() && result.error_if()->code == dh::ErrorCode::InvalidInput);
+        Assert::IsFalse(entered);
+        Assert::IsTrue(fs::is_empty(worker.target));
+    }
+
     TEST_METHOD(MachineHandoffRejectsUnplannedPrerequisitesAndStopsOnRestart)
     {
         using enum prep::MachineInstallOutcome;
@@ -104,7 +120,8 @@ TEST_CLASS(ManagedProvisioningTests)
         write(package, "package");
         ManagedFixture installer(payload, worker.target, "success");
         auto &recipe = installer.policy.recipes.at(installer.action.recipe);
-        recipe.layout_sha256 = prep::detail::machine_layout_identity(worker.source);
+        recipe.layout_sha256 =
+            dh::legacy::value_or_throw(prep::detail::machine_layout_identity(worker.source));
         installer.action.install = recipe;
         const auto preview = [&] {
             return prep::preview_machine_install(managed_scope.component, installer.action.required,

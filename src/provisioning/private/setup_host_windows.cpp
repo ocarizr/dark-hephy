@@ -1,12 +1,12 @@
-#include "setup_internals.hpp"
-#include <artifacts/publication_compatibility.hpp>
-#include <environment/dependency_inspection.hpp>
-#include <platform_contracts/effects.hpp>
-#include <platform_contracts/legacy/paths.hpp>
 #define NOMINMAX
+#include "setup_staging_windows.hpp"
 #include <algorithm>
+#include <artifacts/publication_compatibility.hpp>
 #include <chrono>
+#include <environment/dependency_inspection.hpp>
 #include <fstream>
+#include <platform_contracts/effects.hpp>
+#include <platform_contracts/paths.hpp>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -16,95 +16,26 @@ namespace dh::provisioning
 {
 namespace fs = std::filesystem;
 
+using namespace detail;
+
 namespace
 {
 constexpr auto control_prefix = L".darkhephy-prepare-";
 constexpr auto owner_directory = ".owner-v1";
 constexpr auto lock_timeout = std::chrono::minutes(5);
 constexpr auto lock_poll = std::chrono::milliseconds(50);
-constexpr size_t max_entries = 100'000;
 
-[[noreturn]] void windows_error(std::string_view message, const fs::path &path, DWORD error = GetLastError())
-{
-    throw fs::filesystem_error(std::string(message), path,
-                               std::error_code(static_cast<int>(error), std::system_category()));
-}
-
-class Handle
-{
-  public:
-    explicit Handle(HANDLE value) : value(value)
-    {
-    }
-
-    ~Handle()
-    {
-        if (value != INVALID_HANDLE_VALUE)
-        {
-            CloseHandle(value);
-        }
-    }
-
-    Handle(Handle &&other) noexcept : value(std::exchange(other.value, INVALID_HANDLE_VALUE))
-    {
-    }
-
-    Handle(const Handle &) = delete;
-    Handle &operator=(const Handle &) = delete;
-
-    HANDLE get() const
-    {
-        return value;
-    }
-
-  private:
-    HANDLE value;
-};
-
-class DirectoryPins
-{
-  public:
-    explicit DirectoryPins(const fs::path &path, bool create_leaf = false)
-    {
-        auto current = path.root_path();
-        for (const auto &component : path.relative_path())
-        {
-            current /= component;
-            if (create_leaf && current == path)
-            {
-                fs::create_directory(current);
-            }
-
-            Handle handle(CreateFileW(current.c_str(), FILE_READ_ATTRIBUTES,
-                                      FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
-                                      FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-            if (handle.get() == INVALID_HANDLE_VALUE)
-            {
-                windows_error("Cannot pin provisioning directory", current);
-            }
-
-            BY_HANDLE_FILE_INFORMATION info{};
-            if (!GetFileInformationByHandle(handle.get(), &info) ||
-                !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
-                (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
-            {
-                throw Error(Failure::Unavailable, "Unsafe provisioning directory: " + path_utf8(current));
-            }
-
-            directories.push_back(std::move(handle));
-        }
-    }
-
-  private:
-    std::vector<Handle> directories;
-};
-
-Handle acquire(const fs::path &path, const Cancellation &stop)
+Result<Handle> acquire(const fs::path &path, const Cancellation &stop)
 {
     const auto deadline = platform::MonotonicClock::now() + lock_timeout;
     for (;;)
     {
-        detail::check_cancellation(stop);
+        auto active_result = detail::check_cancellation(stop);
+        if (auto *error = active_result.error_if())
+        {
+            return Result<Handle>::failure(std::move(*error));
+        }
+
         Handle handle(CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
                                   FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
         if (handle.get() != INVALID_HANDLE_VALUE)
@@ -114,34 +45,35 @@ Handle acquire(const fs::path &path, const Cancellation &stop)
                 GetFileType(handle.get()) != FILE_TYPE_DISK || info.nNumberOfLinks != 1 ||
                 (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
             {
-                throw Error(Failure::Conflict, "Unsafe provisioning lock: " + path_utf8(path));
+                return Result<Handle>::failure({error_code(Failure::Conflict), "Unsafe provisioning lock"});
             }
 
-            return handle;
+            return Result<Handle>::success(std::move(handle));
         }
 
         const auto error = GetLastError();
         if (error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION)
         {
-            windows_error("Cannot open provisioning lock", path, error);
+            return Result<Handle>::failure(windows_error("Cannot open provisioning lock", path, error));
         }
 
         if (platform::MonotonicClock::now() >= deadline)
         {
-            throw Error(Failure::Conflict, "Timed out waiting for provisioning lock: " + path_utf8(path));
+            return Result<Handle>::failure(
+                {error_code(Failure::Conflict), "Timed out waiting for provisioning lock"});
         }
 
         std::this_thread::sleep_for(lock_poll);
     }
 }
 
-void write_record(const fs::path &path, std::string_view record)
+Result<void> write_record(const fs::path &path, std::string_view record)
 {
     Handle file(CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_FLAG_OPEN_REPARSE_POINT,
                             nullptr));
     if (file.get() == INVALID_HANDLE_VALUE)
     {
-        windows_error("Cannot create provisioning record", path);
+        return Result<void>::failure(windows_error("Cannot create provisioning record", path));
     }
 
     DWORD written{};
@@ -149,35 +81,70 @@ void write_record(const fs::path &path, std::string_view record)
     if (!WriteFile(file.get(), record.data(), bytes, &written, nullptr) || written != bytes ||
         !FlushFileBuffers(file.get()))
     {
-        windows_error("Cannot flush provisioning record", path);
+        return Result<void>::failure(windows_error("Cannot flush provisioning record", path));
     }
+
+    return Result<void>::success();
 }
 
-bool matches_record(const fs::path &path, std::string_view expected)
+Result<bool> matches_record(const fs::path &path, std::string_view expected)
 {
-    if (!detail::exists(path))
+    auto present_result = detail::exists(path);
+    if (auto *error = present_result.error_if())
     {
-        return false;
+        return Result<bool>::failure(std::move(*error));
     }
 
-    const auto evidence = artifacts::measure(path);
-    return evidence.bytes == expected.size() && evidence.sha256 == artifacts::sha256(expected);
+    const auto &present = *present_result.value_if();
+
+    if (!present)
+    {
+        return Result<bool>::success(false);
+    }
+
+    auto evidence_result = detail::verified_file(path, {});
+    if (auto *error = evidence_result.error_if())
+    {
+        return Result<bool>::failure(std::move(*error));
+    }
+
+    const auto &evidence = *evidence_result.value_if();
+    auto digest_result = detail::inventory_digest(expected);
+    if (auto *error = digest_result.error_if())
+    {
+        return Result<bool>::failure(std::move(*error));
+    }
+
+    const auto &digest = *digest_result.value_if();
+
+    return Result<bool>::success(evidence.bytes == expected.size() && evidence.sha256 == digest);
 }
 
 // Reparse points are removed as leaves. Never traverse them while reclaiming installer output.
-void remove_private(const fs::path &path)
+Result<void> remove_private(const fs::path &path)
 {
     const auto attributes = GetFileAttributesW(path.c_str());
     if (attributes == INVALID_FILE_ATTRIBUTES)
     {
-        windows_error("Cannot inspect private provisioning data", path);
+        return Result<void>::failure(windows_error("Cannot inspect private provisioning data", path));
     }
 
     if ((attributes & FILE_ATTRIBUTE_DIRECTORY) && !(attributes & FILE_ATTRIBUTE_REPARSE_POINT))
     {
-        for (const auto &entry : fs::directory_iterator(path))
+        std::error_code status;
+        for (fs::directory_iterator it(path, status), end; !status && it != end; it.increment(status))
         {
-            remove_private(entry.path());
+            auto removed_result = remove_private(it->path());
+            if (auto *error = removed_result.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+        }
+
+        if (status)
+        {
+            return Result<void>::failure(
+                detail::staging_error("Cannot enumerate private provisioning data", path, status));
         }
     }
 
@@ -190,247 +157,237 @@ void remove_private(const fs::path &path)
     if (entry.get() == INVALID_HANDLE_VALUE ||
         !SetFileInformationByHandle(entry.get(), FileDispositionInfoEx, &disposition, sizeof disposition))
     {
-        windows_error("Cannot remove private provisioning data", path);
+        return Result<void>::failure(windows_error("Cannot remove private provisioning data", path));
     }
+
+    return Result<void>::success();
 }
 
-void reclaim_workspace(const fs::path &workspace)
+Result<void> recognize_workspace(const fs::path &workspace, const fs::path &owner)
 {
-    if (!detail::exists(workspace))
-    {
-        return;
-    }
-
     const auto check_directory = [](const fs::path &path) {
         const auto attrs = GetFileAttributesW(path.c_str());
         return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) &&
                !(attrs & FILE_ATTRIBUTE_REPARSE_POINT);
     };
-    const auto owner = workspace / owner_directory;
-    if (!check_directory(workspace) ||
-        (!fs::is_empty(workspace) && (!check_directory(owner) || !fs::is_empty(owner))))
+    const auto invalid = [] {
+        return Result<void>::failure(
+            {ErrorCode::InvalidState, "Inspect unrecognized provisioning workspace"});
+    };
+    if (!check_directory(workspace))
     {
-        throw Error(Failure::Conflict,
-                    "Inspect unrecognized provisioning workspace: " + path_utf8(workspace));
+        return invalid();
     }
 
-    for (const auto &entry : fs::directory_iterator(workspace))
+    std::error_code status;
+    const auto empty = fs::is_empty(workspace, status);
+    if (status)
     {
-        if (entry.path() != owner)
+        return Result<void>::failure(
+            detail::staging_error("Cannot inspect provisioning workspace", workspace, status));
+    }
+
+    if (!empty && (!check_directory(owner) || !fs::is_empty(owner, status)))
+    {
+        if (status)
         {
-            remove_private(entry.path());
+            return Result<void>::failure(
+                detail::staging_error("Cannot inspect workspace owner marker", owner, status));
         }
+
+        return invalid();
+    }
+
+    return Result<void>::success();
+}
+
+Result<void> reclaim_workspace(const fs::path &workspace)
+{
+    auto present_result = detail::exists(workspace);
+    if (auto *error = present_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    const auto &present = *present_result.value_if();
+
+    if (!present)
+    {
+        return Result<void>::success();
+    }
+
+    const auto owner = workspace / owner_directory;
+    auto recognized_result = recognize_workspace(workspace, owner);
+    if (auto *error = recognized_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    std::error_code status;
+    for (fs::directory_iterator it(workspace, status), end; !status && it != end; it.increment(status))
+    {
+        if (it->path() != owner)
+        {
+            auto removed_result = remove_private(it->path());
+            if (auto *error = removed_result.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+        }
+    }
+
+    if (status)
+    {
+        return Result<void>::failure(
+            detail::staging_error("Cannot enumerate provisioning workspace", workspace, status));
     }
 
     // Remove the owner marker last so interrupted reclamation can be retried.
-    if (detail::exists(owner))
+    auto owned_result = detail::exists(owner);
+    if (auto *error = owned_result.error_if())
     {
-        remove_private(owner);
+        return Result<void>::failure(std::move(*error));
     }
 
-    remove_private(workspace);
-}
+    const auto &owned = *owned_result.value_if();
 
-void start_workspace(const fs::path &workspace)
-{
-    reclaim_workspace(workspace);
-    if (!fs::create_directory(workspace) || !fs::create_directory(workspace / owner_directory))
+    if (owned)
     {
-        throw Error(Failure::Conflict, "Cannot reserve a private provisioning workspace");
-    }
-}
-
-void reclaim_committed_workspace(const fs::path &workspace)
-{
-    try
-    {
-        reclaim_workspace(workspace);
-    }
-    catch (const std::exception &)
-    {
-        // The receipt is already published. Preserve debris that could not be safely reclaimed.
-    }
-}
-
-void reject_streams(const fs::path &path)
-{
-    WIN32_FIND_STREAM_DATA stream{};
-    const auto search = FindFirstStreamW(path.c_str(), FindStreamInfoStandard, &stream, 0);
-    if (search == INVALID_HANDLE_VALUE)
-    {
-        const auto error = GetLastError();
-        if (error != ERROR_HANDLE_EOF)
+        auto removed_result = remove_private(owner);
+        if (auto *error = removed_result.error_if())
         {
-            windows_error("Cannot inspect provisioning data streams", path, error);
-        }
-
-        return;
-    }
-
-    bool named = std::wstring_view(stream.cStreamName) != L"::$DATA";
-    while (!named && FindNextStreamW(search, &stream))
-    {
-        named = std::wstring_view(stream.cStreamName) != L"::$DATA";
-    }
-
-    const auto error = GetLastError();
-    FindClose(search);
-    if (named)
-    {
-        throw Error(Failure::Integrity, "Named data streams are unsupported: " + path_utf8(path));
-    }
-
-    if (error != ERROR_HANDLE_EOF)
-    {
-        windows_error("Cannot inspect provisioning data streams", path, error);
-    }
-}
-
-void flush_output(const fs::path &path)
-{
-    Handle file(CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
-                            FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-    if (file.get() == INVALID_HANDLE_VALUE || !FlushFileBuffers(file.get()))
-    {
-        windows_error("Cannot flush prepared dependency file", path);
-    }
-}
-
-bool receipt_name(const fs::path &name)
-{
-    return artifacts::contains_path(fs::path(detail::receipt_filename), name);
-}
-
-std::map<fs::path, std::optional<artifacts::FileEvidence>> inspect_tree(
-    const fs::path &directory, bool installed, const Cancellation &stop, const fs::path &copy_to = {},
-    bool flush = false, size_t limit = max_entries)
-{
-    const DirectoryPins pins(directory);
-    reject_streams(directory);
-    std::map<fs::path, std::optional<artifacts::FileEvidence>> entries;
-    for (const auto &entry : fs::recursive_directory_iterator(directory))
-    {
-        detail::check_cancellation(stop);
-        const auto relative = entry.path().lexically_relative(directory);
-        artifacts::validate_path_component(path_utf8(entry.path().filename()));
-        const auto attributes = GetFileAttributesW(entry.path().c_str());
-        if (attributes == INVALID_FILE_ATTRIBUTES ||
-            (attributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE)))
-        {
-            throw Error(Failure::Integrity, "Unsafe entry in provisioning payload: " + path_utf8(relative));
-        }
-
-        reject_streams(entry.path());
-        if (receipt_name(relative))
-        {
-            if (installed && relative == detail::receipt_filename && entry.is_regular_file())
-            {
-                continue;
-            }
-
-            throw Error(Failure::Integrity, "Reserved provisioning receipt path in payload");
-        }
-
-        if (entries.size() == limit)
-        {
-            throw Error(Failure::Integrity, "Provisioning payload exceeds the file count limit");
-        }
-
-        if (attributes & FILE_ATTRIBUTE_DIRECTORY)
-        {
-            if (!copy_to.empty() && !fs::create_directory(copy_to / relative))
-            {
-                throw Error(Failure::Integrity, "Conflicting staged directory: " + path_utf8(relative));
-            }
-
-            entries.emplace(relative, std::nullopt);
-        }
-        else
-        {
-            const auto evidence =
-                copy_to.empty() ? artifacts::measure(entry.path(), [&] { detail::check_cancellation(stop); })
-                                : artifacts::copy_verified_file(entry.path(), copy_to / relative,
-                                                                [&] { detail::check_cancellation(stop); });
-            if (flush)
-            {
-                flush_output(entry.path());
-            }
-
-            entries.emplace(relative, evidence);
+            return Result<void>::failure(std::move(*error));
         }
     }
 
-    return entries;
+    return remove_private(workspace);
 }
 
-std::string receipt(const Action &action, std::string_view tree)
+Result<void> start_workspace(const fs::path &workspace)
+{
+    auto reclaimed_result = reclaim_workspace(workspace);
+    if (auto *error = reclaimed_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    std::error_code status;
+    if (!fs::create_directory(workspace, status) ||
+        !fs::create_directory(workspace / owner_directory, status))
+    {
+        if (status)
+        {
+            return Result<void>::failure(
+                detail::staging_error("Cannot reserve a private provisioning workspace", workspace, status));
+        }
+
+        return Result<void>::failure(
+            {ErrorCode::InvalidState, "Cannot reserve a private provisioning workspace"});
+    }
+
+    return Result<void>::success();
+}
+
+Result<Outcome> committed_outcome(const fs::path &workspace, Outcome outcome)
+{
+    auto cleanup = reclaim_workspace(workspace);
+    if (!cleanup)
+    {
+        // The receipt is committed. Keep the workspace for later inspection or reclamation.
+        return Result<Outcome>::success(outcome);
+    }
+
+    return Result<Outcome>::success(outcome);
+}
+
+Result<std::string> receipt(const Action &action, std::string_view tree)
 {
     auto kind = environment::kind_name(action.id.kind);
     if (auto *error = kind.error_if())
     {
-        throw Error(Failure::Integrity, std::move(error->message));
+        return Result<std::string>::failure({ErrorCode::DependencyFailure, std::move(error->message)});
     }
 
-    return std::string(action_name(action.provider)) + '\n' + std::string(*kind.value_if()) + '\n' +
-           action.id.name + '\n' + environment::version_text(action.version) + '\n' + action.identity + '\n' +
-           artifacts::sha256(tree) + '\n';
+    auto digest_result = detail::inventory_digest(tree);
+    if (auto *error = digest_result.error_if())
+    {
+        return Result<std::string>::failure(std::move(*error));
+    }
+
+    const auto &digest = *digest_result.value_if();
+
+    return Result<std::string>::success(std::string(action_name(action.provider)) + '\n' +
+                                        std::string(*kind.value_if()) + '\n' + action.id.name + '\n' +
+                                        environment::version_text(action.version) + '\n' + action.identity +
+                                        '\n' + digest + '\n');
 }
 
-void verify(const Action &action, const fs::path &path)
+Result<void> verify(const Action &action, const fs::path &path)
 {
     auto observation = observe_custom_installation(path, action.id.kind);
     if (auto *error = observation.error_if())
     {
-        throw Error(Failure::Integrity,
-                    "Prepared dependency failed exact-version inspection. " + std::move(error->message));
+        return Result<void>::failure(
+            {ErrorCode::DependencyFailure,
+             "Prepared dependency failed exact-version inspection. " + std::move(error->message)});
     }
 
     const auto &observed = *observation.value_if();
     if (observed.state != environment::ObservationState::present || observed.version != action.version)
     {
-        throw Error(Failure::Integrity,
-                    "Prepared dependency failed exact-version inspection. " + observed.detail);
+        return Result<void>::failure(
+            {ErrorCode::DependencyFailure,
+             "Prepared dependency failed exact-version inspection. " + observed.detail});
     }
+
+    return Result<void>::success();
 }
 
-void materialize(const Action &action, const fs::path &workspace, const fs::path &installation,
-                 const Cancellation &stop)
+Result<void> materialize(const Action &action, const fs::path &workspace, const fs::path &installation,
+                         const Cancellation &stop)
 {
-    switch (action.provider)
+    if (action.provider == Provider::StagedDirectory)
     {
-    case Provider::StagedDirectory:
-        inspect_tree(action.source, false, stop, installation);
-        break;
-    case Provider::ManagedArchive:
-    case Provider::UnattendedInstaller: {
-        const auto file = workspace / (executes_payload(action.provider) ? "installer.exe" : "archive.tar");
-        const DirectoryPins source_pins(action.source.parent_path());
-        const auto copied =
-            artifacts::copy_verified_file(action.source, file, [&] { detail::check_cancellation(stop); });
-        if (copied.sha256 != action.identity)
-        {
-            throw Error(Failure::Integrity, "The operator payload changed before it could be staged");
-        }
-
-        if (executes_payload(action.provider))
-        {
-            detail::run_installer(file, installation.parent_path(), installation, stop);
-        }
-        else
-        {
-            auto scanned = detail::scan_archive(file, installation, stop);
-            if (auto *error = scanned.error_if())
-            {
-                const auto failure = error->code == ErrorCode::Cancelled           ? Failure::Cancelled
-                                     : error->code == ErrorCode::DependencyFailure ? Failure::Integrity
-                                                                                   : Failure::Unavailable;
-                throw Error(failure, std::move(error->message));
-            }
-        }
-
-        break;
+        return detail::stage_directory(action.source, installation, stop);
     }
+
+    const auto file = workspace / (executes_payload(action.provider) ? "installer.exe" : "archive.tar");
+    DirectoryPins pins;
+    auto pinned_result = pins.pin(action.source.parent_path());
+    if (auto *error = pinned_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
     }
+
+    auto copied_result = detail::verified_file(action.source, stop, file);
+    if (auto *error = copied_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    const auto &copied = *copied_result.value_if();
+
+    if (copied.sha256 != action.identity)
+    {
+        return Result<void>::failure(
+            {ErrorCode::DependencyFailure, "The operator payload changed before it could be staged"});
+    }
+
+    if (executes_payload(action.provider))
+    {
+        return detail::run_installer(file, installation.parent_path(), installation, stop);
+    }
+
+    auto scanned = detail::scan_archive(file, installation, stop);
+    if (auto *error = scanned.error_if())
+    {
+        if (error->code != ErrorCode::Cancelled && error->code != ErrorCode::DependencyFailure)
+        {
+            error->code = ErrorCode::Unavailable;
+        }
+    }
+
+    return scanned;
 }
 } // namespace
 
@@ -449,141 +406,190 @@ Result<void> detail::require_local_ntfs(const fs::path &root)
     return Result<void>::success();
 }
 
-void detail::check_cancellation(const Cancellation &stop)
+static Result<Outcome> reuse_prepared(const Action &action, const fs::path &workspace,
+                                      const Cancellation &stop)
 {
-    if (stop && stop())
+    auto tree_result = detail::inventory(action.destination, true, stop);
+    if (auto *error = tree_result.error_if())
     {
-        throw Error(Failure::Cancelled, cancellation_reason);
+        return Result<Outcome>::failure(std::move(*error));
     }
+
+    const auto &tree = *tree_result.value_if();
+    auto record_result = receipt(action, tree);
+    if (auto *error = record_result.error_if())
+    {
+        return Result<Outcome>::failure(std::move(*error));
+    }
+
+    const auto &record = *record_result.value_if();
+    auto matches_result = matches_record(action.destination / detail::receipt_filename, record);
+    if (auto *error = matches_result.error_if())
+    {
+        return Result<Outcome>::failure(std::move(*error));
+    }
+
+    const auto &matches = *matches_result.value_if();
+
+    if (!matches)
+    {
+        auto path = platform::path_to_utf8(action.destination);
+        return Result<Outcome>::failure(
+            {ErrorCode::InvalidState,
+             path ? "Existing dependency has no matching verified receipt: " + *path.value_if()
+                  : "Existing dependency has no matching verified receipt"});
+    }
+
+    auto verified_result = verify(action, action.destination);
+    if (auto *error = verified_result.error_if())
+    {
+        return Result<Outcome>::failure(std::move(*error));
+    }
+
+    return committed_outcome(workspace, Outcome::Reused);
 }
 
-std::string detail::inventory(const fs::path &directory, bool installed, const Cancellation &stop, bool flush)
+static Result<void> verify_staging(const Action &action, const fs::path &staged, const Cancellation &stop)
 {
-    std::string tree;
-    for (const auto &[path, evidence] : inspect_tree(directory, installed, stop, {}, flush))
+    auto tree_result = detail::inventory(staged, false, stop, true);
+    if (auto *error = tree_result.error_if())
     {
-        tree += artifacts::json_string(path_utf8(path)) + ' ';
-        if (evidence)
+        return Result<void>::failure(std::move(*error));
+    }
+
+    const auto &tree = *tree_result.value_if();
+
+    if (action.provider == Provider::StagedDirectory)
+    {
+        auto digest_result = detail::inventory_digest(tree);
+        if (auto *error = digest_result.error_if())
         {
-            tree += std::to_string(evidence->bytes) + ' ' + evidence->sha256;
+            return Result<void>::failure(std::move(*error));
         }
 
-        tree += '\n';
+        const auto &digest = *digest_result.value_if();
+
+        if (digest != action.identity)
+        {
+            return Result<void>::failure(
+                {ErrorCode::DependencyFailure, "The staged dependency contents changed during preparation"});
+        }
     }
 
-    return tree;
+    auto verified_result = verify(action, staged);
+    if (auto *error = verified_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    auto record_result = receipt(action, tree);
+    if (auto *error = record_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    const auto &record = *record_result.value_if();
+
+    return write_record(staged / detail::receipt_filename, record);
 }
 
-std::string detail::machine_layout_identity(const fs::path &directory, const Cancellation &stop)
+static Result<Outcome> install_prepared(const Action &action, const fs::path &workspace,
+                                        const Cancellation &stop)
 {
-    constexpr size_t max_machine_layout_entries = 8192;
-    std::map<std::string, std::string> entries;
-    for (const auto &[path, evidence] :
-         inspect_tree(directory, false, stop, {}, false, max_machine_layout_entries))
+    auto started_result = start_workspace(workspace);
+    if (auto *error = started_result.error_if())
     {
-        auto portable = path_utf8(path);
-        std::ranges::replace(portable, '\\', '/');
-        entries.emplace(std::move(portable),
-                        evidence ? std::to_string(evidence->bytes) + ' ' + evidence->sha256 : "");
+        return Result<Outcome>::failure(std::move(*error));
     }
 
-    std::string tree;
-    for (const auto &[path, contents] : entries)
+    const auto staged = workspace / "io" / "installation";
+    std::error_code status;
+    fs::create_directories(staged, status);
+    if (status)
     {
-        tree += artifacts::json_string(path) + ' ' + contents + '\n';
+        return Result<Outcome>::failure(
+            {ErrorCode::IoFailure, "Cannot create provisioning staging directory: " + status.message()});
     }
 
-    return artifacts::sha256(tree);
+    auto materialized_result = materialize(action, workspace, staged, stop);
+    if (auto *error = materialized_result.error_if())
+    {
+        return Result<Outcome>::failure(std::move(*error));
+    }
+
+    auto verified_result = verify_staging(action, staged, stop);
+    if (auto *error = verified_result.error_if())
+    {
+        return Result<Outcome>::failure(std::move(*error));
+    }
+
+    auto active_result = detail::check_cancellation(stop);
+    if (auto *error = active_result.error_if())
+    {
+        return Result<Outcome>::failure(std::move(*error));
+    }
+
+    if (const auto error = platform::move_file(staged, action.destination, false))
+    {
+        return Result<Outcome>::failure(
+            {ErrorCode::IoFailure,
+             "Cannot publish verified dependency without replacing existing data: " + error.message()});
+    }
+
+    return committed_outcome(workspace, Outcome::Installed);
 }
 
 Result<Outcome> prepare(const Action &action, const fs::path &root, const Grants &grants,
                         const Cancellation &stop)
 {
-    try
+    auto active_result = detail::check_cancellation(stop);
+    if (auto *error = active_result.error_if())
     {
-        detail::check_cancellation(stop);
-        auto proposed = detail::revalidate_action(
-            action, root, grants, stop, "Preparation authorization, paths or payload changed. Preview again");
-        if (auto *error = proposed.error_if())
-        {
-            return Result<Outcome>::failure(std::move(*error));
-        }
-
-        const auto &current = *proposed.value_if();
-        const auto parent = current.destination.parent_path();
-        const auto name = control_prefix + current.destination.filename().wstring();
-        const DirectoryPins pins(parent, true);
-        const auto lock = acquire(parent / (name + L".lock"), stop);
-        auto rechecked = detail::revalidate_action(
-            action, root, grants, stop, "Preparation inputs changed while waiting for the destination lock");
-        if (auto *error = rechecked.error_if())
-        {
-            return Result<Outcome>::failure(std::move(*error));
-        }
-
-        const auto &locked = *rechecked.value_if();
-        const auto workspace = parent / (name + L".stage");
-        if (detail::exists(locked.destination))
-        {
-            const auto tree = detail::inventory(locked.destination, true, stop);
-            if (!matches_record(locked.destination / detail::receipt_filename, receipt(locked, tree)))
-            {
-                return Result<Outcome>::failure(
-                    {ErrorCode::InvalidState, "Existing dependency has no matching verified receipt: " +
-                                                  path_utf8(locked.destination)});
-            }
-
-            verify(locked, locked.destination);
-            reclaim_committed_workspace(workspace);
-            return Result<Outcome>::success(Outcome::Reused);
-        }
-
-        start_workspace(workspace);
-        const auto staged = workspace / "io" / "installation";
-        std::error_code status;
-        fs::create_directories(staged, status);
-        if (status)
-        {
-            return Result<Outcome>::failure(
-                {ErrorCode::IoFailure, "Cannot create provisioning staging directory: " + status.message()});
-        }
-
-        materialize(locked, workspace, staged, stop);
-        const auto tree = detail::inventory(staged, false, stop, true);
-        if ((locked.provider == Provider::StagedDirectory && artifacts::sha256(tree) != locked.identity))
-        {
-            return Result<Outcome>::failure(
-                {ErrorCode::DependencyFailure, "The staged dependency contents changed during preparation"});
-        }
-
-        verify(locked, staged);
-        write_record(staged / detail::receipt_filename, receipt(locked, tree));
-        detail::check_cancellation(stop);
-        if (const auto error = platform::move_file(staged, locked.destination, false))
-        {
-            return Result<Outcome>::failure(
-                {ErrorCode::IoFailure,
-                 "Cannot publish verified dependency without replacing existing data: " + error.message()});
-        }
-
-        reclaim_committed_workspace(workspace);
-        return Result<Outcome>::success(Outcome::Installed);
+        return Result<Outcome>::failure(std::move(*error));
     }
-    catch (const Error &error)
+
+    auto current_result = detail::revalidate_action(
+        action, root, grants, stop, "Preparation authorization, paths or payload changed. Preview again");
+    if (auto *error = current_result.error_if())
     {
-        return Result<Outcome>::failure({error_code(error.failure), error.what()});
+        return Result<Outcome>::failure(std::move(*error));
     }
-    catch (const std::filesystem::filesystem_error &error)
+
+    const auto &current = *current_result.value_if();
+
+    const auto parent = current.destination.parent_path();
+    const auto name = control_prefix + current.destination.filename().native();
+    DirectoryPins pins;
+    auto pinned_result = pins.pin(parent, true);
+    if (auto *error = pinned_result.error_if())
     {
-        return Result<Outcome>::failure({ErrorCode::IoFailure, error.what()});
+        return Result<Outcome>::failure(std::move(*error));
     }
-    catch (const std::invalid_argument &error)
+
+    auto lock_result = acquire(parent / (name + L".lock"), stop);
+    if (auto *error = lock_result.error_if())
     {
-        return Result<Outcome>::failure({ErrorCode::Unavailable, error.what()});
+        return Result<Outcome>::failure(std::move(*error));
     }
-    catch (const std::runtime_error &error)
+
+    auto locked_result = detail::revalidate_action(
+        action, root, grants, stop, "Preparation inputs changed while waiting for the destination lock");
+    if (auto *error = locked_result.error_if())
     {
-        return Result<Outcome>::failure({ErrorCode::Unavailable, error.what()});
+        return Result<Outcome>::failure(std::move(*error));
     }
+
+    const auto &locked = *locked_result.value_if();
+
+    const auto workspace = parent / (name + L".stage");
+    auto present_result = detail::exists(locked.destination);
+    if (auto *error = present_result.error_if())
+    {
+        return Result<Outcome>::failure(std::move(*error));
+    }
+
+    const auto &present = *present_result.value_if();
+
+    return present ? reuse_prepared(locked, workspace, stop) : install_prepared(locked, workspace, stop);
 }
 } // namespace dh::provisioning

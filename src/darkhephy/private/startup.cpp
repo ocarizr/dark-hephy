@@ -171,8 +171,8 @@ dh::ugs::ApplicationPorts application_ports()
     dh::ugs::ApplicationPorts ports{};
     ports.revision = dh::unreal_detail::pinned_revision();
     ports.materialize = [](dh::source_control::UgsApplicationQuery query) {
-        return dh::source_control::materialize_ugs_application(query.root, query.pinned_revision, query.work,
-                                                               query.checkpoint);
+        return dh::legacy::value_or_throw(dh::source_control::materialize_ugs_application(
+            query.root, query.pinned_revision, query.work, query.checkpoint));
     };
     return ports;
 }
@@ -192,7 +192,12 @@ dh::production::Providers make_providers()
         [](std::string_view depot, const fs::path &output) {
             dh::legacy::value_or_throw(dh::source_control::validate_archive_publication_grant(depot, output));
         },
-        dh::source_control::publish_archive,
+        [](std::string_view path, const dh::artifacts::ZipExport &archive,
+           const dh::artifacts::ArchiveVersion &version, const std::filesystem::path &scratch,
+           const std::function<void()> &checkpoint) {
+            return dh::legacy::value_or_throw(
+                dh::source_control::publish_archive(path, archive, version, scratch, checkpoint));
+        },
         [](std::filesystem::path destination,
            const dh::artifacts::ZipExport *archive) -> std::unique_ptr<dh::artifacts::PublicationProvider> {
             return std::make_unique<dh::artifacts::DirectoryProvider>(std::move(destination), archive);

@@ -160,9 +160,17 @@ Result<fs::path> detail::payload_file(const fs::path &file)
     return Result<fs::path>::success(*parent.value_if() / file.filename());
 }
 
-bool detail::exists(const fs::path &path)
+Result<bool> detail::exists(const fs::path &path)
 {
-    return fs::exists(fs::symlink_status(path));
+    std::error_code status;
+    const auto entry = fs::symlink_status(path, status);
+    if (status && status != std::errc::no_such_file_or_directory)
+    {
+        return Result<bool>::failure(
+            {ErrorCode::IoFailure, "Cannot inspect provisioning path: " + status.message()});
+    }
+
+    return Result<bool>::success(fs::exists(entry));
 }
 
 Result<Action> detail::resolve(const environment::RequirementId &id, environment::Version version,
@@ -371,33 +379,44 @@ MachineInstallPreview preview_machine_install(MachineComponent component,
     if (const auto *action = std::get_if<MachineInstallAction>(&selected))
     {
         const auto &source = action->install.payload.file;
-        try
+        const auto unavailable = [action](const dh::Error &error) {
+            return Unavailable{Failure::Unavailable, "Cannot verify the managed install payload for " +
+                                                         action->recipe + ". " + error.message};
+        };
+        auto evidence = detail::verified_file(source, {});
+        if (auto *error = evidence.error_if())
         {
-            if (artifacts::measure(source).sha256 != action->install.payload.sha256)
+            return unavailable(*error);
+        }
+
+        if (evidence.value_if()->sha256 != action->install.payload.sha256)
+        {
+            return Unavailable{Failure::Integrity,
+                               "Managed install payload SHA-256 does not match the operator pin for " +
+                                   action->recipe};
+        }
+
+        if (source.extension() != L".exe" || !platform::windows_executable(source))
+        {
+            return Unavailable{Failure::Unavailable,
+                               "Use a Win64-compatible .exe payload for " + action->recipe};
+        }
+
+        const auto &layout_pin = action->install.layout_sha256;
+        if (!layout_pin.empty())
+        {
+            auto layout = detail::machine_layout_identity(source.parent_path());
+            if (auto *error = layout.error_if())
             {
-                return Unavailable{Failure::Integrity,
-                                   "Managed install payload SHA-256 does not match the operator pin for " +
-                                       action->recipe};
+                return unavailable(*error);
             }
 
-            if (source.extension() != L".exe" || !platform::windows_executable(source))
-            {
-                return Unavailable{Failure::Unavailable,
-                                   "Use a Win64-compatible .exe payload for " + action->recipe};
-            }
-
-            const auto &layout_pin = action->install.layout_sha256;
-            if (!layout_pin.empty() && detail::machine_layout_identity(source.parent_path()) != layout_pin)
+            if (*layout.value_if() != layout_pin)
             {
                 return Unavailable{Failure::Integrity,
                                    "Managed installer layout SHA-256 does not match the operator pin for " +
                                        action->recipe};
             }
-        }
-        catch (const std::exception &error)
-        {
-            return Unavailable{Failure::Unavailable, "Cannot verify the managed install payload for " +
-                                                         action->recipe + ". " + error.what()};
         }
     }
 

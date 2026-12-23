@@ -2,6 +2,7 @@
 #include <artifacts/publication_compatibility.hpp>
 #include <platform_contracts/effects.hpp>
 #include <platform_contracts/paths.hpp>
+#include <result/throwing_boundary.hpp>
 
 namespace dh::provisioning::detail
 {
@@ -18,24 +19,13 @@ Result<fs::path> verify_payload(const fs::path &file, std::string_view digest, c
         return source;
     }
 
-    artifacts::FileEvidence evidence;
-    // CPP-11 Artifacts owns file measurement and the throwing cancellation callback.
-    try
+    auto evidence_result = verified_file(*source.value_if(), stop);
+    if (auto *error = evidence_result.error_if())
     {
-        evidence = artifacts::measure(*source.value_if(), [&] { check_cancellation(stop); });
+        return Result<fs::path>::failure(std::move(*error));
     }
-    catch (const Error &error)
-    {
-        return Result<fs::path>::failure({error_code(error.failure), error.what()});
-    }
-    catch (const std::runtime_error &error)
-    {
-        return Result<fs::path>::failure({ErrorCode::Unavailable, error.what()});
-    }
-    catch (const std::invalid_argument &error)
-    {
-        return Result<fs::path>::failure({ErrorCode::Unavailable, error.what()});
-    }
+
+    const auto &evidence = *evidence_result.value_if();
 
     if (evidence.sha256 != digest)
     {
@@ -56,6 +46,110 @@ Result<fs::path> verify_payload(const fs::path &file, std::string_view digest, c
 }
 } // namespace
 
+dh::Error staging_error(std::string_view operation, const fs::path &path, const std::error_code &status)
+{
+    std::string reason(operation);
+    auto name = platform::path_to_utf8(path);
+    if (const auto *text = name.value_if())
+    {
+        reason += ": " + *text;
+    }
+
+    if (status)
+    {
+        reason += ": " + status.message();
+    }
+
+    return {ErrorCode::IoFailure, std::move(reason)};
+}
+
+Result<void> check_cancellation(const Cancellation &stop)
+{
+    if (!stop)
+    {
+        return Result<void>::success();
+    }
+
+    // The cancellation source belongs to the caller.
+    try
+    {
+        if (stop())
+        {
+            return Result<void>::failure({ErrorCode::Cancelled, cancellation_reason});
+        }
+    }
+    catch (const std::runtime_error &error)
+    {
+        return Result<void>::failure({ErrorCode::Unavailable, error.what()});
+    }
+    catch (const std::logic_error &error)
+    {
+        return Result<void>::failure({ErrorCode::InvalidState, error.what()});
+    }
+
+    return Result<void>::success();
+}
+
+Result<artifacts::FileEvidence> verified_file(const fs::path &source, const Cancellation &stop,
+                                              const fs::path &destination)
+{
+    bool cancelled = false;
+    const auto checkpoint = [&] {
+        auto status = check_cancellation(stop);
+        cancelled = !status;
+        // CPP-11 Artifacts owns this legacy callback. It must stop synchronous I/O immediately.
+        dh::legacy::value_or_throw(std::move(status));
+    };
+    try
+    {
+        return Result<artifacts::FileEvidence>::success(
+            destination.empty() ? artifacts::measure(source, checkpoint)
+                                : artifacts::copy_verified_file(source, destination, checkpoint));
+    }
+    catch (const std::runtime_error &error)
+    {
+        return Result<artifacts::FileEvidence>::failure(
+            {cancelled ? ErrorCode::Cancelled : ErrorCode::Unavailable, error.what()});
+    }
+    catch (const std::invalid_argument &error)
+    {
+        return Result<artifacts::FileEvidence>::failure({ErrorCode::Unavailable, error.what()});
+    }
+}
+
+Result<std::string> inventory_digest(std::string_view tree)
+{
+    try
+    {
+        return Result<std::string>::success(artifacts::sha256(tree));
+    }
+    catch (const std::runtime_error &error)
+    {
+        return Result<std::string>::failure({ErrorCode::Unavailable, error.what()});
+    }
+}
+
+Result<void> validate_payload_component(const fs::path &component)
+{
+    auto name_result = platform::path_to_utf8(component);
+    if (auto *error = name_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    const auto &name = *name_result.value_if();
+
+    try
+    {
+        artifacts::validate_path_component(name);
+        return Result<void>::success();
+    }
+    catch (const std::invalid_argument &error)
+    {
+        return Result<void>::failure({ErrorCode::Unavailable, error.what()});
+    }
+}
+
 Result<std::string> staged_source_identity(const fs::path &source, const Cancellation &stop)
 {
     std::error_code status;
@@ -71,22 +165,15 @@ Result<std::string> staged_source_identity(const fs::path &source, const Cancell
         return Result<std::string>::success();
     }
 
-    try
+    auto tree_result = inventory(source, false, stop);
+    if (auto *error = tree_result.error_if())
     {
-        return Result<std::string>::success(artifacts::sha256(inventory(source, false, stop)));
+        return Result<std::string>::failure(std::move(*error));
     }
-    catch (const Error &error)
-    {
-        return Result<std::string>::failure({error_code(error.failure), error.what()});
-    }
-    catch (const std::runtime_error &error)
-    {
-        return Result<std::string>::failure({ErrorCode::Unavailable, error.what()});
-    }
-    catch (const std::invalid_argument &error)
-    {
-        return Result<std::string>::failure({ErrorCode::Unavailable, error.what()});
-    }
+
+    const auto &tree = *tree_result.value_if();
+
+    return inventory_digest(tree);
 }
 
 Result<Action> inspect_managed_payload(const environment::RequirementId &id, environment::Version version,

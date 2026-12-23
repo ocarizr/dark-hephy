@@ -1,5 +1,4 @@
 #include "provider_detail.hpp"
-#include <result/throwing_boundary.hpp>
 
 namespace dh::source_control
 {
@@ -7,9 +6,43 @@ namespace fs = std::filesystem;
 
 namespace detail
 {
-[[noreturn]] void fail(const char *reason)
+dh::Error evidence_error(std::string reason)
 {
-    throw EvidenceError(reason);
+    return {ErrorCode::DependencyFailure, std::move(reason)};
+}
+
+dh::Error workspace_error()
+{
+    return {ErrorCode::IoFailure, "Cannot verify Perforce workspace paths"};
+}
+
+Result<fs::path> selected_path(std::string_view value)
+{
+    auto path = platform::path_from_utf8(value);
+    if (!path)
+    {
+        return Result<fs::path>::failure(workspace_error());
+    }
+
+    return path;
+}
+
+Result<bool> equivalent_path(const fs::path &expected, std::string_view observed)
+{
+    auto path = selected_path(observed);
+    if (!path)
+    {
+        return Result<bool>::failure(workspace_error());
+    }
+
+    std::error_code status;
+    const bool equal = fs::equivalent(expected, *path.value_if(), status);
+    if (status)
+    {
+        return Result<bool>::failure(workspace_error());
+    }
+
+    return Result<bool>::success(equal);
 }
 
 bool digest(std::string_view text)
@@ -34,10 +67,15 @@ bool valid_scope(std::string_view relative)
     });
 }
 
-std::string generic(const fs::path &path)
+Result<std::string> generic(const fs::path &path)
 {
-    const auto utf8 = path.generic_u8string();
-    return {utf8.begin(), utf8.end()};
+    auto value = platform::path_to_utf8(path);
+    if (auto *text = value.value_if())
+    {
+        std::ranges::replace(*text, '\\', '/');
+    }
+
+    return value;
 }
 
 bool unambiguous_relative_path(std::string_view path)
@@ -60,35 +98,47 @@ bool ssl_endpoint(std::string_view endpoint)
     return endpoint.starts_with("ssl:") || endpoint.starts_with("ssl4:");
 }
 
-std::int64_t number(std::string_view value)
-{
-    std::int64_t result = 0;
-    const auto end = value.data() + value.size();
-    const auto parsed = std::from_chars(value.data(), end, result);
-    if (parsed.ec != std::errc{} || parsed.ptr != end || result <= 0)
-    {
-        fail("Invalid numeric Perforce evidence");
-    }
-
-    return result;
-}
-
 std::string_view field(const Row &row, std::string_view key)
 {
     const auto entry = row.find(key);
     return entry != row.end() ? std::string_view(entry->second) : std::string_view{};
 }
 
-fs::path external_file(const fs::path &root, std::string_view configured)
+Result<fs::path> external_file(const fs::path &root, std::string_view configured)
 {
-    const auto path = from_utf8(configured);
-    if (!path.is_absolute() || !fs::is_regular_file(path) ||
-        artifacts::contains_physical_path(root, fs::canonical(path)))
+    auto path_result = selected_path(configured);
+    if (auto *error = path_result.error_if())
     {
-        fail("Perforce requires absolute operator files outside the workspace");
+        return Result<fs::path>::failure(std::move(*error));
     }
 
-    return fs::canonical(path);
+    const auto &path = *path_result.value_if();
+
+    std::error_code status;
+    if (!path.is_absolute() || !fs::is_regular_file(path, status))
+    {
+        if (status && status != std::errc::no_such_file_or_directory)
+        {
+            return Result<fs::path>::failure(workspace_error());
+        }
+
+        return Result<fs::path>::failure(
+            evidence_error("Perforce requires absolute operator files outside the workspace"));
+    }
+
+    auto canonical = fs::canonical(path, status);
+    if (status)
+    {
+        return Result<fs::path>::failure(workspace_error());
+    }
+
+    if (artifacts::contains_physical_path(root, canonical))
+    {
+        return Result<fs::path>::failure(
+            evidence_error("Perforce requires absolute operator files outside the workspace"));
+    }
+
+    return Result<fs::path>::success(std::move(canonical));
 }
 
 bool opposite_update_path(std::string_view destination, std::string_view candidate)
@@ -102,14 +152,20 @@ bool opposite_update_path(std::string_view destination, std::string_view candida
     return !other.empty() && _stricmp(std::string(candidate).c_str(), opposite.c_str()) == 0;
 }
 
-std::set<std::string, std::less<>> reviewed_publisher_paths(std::string_view destination)
+Result<std::set<std::string, std::less<>>> reviewed_publisher_paths(std::string_view destination)
 {
     std::set<std::string, std::less<>> result{std::string(destination)};
-    const auto additional = setting("DARKHEPHY_P4_PUBLISH_ADDITIONAL_PATHS");
+    auto additional_result = setting("DARKHEPHY_P4_PUBLISH_ADDITIONAL_PATHS");
+    if (auto *error = additional_result.error_if())
+    {
+        return Result<std::set<std::string, std::less<>>>::failure(std::move(*error));
+    }
+
+    const auto &additional = *additional_result.value_if();
     std::string_view configured(additional);
     if (configured.empty())
     {
-        return result;
+        return Result<std::set<std::string, std::less<>>>::success(std::move(result));
     }
 
     for (;;)
@@ -119,33 +175,46 @@ std::set<std::string, std::less<>> reviewed_publisher_paths(std::string_view des
         if (!artifacts::valid_depot_path(path) || !path.ends_with(".zip") ||
             opposite_update_path(destination, path) || !result.emplace(path).second)
         {
-            fail("Additional publisher grants must be distinct exact ZIP paths outside the opposite update "
-                 "channel");
+            return Result<std::set<std::string, std::less<>>>::failure(evidence_error(
+                "Additional publisher grants must be distinct exact ZIP paths outside the opposite update "
+                "channel"));
         }
 
         if (separator == configured.npos)
         {
-            return result;
+            return Result<std::set<std::string, std::less<>>>::success(std::move(result));
         }
 
         configured.remove_prefix(separator + 1);
     }
 }
 
-Scope scope(const Client &client, const fs::path &directory)
+Result<Scope> scope(const Client &client, const fs::path &directory)
 {
-    auto relative = client.relative(directory);
+    auto relative_result = client.relative(directory);
+    if (auto *error = relative_result.error_if())
+    {
+        return Result<Scope>::failure(std::move(*error));
+    }
+
+    auto &relative = *relative_result.value_if();
     if (!relative.empty())
     {
         relative += '/';
     }
 
-    return {"//" + client.name + '/' + relative, client.stream + '/' + relative};
+    return Result<Scope>::success(Scope{"//" + client.name + '/' + relative, client.stream + '/' + relative});
 }
 
-void require_read_scope(const Client &client, const Scope &scope)
+Result<void> require_read_scope(const Client &client, const Scope &scope)
 {
-    const auto protections = client.read({"protects", scope.depot + "..."}, {"depotFile", "perm", "unmap"});
+    auto protections_result = client.read({"protects", scope.depot + "..."}, {"depotFile", "perm", "unmap"});
+    if (auto *error = protections_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    const auto &protections = *protections_result.value_if();
     bool covered = false;
     for (const auto &row : protections)
     {
@@ -153,7 +222,7 @@ void require_read_scope(const Client &client, const Scope &scope)
         const auto permission = field(row, "perm");
         if (path.starts_with('-') || row.contains("unmap") || permission.starts_with('='))
         {
-            fail("Perforce scope has exclusionary protections");
+            return Result<void>::failure(evidence_error("Perforce scope has exclusionary protections"));
         }
 
         if (path.ends_with("/...") && scope.depot.starts_with(path.substr(0, path.size() - 3)) &&
@@ -166,86 +235,83 @@ void require_read_scope(const Client &client, const Scope &scope)
 
     if (!covered)
     {
-        fail("Perforce requires provable read access to the complete source scope");
+        return Result<void>::failure(
+            evidence_error("Perforce requires provable read access to the complete source scope"));
     }
+
+    return Result<void>::success();
 }
 
-static void validate_endpoint(const std::string &port)
+Result<std::string> Client::relative(const fs::path &path) const
 {
-    const auto address = port.starts_with("ssl:") || port.starts_with("tcp:")     ? port.substr(4)
-                         : port.starts_with("ssl4:") || port.starts_with("tcp4:") ? port.substr(5)
-                                                                                  : port;
-    const auto separator = address.rfind(':');
-    const auto host = address.substr(0, separator);
-    const bool valid_port = separator != address.npos && separator > 0 &&
-                            address.find_first_not_of(endpoint_characters) == address.npos &&
-                            number(address.substr(separator + 1)) <= 65535;
-    const bool local = host == "127.0.0.1" || host == "[::1]" || host == "localhost";
-    if (!valid_port || (address.front() != '[' && address.find(':') != separator) ||
-        (!ssl_endpoint(port) && !local))
+    std::error_code status;
+    const auto relative = fs::relative(path, root, status);
+    if (status)
     {
-        fail("Perforce requires an operator-selected TCP endpoint, executable, user and client");
+        return Result<std::string>::failure(workspace_error());
     }
+
+    auto text_result = generic(relative);
+    if (auto *error = text_result.error_if())
+    {
+        return Result<std::string>::failure(std::move(*error));
+    }
+
+    const auto &text = *text_result.value_if();
+
+    if (text == ".")
+    {
+        return Result<std::string>::success();
+    }
+
+    if (!unambiguous_relative_path(text))
+    {
+        return Result<std::string>::failure(evidence_error(
+            "Perforce project or engine path is outside the client or uses an unsupported mapping"));
+    }
+
+    return text_result;
 }
 
-void Client::validate_connection() const
+Result<void> Client::check_mapping(const fs::path &anchor) const
 {
-    if (exe.extension() != ".exe" || !valid_component(name) || !valid_component(user))
+    auto path_result = relative(anchor);
+    if (auto *error = path_result.error_if())
     {
-        fail("Perforce requires an operator-selected TCP endpoint, executable, user and client");
+        return Result<void>::failure(std::move(*error));
     }
 
-    validate_endpoint(port);
-}
+    const auto &path = *path_result.value_if();
 
-void Client::configure_process(std::string_view destination)
-{
-    const auto tickets =
-        external_file(root, setting(destination.empty() ? "P4TICKETS" : "DARKHEPHY_P4_PUBLISH_TICKETS"));
-    if (!destination.empty() &&
-        (_stricmp(name.c_str(), setting("P4CLIENT").c_str()) == 0 ||
-         _stricmp(user.c_str(), setting("P4USER").c_str()) == 0 ||
-         dh::legacy::value_or_throw(in_workspace(root)) ||
-         artifacts::contains_physical_path(root, fs::canonical(from_utf8(setting(workspace_setting)))) ||
-         dh::legacy::value_or_throw(in_workspace(exe)) || dh::legacy::value_or_throw(in_workspace(tickets)) ||
-         fs::equivalent(tickets, from_utf8(setting("P4TICKETS")))))
+    const auto client_path = "//" + name + "/" + path;
+    auto row_result = one({"where", client_path}, {"clientFile", "depotFile", "path", "unmap"});
+    if (auto *error = row_result.error_if())
     {
-        fail("Perforce publication requires a separate identity, ticket and client outside the source "
-             "workspace");
+        return Result<void>::failure(std::move(*error));
     }
 
-    const auto unused_aliases = tickets.parent_path() / ".darkhephy-unused-p4-aliases";
-    if (fs::exists(fs::symlink_status(unused_aliases)))
+    const auto &row = *row_result.value_if();
+
+    if (row.contains("unmap") || field(row, "clientFile") != client_path ||
+        field(row, "depotFile") != stream + "/" + path)
     {
-        fail("Reserved operator Perforce aliases path is occupied");
+        return Result<void>::failure(evidence_error("Perforce anchor does not map to the selected stream"));
     }
 
-    for (auto directory = exe.parent_path(); !directory.empty(); directory = directory.parent_path())
+    auto same_result = equivalent_path(anchor, field(row, "path"));
+    if (auto *error = same_result.error_if())
     {
-        if (fs::exists(fs::symlink_status(directory / unused_config)))
-        {
-            fail("Reserved Perforce configuration filename is occupied");
-        }
-
-        if (directory == directory.root_path())
-        {
-            break;
-        }
+        return Result<void>::failure(std::move(*error));
     }
 
-    process.environment.emplace("P4TICKETS", tickets);
-    if (ssl_endpoint(port))
+    const auto &same = *same_result.value_if();
+
+    if (!same)
     {
-        process.environment.emplace("P4TRUST", external_file(root, setting("P4TRUST")));
+        return Result<void>::failure(evidence_error("Perforce anchor does not map to the selected stream"));
     }
 
-    process.environment.emplace("P4PASSWD", "");
-    process.environment.emplace("P4HOST", "");
-    process.environment.emplace("P4ALIASES", unused_aliases);
-    // P4 can persist connection preferences even during a read. A child of the
-    // existing regular ticket file cannot be opened as an environment file.
-    process.environment.emplace("P4ENVIRO", tickets / "unavailable");
-    process.environment.emplace("P4CONFIG", unused_config);
+    return Result<void>::success();
 }
 
 bool Client::matches_client(const Row &info, const Row &spec) const
@@ -254,7 +320,7 @@ bool Client::matches_client(const Row &info, const Row &spec) const
            field(info, "caseHandling") == "insensitive";
 }
 
-void Client::validate_source(const Row &info, const Row &spec)
+Result<void> Client::validate_source(const Row &info, const Row &spec)
 {
     stream = field(spec, "Stream");
     const auto view = stream + "/... //" + name + "/...";
@@ -264,15 +330,37 @@ void Client::validate_source(const Row &info, const Row &spec)
             spec, [](const auto &item) { return item.first.starts_with("View") && item.first != "View0"; }) ||
         spec.contains("AltRoots0") || spec.contains("StreamAtChange") ||
         (!field(spec, "Host").empty() &&
-         _stricmp(spec.at("Host").c_str(), std::string(field(info, "clientHost")).c_str()) != 0) ||
-        !fs::equivalent(root, from_utf8(field(info, "clientRoot"))) ||
-        !fs::equivalent(root, from_utf8(field(spec, "Root"))))
+         _stricmp(spec.at("Host").c_str(), std::string(field(info, "clientHost")).c_str()) != 0))
     {
-        fail("Perforce client root, host, stream or view does not match the supported binding");
+        return Result<void>::failure(evidence_error(
+            "Perforce client root, host, stream or view does not match the supported binding"));
     }
+
+    auto server_root_result = equivalent_path(root, field(info, "clientRoot"));
+    if (auto *error = server_root_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    const auto &server_root = *server_root_result.value_if();
+    auto client_root_result = equivalent_path(root, field(spec, "Root"));
+    if (auto *error = client_root_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    const auto &client_root = *client_root_result.value_if();
+
+    if (!server_root || !client_root)
+    {
+        return Result<void>::failure(evidence_error(
+            "Perforce client root, host, stream or view does not match the supported binding"));
+    }
+
+    return Result<void>::success();
 }
 
-void Client::validate_publisher_identity(const Row &info, const Row &spec) const
+Result<void> Client::validate_publisher_identity(const Row &info, const Row &spec) const
 {
     if (!matches_client(info, spec) || field(spec, "Owner") != user || field(spec, "Host").empty() ||
         _stricmp(spec.at("Host").c_str(), std::string(field(info, "clientHost")).c_str()) != 0 ||
@@ -280,18 +368,52 @@ void Client::validate_publisher_identity(const Row &info, const Row &spec) const
         field(spec, "Options").find(" locked ") == std::string::npos || spec.contains("AltRoots0") ||
         spec.contains("StreamAtChange"))
     {
-        fail("Publisher client must be locked, host-bound and mapped to the single granted archive");
+        return Result<void>::failure(evidence_error(
+            "Publisher client must be locked, host-bound and mapped to the single granted archive"));
     }
+
+    return Result<void>::success();
 }
 
-void Client::validate_publisher(const Row &info, const Row &spec, std::string_view destination)
+static Result<void> validate_roots(const fs::path &root, const Row &info, const Row &spec)
+{
+    auto server_root_result = equivalent_path(root, field(info, "clientRoot"));
+    if (auto *error = server_root_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    const auto &server_root = *server_root_result.value_if();
+    auto client_root_result = equivalent_path(root, field(spec, "Root"));
+    if (auto *error = client_root_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    const auto &client_root = *client_root_result.value_if();
+
+    if (!server_root || !client_root)
+    {
+        return Result<void>::failure(evidence_error(
+            "Publisher client must be locked, host-bound and mapped to the single granted archive"));
+    }
+
+    return Result<void>::success();
+}
+
+static bool publisher_in_stream(std::string_view stream, std::string_view destination)
+{
+    return stream.starts_with("//") && valid_scope(stream.substr(2)) &&
+           destination.starts_with(std::string(stream) + "/");
+}
+
+Result<void> Client::validate_publisher(const Row &info, const Row &spec, std::string_view destination)
 {
     stream = field(spec, "Stream");
     const auto prefix = stream + "/";
-    if (!stream.empty() && (!stream.starts_with("//") || !valid_scope(std::string_view(stream).substr(2)) ||
-                            !destination.starts_with(prefix)))
+    if (!stream.empty() && !publisher_in_stream(stream, destination))
     {
-        fail("Publisher stream does not contain the granted archive");
+        return Result<void>::failure(evidence_error("Publisher stream does not contain the granted archive"));
     }
 
     const auto relative =
@@ -303,27 +425,66 @@ void Client::validate_publisher(const Row &info, const Row &spec, std::string_vi
     const auto limit = field(spec, "LimitView0");
     const bool limited = limit == destination || limit == mapping;
 
-    validate_publisher_identity(info, spec);
+    auto identity_result = validate_publisher_identity(info, spec);
+    if (auto *error = identity_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
     const auto valid_view = [&](const auto &item) {
         return (item.first.starts_with("View") && item.first != "View0") ||
                (item.first.starts_with("LimitView") && item.first != "LimitView0");
     };
-    if ((!exact && !complete_stream) || (!limit.empty() && !limited) ||
-        std::ranges::any_of(spec, valid_view) ||
-        !fs::equivalent(root, from_utf8(field(info, "clientRoot"))) ||
-        !fs::equivalent(root, from_utf8(field(spec, "Root"))))
+    if ((!exact && !complete_stream) || (!limit.empty() && !limited) || std::ranges::any_of(spec, valid_view))
     {
-        fail("Publisher client must be locked, host-bound and mapped to the single granted archive");
+        return Result<void>::failure(evidence_error(
+            "Publisher client must be locked, host-bound and mapped to the single granted archive"));
     }
 
-    validate_publisher_permissions(destination, limited);
-    validate_publisher_mapping(destination, mapping, relative);
+    auto roots_result = validate_roots(root, info, spec);
+    if (auto *error = roots_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    auto permissions_result = validate_publisher_permissions(destination, limited);
+    if (auto *error = permissions_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    return validate_publisher_mapping(destination, mapping, relative);
 }
 
-void Client::validate_publisher_permissions(std::string_view destination, bool limited) const
+static bool unexpected_write(std::string_view permission, std::string_view granted,
+                             std::string_view destination, const std::set<std::string, std::less<>> &approved,
+                             bool limited)
 {
-    const auto approved_paths = reviewed_publisher_paths(destination);
-    const auto protections = read({"protects", "//..."}, {"depotFile", "perm", "unmap"});
+    const bool outside_exact_client = limited && artifacts::valid_depot_path(granted) &&
+                                      granted.ends_with(".zip") &&
+                                      !opposite_update_path(destination, granted);
+    const bool writable =
+        permission == "open" || permission == "write" || permission == "=open" || permission == "=write";
+    return permission == "admin" || permission == "super" ||
+           (writable && !approved.contains(granted) && !outside_exact_client);
+}
+
+Result<void> Client::validate_publisher_permissions(std::string_view destination, bool limited) const
+{
+    auto approved_paths_result = reviewed_publisher_paths(destination);
+    if (auto *error = approved_paths_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    const auto &approved_paths = *approved_paths_result.value_if();
+    auto protections_result = read({"protects", "//..."}, {"depotFile", "perm", "unmap"});
+    if (auto *error = protections_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    const auto &protections = *protections_result.value_if();
     for (const auto &rule : protections)
     {
         const auto permission = field(rule, "perm");
@@ -333,32 +494,60 @@ void Client::validate_publisher_permissions(std::string_view destination, bool l
             continue;
         }
 
-        const bool outside_exact_client = limited && artifacts::valid_depot_path(granted) &&
-                                          granted.ends_with(".zip") &&
-                                          !opposite_update_path(destination, granted);
-        if (permission == "admin" || permission == "super" ||
-            ((permission == "open" || permission == "write" || permission == "=open" ||
-              permission == "=write") &&
-             !approved_paths.contains(granted) && !outside_exact_client))
+        if (unexpected_write(permission, granted, destination, approved_paths, limited))
         {
-            fail("Publisher identity has mutable Perforce access outside the reviewed exact archives");
+            return Result<void>::failure(evidence_error(
+                "Publisher identity has mutable Perforce access outside the reviewed exact archives"));
         }
     }
+
+    return Result<void>::success();
 }
 
-void Client::validate_publisher_mapping(std::string_view destination, const std::string &mapping,
-                                        std::string_view relative)
+Result<void> Client::validate_publisher_mapping(std::string_view destination, const std::string &mapping,
+                                                std::string_view relative)
 {
-    publication_file = root / from_utf8(relative);
-    const auto mapped =
+    auto relative_path_result = selected_path(relative);
+    if (auto *error = relative_path_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    const auto &relative_path = *relative_path_result.value_if();
+
+    publication_file = root / relative_path;
+    auto mapped_result =
         one({"where", std::string(destination)}, {"clientFile", "depotFile", "path", "unmap"});
+    if (auto *error = mapped_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    const auto &mapped = *mapped_result.value_if();
+    auto reported_result = selected_path(field(mapped, "path"));
+    if (auto *error = reported_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    const auto &reported = *reported_result.value_if();
+
+    std::error_code status;
+    const auto canonical = fs::weakly_canonical(publication_file, status);
+    if (status)
+    {
+        return Result<void>::failure(workspace_error());
+    }
+
     if (mapped.contains("unmap") || field(mapped, "depotFile") != destination ||
         field(mapped, "clientFile") != mapping ||
-        from_utf8(field(mapped, "path")).lexically_normal() != publication_file.lexically_normal() ||
-        fs::weakly_canonical(publication_file) != publication_file)
+        reported.lexically_normal() != publication_file.lexically_normal() || canonical != publication_file)
     {
-        fail("Publisher archive mapping does not match the granted path");
+        return Result<void>::failure(
+            evidence_error("Publisher archive mapping does not match the granted path"));
     }
+
+    return Result<void>::success();
 }
 
 } // namespace detail

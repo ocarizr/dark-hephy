@@ -4,6 +4,13 @@ namespace dh::provisioning
 {
 namespace fs = std::filesystem;
 
+Result<artifacts::FileEvidence> detail::verified_file(const fs::path &, const Cancellation &,
+                                                      const fs::path &)
+{
+    return Result<artifacts::FileEvidence>::failure(
+        {ErrorCode::Unavailable, "Managed machine installation requires Windows x64"});
+}
+
 Result<std::string> detail::staged_source_identity(const fs::path &, const Cancellation &)
 {
     return Result<std::string>::success();
@@ -30,14 +37,15 @@ std::optional<Unavailable> detail::machine_install_host_blocker()
     return Unavailable{Failure::Unavailable, "Managed machine installation requires Windows x64"};
 }
 
-bool has_machine_install_authority()
+Result<bool> has_machine_install_authority()
 {
-    return false;
+    return Result<bool>::success(false);
 }
 
-std::string read_machine_install_profile(const fs::path &)
+Result<std::string> read_machine_install_profile(const fs::path &)
 {
-    throw Error(Failure::Unavailable, "Managed machine installation requires Windows x64");
+    return Result<std::string>::failure(
+        {ErrorCode::Unavailable, "Managed machine installation requires Windows x64"});
 }
 
 std::optional<MachineInstallResult> run_machine_install_phase(std::span<const MachineComponent>,
@@ -48,9 +56,9 @@ std::optional<MachineInstallResult> run_machine_install_phase(std::span<const Ma
         MachineInstallOutcome::Failed, {}, "Managed machine installation requires Windows x64"};
 }
 
-std::optional<MachineInstallResult> machine_recovery_blocker()
+Result<std::optional<MachineInstallResult>> machine_recovery_blocker()
 {
-    return {};
+    return Result<std::optional<MachineInstallResult>>::success();
 }
 
 Result<void> detail::require_local_ntfs(const fs::path &)
@@ -58,9 +66,10 @@ Result<void> detail::require_local_ntfs(const fs::path &)
     return Result<void>::success();
 }
 
-std::string detail::machine_layout_identity(const fs::path &, const Cancellation &)
+Result<std::string> detail::machine_layout_identity(const fs::path &, const Cancellation &)
 {
-    throw Error(Failure::Unavailable, "Managed machine installation requires Windows x64");
+    return Result<std::string>::failure(
+        {ErrorCode::Unavailable, "Managed machine installation requires Windows x64"});
 }
 
 Result<Outcome> prepare(const Action &, const fs::path &, const Grants &, const Cancellation &)

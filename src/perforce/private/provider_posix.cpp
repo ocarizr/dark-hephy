@@ -20,15 +20,19 @@ Result<EditorSource> inspect_ugs_source(const std::filesystem::path &, const std
         {ErrorCode::Unavailable, "UGS editor bundles require a Windows Perforce worker"});
 }
 
-UgsApplicationSource materialize_ugs_application(const std::filesystem::path &, GitRevisionView,
-                                                 const std::filesystem::path &, const std::function<void()> &)
+Result<UgsApplicationSource> materialize_ugs_application(const std::filesystem::path &, GitRevisionView,
+                                                         const std::filesystem::path &,
+                                                         const std::function<void()> &)
 {
-    throw std::runtime_error("UGS application updates require Windows x64");
+    return Result<UgsApplicationSource>::failure(
+        {ErrorCode::Unavailable, "UGS application updates require Windows x64"});
 }
 
-std::string publish_archive(std::string_view, const artifacts::ZipExport &, const artifacts::ArchiveVersion &,
-                            const std::filesystem::path &, const std::function<void()> &)
+Result<std::string> publish_archive(std::string_view, const artifacts::ZipExport &,
+                                    const artifacts::ArchiveVersion &, const std::filesystem::path &,
+                                    const std::function<void()> &)
 {
-    throw std::runtime_error("Perforce publication requires Windows x64");
+    return Result<std::string>::failure(
+        {ErrorCode::Unavailable, "Perforce publication requires Windows x64"});
 }
 } // namespace dh::source_control

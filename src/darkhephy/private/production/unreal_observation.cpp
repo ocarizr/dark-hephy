@@ -244,9 +244,10 @@ EnvironmentInspection inspect_workflow_environment(const WorkflowOptions &o, con
             return step.required_capabilities.empty() || step.editor_bundle ||
                    ugs_build(selected.steps, static_cast<size_t>(&step - selected.steps.data()) + 1);
         });
-    const auto source_probe_scope = o.managed_setup_only && provisioning::has_machine_install_authority()
-                                        ? UnrealSourceProbeScope::MachineHandoff
-                                        : UnrealSourceProbeScope::Worker;
+    const auto source_probe_scope =
+        o.managed_setup_only && dh::legacy::value_or_throw(provisioning::has_machine_install_authority())
+            ? UnrealSourceProbeScope::MachineHandoff
+            : UnrealSourceProbeScope::Worker;
     const auto observe_unreal = [&](const environment::RequirementId &id,
                                     const environment::VersionConstraint &versions)
         -> std::optional<environment::EngineRequirementObservation> {

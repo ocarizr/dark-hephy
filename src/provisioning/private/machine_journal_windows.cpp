@@ -18,48 +18,81 @@ constexpr wchar_t recovery_security[] = L"O:BAG:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)(A;
 class MachineLock
 {
   public:
-    MachineLock(const wchar_t *name, bool protected_lock, const Cancellation &stop)
+    Result<void> acquire(const wchar_t *name, bool protected_lock, const Cancellation &stop)
     {
-        const auto descriptor = protected_lock ? administrator_descriptor() : Local{};
+        auto descriptor_result = protected_lock ? administrator_descriptor() : Result<Local>::success();
+        if (auto *error = descriptor_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        const auto &descriptor = *descriptor_result.value_if();
+
         SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), descriptor.get(), FALSE};
         mutex.reset(CreateMutexW(protected_lock ? &attributes : nullptr, FALSE, name));
         if (!mutex)
         {
-            win_error("Cannot open the managed installation lock");
+            return Result<void>::failure(win_error("Cannot open the managed installation lock"));
         }
 
         if (protected_lock)
         {
-            verify_acl(mutex.get(), SE_KERNEL_OBJECT,
-                       WRITE_OWNER | WRITE_DAC | DELETE | GENERIC_ALL | GENERIC_WRITE | MUTEX_MODIFY_STATE);
+            auto acl_result = verify_acl(mutex.get(), SE_KERNEL_OBJECT,
+                                         WRITE_OWNER | WRITE_DAC | DELETE | GENERIC_ALL | GENERIC_WRITE |
+                                             MUTEX_MODIFY_STATE);
+            if (auto *error = acl_result.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
         }
 
         for (;;)
         {
-            detail::check_cancellation(stop);
+            auto active_result = detail::check_cancellation(stop);
+            if (auto *error = active_result.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+
             const auto wait = WaitForSingleObject(mutex.get(), poll_ms);
             if (wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED)
             {
-                return;
+                locked = true;
+                return Result<void>::success();
             }
 
             if (wait != WAIT_TIMEOUT)
             {
-                win_error("Cannot wait for the managed installation lock");
+                return Result<void>::failure(win_error("Cannot wait for the managed installation lock"));
             }
         }
     }
 
+    Result<void> release()
+    {
+        locked = false;
+        if (!ReleaseMutex(mutex.get()))
+        {
+            return Result<void>::failure(win_error("Cannot release the managed installation lock"));
+        }
+
+        return Result<void>::success();
+    }
+
     ~MachineLock()
     {
-        ReleaseMutex(mutex.get());
+        if (locked)
+        {
+            ReleaseMutex(mutex.get());
+        }
     }
 
   private:
     Handle mutex;
+    bool locked{};
 };
 
-detail::MachineBoot windows_boot()
+Result<detail::MachineBoot> windows_boot()
 {
     // The loader advances KUSER_SHARED_DATA.BootId on boot attempts. The boot
     // environment GUID can survive a full Windows restart on a Hyper-V guest.
@@ -81,24 +114,29 @@ detail::MachineBoot windows_boot()
     const auto query = std::bit_cast<QuerySystemInformation>(symbol);
     BootInformation boot{};
     ULONG size{};
-    if (!query || query(boot_information_class, &boot, sizeof boot, &size) != 0 || size != sizeof boot)
+    const auto status = query ? query(boot_information_class, &boot, sizeof boot, &size) : -1L;
+    if (status != 0 || size != sizeof boot)
     {
-        throw Error(Failure::Unavailable, "Cannot verify the Windows boot identity. Inspect the worker");
+        return Result<detail::MachineBoot>::failure(
+            {ErrorCode::Unavailable, "Cannot verify the Windows boot identity. Inspect the worker"});
     }
 
     const auto id = std::bit_cast<detail::MachineBootId>(boot.identifier);
     if (id == detail::MachineBootId{})
     {
-        throw Error(Failure::Unavailable, "Windows returned an empty boot identity. Inspect the worker");
+        return Result<detail::MachineBoot>::failure(
+            {ErrorCode::Unavailable, "Windows returned an empty boot identity. Inspect the worker"});
     }
 
     const auto sequence = *reinterpret_cast<const volatile ULONG *>(user_shared_data + boot_id_offset);
     if (sequence == 0)
     {
-        throw Error(Failure::Unavailable, "Windows returned an empty boot sequence. Inspect the worker");
+        return Result<detail::MachineBoot>::failure(
+            {ErrorCode::Unavailable, "Windows returned an empty boot sequence. Inspect the worker"});
     }
 
-    return {id, sequence, (boot.flags & resumed_boot_flags) == 0};
+    return Result<detail::MachineBoot>::success(
+        detail::MachineBoot{id, sequence, (boot.flags & resumed_boot_flags) == 0});
 }
 
 class CloseRegistryKey
@@ -113,25 +151,32 @@ class CloseRegistryKey
 class MachineJournal
 {
   public:
-    explicit MachineJournal(bool write)
+    Result<void> open(bool write)
     {
         HKEY opened{};
         const auto rights = KEY_READ | KEY_WOW64_64KEY | (write ? KEY_SET_VALUE : 0);
         const auto result =
             RegOpenKeyExW(HKEY_LOCAL_MACHINE, recovery_key, REG_OPTION_OPEN_LINK, rights, &opened);
-        if (result != ERROR_FILE_NOT_FOUND)
+        if (result == ERROR_FILE_NOT_FOUND)
         {
-            check_status(result, "Cannot open the managed installation recovery key");
-            key.reset(opened);
-            verify_key();
+            return Result<void>::success();
         }
+
+        auto status_result = check_status(result, "Cannot open the managed installation recovery key");
+        if (auto *error = status_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        key.reset(opened);
+        return verify_key();
     }
 
-    std::optional<detail::MachineRecovery> read() const
+    Result<std::optional<detail::MachineRecovery>> read() const
     {
         if (!key)
         {
-            return {};
+            return Result<std::optional<detail::MachineRecovery>>::success();
         }
 
         detail::MachineRecoveryData data{};
@@ -141,50 +186,44 @@ class MachineJournal
                                              reinterpret_cast<BYTE *>(data.data()), &size);
         if (result == ERROR_FILE_NOT_FOUND)
         {
-            return {};
+            return Result<std::optional<detail::MachineRecovery>>::success();
         }
 
         if (result != ERROR_MORE_DATA)
         {
-            check_status(result, "Cannot read managed installation recovery state");
+            auto status_result = check_status(result, "Cannot read managed installation recovery state");
+            if (auto *error = status_result.error_if())
+            {
+                return Result<std::optional<detail::MachineRecovery>>::failure(std::move(*error));
+            }
         }
 
         if (result == ERROR_MORE_DATA || type != REG_BINARY || size > sizeof data ||
             size % sizeof(data[0]) != 0)
         {
-            throw Error(Failure::Integrity,
-                        "Managed installation recovery state is invalid. Quarantine and inspect the worker");
+            return Result<std::optional<detail::MachineRecovery>>::failure(
+                {ErrorCode::DependencyFailure,
+                 "Managed installation recovery state is invalid. Quarantine and inspect the worker"});
         }
 
-        auto decoded = detail::decode_machine_recovery(std::span(data).first(size / sizeof(data[0])));
-        if (auto *error = decoded.error_if())
+        auto decoded_result = detail::decode_machine_recovery(std::span(data).first(size / sizeof(data[0])));
+        if (auto *error = decoded_result.error_if())
         {
-            throw Error(preparation_failure(error->code), std::move(error->message));
+            return Result<std::optional<detail::MachineRecovery>>::failure(std::move(*error));
         }
 
-        return std::move(*decoded.value_if());
+        return Result<std::optional<detail::MachineRecovery>>::success(std::move(*decoded_result.value_if()));
     }
 
-    void save(const detail::MachineRecovery &record)
+    Result<void> save(const detail::MachineRecovery &record)
     {
         if (!key)
         {
-            PSECURITY_DESCRIPTOR raw{};
-            if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(recovery_security, SDDL_REVISION_1,
-                                                                      &raw, nullptr))
+            auto created_result = create();
+            if (auto *error = created_result.error_if())
             {
-                win_error("Cannot create the managed installation recovery ACL");
+                return Result<void>::failure(std::move(*error));
             }
-
-            const Local descriptor(raw);
-            SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), descriptor.get(), FALSE};
-            HKEY opened{};
-            check_status(RegCreateKeyExW(HKEY_LOCAL_MACHINE, recovery_key, 0, nullptr,
-                                         REG_OPTION_NON_VOLATILE, KEY_READ | KEY_SET_VALUE | KEY_WOW64_64KEY,
-                                         &attributes, &opened, nullptr),
-                         "Cannot create the managed installation recovery key");
-            key.reset(opened);
-            verify_key();
         }
 
         const auto &boot = record.boot;
@@ -197,70 +236,142 @@ class MachineJournal
                                                record.restart_code,
                                                record.components,
                                                record.boot_sequence};
-        check_status(RegSetValueExW(key.get(), recovery_value, 0, REG_BINARY,
-                                    reinterpret_cast<const BYTE *>(data.data()), sizeof data),
-                     "Cannot save managed installation recovery state");
-        flush();
+        auto saved_result =
+            check_status(RegSetValueExW(key.get(), recovery_value, 0, REG_BINARY,
+                                        reinterpret_cast<const BYTE *>(data.data()), sizeof data),
+                         "Cannot save managed installation recovery state");
+        if (auto *error = saved_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        return flush();
     }
 
-    void clear()
+    Result<void> clear()
     {
-        check_status(RegDeleteValueW(key.get(), recovery_value),
-                     "Cannot clear managed installation recovery state");
-        flush();
+        auto cleared_result = check_status(RegDeleteValueW(key.get(), recovery_value),
+                                           "Cannot clear managed installation recovery state");
+        if (auto *error = cleared_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        return flush();
     }
 
   private:
     std::unique_ptr<std::remove_pointer_t<HKEY>, CloseRegistryKey> key;
 
-    static void check_status(LSTATUS result, std::string_view message)
+    static Result<void> check_status(LSTATUS result, std::string_view message)
     {
         if (result != ERROR_SUCCESS)
         {
-            win_error(message, static_cast<DWORD>(result));
+            return Result<void>::failure(win_error(message, static_cast<DWORD>(result)));
         }
+
+        return Result<void>::success();
     }
 
-    void verify_key() const
+    Result<void> create()
+    {
+        PSECURITY_DESCRIPTOR raw{};
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(recovery_security, SDDL_REVISION_1, &raw,
+                                                                  nullptr))
+        {
+            return Result<void>::failure(win_error("Cannot create the managed installation recovery ACL"));
+        }
+
+        const Local descriptor(raw);
+        SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), descriptor.get(), FALSE};
+        HKEY opened{};
+        auto created_result = check_status(
+            RegCreateKeyExW(HKEY_LOCAL_MACHINE, recovery_key, 0, nullptr, REG_OPTION_NON_VOLATILE,
+                            KEY_READ | KEY_SET_VALUE | KEY_WOW64_64KEY, &attributes, &opened, nullptr),
+            "Cannot create the managed installation recovery key");
+        if (auto *error = created_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        key.reset(opened);
+        return verify_key();
+    }
+
+    Result<void> verify_key() const
     {
         constexpr DWORD writes = GENERIC_ALL | GENERIC_WRITE | WRITE_DAC | WRITE_OWNER | DELETE |
                                  KEY_SET_VALUE | KEY_CREATE_SUB_KEY | KEY_CREATE_LINK;
-        verify_acl(key.get(), SE_REGISTRY_KEY, writes);
+        auto acl_result = verify_acl(key.get(), SE_REGISTRY_KEY, writes);
+        if (auto *error = acl_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
         // Reject a preexisting symbolic-link key, including a broken target.
         DWORD size{};
         const auto link = RegQueryValueExW(key.get(), L"SymbolicLinkValue", nullptr, nullptr, nullptr, &size);
         if (link != ERROR_FILE_NOT_FOUND)
         {
-            throw Error(
-                Failure::Integrity,
-                "Managed installation recovery key is conflicting. Quarantine and inspect the worker");
+            return Result<void>::failure(
+                {ErrorCode::DependencyFailure,
+                 "Managed installation recovery key is conflicting. Quarantine and inspect the worker"});
         }
+
+        return Result<void>::success();
     }
 
-    void flush() const
+    Result<void> flush() const
     {
-        check_status(RegFlushKey(key.get()), "Cannot commit managed installation recovery state");
+        return check_status(RegFlushKey(key.get()), "Cannot commit managed installation recovery state");
     }
 };
 
 } // namespace
 
-void detail::with_machine_journal(bool write, const std::function<void(const MachineJournalPort &)> &work)
+Result<void> detail::with_machine_journal(bool write,
+                                          const std::function<Result<void>(const MachineJournalPort &)> &work)
 {
-    MachineJournal journal(write);
-    work({[&] { return journal.read(); }, [&](const MachineRecovery &record) { journal.save(record); },
-          [&] { journal.clear(); }});
+    MachineJournal journal;
+    auto opened_result = journal.open(write);
+    if (auto *error = opened_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    return work({[&] { return journal.read(); },
+                 [&](const MachineRecovery &record) { return journal.save(record); },
+                 [&] { return journal.clear(); }});
 }
 
-void detail::with_machine_install_lock(const wchar_t *name, bool protected_lock, const Cancellation &stop,
-                                       const std::function<void()> &work)
+Result<void> detail::with_machine_install_lock(const wchar_t *name, bool protected_lock,
+                                               const Cancellation &stop,
+                                               const std::function<Result<void>()> &work)
 {
-    const MachineLock lock(name, protected_lock, stop);
-    check_cancellation(stop);
-    work();
+    MachineLock lock;
+    auto locked_result = lock.acquire(name, protected_lock, stop);
+    if (auto *error = locked_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    auto active = check_cancellation(stop);
+    auto result = active ? work() : std::move(active);
+    auto release = lock.release();
+    if (auto *error = result.error_if())
+    {
+        if (const auto *cleanup = release.error_if())
+        {
+            error->message += "; " + cleanup->message;
+        }
+
+        return result;
+    }
+
+    return release;
 }
 
-detail::MachineBoot detail::current_machine_boot()
+Result<detail::MachineBoot> detail::current_machine_boot()
 {
     return windows_boot();
 }
@@ -275,12 +386,12 @@ std::optional<Unavailable> detail::machine_install_host_blocker()
     return {};
 }
 
-bool has_machine_install_authority()
+Result<bool> has_machine_install_authority()
 {
     HANDLE raw_token{};
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw_token))
     {
-        win_error("Cannot query the worker token");
+        return Result<bool>::failure(win_error("Cannot query the worker token"));
     }
 
     const Handle token(raw_token);
@@ -288,7 +399,7 @@ bool has_machine_install_authority()
     DWORD size{};
     if (!GetTokenInformation(token.get(), TokenElevation, &elevation, sizeof elevation, &size))
     {
-        win_error("Cannot query the worker token elevation");
+        return Result<bool>::failure(win_error("Cannot query the worker token elevation"));
     }
 
     BYTE administrators[SECURITY_MAX_SID_SIZE]{};
@@ -297,9 +408,9 @@ bool has_machine_install_authority()
     if (!CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, administrators, &size) ||
         !CheckTokenMembership(nullptr, administrators, &member))
     {
-        win_error("Cannot query worker administrator membership");
+        return Result<bool>::failure(win_error("Cannot query worker administrator membership"));
     }
 
-    return elevation.TokenIsElevated != 0 && member != FALSE;
+    return Result<bool>::success(elevation.TokenIsElevated != 0 && member != FALSE);
 }
 } // namespace dh::provisioning

@@ -41,7 +41,7 @@ Outcome machine_outcome(provisioning::MachineInstallOutcome outcome)
 
 void require_machine_recovery_clear()
 {
-    if (auto blocker = provisioning::machine_recovery_blocker())
+    if (auto blocker = dh::legacy::value_or_throw(provisioning::machine_recovery_blocker()))
     {
         throw application::MachineRecoveryBlocked(std::move(*blocker));
     }
@@ -102,7 +102,7 @@ Outcome run_machine_setup(const WorkflowOptions &o, const Definition &file, cons
     const auto inspect = [&] {
         return inspect_source_handoff(o, file, plan, reinspect_unreal_source(*source, plan.host()));
     };
-    if (!provisioning::has_machine_install_authority())
+    if (!dh::legacy::value_or_throw(provisioning::has_machine_install_authority()))
     {
         return standard_worker_setup(o, environment, inspect);
     }

@@ -34,32 +34,31 @@ struct FreeLocal
 
 using Local = std::unique_ptr<void, FreeLocal>;
 
-[[noreturn]] inline void win_error(std::string_view operation, DWORD code = GetLastError())
+inline dh::Error win_error(std::string_view operation, DWORD code = GetLastError())
 {
-    throw Error(Failure::Unavailable,
-                std::string(operation) + " (Windows error " + std::to_string(code) + ")");
+    return {ErrorCode::Unavailable, std::string(operation) + " (Windows error " + std::to_string(code) + ")"};
 }
 
-inline Handle file_handle(HANDLE value, std::string_view operation)
+inline Result<Handle> file_handle(HANDLE value, std::string_view operation)
 {
     if (value == INVALID_HANDLE_VALUE)
     {
-        win_error(operation);
+        return Result<Handle>::failure(win_error(operation));
     }
 
-    return Handle(value);
+    return Result<Handle>::success(Handle(value));
 }
 
-inline Local administrator_descriptor()
+inline Result<Local> administrator_descriptor()
 {
     PSECURITY_DESCRIPTOR descriptor{};
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(administrator_security, SDDL_REVISION_1,
                                                               &descriptor, nullptr))
     {
-        win_error("Cannot create the administrator security descriptor");
+        return Result<Local>::failure(win_error("Cannot create the administrator security descriptor"));
     }
 
-    return Local(descriptor);
+    return Result<Local>::success(Local(descriptor));
 }
 
 inline bool trusted_sid(PSID sid)
@@ -68,7 +67,7 @@ inline bool trusted_sid(PSID sid)
            (IsWellKnownSid(sid, WinLocalSystemSid) || IsWellKnownSid(sid, WinBuiltinAdministratorsSid));
 }
 
-inline void verify_acl(HANDLE handle, SE_OBJECT_TYPE type, DWORD writes)
+inline Result<void> verify_acl(HANDLE handle, SE_OBJECT_TYPE type, DWORD writes)
 {
     PSID owner{};
     PACL dacl{};
@@ -78,13 +77,14 @@ inline void verify_acl(HANDLE handle, SE_OBJECT_TYPE type, DWORD writes)
     const Local allocation(descriptor);
     if (result != ERROR_SUCCESS)
     {
-        win_error("Cannot inspect the managed input ACL", result);
+        return Result<void>::failure(win_error("Cannot inspect the managed input ACL", result));
     }
 
     if (!dacl || !trusted_sid(owner))
     {
-        throw Error(Failure::Denied,
-                    "Managed inputs must be owned by Administrators or SYSTEM and have a DACL");
+        return Result<void>::failure(
+            {ErrorCode::InvalidInput,
+             "Managed inputs must be owned by Administrators or SYSTEM and have a DACL"});
     }
 
     for (DWORD index = 0; index < dacl->AceCount; ++index)
@@ -92,7 +92,7 @@ inline void verify_acl(HANDLE handle, SE_OBJECT_TYPE type, DWORD writes)
         void *entry{};
         if (!GetAce(dacl, index, &entry))
         {
-            win_error("Cannot read a managed input access entry");
+            return Result<void>::failure(win_error("Cannot read a managed input access entry"));
         }
 
         const auto &header = *static_cast<const ACE_HEADER *>(entry);
@@ -110,7 +110,10 @@ inline void verify_acl(HANDLE handle, SE_OBJECT_TYPE type, DWORD writes)
             }
         }
 
-        throw Error(Failure::Denied, "Only Administrators and SYSTEM may modify managed inputs");
+        return Result<void>::failure(
+            {ErrorCode::InvalidInput, "Only Administrators and SYSTEM may modify managed inputs"});
     }
+
+    return Result<void>::success();
 }
 } // namespace dh::provisioning::detail::windows

@@ -50,14 +50,10 @@
     <NativeGuid_models>{1A5D4061-0107-4A72-8407-8739419B5E57}</NativeGuid_models>
     <NativeKind_platform_contracts>Utility</NativeKind_platform_contracts>
     <NativeGuid_platform_contracts>{39DE689B-FE21-4E49-A869-23B493E5238E}</NativeGuid_platform_contracts>
-    <NativeKind_provisioning>StaticLibrary</NativeKind_provisioning>
-    <NativeGuid_provisioning>{670D0A84-F70C-4538-8279-7BE71EB83211}</NativeGuid_provisioning>
-    <NativeKind_provisioning_fixture>Application</NativeKind_provisioning_fixture>
-    <NativeGuid_provisioning_fixture>{670D0A84-F70C-4538-8279-7BE71EB83213}</NativeGuid_provisioning_fixture>
-    <NativeKind_provisioning_test>DynamicLibrary</NativeKind_provisioning_test>
-    <NativeGuid_provisioning_test>{670D0A84-F70C-4538-8279-7BE71EB83212}</NativeGuid_provisioning_test>
-    <NativeKind_provisioning_worker_fixture>Application</NativeKind_provisioning_worker_fixture>
-    <NativeGuid_provisioning_worker_fixture>{670D0A84-F70C-4538-8279-7BE71EB83214}</NativeGuid_provisioning_worker_fixture>
+    <NativeKind_provisioning>StaticLibrary</NativeKind_provisioning> <NativeGuid_provisioning>{670D0A84-F70C-4538-8279-7BE71EB83211}</NativeGuid_provisioning>
+    <NativeKind_provisioning_fixture>Application</NativeKind_provisioning_fixture> <NativeGuid_provisioning_fixture>{670D0A84-F70C-4538-8279-7BE71EB83213}</NativeGuid_provisioning_fixture>
+    <NativeKind_provisioning_test>DynamicLibrary</NativeKind_provisioning_test> <NativeGuid_provisioning_test>{670D0A84-F70C-4538-8279-7BE71EB83212}</NativeGuid_provisioning_test>
+    <NativeKind_provisioning_worker_fixture>Application</NativeKind_provisioning_worker_fixture> <NativeGuid_provisioning_worker_fixture>{670D0A84-F70C-4538-8279-7BE71EB83214}</NativeGuid_provisioning_worker_fixture>
     <NativeKind_result>Utility</NativeKind_result>
     <NativeGuid_result>{DC7CEE10-53FE-480A-A214-A722BB037ED4}</NativeGuid_result>
     <NativeKind_result_test>DynamicLibrary</NativeKind_result_test>
@@ -92,12 +88,10 @@
     <NativeGuid_ugs_test>{7081D029-1D40-4917-921E-B6ECB390D83F}</NativeGuid_ugs_test>
     <NativeKind_git>StaticLibrary</NativeKind_git>
     <NativeGuid_git>{A06F0A09-AA21-4B99-A06F-75EC33C1B817}</NativeGuid_git>
-    <NativeKind_perforce>StaticLibrary</NativeKind_perforce>
-    <NativeGuid_perforce>{F79339B8-DA14-4706-AF18-7B07B7657923}</NativeGuid_perforce>
+    <NativeKind_perforce>StaticLibrary</NativeKind_perforce> <NativeGuid_perforce>{F79339B8-DA14-4706-AF18-7B07B7657923}</NativeGuid_perforce>
     <NativeKind_git_test>DynamicLibrary</NativeKind_git_test>
     <NativeGuid_git_test>{E06AA398-C475-438D-9E51-18C4C37DA73E}</NativeGuid_git_test>
-    <NativeKind_perforce_test>DynamicLibrary</NativeKind_perforce_test>
-    <NativeGuid_perforce_test>{53D26F62-58B1-414E-B0CF-4C577BF620A1}</NativeGuid_perforce_test>
+    <NativeKind_perforce_test>DynamicLibrary</NativeKind_perforce_test> <NativeGuid_perforce_test>{53D26F62-58B1-414E-B0CF-4C577BF620A1}</NativeGuid_perforce_test>
     <NativeKind_synthetic_engine_test>DynamicLibrary</NativeKind_synthetic_engine_test>
     <NativeGuid_synthetic_engine_test>{B930BC72-4D7B-4340-ADFE-D3F17DE79CF5}</NativeGuid_synthetic_engine_test>
   </PropertyGroup>
@@ -133,15 +127,20 @@
     <NativeSource Include="../src/perforce/private/tagged_response.cpp" Owner="perforce" />
     <NativeSource Include="../src/perforce/private/archive_publication.cpp" Owner="perforce" />
     <NativeSource Include="../src/perforce/private/archive_publication_windows.cpp" Owner="perforce" Host="windows-x64" Reason="Uses Windows source and publication effects" />
+    <NativeSource Include="../src/perforce/private/publication_pending_windows.cpp" Owner="perforce" Host="windows-x64" Reason="Uses Windows source and publication effects" />
     <NativeSource Include="../src/perforce/private/client.cpp" Owner="perforce" />
     <NativeSource Include="../src/perforce/private/client_windows.cpp" Owner="perforce" Host="windows-x64" Reason="Uses Windows source and publication effects" />
+    <NativeSource Include="../src/perforce/private/client_binding_windows.cpp" Owner="perforce" Host="windows-x64" Reason="Uses Windows source and publication effects" />
     <NativeHeader Include="../src/perforce/private/tagged_response.hpp" Owner="perforce" />
     <NativeHeader Include="../src/perforce/private/provider_detail.hpp" Owner="perforce" Host="windows-x64" Reason="Windows Perforce process and filesystem effects" />
+    <NativeHeader Include="../src/perforce/private/publication_detail.hpp" Owner="perforce" Host="windows-x64" Reason="Windows Perforce process and filesystem effects" />
     <NativeHeader Include="../src/perforce/private/command_binding.hpp" Owner="perforce" />
     <NativeSource Include="../src/perforce/private/provider_posix.cpp" Owner="perforce" Host="posix" Reason="Reports unsupported Perforce operations" />
     <NativeSource Include="../src/perforce/private/engine_import_windows.cpp" Owner="perforce" Host="windows-x64" Reason="Uses Windows source and publication effects" />
+    <NativeSource Include="../src/perforce/private/editor_source_windows.cpp" Owner="perforce" Host="windows-x64" Reason="Uses Windows source and publication effects" />
     <NativeSource Include="../src/perforce/private/snapshot.cpp" Owner="perforce" />
     <NativeSource Include="../src/perforce/private/snapshot_windows.cpp" Owner="perforce" Host="windows-x64" Reason="Uses Windows source and publication effects" />
+    <NativeSource Include="../src/perforce/private/ugs_application_windows.cpp" Owner="perforce" Host="windows-x64" Reason="Uses Windows source and publication effects" />
     <NativeHeader Include="../src/perforce/public/source.hpp" Owner="perforce" Public="true" />
     <NativeSource Include="../tests/perforce_test/private/source_and_publication_test.cpp" Owner="perforce_test" />
     <NativeHeader Include="../src/models/public/json_fields.hpp" Owner="models" Public="true" />
@@ -347,6 +346,8 @@
     <NativeSource Include="../src/provisioning/private/machine_process_windows.cpp" Owner="provisioning" Host="windows-x64" Reason="Runs the managed installer with its restricted environment and supervised job" />
     <NativeHeader Include="../src/provisioning/private/machine_security_windows.hpp" Owner="provisioning" Host="windows-x64" Reason="Private Windows ACL and handle checks used by the provisioning trust boundary" />
     <NativeSource Include="../src/provisioning/private/setup_host_windows.cpp" Owner="provisioning" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
+    <NativeSource Include="../src/provisioning/private/setup_inventory_windows.cpp" Owner="provisioning" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
+    <NativeHeader Include="../src/provisioning/private/setup_staging_windows.hpp" Owner="provisioning" Host="windows-x64" Reason="Uses Win32 APIs for the Windows implementation" />
     <NativeSource Include="../tests/provisioning_fixture/private/installer_fixture.cpp" Owner="provisioning_fixture" />
     <NativeSource Include="../tests/provisioning_test/private/preparation_test.cpp" Owner="provisioning_test" />
     <NativeSource Include="../tests/provisioning_test/private/managed_install_test.cpp" Owner="provisioning_test" />

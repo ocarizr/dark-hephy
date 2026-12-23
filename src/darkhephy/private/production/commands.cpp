@@ -133,7 +133,7 @@ Outcome CommandServices::require_worker() const
     if (engine.source())
     {
         require_machine_recovery_clear();
-        if (provisioning::has_machine_install_authority())
+        if (dh::legacy::value_or_throw(provisioning::has_machine_install_authority()))
         {
             o.report.notice(application::RunNotice::StandardWorkerRequired);
             return Outcome::Blocked;
@@ -221,8 +221,8 @@ WorkflowPresentation presentation(WorkflowReport report, const CommandServices &
     }
 
     const auto *observed = services.engine.report(!services.o.engine.empty());
-    const bool authority =
-        !report.plan.environment().machine_installs.empty() && provisioning::has_machine_install_authority();
+    const bool authority = !report.plan.environment().machine_installs.empty() &&
+                           dh::legacy::value_or_throw(provisioning::has_machine_install_authority());
     return {std::move(report), std::move(publication),
             observed ? std::optional{lifecycle_report(*observed)} : std::nullopt, authority};
 }

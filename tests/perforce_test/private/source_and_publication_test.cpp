@@ -1,3 +1,4 @@
+#include "command_binding.hpp"
 #include "tagged_response.hpp"
 #include <CppUnitTest.h>
 #include <perforce/source.hpp>
@@ -27,6 +28,19 @@ TEST_CLASS(PerforceSnapshotTests)
         const auto truncated = parse_response("{\"data\":\"private-token\"}", keys, false);
         Assert::IsTrue(truncated.error_if() && truncated.error_if()->code == ErrorCode::InvalidInput);
         Assert::IsTrue(truncated.error_if()->message.find("private-token") == std::string::npos);
+    }
+
+    TEST_METHOD(NumericEvidenceRejectsIncompleteOrOutOfRangeFields)
+    {
+        using namespace dh::source_control::detail;
+        for (const auto value : {"", "0", "-2", "2x", "9223372036854775808"})
+        {
+            const auto invalid = number(value);
+            Assert::IsTrue(invalid.error_if() && invalid.error_if()->code == ErrorCode::DependencyFailure);
+        }
+
+        const auto valid = number("9223372036854775807");
+        Assert::IsTrue(valid.value_if() && *valid.value_if() == 9223372036854775807LL);
     }
 
     TEST_METHOD(PerforceIdentityUsesTheSyncedRevisionAndTheLastCodeChange)

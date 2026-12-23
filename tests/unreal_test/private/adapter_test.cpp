@@ -53,6 +53,24 @@ const char *required_environment(const char *name)
     return value;
 }
 
+template <typename T> T assert_perforce_value(dh::Result<T> result)
+{
+    if (const auto *error = result.error_if())
+    {
+        Logger::WriteMessage(error->message.c_str());
+        Assert::Fail(L"Expected verified Perforce evidence");
+    }
+
+    return std::move(*result.value_if());
+}
+
+template <typename T>
+void assert_perforce_error(const dh::Result<T> &result, dh::ErrorCode code, std::string_view diagnostic = {})
+{
+    const auto *error = result.error_if();
+    Assert::IsTrue(error && error->code == code && error->message.find(diagnostic) != std::string::npos);
+}
+
 void verify_perforce_publication_revisions(const std::filesystem::path &root,
                                            const std::filesystem::path &publisher_root,
                                            const std::filesystem::path &filename, const std::string &depot,
@@ -67,61 +85,47 @@ void verify_perforce_publication_revisions(const std::filesystem::path &root,
     auto newer = initial;
     newer.code_change = 11;
     newer.inputs_sha256 = artifacts::sha256("next inputs");
-    Assert::ExpectException<std::invalid_argument>(
-        [&] { source_control::publish_archive(depot + "-outside.zip", first, initial, root / "denied"); });
+    assert_perforce_error(
+        source_control::publish_archive(depot + "-outside.zip", first, initial, root / "denied"),
+        ErrorCode::InvalidInput);
 
-    try
+    const auto posted =
+        assert_perforce_value(source_control::publish_archive(depot, first, initial, root / "posted"));
+    Assert::IsTrue(posted.find("\"revision\":1") != posted.npos);
+    const auto recovered = root / "failed-attempt/first/exports" / filename;
+    const auto expected_first = fs::exists(recovered) ? artifacts::measure(recovered) : first.archive;
+    Assert::IsTrue(posted.find(expected_first.sha256) != posted.npos);
+    std::error_code lock_error;
+    auto lock =
+        platform::ExclusiveFileLock::try_open(publisher_root / ".darkhephy-publisher.lock", lock_error);
+    Assert::IsTrue(lock != nullptr);
+    const auto refused = source_control::publish_archive(depot, conflict, initial, root / "contender");
+    assert_perforce_error(refused, ErrorCode::DependencyFailure, "already in use");
+    lock.reset();
+    auto reuse_version = initial;
+    if (reuse_version.project_change)
     {
-        const auto posted = source_control::publish_archive(depot, first, initial, root / "posted");
-        Assert::IsTrue(posted.find("\"revision\":1") != posted.npos);
-        const auto recovered = root / "failed-attempt/first/exports" / filename;
-        const auto expected_first = fs::exists(recovered) ? artifacts::measure(recovered) : first.archive;
-        Assert::IsTrue(posted.find(expected_first.sha256) != posted.npos);
-        std::error_code lock_error;
-        auto lock =
-            platform::ExclusiveFileLock::try_open(publisher_root / ".darkhephy-publisher.lock", lock_error);
-        Assert::IsTrue(lock != nullptr);
-        bool refused_busy_client = false;
-        try
-        {
-            source_control::publish_archive(depot, conflict, initial, root / "contender");
-        }
-        catch (const std::runtime_error &error)
-        {
-            refused_busy_client =
-                std::string_view(error.what()).find("already in use") != std::string_view::npos;
-        }
-
-        lock.reset();
-        Assert::IsTrue(refused_busy_client);
-        auto reuse_version = initial;
-        if (reuse_version.project_change)
-        {
-            ++*reuse_version.project_change;
-        }
-        else
-        {
-            ++reuse_version.code_change;
-        }
-
-        const auto replay = source_control::publish_archive(depot, conflict, reuse_version, root / "replay");
-        Assert::IsTrue(replay.find("\"reused\":true") != replay.npos);
-        Assert::IsTrue(replay.find(expected_first.sha256) != replay.npos);
-        auto changed = initial;
-        changed.inputs_sha256 = newer.inputs_sha256;
-        Assert::ExpectException<std::invalid_argument>(
-            [&] { source_control::publish_archive(depot, conflict, changed, root / "conflict"); });
-        const auto updated = source_control::publish_archive(depot, next, newer, root / "updated");
-        Assert::IsTrue(updated.find("\"revision\":2") != updated.npos);
-        Assert::IsTrue(updated.find(next.archive.sha256) != updated.npos);
-        Assert::ExpectException<std::invalid_argument>(
-            [&] { source_control::publish_archive(depot, first, initial, root / "stale"); });
+        ++*reuse_version.project_change;
     }
-    catch (const std::runtime_error &error)
+    else
     {
-        Logger::WriteMessage(error.what());
-        throw;
+        ++reuse_version.code_change;
     }
+
+    const auto replay = assert_perforce_value(
+        source_control::publish_archive(depot, conflict, reuse_version, root / "replay"));
+    Assert::IsTrue(replay.find("\"reused\":true") != replay.npos);
+    Assert::IsTrue(replay.find(expected_first.sha256) != replay.npos);
+    auto changed = initial;
+    changed.inputs_sha256 = newer.inputs_sha256;
+    assert_perforce_error(source_control::publish_archive(depot, conflict, changed, root / "conflict"),
+                          ErrorCode::InvalidInput);
+    const auto updated =
+        assert_perforce_value(source_control::publish_archive(depot, next, newer, root / "updated"));
+    Assert::IsTrue(updated.find("\"revision\":2") != updated.npos);
+    Assert::IsTrue(updated.find(next.archive.sha256) != updated.npos);
+    assert_perforce_error(source_control::publish_archive(depot, first, initial, root / "stale"),
+                          ErrorCode::InvalidInput);
 }
 } // namespace
 
@@ -172,25 +176,16 @@ TEST_CLASS(UnrealTests)
             artifacts::sha256(depot), artifacts::sha256("first inputs")};
         if (fail_submit)
         {
-            Assert::ExpectException<std::runtime_error>(
-                [&] { source_control::publish_archive(depot, first, initial, root / "posted"); });
+            assert_perforce_error(source_control::publish_archive(depot, first, initial, root / "posted"),
+                                  ErrorCode::DependencyFailure);
             return;
         }
 
         if (tampered)
         {
-            try
-            {
-                source_control::publish_archive(depot, first, initial, root / "posted");
-            }
-            catch (const std::runtime_error &error)
-            {
-                Assert::IsTrue(std::string_view(error.what()).find("readback differs") !=
-                               std::string_view::npos);
-                return;
-            }
-
-            Assert::Fail(L"A valid-looking description must not authorize different depot bytes");
+            assert_perforce_error(source_control::publish_archive(depot, first, initial, root / "posted"),
+                                  ErrorCode::DependencyFailure, "readback differs");
+            return;
         }
 
         verify_perforce_publication_revisions(root, publisher_root, filename, depot, first, initial);
@@ -211,12 +206,13 @@ TEST_CLASS(UnrealTests)
         constexpr source_control::GitRevisionView revision{"3eff67728f3af055923319b71972e86b39cc77bd"};
         if (std::getenv("DARKHEPHY_TEST_UGS_BAD_PIN"))
         {
-            Assert::ExpectException<std::runtime_error>(
-                [&] { source_control::materialize_ugs_application(workspace, revision); });
+            Assert::IsFalse(
+                static_cast<bool>(source_control::materialize_ugs_application(workspace, revision)));
             return;
         }
 
-        const auto evidence = source_control::materialize_ugs_application(workspace, revision, directory);
+        const auto evidence = assert_perforce_value(
+            source_control::materialize_ugs_application(workspace, revision, directory));
         std::ofstream report(directory / "source-evidence.txt", std::ios::binary);
         report.exceptions(std::ios::badbit | std::ios::failbit);
         report << evidence.change << '\n'

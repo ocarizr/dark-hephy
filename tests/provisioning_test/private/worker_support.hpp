@@ -35,7 +35,7 @@ inline prep::Grants pinned_installer(const fs::path &path)
     return {{sdk, {version, prep::UnattendedInstaller{path, dh::artifacts::measure(path).sha256}}}};
 }
 
-inline void fails_with(prep::Failure expected, const dh::Result<prep::Outcome> &result)
+template <typename T> void fails_with(prep::Failure expected, const dh::Result<T> &result)
 {
     Assert::IsTrue(result.error_if() && prep::preparation_failure(result.error_if()->code) == expected);
 }
@@ -43,21 +43,6 @@ inline void fails_with(prep::Failure expected, const dh::Result<prep::Outcome> &
 inline bool completed(const dh::Result<prep::Outcome> &result, prep::Outcome expected)
 {
     return result.value_if() && *result.value_if() == expected;
-}
-
-template <typename Function> void fails_with(prep::Failure expected, Function operation)
-{
-    try
-    {
-        operation();
-        Assert::Fail(L"Expected provisioning to fail");
-    }
-    catch (const prep::Error &error)
-    {
-        Assert::IsTrue(
-            error.failure == expected,
-            std::wstring(error.what(), error.what() + std::char_traits<char>::length(error.what())).c_str());
-    }
 }
 
 void require_standard_installer_worker();
