@@ -121,5 +121,24 @@ public headers and the effective compiler modes. ENG-05 recorded 275 passes
 and 11 opt-in skips, and focused pytest recorded 79 passes and one skip.
 [Original Native health run](https://github.com/ocarizr/dark-hephy/actions/runs/51504975061)
 
-The follow-up logs are under ignored `out/cpp11/pr111`. Native Linux and macOS
-builds remain for the hosted rerun.
+The follow-up logs are under ignored `out/cpp11/pr111`. Linux native and
+AddressSanitizer passed on the hosted rerun.
+
+### macOS artifact path identity
+
+The hosted macOS build passed, then 21 CLI cases failed during artifact
+path authorization. libc++ can report `operation_not_supported` when it
+cannot resolve an operand of `filesystem::equivalent`. The check now probes
+both operands to confirm absence, continues comparing ancestors for aliases,
+and preserves permission and unsupported-filesystem errors.
+[macOS CLI check](https://github.com/ocarizr/dark-hephy/actions/runs/51564069990/job/159366141249)
+
+A local Clang probe injected the libc++ error into the production comparison.
+Five of six cases failed before the correction. All six passed afterward,
+including an alias above a missing leaf, permission errors on either operand,
+and an unsupported comparison between existing paths. On Windows, the
+analyzed v145 Release build finished with zero warnings or errors. ENG-05
+recorded 275 passes and 11 opt-in skips. The affected characterization and CLI
+modules recorded 206 passes and seven skips. The local evidence is under
+ignored `out/cpp11/pr111-path`. Native macOS verification is part of the
+hosted check.

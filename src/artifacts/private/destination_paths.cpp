@@ -30,6 +30,62 @@ Error destination_error(ErrorCode code, std::string message, const fs::path &pat
 
     return {code, std::move(message)};
 }
+
+bool path_is_missing(const std::error_code &status)
+{
+    return status == std::errc::no_such_file_or_directory || status == std::errc::not_a_directory;
+}
+
+Error path_identity_error(const std::error_code &status)
+{
+    return {ErrorCode::IoFailure, "Cannot compare artifact path identity: " + status.message()};
+}
+
+Result<bool> path_resolves(const fs::path &path)
+{
+    std::error_code status;
+    const auto kind = fs::status(path, status);
+    if (status && !path_is_missing(status))
+    {
+        return Result<bool>::failure(path_identity_error(status));
+    }
+
+    return Result<bool>::success(!status && kind.type() != fs::file_type::not_found);
+}
+
+Result<bool> compare_path_identity(const fs::path &left, const fs::path &right)
+{
+    std::error_code status;
+    const bool equivalent = fs::equivalent(left, right, status);
+    if (!status || path_is_missing(status))
+    {
+        return Result<bool>::success(equivalent);
+    }
+
+    // libc++ can report this error whenever it cannot resolve either operand.
+    // Probe both paths to distinguish absence from filesystem errors.
+    if (status == std::errc::operation_not_supported)
+    {
+        auto left_resolves = path_resolves(left);
+        if (!left_resolves)
+        {
+            return left_resolves;
+        }
+
+        auto right_resolves = path_resolves(right);
+        if (!right_resolves)
+        {
+            return right_resolves;
+        }
+
+        if (!*left_resolves.value_if() || !*right_resolves.value_if())
+        {
+            return Result<bool>::success(false);
+        }
+    }
+
+    return Result<bool>::failure(path_identity_error(status));
+}
 } // namespace
 
 Result<void> check_artifact_directories(const fs::path &path, bool must_exist)
@@ -92,16 +148,10 @@ Result<bool> contains_physical_path(const fs::path &root, const fs::path &candid
     // and Windows short names may refer to a directory with a different lexical path.
     for (auto current = candidate; !current.empty(); current = current.parent_path())
     {
-        std::error_code status;
-        if (fs::equivalent(root, current, status))
+        auto equivalent = compare_path_identity(root, current);
+        if (!equivalent || *equivalent.value_if())
         {
-            return Result<bool>::success(true);
-        }
-
-        if (status && status != std::errc::no_such_file_or_directory && status != std::errc::not_a_directory)
-        {
-            return Result<bool>::failure(
-                {ErrorCode::IoFailure, "Cannot compare artifact path identity: " + status.message()});
+            return equivalent;
         }
 
         if (current == current.root_path() || platform::is_share_root(current))
