@@ -86,6 +86,23 @@ inline Result<std::string> http_context_value(BuildContextVariable variable,
     return Result<std::string>::success(artifacts::json_string(*value));
 }
 
+inline Result<std::string> http_property_json(const HttpBody::mapped_type &property,
+                                              const artifacts::Manifest &manifest, PackageNamingRules naming)
+{
+    if (const auto *variable = std::get_if<BuildContextVariable>(&property.value))
+    {
+        return http_context_value(*variable, manifest, naming);
+    }
+
+    if (const auto *public_value = std::get_if<VariableValue>(&property.value))
+    {
+        return http_public_value(*public_value);
+    }
+
+    return Result<std::string>::failure(
+        {ErrorCode::InvalidState, "HTTP body contains an unresolved public value"});
+}
+
 inline Result<std::string> http_metadata(const HttpBody &body, const artifacts::Manifest &manifest,
                                          PackageNamingRules naming = {})
 {
@@ -98,20 +115,7 @@ inline Result<std::string> http_metadata(const HttpBody &body, const artifacts::
         }
 
         result += artifacts::json_string(key) + ':';
-        auto value = [&]() -> Result<std::string> {
-            if (const auto *variable = std::get_if<BuildContextVariable>(&property.value))
-            {
-                return http_context_value(*variable, manifest, naming);
-            }
-
-            if (const auto *public_value = std::get_if<VariableValue>(&property.value))
-            {
-                return http_public_value(*public_value);
-            }
-
-            return Result<std::string>::failure(
-                {ErrorCode::InvalidState, "HTTP body contains an unresolved public value"});
-        }();
+        auto value = http_property_json(property, manifest, naming);
         if (auto *error = value.error_if())
         {
             return Result<std::string>::failure(std::move(*error));

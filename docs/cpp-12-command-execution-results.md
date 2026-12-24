@@ -73,6 +73,25 @@ and restart, and opt-in large ZIP64 cases were outside this local run.
 
 Local logs are stored under ignored `out/cpp12` in the reusable checkout.
 
+## PR 112 build corrections
+
+The [original Native health run](https://github.com/ocarizr/dark-hephy/actions/runs/51594597361)
+failed on the Ubuntu build and quality jobs. The Ubuntu compiler rejected the
+HTTP metadata lambda's capture of a structured binding. A checked helper now
+receives the property directly. Clang's missing-field diagnostic exposed a
+lifecycle projection error that placed the package blocker under the editor
+command label. The projection now names its fields, including the editor
+launch and package blockers.
+
+The CLI regression passed on the 0.6.31 baseline, failed on the original PR
+binary, and passed after the correction. Windows-targeting Clang 22 reproduced
+the missing initializer and passed strict syntax and clang-tidy checks on both
+affected translation units after the correction. The analyzed v145 Release
+build reported zero warnings and errors. MSTest reported 280 passes and 11
+opt-in skips. The 33 focused pytest cases passed, covering source readiness,
+engine conformance, ENG-04 and loopback HTTP. The release engineering and
+formatting gates passed. Native Unix verification runs in the hosted workflow.
+
 ## CPP-13 handoff
 
 Review the narrowly scoped dependency translations above and enforce explicit

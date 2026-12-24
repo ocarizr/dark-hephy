@@ -277,11 +277,26 @@ Result<EngineLifecycleReport> lifecycle_report(const UnrealEngineLifecycle &e)
                             ? std::optional{EngineImportReport{e.perforce_import->change,
                                                                e.perforce_import->attestation_sha256}}
                             : std::nullopt;
-    return Result<EngineLifecycleReport>::success(
-        EngineLifecycleReport{e.root, std::string(*distribution.value_if()), std::string(*state.value_if()),
-                              e.changelist, e.source_revision, import, e.editor_build_id, e.project_files,
-                              e.editor, e.editor_command, e.build_tool, e.automation_tool, e.dotnet_hosts,
-                              e.metadata_blocker, e.source_blocker, e.compile_blocker, e.package_blocker});
+    return Result<EngineLifecycleReport>::success(EngineLifecycleReport{
+        .root = e.root,
+        .distribution = std::string(*distribution.value_if()),
+        .state = std::string(*state.value_if()),
+        .changelist = e.changelist,
+        .source_revision = e.source_revision,
+        .perforce_import = import,
+        .editor_build_id = e.editor_build_id,
+        .project_files = e.project_files,
+        .editor = e.editor,
+        .editor_command = e.editor_command,
+        .build_tool = e.build_tool,
+        .automation_tool = e.automation_tool,
+        .dotnet_hosts = e.dotnet_hosts,
+        .metadata_blocker = e.metadata_blocker,
+        .source_blocker = e.source_blocker,
+        .compile_blocker = e.compile_blocker,
+        .launch_blocker = e.launch_blocker,
+        .package_blocker = e.package_blocker,
+    });
 }
 
 Result<WorkflowPresentation> presentation(WorkflowReport report, const CommandServices &services)
