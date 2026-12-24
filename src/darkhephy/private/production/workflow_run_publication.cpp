@@ -1,39 +1,90 @@
 #include "production/publication_run.hpp"
 #include "production/workflow_run.hpp"
-#include <algorithm>
+#include <application/publication_metadata.hpp>
 #include <application/secret_access.hpp>
-#include <fstream>
-#include <platform_contracts/effects.hpp>
-#include <result/throwing_boundary.hpp>
-#include <unreal/environment.hpp>
+#include <cstdlib>
 #include <unreal/package_evidence.hpp>
 
 namespace dh::production
 {
-void WorkflowRun::validate_publications()
+namespace
+{
+Result<void> validate_http_root(const fs::path &root, const fs::path &base)
+{
+    constexpr auto denied = "HTTP publication requires an existing operator receiptRoot";
+    if (!platform::fixed_local_path(root))
+    {
+        return Result<void>::failure({ErrorCode::InvalidInput, denied});
+    }
+
+    auto directory = filesystem_test(root, fs::is_directory);
+    if (auto *error = directory.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    if (!*directory.value_if())
+    {
+        return Result<void>::failure({ErrorCode::InvalidInput, denied});
+    }
+
+    auto overlap = paths_overlap(base, root);
+    if (auto *error = overlap.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    return *overlap.value_if() ? Result<void>::failure({ErrorCode::InvalidInput, denied})
+                               : Result<void>::success();
+}
+
+Result<SecretInvocation> http_secret(const OperatorProfile &profile, const WorkflowOptions &options,
+                                     const ResolvedPlan &plan, size_t index, const SecretBinding &binding)
+{
+    auto invocation = secret_invocation(profile, options.file, plan.workflow(), index, binding);
+    if (const auto *ready = invocation.value_if(); ready && ready->grant.consumer != http_secret_consumer)
+    {
+        return Result<SecretInvocation>::failure({ErrorCode::InvalidInput, secret_denied});
+    }
+
+    return invocation;
+}
+} // namespace
+
+Result<void> WorkflowRun::validate_publications()
 {
     size_t ordinal = 0;
     for (const auto &step : plan.steps())
     {
-        validate_publication(step, ++ordinal);
+        auto validated = validate_publication(step, ++ordinal);
+        if (auto *error = validated.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
     }
+
+    return Result<void>::success();
 }
 
-void WorkflowRun::validate_publication(const ResolvedStep &step, size_t ordinal)
+Result<void> WorkflowRun::validate_publication(const ResolvedStep &step, size_t ordinal)
 {
     if (step.archive_publish)
     {
-        o.providers.validate_ugs_archive(step.archive_publish->destination, out);
+        auto grant = o.providers.validate_ugs_archive(step.archive_publish->destination, out);
+        if (auto *error = grant.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
     }
 
     if (!step.publish)
     {
-        return;
+        return Result<void>::success();
     }
 
     if (!installed)
     {
-        throw std::logic_error("Publication requires an installed engine");
+        return Result<void>::failure({ErrorCode::InvalidState, "Publication requires an installed engine"});
     }
 
     const auto &effect = *step.publish;
@@ -41,102 +92,323 @@ void WorkflowRun::validate_publication(const ResolvedStep &step, size_t ordinal)
     {
         if (effect.credential && !destinations.defer_destination_access)
         {
-            const auto invocation =
-                secret_invocation(operator_profile, o.file, plan.workflow(), ordinal, *effect.credential);
-            if (invocation.grant.consumer != http_secret_consumer)
+            auto invocation = http_secret(operator_profile, o, plan, ordinal, *effect.credential);
+            if (auto *error = invocation.error_if())
             {
-                throw std::invalid_argument(secret_denied);
+                return Result<void>::failure(std::move(*error));
             }
         }
     }
     else
     {
-        validate_directory_publication(effect, ordinal);
+        auto directory = validate_directory_publication(effect, ordinal);
+        if (auto *error = directory.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
     }
 
     publication_products.try_emplace(effect.package_step);
+    return Result<void>::success();
 }
 
-void WorkflowRun::validate_directory_publication(const PublishEffect &effect, size_t ordinal) const
+Result<void> WorkflowRun::validate_directory_publication(const PublishEffect &effect, size_t ordinal) const
 {
-    const auto &store = destinations.directories.at(effect.request.store);
+    const auto store = destinations.directories.find(effect.request.store);
+    if (store == destinations.directories.end())
+    {
+        return Result<void>::failure(
+            {ErrorCode::InvalidState, "Missing planned artifact store: " + effect.request.store});
+    }
+
     const auto &project = installed->project;
     if (!effect.credential)
     {
-        if (!destinations.deferred_directory_roots.contains(effect.request.store))
-        {
-            validate_directory_store(store, project);
-        }
-
-        return;
+        return destinations.deferred_directory_roots.contains(effect.request.store)
+                   ? Result<void>::success()
+                   : validate_directory_store(store->second, project);
     }
 
     if (current_host_target() != HostTarget::Windows)
     {
-        throw std::invalid_argument("Explicit SMB credentials require Windows");
+        return Result<void>::failure({ErrorCode::InvalidInput, "Explicit SMB credentials require Windows"});
     }
 
-    if (!platform::fixed_local_path(resolved_out) || !platform::fixed_local_path(fs::canonical(project)) ||
-        !platform::fixed_local_path(fs::canonical(o.file)))
+    constexpr auto local_required = "Explicit SMB publication requires local project and scratch paths";
+    if (!platform::fixed_local_path(resolved_out))
     {
-        throw std::invalid_argument("Explicit SMB publication requires local project and scratch paths");
+        return Result<void>::failure({ErrorCode::InvalidInput, local_required});
+    }
+
+    auto descriptor = resolve_workflow_path(project, fs::canonical, "canonical");
+    if (auto *error = descriptor.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    if (!platform::fixed_local_path(*descriptor.value_if()))
+    {
+        return Result<void>::failure({ErrorCode::InvalidInput, local_required});
+    }
+
+    auto definition = resolve_workflow_path(o.file, fs::canonical, "canonical");
+    if (auto *error = definition.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    if (!platform::fixed_local_path(*definition.value_if()))
+    {
+        return Result<void>::failure({ErrorCode::InvalidInput, local_required});
     }
 
     if (!destinations.defer_destination_access)
     {
-        secret_invocation(operator_profile, o.file, plan.workflow(), ordinal, *effect.credential);
+        auto invocation =
+            secret_invocation(operator_profile, o.file, plan.workflow(), ordinal, *effect.credential);
+        if (auto *error = invocation.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
     }
+
+    return Result<void>::success();
 }
 
-void WorkflowRun::publish_http(const PublishEffect &effect, [[maybe_unused]] const OperatorProfile &current,
-                               [[maybe_unused]] size_t index, const artifacts::VerifiedProduct &verified,
-                               const artifacts::ZipExport &archive)
+Result<void> WorkflowRun::publish_http(const PublishEffect &effect, const OperatorProfile &current,
+                                       size_t index, const artifacts::VerifiedProduct &verified,
+                                       const artifacts::ZipExport &archive)
 {
-    const auto &http = file.stores.at(effect.request.store).http.value();
-    const auto &grant = destinations.http.at(effect.request.store);
+    const auto store = file.stores.find(effect.request.store);
+    const auto allowed = destinations.http.find(effect.request.store);
+    if (store == file.stores.end() || !store->second.http || allowed == destinations.http.end())
+    {
+        return Result<void>::failure({ErrorCode::InvalidState, "Missing planned HTTP publication settings"});
+    }
+
+    const auto &http = *store->second.http;
+    const auto &grant = allowed->second;
+    auto root = platform::path_from_utf8(grant.receipt_root);
+    if (auto *error = root.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
     artifacts::PublicationBearer bearer;
     if (current_host_target() == HostTarget::Windows)
     {
         if (destinations.defer_destination_access)
         {
-            const auto root = from_utf8(grant.receipt_root);
-            const auto base = o.file.parent_path();
-            if (!platform::fixed_local_path(root) || !fs::is_directory(root) ||
-                dh::legacy::value_or_throw(artifacts::contains_physical_path(base, root)) ||
-                dh::legacy::value_or_throw(artifacts::contains_physical_path(root, base)))
+            auto valid = validate_http_root(*root.value_if(), o.file.parent_path());
+            if (auto *error = valid.error_if())
             {
-                throw std::invalid_argument("HTTP publication requires an existing operator receiptRoot");
+                return Result<void>::failure(std::move(*error));
             }
         }
 
         if (effect.credential)
         {
             bearer = [&](const auto &use) {
-                const auto invocation =
-                    secret_invocation(current, o.file, plan.workflow(), index, *effect.credential);
-                if (invocation.grant.consumer != http_secret_consumer)
+                auto invocation = http_secret(current, o, plan, index, *effect.credential);
+                if (auto *error = invocation.error_if())
                 {
-                    throw std::invalid_argument(secret_denied);
+                    return Result<void>::failure(std::move(*error));
                 }
 
                 PrivateCredentialResponse response;
-                private_credential(invocation, effect.credential->provider, "--http", response, process);
+                auto credential = private_credential(*invocation.value_if(), effect.credential->provider,
+                                                     "--http", response, process);
+                if (auto *error = credential.error_if())
+                {
+                    return Result<void>::failure(std::move(*error));
+                }
+
                 return use(std::wstring_view(response.value.data()));
             };
         }
     }
 
-    auto provider = o.providers.http({http.options, from_utf8(grant.receipt_root),
-                                      http_metadata(http.body, verified.manifest(), unreal_package_naming),
-                                      grant.idempotency},
-                                     archive, std::move(bearer));
-    const auto receipt = dh::legacy::value_or_throw(
-        artifacts::publish_verified(*provider, effect.request, verified, check_stop, check_stop));
-    o.report.path({application::RunPathKind::OperationOutput,
-                   from_utf8(receipt.location.reference).make_preferred(), Operation::Publish});
+    auto metadata = http_metadata(http.body, verified.manifest(), unreal_package_naming);
+    if (auto *error = metadata.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    auto provider = o.providers.http(
+        {http.options, std::move(*root.value_if()), std::move(*metadata.value_if()), grant.idempotency},
+        archive, std::move(bearer));
+    auto receipt = artifacts::publish_verified(*provider, effect.request, verified, check_stop, check_stop);
+    if (auto *error = receipt.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    auto reference = platform::path_from_utf8(receipt.value_if()->location.reference);
+    if (auto *error = reference.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    return o.report.path({application::RunPathKind::OperationOutput, reference.value_if()->make_preferred(),
+                          Operation::Publish});
 }
 
-int WorkflowRun::perform_publish(execution::Step &current_step)
+Result<void> WorkflowRun::validate_smb_destination(const fs::path &destination, const fs::path &project,
+                                                   const fs::path &git, const fs::path &worker_state) const
+{
+    constexpr auto denied = "SMB destination aliases the run output, project or reserved state";
+    auto output = paths_overlap(destination, resolved_out);
+    if (auto *error = output.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    if (*output.value_if())
+    {
+        return Result<void>::failure({ErrorCode::InvalidInput, denied});
+    }
+
+    auto descriptor = artifacts::contains_physical_path(destination, project);
+    if (auto *error = descriptor.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    if (*descriptor.value_if())
+    {
+        return Result<void>::failure({ErrorCode::InvalidInput, denied});
+    }
+
+    for (const auto &path : {git, worker_state})
+    {
+        if (platform::fixed_local_path(path))
+        {
+            auto inside = artifacts::contains_physical_path(path, destination);
+            if (auto *error = inside.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+
+            if (*inside.value_if())
+            {
+                return Result<void>::failure({ErrorCode::InvalidInput, denied});
+            }
+        }
+    }
+
+    return validate_unreal_package_output(project, destination);
+}
+
+Result<artifacts::Receipt> WorkflowRun::publish_directory(const PublishEffect &effect,
+                                                          const StoreResource &store,
+                                                          OperatorProfile &profile, size_t index,
+                                                          const artifacts::VerifiedProduct &verified,
+                                                          const artifacts::ZipExport *archive)
+{
+    const auto publish = [&](const fs::path &destination) {
+        auto provider = o.providers.directory(destination, archive);
+        return artifacts::publish_verified(*provider, effect.request, verified, check_stop, check_stop);
+    };
+    if (!effect.credential)
+    {
+        auto resolved = publication_directory(
+            o.file, effect.request.store, store.path.value, destinations, resolved_publication_paths,
+            [&](const auto &path) { return validate_directory_store(path, installed->project); });
+        if (auto *error = resolved.error_if())
+        {
+            return Result<artifacts::Receipt>::failure(std::move(*error));
+        }
+
+        return publish(*resolved.value_if());
+    }
+
+    return publish_smb(effect, store, profile, index, publish);
+}
+
+Result<artifacts::Receipt> WorkflowRun::publish_smb(
+    const PublishEffect &effect, const StoreResource &store, OperatorProfile &profile, size_t index,
+    const std::function<Result<artifacts::Receipt>(const fs::path &)> &publish)
+{
+    if (current_host_target() != HostTarget::Windows)
+    {
+        return Result<artifacts::Receipt>::failure(
+            {ErrorCode::InvalidInput, "Explicit SMB credentials require Windows"});
+    }
+
+    // Use the allowed share root for physical verification under the isolated logon.
+    auto loaded = profile.get();
+    if (auto *error = loaded.error_if())
+    {
+        return Result<artifacts::Receipt>::failure(std::move(*error));
+    }
+
+    const auto &current = *loaded.value_if();
+    if (!current)
+    {
+        return Result<artifacts::Receipt>::failure({ErrorCode::InvalidInput, secret_denied});
+    }
+
+    const auto allowed = current->allowed_roots.find(effect.request.store);
+    if (allowed == current->allowed_roots.end())
+    {
+        return Result<artifacts::Receipt>::failure({ErrorCode::InvalidInput, secret_denied});
+    }
+
+    auto root = platform::path_from_utf8(allowed->second);
+    if (auto *error = root.error_if())
+    {
+        return Result<artifacts::Receipt>::failure(std::move(*error));
+    }
+
+    auto project = resolve_workflow_path(installed->project, fs::canonical, "canonical");
+    if (auto *error = project.error_if())
+    {
+        return Result<artifacts::Receipt>::failure(std::move(*error));
+    }
+
+    auto definition = resolve_workflow_path(o.file, fs::canonical, "canonical");
+    if (auto *error = definition.error_if())
+    {
+        return Result<artifacts::Receipt>::failure(std::move(*error));
+    }
+
+    const auto checkout = definition.value_if()->parent_path();
+    auto git = resolve_workflow_path(checkout / ".git", fs::weakly_canonical, "weakly_canonical");
+    if (auto *error = git.error_if())
+    {
+        return Result<artifacts::Receipt>::failure(std::move(*error));
+    }
+
+    auto state = resolve_workflow_path(checkout / state_directory, fs::weakly_canonical, "weakly_canonical");
+    if (auto *error = state.error_if())
+    {
+        return Result<artifacts::Receipt>::failure(std::move(*error));
+    }
+
+    auto logon = logon_smb(profile, o.file, plan.workflow(), index, *effect.credential, process);
+    if (auto *error = logon.error_if())
+    {
+        return Result<artifacts::Receipt>::failure(std::move(*error));
+    }
+
+    auto destination =
+        artifacts::resolve_destination(o.file.parent_path(), *root.value_if(), store.path.value);
+    if (auto *error = destination.error_if())
+    {
+        return Result<artifacts::Receipt>::failure(std::move(*error));
+    }
+
+    auto valid = validate_smb_destination(*destination.value_if(), *project.value_if(), *git.value_if(),
+                                          *state.value_if());
+    if (auto *error = valid.error_if())
+    {
+        return Result<artifacts::Receipt>::failure(std::move(*error));
+    }
+
+    return publish(*destination.value_if());
+}
+
+Result<int> WorkflowRun::perform_publish(execution::Step &current_step)
 {
     const auto &step = current_step.resolved();
     const auto index = current_step.index();
@@ -146,75 +418,85 @@ int WorkflowRun::perform_publish(execution::Step &current_step)
     }
 
     OperatorProfile current(std::getenv(profile_environment));
-    if (publication_destinations(o.file, file, current, &plan, true) != destinations)
+    auto authorized = publication_destinations(o.file, file, current, &plan, true);
+    if (auto *error = authorized.error_if())
     {
-        throw std::runtime_error("The operator publication destination changed during the run");
+        return Result<int>::failure(std::move(*error));
     }
 
-    stop_if_cancelled();
+    if (*authorized.value_if() != destinations)
+    {
+        return Result<int>::failure(
+            {ErrorCode::InvalidState, "The operator publication destination changed during the run"});
+    }
+
+    auto active = check_stop();
+    if (auto *error = active.error_if())
+    {
+        return Result<int>::failure(std::move(*error));
+    }
+
     const auto &effect = *step.publish;
-    const auto &verified = publication_products.at(effect.package_step);
-    if (!verified)
+    const auto producer = publication_products.find(effect.package_step);
+    if (producer == publication_products.end() || !producer->second)
     {
-        throw std::logic_error("Publish did not receive a verified package product");
+        return Result<int>::failure(
+            {ErrorCode::InvalidState, "Publish did not receive a verified package product"});
     }
 
-    dh::legacy::value_or_throw(verified->verify_content_report(check_stop));
-    const auto *archive = prepare_publication_archive(
-        effect, *verified, out / (step_directory_prefix + std::to_string(effect.package_step)),
+    const auto &verified = *producer->second;
+    auto content = verified.verify_content_report(check_stop);
+    if (auto *error = content.error_if())
+    {
+        return Result<int>::failure(std::move(*error));
+    }
+
+    auto exported = prepare_publication_archive(
+        effect, verified, out / (step_directory_prefix + std::to_string(effect.package_step)),
         publication_exports, check_stop);
+    if (auto *error = exported.error_if())
+    {
+        return Result<int>::failure(std::move(*error));
+    }
+
+    const auto *archive = *exported.value_if();
     if (destinations.is_http(effect.request.store))
     {
-        publish_http(effect, current, index, *verified, *archive);
-        return 0;
+        if (!archive)
+        {
+            return Result<int>::failure(
+                {ErrorCode::InvalidState, "HTTP publication requires a verified archive"});
+        }
+
+        auto published = publish_http(effect, current, index, verified, *archive);
+        if (auto *error = published.error_if())
+        {
+            return Result<int>::failure(std::move(*error));
+        }
+
+        return Result<int>::success(0);
     }
 
-    const auto publish = [&](const fs::path &destination) {
-        auto provider = o.providers.directory(destination, archive);
-        return dh::legacy::value_or_throw(
-            artifacts::publish_verified(*provider, effect.request, *verified, check_stop, check_stop));
-    };
-    const auto receipt = [&] {
-        if (!effect.credential)
-        {
-            const auto &store = effect.request.store;
-            const auto destination = publication_directory(
-                o.file, store, file.stores.at(store).path.value, destinations, resolved_publication_paths,
-                [&](const auto &path) { validate_directory_store(path, installed->project); });
-            return publish(destination);
-        }
+    const auto store = file.stores.find(effect.request.store);
+    if (store == file.stores.end())
+    {
+        return Result<int>::failure(
+            {ErrorCode::InvalidState, "Missing planned artifact store: " + effect.request.store});
+    }
 
-        if (current_host_target() != HostTarget::Windows)
-        {
-            throw std::invalid_argument("Explicit SMB credentials require Windows");
-        }
+    auto receipt = publish_directory(effect, store->second, current, index, verified, archive);
+    if (auto *error = receipt.error_if())
+    {
+        return Result<int>::failure(std::move(*error));
+    }
 
-        const auto root = from_utf8(current.get()->allowed_roots.at(effect.request.store));
-        const auto &store = file.stores.at(effect.request.store);
-        const auto project = fs::canonical(installed->project);
-        const auto checkout = fs::canonical(o.file).parent_path();
-        const auto git = fs::weakly_canonical(checkout / ".git");
-        const auto worker_state = fs::weakly_canonical(checkout / state_directory);
-        const auto logon = logon_smb(current, o.file, plan.workflow(), index, *effect.credential, process);
-        const auto destination = dh::legacy::value_or_throw(
-            artifacts::resolve_destination(o.file.parent_path(), root, store.path.value));
-        if (dh::legacy::value_or_throw(artifacts::contains_physical_path(destination, resolved_out)) ||
-            dh::legacy::value_or_throw(artifacts::contains_physical_path(resolved_out, destination)) ||
-            dh::legacy::value_or_throw(artifacts::contains_physical_path(destination, project)) ||
-            (platform::fixed_local_path(git) &&
-             dh::legacy::value_or_throw(artifacts::contains_physical_path(git, destination))) ||
-            (platform::fixed_local_path(worker_state) &&
-             dh::legacy::value_or_throw(artifacts::contains_physical_path(worker_state, destination))))
-        {
-            throw std::invalid_argument("SMB destination aliases the run output, project or reserved state");
-        }
+    auto reported = report_directory_publication(step.operation, effect, receipt.value_if()->location,
+                                                 archive, publication_exports, o.report);
+    if (auto *error = reported.error_if())
+    {
+        return Result<int>::failure(std::move(*error));
+    }
 
-        dh::legacy::value_or_throw(dh::validate_unreal_package_output(project, destination));
-        return publish(destination);
-    }();
-    report_directory_publication(step.operation, effect, receipt.location, archive, publication_exports,
-                                 o.report);
-    return 0;
+    return Result<int>::success(0);
 }
-
 } // namespace dh::production

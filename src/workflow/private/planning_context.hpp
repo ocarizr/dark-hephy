@@ -72,16 +72,7 @@ Error fail_reference(const Definition &file, const SymbolKind &expected, std::st
     return {ErrorCode::InvalidInput, at_source(source, message)};
 }
 
-// These dependencies still use exceptions. Translate at the call until CPP-11/12
-// move the originating API to an explicit result.
 Result<void> check_logical_name(std::string_view name);
-Result<EditorBundleSelection> read_selection(const PlanningPolicy &policy, const Definition &file,
-                                             PlanningPolicy::Steps steps, size_t index, HostTarget host);
-Result<ArchiveBinding> bind_selected_archive(const PlanningPolicy &policy, const Definition &file,
-                                             PlanningPolicy::Steps steps, size_t index, HostTarget host,
-                                             const std::string &store);
-Result<void> validate_selected_archive(const PlanningPolicy &policy, const Definition &file,
-                                       PlanningPolicy::Steps steps, size_t index, HostTarget host);
 
 struct CapabilityRequirement
 {

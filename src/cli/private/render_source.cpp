@@ -1,22 +1,28 @@
 #include "render.hpp"
+#include "render_names.hpp"
 #include <algorithm>
 #include <array>
 #include <iomanip>
 #include <models/json.hpp>
-#include <models/path_text.hpp>
 #include <ostream>
 
 namespace dh::cli
 {
 namespace fs = std::filesystem;
 
-static void print_lifecycle_json(std::ostream &out, const EngineLifecycleReport &engine, const auto &files,
-                                 const auto &blockers)
+static Result<void> print_lifecycle_json(std::ostream &out, const EngineLifecycleReport &engine,
+                                         const auto &files, const auto &blockers)
 {
     using dh::json_string;
     const auto distribution = engine.distribution;
     const auto state = engine.state;
-    out << ",\"engine_lifecycle\":{\"root\":" << json_string(generic_path_utf8(engine.root))
+    auto display_1 = display_path(engine.root);
+    if (auto *error = display_1.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    out << ",\"engine_lifecycle\":{\"root\":" << json_string(*display_1.value_if())
         << ",\"distribution\":" << json_string(distribution) << ",\"state\":" << json_string(state);
     if (engine.changelist)
     {
@@ -41,15 +47,27 @@ static void print_lifecycle_json(std::ostream &out, const EngineLifecycleReport 
 
     for (const auto &[name, file] : files)
     {
+        auto display_2 = display_path(*file);
+        if (auto *error = display_2.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
         out << ',' << json_string(name) << ':'
-            << (file->empty() ? "null" : json_string(generic_path_utf8(*file)));
+            << (file->empty() ? "null" : json_string(*display_2.value_if()));
     }
 
     out << ",\"dotnet_hosts\":[";
     std::string_view separator;
     for (const auto &path : engine.dotnet_hosts)
     {
-        out << separator << json_string(generic_path_utf8(path));
+        auto display_3 = display_path(path);
+        if (auto *error = display_3.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        out << separator << json_string(*display_3.value_if());
         separator = ",";
     }
 
@@ -65,14 +83,22 @@ static void print_lifecycle_json(std::ostream &out, const EngineLifecycleReport 
     }
 
     out << "}}";
+
+    return output_status(out);
 }
 
-static void print_lifecycle_text(std::ostream &out, const EngineLifecycleReport &engine, const auto &files,
-                                 const auto &blockers)
+static Result<void> print_lifecycle_text(std::ostream &out, const EngineLifecycleReport &engine,
+                                         const auto &files, const auto &blockers)
 {
     const auto distribution = engine.distribution;
     const auto state = engine.state;
-    out << "Engine " << distribution << ' ' << state << " (" << generic_path_utf8(engine.root) << ')';
+    auto display_1 = display_path(engine.root);
+    if (auto *error = display_1.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    out << "Engine " << distribution << ' ' << state << " (" << *display_1.value_if() << ')';
     if (engine.changelist)
     {
         out << " CL " << *engine.changelist;
@@ -98,13 +124,25 @@ static void print_lifecycle_text(std::ostream &out, const EngineLifecycleReport 
     {
         if (!file->empty())
         {
-            out << name << ' ' << generic_path_utf8(*file) << '\n';
+            auto display_2 = display_path(*file);
+            if (auto *error = display_2.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+
+            out << name << ' ' << *display_2.value_if() << '\n';
         }
     }
 
     for (const auto &path : engine.dotnet_hosts)
     {
-        out << "Bundled .NET " << generic_path_utf8(path) << '\n';
+        auto display_3 = display_path(path);
+        if (auto *error = display_3.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        out << "Bundled .NET " << *display_3.value_if() << '\n';
     }
 
     for (const auto &[name, blocker] : blockers)
@@ -114,9 +152,11 @@ static void print_lifecycle_text(std::ostream &out, const EngineLifecycleReport 
             out << name << " requires attention. " << *blocker << '\n';
         }
     }
+
+    return output_status(out);
 }
 
-void print_engine_lifecycle(std::ostream &out, const EngineLifecycleReport &engine, bool json)
+Result<void> print_engine_lifecycle(std::ostream &out, const EngineLifecycleReport &engine, bool json)
 {
     const std::array files{
         std::pair{"project_files", &engine.project_files},     std::pair{"editor", &engine.editor},
@@ -130,17 +170,33 @@ void print_engine_lifecycle(std::ostream &out, const EngineLifecycleReport &engi
     };
     if (json)
     {
-        print_lifecycle_json(out, engine, files, blockers);
+        auto print_lifecycle_json_result = print_lifecycle_json(out, engine, files, blockers);
+        if (auto *error = print_lifecycle_json_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
     }
     else
     {
-        print_lifecycle_text(out, engine, files, blockers);
+        auto print_lifecycle_text_result = print_lifecycle_text(out, engine, files, blockers);
+        if (auto *error = print_lifecycle_text_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
     }
+
+    return output_status(out);
 }
 
-void print_project_source(std::ostream &out, const SourceSnapshot &snapshot, bool json)
+Result<void> print_project_source(std::ostream &out, const SourceSnapshot &snapshot, bool json)
 {
-    const auto state = application::snapshot_state(snapshot);
+    auto label = application::snapshot_state(snapshot);
+    if (auto *error = label.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    const auto state = *label.value_if();
     if (json)
     {
         out << ",\"project_source\":{\"provider\":\"perforce\",\"state\":" << dh::json_string(state);
@@ -160,7 +216,7 @@ void print_project_source(std::ostream &out, const SourceSnapshot &snapshot, boo
         }
 
         out << '}';
-        return;
+        return output_status(out);
     }
 
     out << "Perforce project source " << state;
@@ -180,14 +236,16 @@ void print_project_source(std::ostream &out, const SourceSnapshot &snapshot, boo
     }
 
     out << '\n';
+
+    return output_status(out);
 }
 
-void print_project_source(std::ostream &out, const GitWorkspace &workspace, bool json)
+Result<void> print_project_source(std::ostream &out, const GitWorkspace &workspace, bool json)
 {
     const auto label = cleanliness_name(workspace.cleanliness);
     if (const auto *error = label.error_if())
     {
-        throw std::invalid_argument(error->message);
+        return Result<void>::failure({ErrorCode::InvalidInput, error->message});
     }
 
     const auto state = *label.value_if();
@@ -200,7 +258,7 @@ void print_project_source(std::ostream &out, const GitWorkspace &workspace, bool
         }
 
         out << '}';
-        return;
+        return output_status(out);
     }
 
     out << "Git project source " << state;
@@ -210,5 +268,7 @@ void print_project_source(std::ostream &out, const GitWorkspace &workspace, bool
     }
 
     out << '\n';
+
+    return output_status(out);
 }
 } // namespace dh::cli

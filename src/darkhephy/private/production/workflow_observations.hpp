@@ -24,7 +24,7 @@ struct ObservedEngine
     }
 };
 
-application::WorkflowPlanning observe_unreal_workflow(const WorkflowOptions &, const Definition &,
-                                                      application::WorkflowUse, ObservedEngine &,
-                                                      OperatorProfile &);
+Result<application::WorkflowPlanning> observe_unreal_workflow(const WorkflowOptions &, const Definition &,
+                                                              application::WorkflowUse, ObservedEngine &,
+                                                              OperatorProfile &);
 } // namespace dh::production

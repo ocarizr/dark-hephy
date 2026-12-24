@@ -5,7 +5,7 @@
 #include <chrono>
 #include <fstream>
 #include <platform_contracts/paths.hpp>
-#include <result/throwing_boundary.hpp>
+#include <test_support/result_test/assertions.hpp>
 #include <unreal/adapter.hpp>
 #include <unreal/editor_bundle.hpp>
 
@@ -67,10 +67,10 @@ TEST_CLASS(UnrealOperationTests)
         using source_control::Cleanliness;
         using source_control::State;
         const auto verify = [](const ResolvedPackageOptions &options) {
-            dh::legacy::value_or_throw(verify_package_source("Game.uproject", options, inspect_package));
+            return verify_package_source("Game.uproject", options, inspect_package);
         };
         source_reads = 0;
-        verify({});
+        dh::testing::expect_value(verify({}));
         Assert::AreEqual(0, source_reads);
 
         observed_package_source = {.git_revision = "git-fixture",
@@ -78,12 +78,11 @@ TEST_CLASS(UnrealOperationTests)
         const auto git = package_source_naming(observed_package_source, true);
         Assert::IsTrue(git.source_revision == "git-fixture" && !git.project_snapshot &&
                        !git.source_changelist);
-        verify({.source_revision = git.source_revision});
+        dh::testing::expect_value(verify({.source_revision = git.source_revision}));
         Assert::AreEqual(1, source_reads);
         Assert::IsFalse(package_source_naming(observed_package_source, false).source_revision.has_value());
         observed_package_source.git_revision = "new-revision";
-        Assert::ExpectException<std::runtime_error>(
-            [&] { verify({.source_revision = git.source_revision}); });
+        dh::testing::expect_operation_failure(verify({.source_revision = git.source_revision}));
 
         const SourceSnapshot verified{State::Verified, 81, 56, "observed"};
         observed_package_source = {.perforce = verified};
@@ -92,17 +91,17 @@ TEST_CLASS(UnrealOperationTests)
                        p4.project_snapshot == verified && p4.source_diagnostic == "observed");
         const ResolvedPackageOptions strict{
             .strict = true, .source_revision = p4.source_revision, .project_snapshot = p4.project_snapshot};
-        verify(strict);
-        Assert::ExpectException<std::runtime_error>([&] { verify({.source_revision = p4.source_revision}); });
+        dh::testing::expect_value(verify(strict));
+        dh::testing::expect_operation_failure(verify({.source_revision = p4.source_revision}));
         observed_package_source = {.git_revision = p4.source_revision};
-        Assert::ExpectException<std::runtime_error>([&] { verify(strict); });
+        dh::testing::expect_operation_failure(verify(strict));
         for (const auto &different : {SourceSnapshot{State::Modified, 81, 56, "observed"},
                                       SourceSnapshot{State::Verified, 82, 56, "observed"},
                                       SourceSnapshot{State::Verified, 81, 57, "observed"},
                                       SourceSnapshot{State::Verified, 81, 56, "new diagnostic"}})
         {
             observed_package_source = {.perforce = different};
-            Assert::ExpectException<std::runtime_error>([&] { verify(strict); });
+            dh::testing::expect_operation_failure(verify(strict));
         }
 
         observed_package_source = {.perforce = SourceSnapshot{State::Unavailable, {}, {}, "fixture offline"}};
@@ -110,9 +109,9 @@ TEST_CLASS(UnrealOperationTests)
         Assert::IsTrue(!unavailable.source_revision && !unavailable.source_changelist &&
                        unavailable.project_snapshot == observed_package_source.perforce &&
                        unavailable.source_diagnostic == "fixture offline");
-        verify({.project_snapshot = unavailable.project_snapshot});
-        Assert::ExpectException<std::runtime_error>(
-            [&] { verify({.strict = true, .project_snapshot = unavailable.project_snapshot}); });
+        dh::testing::expect_value(verify({.project_snapshot = unavailable.project_snapshot}));
+        dh::testing::expect_operation_failure(
+            verify({.strict = true, .project_snapshot = unavailable.project_snapshot}));
     }
 
     TEST_METHOD(RejectsTruncatedUtf16BuildManifestAsEvidenceFailure)
@@ -250,7 +249,7 @@ TEST_CLASS(UnrealOperationTests)
                                    "GameEditor",
                                    41};
         const ResolvedEditorBundle bundle{
-            "Editor", 1, "Game", editor_source_stamp(dh::legacy::value_or_throw(inspect(project, source)))};
+            "Editor", 1, "Game", editor_source_stamp(dh::testing::expect_value(inspect(project, source)))};
         const auto result = unreal_detail::build_ugs_editor(
             source, project, editor, bundle, output, {}, [] { return dh::Result<void>::success(); }, inspect);
         Assert::IsTrue(result.error_if() && result.error_if()->code == ErrorCode::Unavailable);
@@ -325,7 +324,7 @@ TEST_CLASS(UnrealOperationTests)
         const auto check = [&](BuildRole role, BuildConfiguration configuration, dh::HostTarget host,
                                const char *target, const char *platform, const char *config) {
             const dh::ResolvedBuild build{
-                dh::legacy::value_or_throw(resolve(BuildOperation::Build, {role, configuration}, host)),
+                dh::testing::expect_value(resolve(BuildOperation::Build, {role, configuration}, host)),
                 std::string(target)};
             const auto args = dh::unreal_detail::build_arguments(tools, build, host, "Game Dir/Game.uproject",
                                                                  "Output Dir/manifest.xml");
@@ -333,7 +332,7 @@ TEST_CLASS(UnrealOperationTests)
             Assert::IsTrue(
                 *args.value_if() ==
                 std::vector<std::string>{
-                    dh::legacy::value_or_throw(dh::platform::path_to_utf8(
+                    dh::testing::expect_value(dh::platform::path_to_utf8(
                         tools.root / "Engine/Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.dll")),
                     target, platform, config, "-Project=Game Dir/Game.uproject", "-NoUBTMakefiles",
                     "-WaitMutex", "-Manifest=Output Dir/manifest.xml"});
@@ -355,9 +354,9 @@ TEST_CLASS(UnrealOperationTests)
         auto probe = adapter.probe({{}, host});
         BoundOperation bound{dh::Operation::Package};
         const LowerRequest request{probe, bound, host, project, output};
-        const auto ordinary = dh::legacy::value_or_throw(adapter.lower(request));
+        const auto ordinary = dh::testing::expect_value(adapter.lower(request));
         Assert::IsTrue(ordinary.status == Status::Ready);
-        Assert::IsTrue(ordinary.work == dh::legacy::value_or_throw(adapter.lower(request)).work);
+        Assert::IsTrue(ordinary.work == dh::testing::expect_value(adapter.lower(request)).work);
         const auto &invocation = std::get<Invocation>(ordinary.work.front());
         Assert::IsTrue(invocation.executable == "dotnet");
         const std::vector<std::string> arguments{"AutomationTool.dll",
@@ -378,11 +377,11 @@ TEST_CLASS(UnrealOperationTests)
         Assert::IsTrue(ordinary.writable.front() == output);
 
         bound.package.strict = true;
-        Assert::IsTrue(dh::legacy::value_or_throw(adapter.lower(request)).status == Status::Unsupported);
+        Assert::IsTrue(dh::testing::expect_value(adapter.lower(request)).status == Status::Unsupported);
         static constexpr dh::Capability selected[]{
             dh::Capability::Packaging, dh::Capability::PackageSceneSelection, dh::Capability::StrictPackage};
         probe.adapter.capabilities = selected;
-        const auto strict = dh::legacy::value_or_throw(adapter.lower(request));
+        const auto strict = dh::testing::expect_value(adapter.lower(request));
         Assert::IsTrue(strict.status == Status::Ready);
         Assert::IsTrue(std::get<Action>(strict.work.front()) == Action::PackageSelected);
         Assert::IsTrue(strict.expected == EvidenceKind::StrictPackage);
@@ -401,7 +400,7 @@ TEST_CLASS(UnrealOperationTests)
         const auto probe = adapter.probe({{}, host});
         BoundOperation bound{dh::Operation::Test};
         const LowerRequest request{probe, bound, host, project, output};
-        const auto smoke = dh::legacy::value_or_throw(adapter.lower(request));
+        const auto smoke = dh::testing::expect_value(adapter.lower(request));
         const auto &smoke_command = std::get<Invocation>(smoke.work.front());
         const std::vector<std::string> smoke_arguments{"Harbor Game.uproject",
                                                        "-ExecCmds=Automation RunFilter Smoke; Quit",
@@ -416,7 +415,7 @@ TEST_CLASS(UnrealOperationTests)
         Assert::IsTrue(smoke.expected == EvidenceKind::Smoke);
 
         bound.operation = dh::Operation::Validate;
-        const auto validation = dh::legacy::value_or_throw(adapter.lower(request));
+        const auto validation = dh::testing::expect_value(adapter.lower(request));
         const auto &validation_command = std::get<Invocation>(validation.work.front());
         const std::vector<std::string> validation_arguments{
             "Harbor Game.uproject", "-run=DataValidation", "-unattended", "-nop4", "-NullRHI", "-stdout"};

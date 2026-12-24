@@ -1,6 +1,7 @@
 #pragma once
 #include <execution/step_execution.hpp>
 #include <language/definition_binding.hpp>
+#include <result/result.hpp>
 #include <source_evidence/query.hpp>
 #include <source_evidence/snapshot.hpp>
 #include <variant>
@@ -25,14 +26,14 @@ struct InitRequest
 
 struct InitFiles
 {
-    std::function<bool(const fs::path &)> exists;
-    std::function<fs::path(const fs::path &)> discover_project;
-    std::function<bool(const fs::path &)> is_project;
-    std::function<fs::path(const fs::path &, const fs::path &)> relative;
-    std::function<OutputWrite(const fs::path &, std::string_view)> create;
+    std::function<Result<bool>(const fs::path &)> exists;
+    std::function<Result<fs::path>(const fs::path &)> discover_project;
+    std::function<Result<bool>(const fs::path &)> is_project;
+    std::function<Result<fs::path>(const fs::path &, const fs::path &)> relative;
+    std::function<Result<OutputWrite>(const fs::path &, std::string_view)> create;
 };
 
-fs::path init(const InitRequest &request, const InitFiles &files);
+Result<fs::path> init(const InitRequest &request, const InitFiles &files);
 
 struct UgsConfigRequest
 {
@@ -45,13 +46,13 @@ struct UgsConfigRequest
 
 struct UgsConfigPorts
 {
-    std::function<std::string(const fs::path &)> read;
-    std::function<std::string(std::string_view, const UgsConfigRequest &)> configure;
-    std::function<bool(const fs::path &)> is_regular_file;
-    std::function<OutputWrite(const fs::path &, std::string_view)> create;
+    std::function<Result<std::string>(const fs::path &)> read;
+    std::function<Result<std::string>(std::string_view, const UgsConfigRequest &)> configure;
+    std::function<Result<bool>(const fs::path &)> is_regular_file;
+    std::function<Result<OutputWrite>(const fs::path &, std::string_view)> create;
 };
 
-std::optional<std::string> ugs_config(const UgsConfigRequest &request, const UgsConfigPorts &ports);
+Result<std::optional<std::string>> ugs_config(const UgsConfigRequest &request, const UgsConfigPorts &ports);
 
 struct DefinitionRequest
 {
@@ -61,9 +62,9 @@ struct DefinitionRequest
 
 struct DefinitionPorts
 {
-    std::function<std::string(const fs::path &)> read;
-    std::function<std::optional<std::string>(std::string_view)> environment;
-    std::function<void(const Definition &, const fs::path &)> validate_engine_inputs;
+    std::function<Result<std::string>(const fs::path &)> read;
+    std::function<Result<std::optional<std::string>>(std::string_view)> environment;
+    std::function<Result<void>(const Definition &, const fs::path &)> validate_engine_inputs;
 };
 
 struct WorkflowRequest
@@ -129,9 +130,10 @@ struct WorkflowPorts
     HostTarget host;
     PlanningPolicy policy;
     std::span<const EngineAdapter> adapters;
-    std::function<void(const Definition &, const ResolvedPlan *, PublicationUse)> authorize_publication;
-    std::function<WorkflowPlanning(const Definition &, WorkflowUse)> observe_workflow;
-    std::function<ProjectReport(const Definition &)> inspect_project;
+    std::function<Result<void>(const Definition &, const ResolvedPlan *, PublicationUse)>
+        authorize_publication;
+    std::function<Result<WorkflowPlanning>(const Definition &, WorkflowUse)> observe_workflow;
+    std::function<Result<ProjectReport>(const Definition &)> inspect_project;
 };
 
 enum class ExecutionMode
@@ -143,8 +145,8 @@ enum class ExecutionMode
 
 struct ExecutionPort
 {
-    std::function<Outcome()> require_worker;
-    std::function<Outcome(const Definition &, const ResolvedPlan &, ExecutionMode)> execute;
+    std::function<Result<Outcome>()> require_worker;
+    std::function<Result<Outcome>(const Definition &, const ResolvedPlan &, ExecutionMode)> execute;
 };
 
 struct WorkflowReport
@@ -158,11 +160,11 @@ struct WorkflowReport
 using DoctorReport = std::variant<ProjectReport, WorkflowReport>;
 
 bool environment_unready(const EnvironmentPlan &environment);
-CheckReport check(const DefinitionRequest &request, const WorkflowPorts &ports);
+Result<CheckReport> check(const DefinitionRequest &request, const WorkflowPorts &ports);
 std::vector<environment::Recipe> workflow_environment_recipes(const Definition &file);
-DoctorReport doctor(const WorkflowRequest &request, const WorkflowPorts &ports);
-WorkflowReport plan(const WorkflowRequest &request, const WorkflowPorts &ports);
-Outcome run(const WorkflowRequest &request, bool managed_setup_only, const WorkflowPorts &ports,
-            const ExecutionPort &execution);
+Result<DoctorReport> doctor(const WorkflowRequest &request, const WorkflowPorts &ports);
+Result<WorkflowReport> plan(const WorkflowRequest &request, const WorkflowPorts &ports);
+Result<Outcome> run(const WorkflowRequest &request, bool managed_setup_only, const WorkflowPorts &ports,
+                    const ExecutionPort &execution);
 execution::Result execute_workflow(const ResolvedPlan &plan, const execution::Effects &effects);
 } // namespace dh::application

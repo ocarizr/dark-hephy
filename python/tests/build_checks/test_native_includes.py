@@ -33,7 +33,7 @@ def test_all_public_paths_and_keys_match_the_audit():
     )
     assert added == {
         "src/result/public/result.hpp": "result/result.hpp",
-        "src/result/public/throwing_boundary.hpp": "result/throwing_boundary.hpp",
+        "src/application/public/publication_metadata.hpp": "application/publication_metadata.hpp",
     }
     migrated = {path: key for _, _, _, _, path, key in rows}
     assert migrated.keys().isdisjoint(added)

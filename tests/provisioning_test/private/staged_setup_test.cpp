@@ -2,7 +2,7 @@
 #include <array>
 #include <future>
 #include <platform_contracts/process.hpp>
-#include <result/throwing_boundary.hpp>
+#include <test_support/result_test/assertions.hpp>
 #include <thread>
 
 namespace tests
@@ -53,7 +53,7 @@ prep::Grants pinned_archive(const fs::path &path)
 {
     return {{sdk,
              {version,
-              prep::ManagedArchive{path, dh::legacy::value_or_throw(dh::artifacts::measure(path)).sha256}}}};
+              prep::ManagedArchive{path, dh::testing::expect_value(dh::artifacts::measure(path)).sha256}}}};
 }
 
 } // namespace
@@ -283,7 +283,7 @@ TEST_CLASS(StagedProvisioningTests)
         const auto start = go.get_future().share();
         const auto activate = [&] {
             start.wait();
-            return dh::legacy::value_or_throw(prep::prepare(action, worker.target, grants));
+            return dh::testing::expect_value(prep::prepare(action, worker.target, grants));
         };
         auto one = std::async(std::launch::async, activate);
         auto two = std::async(std::launch::async, activate);
@@ -313,7 +313,7 @@ TEST_CLASS(StagedProvisioningTests)
     {
         const Worker worker;
         const env::RequirementId tool{env::RequirementKind::tool, "fixture"};
-        const auto source = dh::legacy::value_or_throw(dh::dependency_installation(worker.source, tool));
+        const auto source = dh::testing::expect_value(dh::dependency_installation(worker.source, tool));
         write(source / "version.txt", "3.2\n");
         fs::create_directory(source / "bin");
         Assert::IsTrue(

@@ -1,5 +1,5 @@
 #pragma once
-#include <result/throwing_boundary.hpp>
+#include <test_support/result_test/assertions.hpp>
 
 #include "worker_support.hpp"
 
@@ -17,13 +17,13 @@ struct ManagedFixture
     ManagedFixture(const fs::path &file, const fs::path &output, std::string mode) : destination(output)
     {
         constexpr auto recipe = "controlled-fixture";
-        policy.recipes.emplace(recipe,
-                               prep::MachineInstallRecipe{
-                                   managed_scope,
-                                   version,
-                                   {file, dh::legacy::value_or_throw(dh::artifacts::measure(file)).sha256},
-                                   {"--managed-fixture", dh::path_utf8(destination), std::move(mode),
-                                    "spaces \"quote\" & %literal% \\"}});
+        policy.recipes.emplace(
+            recipe,
+            prep::MachineInstallRecipe{managed_scope,
+                                       version,
+                                       {file, dh::testing::expect_value(dh::artifacts::measure(file)).sha256},
+                                       {"--managed-fixture", dh::path_utf8(destination), std::move(mode),
+                                        "spaces \"quote\" & %literal% \\"}});
         policy.grants.emplace(recipe, managed_scope);
         auto preview = prep::preview_machine_install(managed_scope.component,
                                                      env::VersionConstraint::exact(version), policy);
@@ -33,7 +33,7 @@ struct ManagedFixture
 
     env::Inspection probe() const
     {
-        return env::inspect(action.required, dh::legacy::value_or_throw(
+        return env::inspect(action.required, dh::testing::expect_value(
                                                  dh::observe_custom_installation(destination, sdk.kind)));
     }
 
@@ -42,10 +42,10 @@ struct ManagedFixture
         // Exercise the production approval, process and verification code with the standard test worker's
         // token.
         return prep::detail::execute_machine_install(
-            action, [&](auto) { return probe(); },
+            action, [&](auto) { return dh::Result<env::Inspection>::success(probe()); },
             [&] {
-                auto verified =
-                    prep::detail::verify_machine_install_inputs(action, [&] { return policy; }, stop);
+                auto verified = prep::detail::verify_machine_install_inputs(
+                    action, [&] { return dh::Result<prep::MachineInstallPolicy>::success(policy); }, stop);
                 if (const auto *error = verified.error_if())
                 {
                     return prep::MachineInstallResult{error->code == dh::ErrorCode::Cancelled

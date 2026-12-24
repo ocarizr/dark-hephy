@@ -116,7 +116,7 @@
     <NativeIncludeEdge Include="result" Owner="artifacts_test" Public="true" />
     <NativeIncludeEdge Include="result" Owner="directory_test" />
     <NativeIncludeEdge Include="result" Owner="http_test" />
-    <NativeIncludeEdge Include="result" Owner="execution" />
+    <NativeIncludeEdge Include="result" Owner="execution" Public="true" />
     <NativeIncludeEdge Include="result" Owner="execution_test" />
     <NativeIncludeEdge Include="result" Owner="synthetic_engine_test" />
     <NativeIncludeEdge Include="result" Owner="ugs" Public="true" />
@@ -166,6 +166,6 @@
     <NativePrivateAccess Include="src/provisioning/private" Owner="provisioning_worker_fixture" />
     <NativePrivateAccess Include="src/unreal/private" Owner="unreal_test" />
     <NativeTestInclude Include="test_support/artifacts_test/archive_fixture.hpp" Header="../tests/artifacts_test/support/archive_fixture.hpp" Consumers="artifacts_test,directory_test,http_test" Host="windows-x64" />
-    <NativeTestInclude Include="test_support/result_test/assertions.hpp" Header="../tests/result_test/support/assertions.hpp" Consumers="result_test,build_test,language_test,syntax_test,workflow_test" Host="windows-x64" />
+    <NativeTestInclude Include="test_support/result_test/assertions.hpp" Header="../tests/result_test/support/assertions.hpp" Consumers="result_test,application_test,artifacts_test,build_test,cli_test,directory_test,execution_test,http_test,language_test,provisioning_test,syntax_test,synthetic_engine_test,ugs_test,unreal_test,workflow_test" Host="windows-x64" />
   </ItemGroup>
 </Project>

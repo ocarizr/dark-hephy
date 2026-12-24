@@ -1,7 +1,7 @@
 #include "production/workflow_run.hpp"
 #include <algorithm>
 #include <platform_contracts/effects.hpp>
-#include <result/throwing_boundary.hpp>
+#include <platform_contracts/paths.hpp>
 #include <unreal/editor_bundle.hpp>
 
 namespace dh::production
@@ -18,78 +18,192 @@ void wire_ugs_engine(ugs::EditorPorts &editor, ugs::ApplicationPorts &update)
     };
 }
 
-int WorkflowRun::publish_editor_archive(const ArchiveBinding &effect, size_t index)
+Result<int> WorkflowRun::publish_editor_archive(const ArchiveBinding &effect, size_t index)
 {
-    const auto &[archive, version] = editor_archives.at(effect.producer_step);
-    record_perforce_publication(o.providers, effect, archive, version,
-                                out / (step_directory_prefix + std::to_string(index)), o.report);
-    return 0;
+    const auto producer = editor_archives.find(effect.producer_step);
+    if (producer == editor_archives.end())
+    {
+        return Result<int>::failure(
+            {ErrorCode::InvalidState, "Publish did not receive a verified UGS archive"});
+    }
+
+    const auto &[archive, version] = producer->second;
+    auto published =
+        record_perforce_publication(o.providers, effect, archive, version,
+                                    out / (step_directory_prefix + std::to_string(index)), o.report);
+    if (auto *error = published.error_if())
+    {
+        return Result<int>::failure(std::move(*error));
+    }
+
+    return Result<int>::success(0);
 }
 
-int WorkflowRun::perform_editor(execution::Step &current)
+Result<int> WorkflowRun::perform_editor(execution::Step &current)
 {
     const auto &step = current.resolved();
     const auto index = current.index();
     const auto product = out / (step_directory_prefix + std::to_string(index));
-    const auto &bundle = step.editor_bundle;
+    const auto &bundle = *step.editor_bundle;
     if (resume_receipt)
     {
-        const auto &build = plan.steps()[bundle->build_step - 1].build;
-        auto reused = dh::legacy::value_or_throw(ugs::resume_editor(
-            require_engine_root(o), unreal_project(o, plan.engine()), *build, *bundle, product,
-            from_utf8(*resume_receipt), *resume_pin, check_stop, o.providers.editor_distribution));
-        o.report.path({application::RunPathKind::OperationOutput, reused.zip.path, step.operation});
-        editor_archives.emplace(index, std::move(reused));
-        return 0;
+        const auto &build = plan.steps()[bundle.build_step - 1].build;
+        auto root = require_engine_root(o);
+        if (auto *error = root.error_if())
+        {
+            return Result<int>::failure(std::move(*error));
+        }
+
+        auto project = unreal_project(o, plan.engine());
+        if (auto *error = project.error_if())
+        {
+            return Result<int>::failure(std::move(*error));
+        }
+
+        auto receipt = platform::path_from_utf8(*resume_receipt);
+        if (auto *error = receipt.error_if())
+        {
+            return Result<int>::failure(std::move(*error));
+        }
+
+        auto reused =
+            ugs::resume_editor(*root.value_if(), *project.value_if(), *build, bundle, product,
+                               *receipt.value_if(), *resume_pin, check_stop, o.providers.editor_distribution);
+        if (auto *error = reused.error_if())
+        {
+            return Result<int>::failure(std::move(*error));
+        }
+
+        auto reported = o.report.path(
+            {application::RunPathKind::OperationOutput, reused.value_if()->zip.path, step.operation});
+        if (auto *error = reported.error_if())
+        {
+            return Result<int>::failure(std::move(*error));
+        }
+
+        editor_archives.emplace(index, std::move(*reused.value_if()));
+        return Result<int>::success(0);
     }
 
-    const auto &verified = editor_builds.at(bundle->build_step);
+    const auto verified = editor_builds.find(bundle.build_step);
+    if (verified == editor_builds.end())
+    {
+        return Result<int>::failure(
+            {ErrorCode::InvalidState, "Editor bundle did not receive a verified build"});
+    }
+
     const bool prepare_publication = std::ranges::any_of(plan.steps(), [&](const auto &consumer) {
         return consumer.archive_publish && consumer.archive_publish->producer_step == index;
     });
-    auto [archive, version] = dh::legacy::value_or_throw(ugs::export_editor(
-        require_engine_root(o), unreal_project(o, plan.engine()), *bundle, product, verified,
-        prepare_publication, check_stop, o.providers.editor_distribution.inspect));
+    auto root = require_engine_root(o);
+    if (auto *error = root.error_if())
+    {
+        return Result<int>::failure(std::move(*error));
+    }
+
+    auto project = unreal_project(o, plan.engine());
+    if (auto *error = project.error_if())
+    {
+        return Result<int>::failure(std::move(*error));
+    }
+
+    auto exported =
+        ugs::export_editor(*root.value_if(), *project.value_if(), bundle, product, verified->second,
+                           prepare_publication, check_stop, o.providers.editor_distribution.inspect);
+    if (auto *error = exported.error_if())
+    {
+        return Result<int>::failure(std::move(*error));
+    }
+
+    auto &[archive, version] = *exported.value_if();
     if (version)
     {
         editor_archives.emplace(index, ugs::Archive{archive, std::move(*version)});
     }
 
-    o.report.path({application::RunPathKind::OperationOutput, archive.path, step.operation});
-    return 0;
+    auto reported = o.report.path({application::RunPathKind::OperationOutput, archive.path, step.operation});
+    if (auto *error = reported.error_if())
+    {
+        return Result<int>::failure(std::move(*error));
+    }
+
+    return Result<int>::success(0);
 }
 
-std::optional<int> WorkflowRun::perform_editor_build(execution::Step &current)
+Result<std::optional<int>> WorkflowRun::perform_editor_build(execution::Step &current)
 {
     const auto &step = current.resolved();
     const auto index = current.index();
     const auto product = out / (step_directory_prefix + std::to_string(index));
-    if (const auto *bundle = ugs_build(plan.steps(), index))
+    const auto *bundle = ugs_build(plan.steps(), index);
+    if (!bundle)
     {
-        if (resume_receipt)
+        return Result<std::optional<int>>::success();
+    }
+
+    if (resume_receipt)
+    {
+        auto reported = o.report.verify_retained_bundle(step.operation);
+        if (auto *error = reported.error_if())
         {
-            o.report.verify_retained_bundle(step.operation);
-            return 0;
+            return Result<std::optional<int>>::failure(std::move(*error));
         }
 
-        o.report.path({application::RunPathKind::OperationOutput, product, step.operation});
-        editor_builds.emplace(
-            index, dh::legacy::value_or_throw(o.providers.editor_distribution.build(
-                       require_engine_root(o), unreal_project(o, plan.engine()), *step.build, *bundle,
-                       product, process, check_stop, o.providers.editor_distribution.inspect)));
-        return 0;
+        return Result<std::optional<int>>::success(0);
     }
 
-    return std::nullopt;
+    auto reported = o.report.path({application::RunPathKind::OperationOutput, product, step.operation});
+    if (auto *error = reported.error_if())
+    {
+        return Result<std::optional<int>>::failure(std::move(*error));
+    }
+
+    auto root = require_engine_root(o);
+    if (auto *error = root.error_if())
+    {
+        return Result<std::optional<int>>::failure(std::move(*error));
+    }
+
+    auto project = unreal_project(o, plan.engine());
+    if (auto *error = project.error_if())
+    {
+        return Result<std::optional<int>>::failure(std::move(*error));
+    }
+
+    auto built = o.providers.editor_distribution.build(*root.value_if(), *project.value_if(), *step.build,
+                                                       *bundle, product, process, check_stop,
+                                                       o.providers.editor_distribution.inspect);
+    if (auto *error = built.error_if())
+    {
+        return Result<std::optional<int>>::failure(std::move(*error));
+    }
+
+    editor_builds.emplace(index, std::move(*built.value_if()));
+    return Result<std::optional<int>>::success(0);
 }
 
-void WorkflowRun::prepare_editor_resume()
+Result<void> WorkflowRun::prepare_editor_resume()
 {
-    resume_receipt = public_environment(ugs_resume_receipt);
-    resume_pin = public_environment(ugs_resume_sha256);
+    auto receipt = public_environment(ugs_resume_receipt);
+    if (auto *error = receipt.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    auto pin = public_environment(ugs_resume_sha256);
+    if (auto *error = pin.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    resume_receipt = std::move(*receipt.value_if());
+    resume_pin = std::move(*pin.value_if());
     if (resume_receipt.has_value() != resume_pin.has_value())
     {
-        throw std::invalid_argument("Set both the UGS resume receipt and its independent SHA-256 pin");
+        return Result<void>::failure(
+            {ErrorCode::InvalidInput, "Set both the UGS resume receipt and its independent SHA-256 pin"});
     }
+
+    return Result<void>::success();
 }
 } // namespace dh::production

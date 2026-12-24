@@ -3,7 +3,6 @@
 #include <platform_contracts/process.hpp>
 #include <provisioning/dependency_specs.hpp>
 #include <span>
-#include <stdexcept>
 
 namespace dh::provisioning
 {
@@ -28,9 +27,9 @@ using Cancellation = std::function<bool()>;
 Result<bool> has_machine_install_authority();
 Result<std::string> read_machine_install_profile(const std::filesystem::path &path);
 
-using MachinePolicyReader = std::function<MachineInstallPolicy()>;
+using MachinePolicyReader = std::function<Result<MachineInstallPolicy>()>;
 // An exact verification may prefer the approved version over other compatible installs.
-using MachineProbe = std::function<environment::Inspection(std::optional<environment::Version>)>;
+using MachineProbe = std::function<Result<environment::Inspection>(std::optional<environment::Version>)>;
 
 enum class MachineInstallOutcome
 {
@@ -63,7 +62,7 @@ struct MachineInstallResult
 using MachineInstall = std::function<MachineInstallResult(
     const MachineInstallAction &, const MachinePolicyReader &, const MachineProbe &, bool)>;
 // Return true from the work callback only after fresh verification of the entire machine handoff.
-using MachineInstallWork = std::function<bool(const MachineInstall &)>;
+using MachineInstallWork = std::function<Result<bool>(const MachineInstall &)>;
 std::optional<MachineInstallResult> run_machine_install_phase(std::span<const MachineComponent> components,
                                                               const MachineInstallWork &work,
                                                               const Cancellation &stop = {});
@@ -98,10 +97,11 @@ Result<void> activate_dependencies(std::span<const PlannedDependency> planned,
 
 struct MachineHandoff
 {
-    std::function<std::vector<DependencyInspection>()> inspect;
-    std::function<environment::Inspection(MachineComponent, std::optional<environment::Version>)> probe;
+    std::function<Result<std::vector<DependencyInspection>>()> inspect;
+    std::function<Result<environment::Inspection>(MachineComponent, std::optional<environment::Version>)>
+        probe;
     MachinePolicyReader policy;
-    std::function<void(const MachineInstallAction &, const MachineInstallResult &)> report;
+    std::function<Result<void>(const MachineInstallAction &, const MachineInstallResult &)> report;
 };
 
 Result<void> verify_machine_requirements(std::span<const DependencyInspection> requirements);

@@ -1,30 +1,39 @@
 #pragma once
 
+#include <filesystem>
 #include <models/operation.hpp>
-#include <stdexcept>
-#include <utility>
+#include <ostream>
 
 namespace dh::cli
 {
-// CPP-12 will propagate failures from rendering through the typed CLI outcome.
-template <typename T> T rendered_name(Result<T> spelling)
+inline Result<void> output_status(const std::ostream &out)
 {
-    if (auto *value = spelling.value_if())
-    {
-        return std::move(*value);
-    }
+    return out ? Result<void>::success()
+               : Result<void>::failure({ErrorCode::IoFailure, "Cannot write command output"});
+}
 
-    const auto &error = *spelling.error_if();
-    if (error.code == ErrorCode::InvalidInput)
+inline Result<std::string> display_path(const std::filesystem::path &path, bool generic = true)
+{
+    try
     {
-        throw std::invalid_argument(error.message);
+        const auto bytes = generic ? path.generic_u8string() : path.u8string();
+        return Result<std::string>::success(bytes.begin(), bytes.end());
     }
-
-    if (error.code == ErrorCode::InvalidState)
+    catch (const std::filesystem::filesystem_error &error)
     {
-        throw std::logic_error(error.message);
+        return Result<std::string>::failure({ErrorCode::IoFailure, error.what()});
     }
+}
 
-    throw std::runtime_error(error.message);
+inline Result<std::string> native_display_path(const std::filesystem::path &path)
+{
+    try
+    {
+        return Result<std::string>::success(path.string());
+    }
+    catch (const std::filesystem::filesystem_error &error)
+    {
+        return Result<std::string>::failure({ErrorCode::IoFailure, error.what()});
+    }
 }
 } // namespace dh::cli

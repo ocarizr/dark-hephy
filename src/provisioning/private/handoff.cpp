@@ -96,7 +96,13 @@ Result<bool> prepare_machine_requirements(std::span<const PlannedDependency> pla
         return Result<bool>::failure({ErrorCode::InvalidState, "Missing managed preparation inspector"});
     }
 
-    auto planned_install = verify_install_plan(handoff.inspect(), actions);
+    auto observed = handoff.inspect();
+    if (auto *error = observed.error_if())
+    {
+        return Result<bool>::failure(std::move(*error));
+    }
+
+    auto planned_install = verify_install_plan(*observed.value_if(), actions);
     if (auto *error = planned_install.error_if())
     {
         return Result<bool>::failure(std::move(*error));
@@ -119,7 +125,12 @@ Result<bool> prepare_machine_requirements(std::span<const PlannedDependency> pla
             return action.install.shares_installer_with(*previous);
         });
         const auto result = install(action, handoff.policy, probe, already_launched);
-        handoff.report(action, result);
+        auto reported = handoff.report(action, result);
+        if (auto *error = reported.error_if())
+        {
+            return Result<bool>::failure(std::move(*error));
+        }
+
         using enum MachineInstallOutcome;
         if (result.outcome != Installed && result.outcome != Reused)
         {
@@ -132,7 +143,13 @@ Result<bool> prepare_machine_requirements(std::span<const PlannedDependency> pla
         }
     }
 
-    auto verified = verify_machine_scope(planned, handoff.inspect());
+    auto refreshed = handoff.inspect();
+    if (auto *error = refreshed.error_if())
+    {
+        return Result<bool>::failure(std::move(*error));
+    }
+
+    auto verified = verify_machine_scope(planned, *refreshed.value_if());
     if (auto *error = verified.error_if())
     {
         return Result<bool>::failure(std::move(*error));

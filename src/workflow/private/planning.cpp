@@ -73,12 +73,17 @@ Result<void> complete_step(const PlanStepContext &context, ResolvedStep &resolve
         const auto parts =
             step.package.name ? std::span<const ContextInterpolation>(step.package.name->value.interpolations)
                               : std::span<const ContextInterpolation>{};
-        const auto evidence = options.inspect_package_naming
-                                  ? options.inspect_package_naming(*resolved.build, parts)
-                                  : PackageNamingEvidence{};
+        auto evidence = options.inspect_package_naming
+                            ? options.inspect_package_naming(*resolved.build, parts)
+                            : Result<PackageNamingEvidence>::success();
+        if (auto *error = evidence.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
         auto resolve_package_name_result =
             resolve_package_name(step, context.file.engine, *resolved.build, context.adapter.package_naming,
-                                 evidence, resolved.package);
+                                 *evidence.value_if(), resolved.package);
         if (auto *error = resolve_package_name_result.error_if())
         {
             return Result<void>::failure(std::move(*error));
@@ -115,7 +120,13 @@ Result<void> complete_step(const PlanStepContext &context, ResolvedStep &resolve
 
         if (options.inspect_editor_source)
         {
-            resolved.editor_bundle->source = options.inspect_editor_source();
+            auto source = options.inspect_editor_source();
+            if (auto *error = source.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+
+            resolved.editor_bundle->source = std::move(*source.value_if());
             context.prior[selection.build_step - 1].build->editor_code_changelist =
                 resolved.editor_bundle->source->code_change();
         }
@@ -242,7 +253,13 @@ Result<ResolvedPlan> workflow_detail::PlanBuilder::build(const Definition &file,
     if (options.inspect)
     {
         const auto selected = result.environment_selection();
-        if (auto evidence = options.inspect(selected))
+        auto observed = options.inspect(selected);
+        if (auto *error = observed.error_if())
+        {
+            return Result<ResolvedPlan>::failure(std::move(*error));
+        }
+
+        if (auto &evidence = *observed.value_if())
         {
             auto plan_dependencies_result =
                 plan_dependencies(result.environment_plan, selected, std::move(*evidence), options);

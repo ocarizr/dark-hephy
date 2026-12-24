@@ -1,6 +1,6 @@
 #include <CppUnitTest.h>
 #include <execution/step_execution.hpp>
-#include <result/throwing_boundary.hpp>
+#include <test_support/result_test/assertions.hpp>
 #include <workflow/planning.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -39,7 +39,7 @@ ResolvedPlan package_plan()
     const EngineAdapter adapters[]{{"fixture", capabilities}};
     const Definition definition{{"fixture", "Game.uproject"},
                                 {{"qa", {{{Operation::Package}, {Operation::Package}}}}}};
-    return dh::legacy::value_or_throw(plan(definition, "qa", adapters, HostTarget::Windows));
+    return dh::testing::expect_value(plan(definition, "qa", adapters, HostTarget::Windows));
 }
 } // namespace
 
@@ -52,7 +52,7 @@ TEST_CLASS(ExecutionTests)
         std::vector<size_t> steps;
         const StepEffect run = [&](Step &step) {
             steps.push_back(step.index());
-            return 47;
+            return dh::Result<int>::success(47);
         };
         const auto result = execute(selected, {.engine = run});
         Assert::IsTrue(steps == std::vector<size_t>{1});
@@ -60,17 +60,74 @@ TEST_CLASS(ExecutionTests)
         Assert::AreEqual(47, result.exit_code);
     }
 
-    TEST_METHOD(PreservesTheFirstThrownFailure)
+    TEST_METHOD(PreservesTheFirstTypedFailure)
     {
         const auto selected = package_plan();
         size_t attempts = 0;
-        const auto result = execute(selected, {.engine = [&](Step &) -> int {
-                                        ++attempts;
-                                        throw std::invalid_argument("authorization changed");
-                                    }});
+        const auto result =
+            execute(selected, {.engine = [&](Step &) {
+                        ++attempts;
+                        return dh::Result<int>::failure({ErrorCode::InvalidInput, "authorization changed"});
+                    }});
         Assert::AreEqual(size_t{1}, attempts);
         Assert::IsTrue(result.status == Status::Failed);
-        Assert::ExpectException<std::invalid_argument>([&] { std::rethrow_exception(result.failure); });
+        Assert::IsTrue(result.failure.has_value());
+        Assert::IsTrue(result.failure->code == ErrorCode::InvalidInput);
+        Assert::IsTrue(result.failure->message == "authorization changed");
+    }
+
+    TEST_METHOD(PreservesEvidenceWhenAnEffectFailsDuringCancellation)
+    {
+        const auto selected = package_plan();
+        OfflineOperation port;
+        bool cancelled = false;
+        size_t attempts = 0;
+        const auto report = execute(
+            selected,
+            {.engine =
+                 [&](Step &step) {
+                     ++attempts;
+                     dh::testing::expect_value(
+                         step.run_engine({}, {}, "run/1", port, port, [](const auto &request, const auto &) {
+                             return dh::Result<engine::CompletedOperation>::success(
+                                 engine::CompletedOperation{
+                                     0, engine::PackageEvidence{request.output / "package", true}});
+                         }));
+                     cancelled = true;
+                     return dh::Result<int>::failure({ErrorCode::IoFailure, "publication interrupted"});
+                 },
+             .cancelled = [&] { return cancelled; }});
+        Assert::AreEqual(size_t{1}, attempts);
+        Assert::AreEqual(size_t{1}, report.steps.size());
+        Assert::IsTrue(report.status == Status::Cancelled);
+        Assert::IsTrue(report.steps.front().status == Status::Cancelled);
+        Assert::IsTrue(report.steps.front().engine.has_value());
+        Assert::IsTrue(report.failure.has_value());
+        Assert::IsTrue(report.failure->code == ErrorCode::IoFailure);
+        Assert::IsTrue(report.failure->message == "publication interrupted");
+    }
+
+    TEST_METHOD(StopsBeforeDispatchWhenTheCheckpointFails)
+    {
+        const auto selected = package_plan();
+        size_t attempts = 0;
+        const auto report =
+            execute(selected, {.before_step =
+                                   [] {
+                                       return dh::Result<void>::failure(
+                                           {ErrorCode::Unavailable, "worker status unavailable"});
+                                   },
+                               .engine =
+                                   [&](Step &) {
+                                       ++attempts;
+                                       return dh::Result<int>::success(0);
+                                   }});
+        Assert::AreEqual(size_t{0}, attempts);
+        Assert::AreEqual(size_t{1}, report.steps.size());
+        Assert::IsTrue(report.status == Status::Failed);
+        Assert::IsTrue(report.failure.has_value());
+        Assert::IsTrue(report.failure->code == ErrorCode::Unavailable);
+        Assert::IsTrue(report.failure->message == "worker status unavailable");
     }
 
     TEST_METHOD(CancellationBlocksRemainingEffects)
@@ -81,7 +138,7 @@ TEST_CLASS(ExecutionTests)
         const StepEffect run = [&](Step &) {
             ++calls;
             cancelled = true;
-            return 0;
+            return dh::Result<int>::success(0);
         };
         const Effects effects{.engine = run, .cancelled = [&] { return cancelled; }};
         Assert::IsTrue(execute(selected, effects).status == Status::Cancelled);
@@ -97,12 +154,13 @@ TEST_CLASS(ExecutionTests)
         OfflineOperation port;
         const auto effect = [&](Step &step) {
             const auto output = std::filesystem::path("run") / std::to_string(step.index());
-            step.run_engine({}, {}, output, port, port, [](const auto &request, const auto &) {
-                Assert::IsTrue(request.bound.operation == Operation::Package);
-                return dh::Result<engine::CompletedOperation>::success(
-                    engine::CompletedOperation{0, engine::PackageEvidence{request.output / "package", true}});
-            });
-            return 0;
+            dh::testing::expect_value(
+                step.run_engine({}, {}, output, port, port, [](const auto &request, const auto &) {
+                    Assert::IsTrue(request.bound.operation == Operation::Package);
+                    return dh::Result<engine::CompletedOperation>::success(engine::CompletedOperation{
+                        0, engine::PackageEvidence{request.output / "package", true}});
+                }));
+            return dh::Result<int>::success(0);
         };
         const auto result = execute(selected, {.engine = effect});
         Assert::IsTrue(result.status == Status::Succeeded);
@@ -122,15 +180,16 @@ TEST_CLASS(ExecutionTests)
         const auto selected = package_plan();
         OfflineOperation port;
         port.expected = engine::EvidenceKind::Package;
-        const auto result =
-            execute(selected, {.engine = [&](Step &step) {
-                        const auto output = std::filesystem::path("run") / std::to_string(step.index());
-                        step.run_engine({}, {}, output, port, port, [](const auto &request, const auto &) {
-                            return dh::Result<engine::CompletedOperation>::success(engine::CompletedOperation{
-                                0, engine::PackageEvidence{request.output, false}});
-                        });
-                        return 0;
-                    }});
+        const auto result = execute(
+            selected, {.engine = [&](Step &step) {
+                const auto output = std::filesystem::path("run") / std::to_string(step.index());
+                dh::testing::expect_value(
+                    step.run_engine({}, {}, output, port, port, [](const auto &request, const auto &) {
+                        return dh::Result<engine::CompletedOperation>::success(
+                            engine::CompletedOperation{0, engine::PackageEvidence{request.output, false}});
+                    }));
+                return dh::Result<int>::success(0);
+            }});
         Assert::IsTrue(result.status == Status::Succeeded);
         Assert::AreEqual(size_t{2}, result.steps.size());
     }
@@ -142,19 +201,19 @@ TEST_CLASS(ExecutionTests)
         const Definition definition{{"fixture", "Game.uproject"},
                                     {{"qa", {{{Operation::Test}, {Operation::Package}}}}}};
         const auto selected =
-            dh::legacy::value_or_throw(plan(definition, "qa", adapters, HostTarget::Windows));
+            dh::testing::expect_value(plan(definition, "qa", adapters, HostTarget::Windows));
         OfflineOperation port;
         port.expected = engine::EvidenceKind::Smoke;
         port.substituted = engine::SmokeEvidence{"run/1/index.json", "run/1/automation.log", 1};
-        const auto result =
-            execute(selected, {.engine = [&](Step &step) {
-                        Assert::IsTrue(step.index() == 1);
-                        step.run_engine({}, {}, "run/1", port, port, [&](const auto &, const auto &) {
-                            return dh::Result<engine::CompletedOperation>::success(
-                                engine::CompletedOperation{0, port.substituted});
-                        });
-                        return 0;
-                    }});
+        const auto result = execute(selected, {.engine = [&](Step &step) {
+                                        Assert::IsTrue(step.index() == 1);
+                                        dh::testing::expect_value(step.run_engine(
+                                            {}, {}, "run/1", port, port, [&](const auto &, const auto &) {
+                                                return dh::Result<engine::CompletedOperation>::success(
+                                                    engine::CompletedOperation{0, port.substituted});
+                                            }));
+                                        return dh::Result<int>::success(0);
+                                    }});
         Assert::IsTrue(result.status == Status::Failed);
         Assert::AreEqual(1, result.exit_code);
         Assert::IsTrue(result.steps.front().engine->status == engine::Status::EvidenceUnavailable);
@@ -171,11 +230,12 @@ TEST_CLASS(ExecutionTests)
             return execute(selected, {.engine = [&](Step &step) {
                                const auto output =
                                    std::filesystem::path("run") / std::to_string(step.index());
-                               step.run_engine({}, {}, output, port, port, [&](const auto &, const auto &) {
-                                   return dh::Result<engine::CompletedOperation>::success(
-                                       engine::CompletedOperation{0, completed});
-                               });
-                               return 0;
+                               dh::testing::expect_value(step.run_engine(
+                                   {}, {}, output, port, port, [&](const auto &, const auto &) {
+                                       return dh::Result<engine::CompletedOperation>::success(
+                                           engine::CompletedOperation{0, completed});
+                                   }));
+                               return dh::Result<int>::success(0);
                            }});
         };
         const auto absent = attempt({}, {});
@@ -200,12 +260,13 @@ TEST_CLASS(ExecutionTests)
         const Effects effects{
             .engine =
                 [&](Step &step) {
-                    step.run_engine({}, {}, "run/1", port, port, [&](const auto &, const auto &) {
-                        cancelled = cancel_on_run;
-                        return dh::Result<engine::CompletedOperation>::success(
-                            engine::CompletedOperation{47, {}, "child diagnostic"});
-                    });
-                    return 0;
+                    dh::testing::expect_value(
+                        step.run_engine({}, {}, "run/1", port, port, [&](const auto &, const auto &) {
+                            cancelled = cancel_on_run;
+                            return dh::Result<engine::CompletedOperation>::success(
+                                engine::CompletedOperation{47, {}, "child diagnostic"});
+                        }));
+                    return dh::Result<int>::success(0);
                 },
             .cancelled = [&] { return cancelled; },
         };

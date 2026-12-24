@@ -1,26 +1,54 @@
 #pragma once
 #include <algorithm>
+#include <application/secret_access.hpp>
 #include <artifacts/publication_compatibility.hpp>
-#include <fstream>
-#include <iterator>
 #include <language/definition_binding.hpp>
-#include <platform_contracts/legacy/paths.hpp>
+#include <platform_contracts/paths.hpp>
 #include <provisioning/preparation.hpp>
-#include <result/throwing_boundary.hpp>
+#include <result/result.hpp>
 #include <set>
-#include <stdexcept>
 #include <workflow/planning.hpp>
 
 namespace dh::production
 {
 namespace fs = std::filesystem;
 
-inline bool inspect_publication_path(const fs::path &root, const fs::path &candidate)
+inline constexpr auto state_directory = ".darkhephy";
+
+inline Result<bool> path_contains(const fs::path &root, const fs::path &candidate, bool lexical)
 {
-    return dh::legacy::value_or_throw(artifacts::contains_physical_path(root, candidate));
+    return lexical ? Result<bool>::success(artifacts::contains_path(root, candidate))
+                   : artifacts::contains_physical_path(root, candidate);
 }
 
-inline constexpr auto state_directory = ".darkhephy";
+inline Result<bool> paths_overlap(const fs::path &left, const fs::path &right, bool lexical = false)
+{
+    auto contains = path_contains(left, right, lexical);
+    if (!contains || *contains.value_if())
+    {
+        return contains;
+    }
+
+    return path_contains(right, left, lexical);
+}
+
+inline Result<bool> overlaps_reserved_directory(const fs::path &path, const fs::path &base,
+                                                bool lexical = false)
+{
+    auto contains = path_contains(path, base, lexical);
+    if (!contains || *contains.value_if())
+    {
+        return contains;
+    }
+
+    auto git = path_contains(base / ".git", path, lexical);
+    if (!git || *git.value_if())
+    {
+        return git;
+    }
+
+    return path_contains(base / state_directory, path, lexical);
+}
 
 struct Destinations
 {
@@ -36,140 +64,6 @@ struct Destinations
 
     bool operator==(const Destinations &) const = default;
 };
-
-inline constexpr auto profile_environment = "DARKHEPHY_PROFILE";
-inline constexpr std::string_view smb_secret_consumer = "smb";
-inline constexpr std::string_view http_secret_consumer = "http";
-
-class OperatorProfile
-{
-  public:
-    explicit OperatorProfile(const char *path) : profile_path(path)
-    {
-    }
-
-    const HostProfile *get()
-    {
-        if (!profile && profile_path)
-        {
-            profile = current();
-        }
-
-        return profile ? &*profile : nullptr;
-    }
-
-    bool outside(const fs::path &checkout) const
-    {
-        return profile_path && !inspect_publication_path(checkout, fs::canonical(from_utf8(profile_path)));
-    }
-
-    std::optional<HostProfile> current() const
-    {
-        if (!profile_path)
-        {
-            return {};
-        }
-
-        const auto path = from_utf8(profile_path);
-        if (!path.is_absolute())
-        {
-            throw std::invalid_argument("DARKHEPHY_PROFILE must be an absolute file path");
-        }
-
-        std::ifstream stream(path, std::ios::binary);
-        if (!stream)
-        {
-            throw std::invalid_argument("Cannot open the operator profile");
-        }
-
-        const std::string source{std::istreambuf_iterator<char>(stream), {}};
-        return dh::legacy::value_or_throw(parse_host_profile(source));
-    }
-
-    provisioning::MachineInstallPolicy current_machine_install() const
-    {
-        if (!profile_path)
-        {
-            return {};
-        }
-
-        return dh::legacy::value_or_throw(
-                   parse_host_profile(dh::legacy::value_or_throw(
-                       provisioning::read_machine_install_profile(from_utf8(profile_path)))))
-            .machine_install;
-    }
-
-  private:
-    const char *profile_path;
-    std::optional<HostProfile> profile;
-};
-
-inline std::string http_metadata(const HttpBody &body, const artifacts::Manifest &manifest,
-                                 PackageNamingRules naming = {})
-{
-    const auto &identity = manifest.origin.build.value();
-    const PackageNamingEvidence context{.engine_version = identity.engine_build,
-                                        .engine_display_name = naming.display_name};
-
-    std::string result = "{";
-    for (const auto &[key, property] : body)
-    {
-        if (result.size() > 1)
-        {
-            result += ',';
-        }
-
-        result += artifacts::json_string(key) + ':';
-        if (const auto *variable = std::get_if<BuildContextVariable>(&property.value))
-        {
-            const auto value = dh::legacy::value_or_throw(
-                build_context_value(*variable, manifest.origin.project.value(), identity, context));
-            if (!value || value->empty())
-            {
-                throw std::runtime_error("Verified package is missing HTTP build context");
-            }
-
-            result += artifacts::json_string(*value);
-            continue;
-        }
-
-        result += std::visit(
-            []<typename T>(const T &value) -> std::string {
-                if constexpr (std::is_same_v<T, std::string>)
-                {
-                    return artifacts::json_string(value);
-                }
-                else if constexpr (std::is_same_v<T, bool>)
-                {
-                    return value ? "true" : "false";
-                }
-                else if constexpr (std::is_same_v<T, std::int64_t>)
-                {
-                    return std::to_string(value);
-                }
-                else if constexpr (std::is_same_v<T, build::BuildRole>)
-                {
-                    return artifacts::json_string(dh::legacy::value_or_throw(build::role_name(value)));
-                }
-                else if constexpr (std::is_same_v<T, build::BuildConfiguration>)
-                {
-                    return artifacts::json_string(
-                        dh::legacy::value_or_throw(build::configuration_name(value)));
-                }
-                else if constexpr (std::is_same_v<T, build::TargetPlatform>)
-                {
-                    return artifacts::json_string(dh::legacy::value_or_throw(build::platform_name(value)));
-                }
-                else
-                {
-                    throw std::logic_error("HTTP body contains an unresolved public value");
-                }
-            },
-            std::get<VariableValue>(property.value));
-    }
-
-    return result + '}';
-}
 
 inline std::set<std::string> selected_stores(const Definition &file, const ResolvedPlan *plan)
 {
@@ -213,33 +107,49 @@ class PublicationAuthorization
     {
     }
 
-    Destinations destinations(const std::set<std::string> &names) const
+    Result<Destinations> destinations(const std::set<std::string> &names) const
     {
         Destinations result;
         result.defer_destination_access = defer_destinations;
         for (const auto &name : names)
         {
-            const auto &store = file.stores.at(name);
-            if (store.http)
+            const auto store = file.stores.find(name);
+            if (store == file.stores.end())
             {
-                result.http.emplace(name, authorize_http(store, name));
+                return Result<Destinations>::failure(
+                    {ErrorCode::InvalidState, "Missing planned artifact store: " + name});
             }
-            else if (!unbound(store.path.source))
+
+            if (store->second.http)
             {
-                authorize_directory(store, name, result);
+                auto grant = authorize_http(store->second, name);
+                if (auto *error = grant.error_if())
+                {
+                    return Result<Destinations>::failure(std::move(*error));
+                }
+
+                result.http.emplace(name, std::move(*grant.value_if()));
+            }
+            else if (!unbound(store->second.path.source))
+            {
+                auto authorized = authorize_directory(store->second, name, result);
+                if (auto *error = authorized.error_if())
+                {
+                    return Result<Destinations>::failure(std::move(*error));
+                }
             }
         }
 
-        return result;
+        return Result<Destinations>::success(std::move(result));
     }
 
   private:
-    template <class Grant>
-    void verify_step_scope(const std::string &name, const Grant &grant, const std::string &denied) const
+    Result<void> verify_step_scope(const std::string &name, const auto &grant,
+                                   const std::string &denied) const
     {
         if (!plan)
         {
-            return;
+            return Result<void>::success();
         }
 
         size_t ordinal = 0;
@@ -249,162 +159,283 @@ class PublicationAuthorization
             if (step.publish && step.publish->request.store == name &&
                 (grant.workflow != plan->workflow() || grant.step != std::to_string(ordinal)))
             {
-                throw std::invalid_argument(denied);
+                return Result<void>::failure({ErrorCode::InvalidInput, denied});
             }
         }
+
+        return Result<void>::success();
     }
 
-    void authorize_http_secret(std::string_view authorization, const std::string &name,
-                               const std::string &denied) const
+    Result<void> authorize_secret(std::string_view input, const std::string &name, std::string_view consumer,
+                                  const std::string &denied, const std::string &step_denied) const
     {
-        const auto &secret = file.secret_inputs.at(std::string(authorization));
+        const auto secret = file.secret_inputs.find(input);
         if (!profile->effects.contains("read_secret") || !profile->secrets ||
-            !profile->secrets->stores.contains(secret.value))
+            secret == file.secret_inputs.end())
         {
-            throw std::invalid_argument(denied);
+            return Result<void>::failure({ErrorCode::InvalidInput, denied});
         }
 
-        const auto &approved = profile->secrets->stores.at(secret.value);
-        const auto entry = approved.grants.find(std::string(authorization));
-        if (approved.provider != file.secret_stores.at(secret.value).value ||
-            entry == approved.grants.end() || entry->second.consumer != http_secret_consumer ||
-            !artifacts::contains_path(from_utf8(entry->second.definition), definition) ||
-            !artifacts::contains_path(definition, from_utf8(entry->second.definition)))
+        const auto &stores = profile->secrets->stores;
+        const auto approved = stores.find(secret->second.value);
+        const auto declared = file.secret_stores.find(secret->second.value);
+        if (approved == stores.end() || declared == file.secret_stores.end() ||
+            approved->second.provider != declared->second.value)
         {
-            throw std::invalid_argument(denied);
+            return Result<void>::failure({ErrorCode::InvalidInput, denied});
         }
 
-        verify_step_scope(name, entry->second, denied);
+        const auto entry = approved->second.grants.find(secret->first);
+        if (entry == approved->second.grants.end() || entry->second.consumer != consumer)
+        {
+            return Result<void>::failure({ErrorCode::InvalidInput, denied});
+        }
+
+        auto bound = platform::path_from_utf8(entry->second.definition);
+        if (auto *error = bound.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        auto expected = std::move(*bound.value_if());
+        if (consumer == smb_secret_consumer)
+        {
+            expected.make_preferred();
+        }
+
+        if (!artifacts::contains_path(expected, definition) ||
+            !artifacts::contains_path(definition, expected))
+        {
+            return Result<void>::failure({ErrorCode::InvalidInput, denied});
+        }
+
+        return verify_step_scope(name, entry->second, step_denied);
     }
 
-    void verify_receipt_root(const HttpGrant &grant) const
+    Result<void> verify_receipt_root(const HttpGrant &grant) const
     {
         if (current_host_target() != HostTarget::Windows)
         {
-            throw std::invalid_argument("HTTP artifact publication requires Windows");
+            return Result<void>::failure(
+                {ErrorCode::InvalidInput, "HTTP artifact publication requires Windows"});
         }
 
-        const auto root = from_utf8(grant.receipt_root);
-        if (!root.is_absolute() ||
-            (!defer_destinations && (!fs::is_directory(root) || inspect_publication_path(base, root) ||
-                                     inspect_publication_path(root, base))))
+        auto decoded = platform::path_from_utf8(grant.receipt_root);
+        if (auto *error = decoded.error_if())
         {
-            throw std::invalid_argument("HTTP publication requires an existing operator receiptRoot");
+            return Result<void>::failure(std::move(*error));
         }
+
+        const auto &root = *decoded.value_if();
+        constexpr auto denied = "HTTP publication requires an existing operator receiptRoot";
+        if (!root.is_absolute())
+        {
+            return Result<void>::failure({ErrorCode::InvalidInput, denied});
+        }
+
+        if (defer_destinations)
+        {
+            return Result<void>::success();
+        }
+
+        std::error_code status;
+        const auto directory = fs::is_directory(root, status);
+        if (status && status != std::errc::no_such_file_or_directory)
+        {
+            return Result<void>::failure(
+                {ErrorCode::IoFailure, fs::filesystem_error("status", root, status).what()});
+        }
+
+        if (!directory)
+        {
+            return Result<void>::failure({ErrorCode::InvalidInput, denied});
+        }
+
+        auto overlap = paths_overlap(base, root);
+        if (auto *error = overlap.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        return *overlap.value_if() ? Result<void>::failure({ErrorCode::InvalidInput, denied})
+                                   : Result<void>::success();
     }
 
-    HttpGrant authorize_http(const StoreResource &store, const std::string &name) const
+    const HttpGrant *permitted_http_grant(const std::string &name) const
+    {
+        if (!profile || !profile->effects.contains("publish"))
+        {
+            return nullptr;
+        }
+
+        const auto found = profile->http_stores.find(name);
+        return found != profile->http_stores.end() ? &found->second : nullptr;
+    }
+
+    Result<HttpGrant> authorize_http(const StoreResource &store, const std::string &name) const
     {
         const auto &http = *store.http;
         const auto denied = "Operator profile denies HTTP publication to store: " + name;
-        if (!profile || !profile->effects.contains("publish") || !profile->http_stores.contains(name) ||
-            !operator_profile.outside(base))
+        const auto *approved = permitted_http_grant(name);
+        if (!approved)
         {
-            throw std::invalid_argument(denied);
+            return Result<HttpGrant>::failure({ErrorCode::InvalidInput, denied});
         }
 
-        const auto &grant = profile->http_stores.at(name);
+        auto outside = operator_profile.outside(base);
+        if (auto *error = outside.error_if())
+        {
+            return Result<HttpGrant>::failure(std::move(*error));
+        }
+
+        const auto &grant = *approved;
         const auto method = http.options.method == artifacts::HttpMethod::Post ? "post" : "put";
-        if (grant.endpoint != http.options.endpoint || grant.method != method ||
+        if (!*outside.value_if() || grant.endpoint != http.options.endpoint || grant.method != method ||
             grant.headers != http.options.headers ||
             grant.authorization != (http.authorization ? http.authorization->value : ""))
         {
-            throw std::invalid_argument(denied);
+            return Result<HttpGrant>::failure({ErrorCode::InvalidInput, denied});
         }
 
         if (http.authorization)
         {
-            authorize_http_secret(http.authorization->value, name, denied);
+            auto secret =
+                authorize_secret(http.authorization->value, name, http_secret_consumer, denied, denied);
+            if (auto *error = secret.error_if())
+            {
+                return Result<HttpGrant>::failure(std::move(*error));
+            }
         }
 
         if (running)
         {
-            verify_receipt_root(grant);
+            auto root = verify_receipt_root(grant);
+            if (auto *error = root.error_if())
+            {
+                return Result<HttpGrant>::failure(std::move(*error));
+            }
         }
 
-        return grant;
+        return Result<HttpGrant>::success(grant);
     }
 
-    void authorize_smb(const StoreResource &store, const std::string &name, const fs::path &root,
-                       bool granted) const
+    Result<void> authorize_smb(const StoreResource &store, const std::string &name,
+                               const fs::path &root) const
     {
         if (current_host_target() != HostTarget::Windows)
         {
-            throw std::invalid_argument("Explicit SMB credentials require Windows");
+            return Result<void>::failure(
+                {ErrorCode::InvalidInput, "Explicit SMB credentials require Windows"});
         }
 
-        if (!granted || profile->smb_credentials.at(name) != store.credential->value ||
+        if (!profile)
+        {
+            return Result<void>::failure(
+                {ErrorCode::InvalidInput, "Operator profile denies SMB authentication to store: " + name});
+        }
+
+        const auto grant = profile->smb_credentials.find(name);
+        if (grant == profile->smb_credentials.end() || grant->second != store.credential->value ||
             !profile->effects.contains("read_secret") || !profile->secrets)
         {
-            throw std::invalid_argument("Operator profile denies SMB authentication to store: " + name);
+            return Result<void>::failure(
+                {ErrorCode::InvalidInput, "Operator profile denies SMB authentication to store: " + name});
         }
 
-        const auto secret = file.secret_inputs.find(store.credential->value);
-        const auto &stores = profile->secrets->stores;
-        if (secret == file.secret_inputs.end() || !stores.contains(secret->second.value))
+        auto secret = authorize_secret(store.credential->value, name, smb_secret_consumer,
+                                       "Operator profile denies the selected SMB secret consumer",
+                                       "Operator profile denies SMB authentication at the selected step");
+        if (auto *error = secret.error_if())
         {
-            throw std::invalid_argument("Operator profile denies the selected SMB secret consumer");
+            return Result<void>::failure(std::move(*error));
         }
 
-        const auto &secret_store = stores.at(secret->second.value);
-        const auto grant = secret_store.grants.find(secret->first);
-        if (secret_store.provider != file.secret_stores.at(secret->second.value).value ||
-            grant == secret_store.grants.end() || grant->second.consumer != smb_secret_consumer ||
-            !artifacts::contains_path(from_utf8(grant->second.definition).make_preferred(), definition) ||
-            !artifacts::contains_path(definition, from_utf8(grant->second.definition).make_preferred()))
+        const auto allowed = profile->allowed_roots.find(name);
+        if (!store.path.value.starts_with("//") || allowed == profile->allowed_roots.end() ||
+            !allowed->second.starts_with("//") || root.relative_path().empty())
         {
-            throw std::invalid_argument("Operator profile denies the selected SMB secret consumer");
+            return Result<void>::failure(
+                {ErrorCode::InvalidInput, "Explicit SMB credentials require a UNC share and allowedRoot"});
         }
 
-        verify_step_scope(name, grant->second,
-                          "Operator profile denies SMB authentication at the selected step");
-
-        verify_smb_root(store, name, root);
+        return Result<void>::success();
     }
 
-    void verify_smb_root(const StoreResource &store, const std::string &name, const fs::path &root) const
+    Result<void> resolve_directory(const StoreResource &store, const std::string &name, const fs::path &root,
+                                   Destinations &result) const
     {
-        if (!store.path.value.starts_with("//") || !profile->allowed_roots.at(name).starts_with("//") ||
-            root.relative_path().empty())
-        {
-            throw std::invalid_argument("Explicit SMB credentials require a UNC share and allowedRoot");
-        }
-    }
-
-    void resolve_directory(const StoreResource &store, const std::string &name, const fs::path &root,
-                           Destinations &result) const
-    {
-        // A policy-qualified publication may only inspect destination paths after the package passes.
-        // Authenticated shares always use the isolated network logon for physical inspection.
+        // A policy-qualified publication may inspect destinations only after the package passes.
+        // Authenticated shares use the isolated network logon for physical inspection.
         const bool lexical = store.credential || defer_destinations;
-        auto path = dh::legacy::value_or_throw(
-            lexical ? artifacts::authorize_destination(base, root, store.path.value)
-                    : artifacts::resolve_destination(base, root, store.path.value));
+        auto resolved = lexical ? artifacts::authorize_destination(base, root, store.path.value)
+                                : artifacts::resolve_destination(base, root, store.path.value);
+        if (auto *error = resolved.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        auto &path = *resolved.value_if();
         if (defer_destinations && !store.credential)
         {
             result.deferred_directory_roots.emplace(name, root);
         }
 
-        const auto contains = lexical ? artifacts::contains_path : inspect_publication_path;
-        if (contains(path, base) || contains(base / ".git", path) || contains(base / state_directory, path))
+        auto reserved = overlaps_reserved_directory(path, base, lexical);
+        if (auto *error = reserved.error_if())
         {
-            throw std::invalid_argument("Artifact store overlaps the definition or reserved state: " + name);
+            return Result<void>::failure(std::move(*error));
+        }
+
+        if (*reserved.value_if())
+        {
+            return Result<void>::failure(
+                {ErrorCode::InvalidInput,
+                 "Artifact store overlaps the definition or reserved state: " + name});
         }
 
         for (const auto &[other, destination] : result.directories)
         {
-            const auto overlap = lexical || file.stores.at(other).credential ? artifacts::contains_path
-                                                                             : inspect_publication_path;
-            if (overlap(destination, path) || overlap(path, destination))
+            const auto prior = file.stores.find(other);
+            const bool use_lexical = lexical || (prior != file.stores.end() && prior->second.credential);
+            auto overlap = paths_overlap(destination, path, use_lexical);
+            if (auto *error = overlap.error_if())
             {
-                throw std::invalid_argument("Overlapping artifact stores: " + other + " and " + name);
+                return Result<void>::failure(std::move(*error));
+            }
+
+            if (*overlap.value_if())
+            {
+                return Result<void>::failure(
+                    {ErrorCode::InvalidInput, "Overlapping artifact stores: " + other + " and " + name});
             }
         }
 
         result.directories.emplace(name, std::move(path));
+        return Result<void>::success();
     }
 
-    void authorize_directory(const StoreResource &store, const std::string &name, Destinations &result) const
+    Result<void> authorize_directory_destination(const StoreResource &store, const std::string &name,
+                                                 const fs::path &root, Destinations &result) const
+    {
+        if (store.credential)
+        {
+            auto authorized = authorize_smb(store, name, root);
+            if (auto *error = authorized.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+        }
+        else if (profile && profile->smb_credentials.contains(name))
+        {
+            return Result<void>::failure(
+                {ErrorCode::InvalidInput, "Operator profile requires SMB authentication for store: " + name});
+        }
+
+        return resolve_directory(store, name, root, result);
+    }
+
+    Result<void> authorize_directory(const StoreResource &store, const std::string &name,
+                                     Destinations &result) const
     {
         auto root = base;
         if (profile)
@@ -412,42 +443,40 @@ class PublicationAuthorization
             const auto allowed = profile->allowed_roots.find(name);
             if (!profile->effects.contains("publish") || allowed == profile->allowed_roots.end())
             {
-                throw std::invalid_argument("Operator profile denies publication to store: " + name);
+                return Result<void>::failure(
+                    {ErrorCode::InvalidInput, "Operator profile denies publication to store: " + name});
             }
 
-            root = from_utf8(allowed->second);
+            auto decoded = platform::path_from_utf8(allowed->second);
+            if (auto *error = decoded.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+
+            root = std::move(*decoded.value_if());
             if (!root.is_absolute())
             {
-                throw std::invalid_argument("The allowedRoot must be absolute for store: " + name);
+                return Result<void>::failure(
+                    {ErrorCode::InvalidInput, "The allowedRoot must be absolute for store: " + name});
             }
         }
 
-        try
+        auto authorized = authorize_directory_destination(store, name, root, result);
+        if (auto *failure = authorized.error_if();
+            failure && failure->code == ErrorCode::InvalidInput &&
+            (store.path.source.token == SourceToken::StringTemplate ||
+             store.path.source.token == SourceToken::VariableReference))
         {
-            const auto granted = profile && profile->smb_credentials.contains(name);
-            if (store.credential)
+            auto display = platform::path_to_utf8(definition);
+            if (auto *error = display.error_if())
             {
-                authorize_smb(store, name, root, granted);
-            }
-            else if (granted)
-            {
-                throw std::invalid_argument("Operator profile requires SMB authentication for store: " +
-                                            name);
+                return Result<void>::failure(std::move(*error));
             }
 
-            resolve_directory(store, name, root, result);
+            failure->message = *display.value_if() + ": " + at_source(store.path.source, failure->message);
         }
-        catch (const std::invalid_argument &error)
-        {
-            if (store.path.source.token == SourceToken::StringTemplate ||
-                store.path.source.token == SourceToken::VariableReference)
-            {
-                throw std::invalid_argument(path_utf8(definition) + ": " +
-                                            at_source(store.path.source, error.what()));
-            }
 
-            throw;
-        }
+        return authorized;
     }
 
     const fs::path &definition;
@@ -460,22 +489,29 @@ class PublicationAuthorization
     bool defer_destinations;
 };
 
-inline Destinations publication_destinations(const fs::path &definition, const Definition &file,
-                                             OperatorProfile &operator_profile,
-                                             const ResolvedPlan *plan = nullptr, bool running = false)
+inline Result<Destinations> publication_destinations(const fs::path &definition, const Definition &file,
+                                                     OperatorProfile &operator_profile,
+                                                     const ResolvedPlan *plan = nullptr, bool running = false)
 {
     const auto names = selected_stores(file, plan);
     if (names.empty())
     {
-        return {};
+        return Result<Destinations>::success();
     }
 
-    const auto *profile = operator_profile.get();
+    auto loaded = operator_profile.get();
+    if (auto *error = loaded.error_if())
+    {
+        return Result<Destinations>::failure(std::move(*error));
+    }
+
+    const auto *profile = *loaded.value_if();
     if (profile && running &&
         (!profile->effects.contains("read") || !profile->effects.contains("write_scratch")))
     {
-        throw std::invalid_argument(
-            "Publishing workflows require read and write_scratch in the operator profile");
+        return Result<Destinations>::failure(
+            {ErrorCode::InvalidInput,
+             "Publishing workflows require read and write_scratch in the operator profile"});
     }
 
     return PublicationAuthorization(definition, file, operator_profile, plan, running, profile)

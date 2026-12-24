@@ -97,7 +97,7 @@ struct UnrealEnvironmentResolution
 };
 
 // Resolves engine.default or a custom recipe for the selected capabilities. The caller supplies the
-// installation identity, host and target. Unsupported identities and platforms throw std::invalid_argument.
+// installation identity, host and target. Unsupported identities and platforms return InvalidInput.
 Result<UnrealEnvironmentResolution> resolve_unreal_environment(
     const UnrealBuildIdentity &build, UnrealEnvironmentPlatform host, UnrealEnvironmentPlatform target,
     std::span<const Capability> capabilities, std::span<const environment::Recipe> custom = {},

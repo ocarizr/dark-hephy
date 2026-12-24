@@ -49,6 +49,8 @@ existing redaction before diagnostics leave the provider.
 
 ## CPP-12 handoff
 
+[CPP-12 records the completed command and execution migration](cpp-12-command-execution-results.md).
+
 - Application's command inputs, secret profile access, managed setup and
   publication planning still use its existing exception-based command interfaces.
   The source-setup prerequisite callback translates those failures in production

@@ -1,7 +1,7 @@
 #include <CppUnitTest.h>
 #include <future>
-#include <result/throwing_boundary.hpp>
 #include <test_support/artifacts_test/archive_fixture.hpp>
+#include <test_support/result_test/assertions.hpp>
 #include <thread>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -19,7 +19,7 @@ TEST_CLASS(ArtifactZipTests)
         fs::create_directories(empty.parent_path());
         write(empty, "");
         auto &manifest = fixture.product.manifest;
-        manifest.files.emplace(unicode, dh::legacy::value_or_throw(artifact::measure(empty)));
+        manifest.files.emplace(unicode, dh::testing::expect_value(artifact::measure(empty)));
         const auto product = artifact::testing::ProductFixture::verified(manifest, fixture.stage);
 
         auto output = environment_path(L"DARKHEPHY_TEST_ZIP_OUTPUT");
@@ -28,20 +28,19 @@ TEST_CLASS(ArtifactZipTests)
             output = fixture.root / "exports";
         }
 
-        const auto first = dh::legacy::value_or_throw(artifact::export_zip(product, output));
+        const auto first = dh::testing::expect_value(artifact::export_zip(product, output));
         Assert::IsTrue(first.path.filename() == "Harbor-Win64-Development.zip");
         Assert::IsTrue(fs::equivalent(first.path.parent_path(), output),
                        L"The export belongs to the requested directory.");
-        Assert::IsTrue(first.archive == dh::legacy::value_or_throw(artifact::measure(first.path)));
-        Assert::IsTrue(first.content == dh::legacy::value_or_throw(artifact::content_identity(manifest)));
+        Assert::IsTrue(first.archive == dh::testing::expect_value(artifact::measure(first.path)));
+        Assert::IsTrue(first.content == dh::testing::expect_value(artifact::content_identity(manifest)));
         Assert::IsTrue(first.archive ==
-                       dh::legacy::value_or_throw(artifact::verify_zip(first.path, manifest.files)));
-        Assert::ExpectException<std::runtime_error>(
-            [&] { dh::legacy::value_or_throw(artifact::export_zip(product, output)); });
+                       dh::testing::expect_value(artifact::verify_zip(first.path, manifest.files)));
+        dh::testing::expect_operation_failure(artifact::export_zip(product, output));
 
         manifest.logical_name = "Custom name";
         const auto named = artifact::testing::ProductFixture::verified(manifest, fixture.stage);
-        const auto second = dh::legacy::value_or_throw(artifact::export_zip(named, fixture.root / "repeat"));
+        const auto second = dh::testing::expect_value(artifact::export_zip(named, fixture.root / "repeat"));
         Assert::IsTrue(second.path.filename() == "Custom name.zip");
         Assert::IsTrue(first.archive == second.archive);
         Assert::IsTrue(first.content == second.content);
@@ -70,11 +69,11 @@ TEST_CLASS(ArtifactZipTests)
         constexpr auto size = std::uint64_t{UINT32_MAX};
         write(large, "start");
         fs::resize_file(large, size);
-        const auto evidence = dh::legacy::value_or_throw(artifact::measure(large));
+        const auto evidence = dh::testing::expect_value(artifact::measure(large));
         Assert::AreEqual(size, evidence.bytes);
         manifest.files.emplace("boundary.bin", evidence);
         const auto product = artifact::testing::ProductFixture::verified(manifest, fixture.stage);
-        const auto archive = dh::legacy::value_or_throw(artifact::export_zip(product, output));
+        const auto archive = dh::testing::expect_value(artifact::export_zip(product, output));
         Assert::IsTrue(archive.archive.bytes > size);
     }
 
@@ -99,7 +98,7 @@ TEST_CLASS(ArtifactZipTests)
         Fixture fixture;
         auto &manifest = fixture.product.manifest;
         constexpr unsigned zip64_count = UINT16_MAX;
-        const artifact::FileEvidence empty{0, dh::legacy::value_or_throw(artifact::sha256(""))};
+        const artifact::FileEvidence empty{0, dh::testing::expect_value(artifact::sha256(""))};
         for (unsigned index = 1; index < zip64_count; ++index)
         {
             const auto name = "game/" + std::to_string(index);
@@ -109,7 +108,7 @@ TEST_CLASS(ArtifactZipTests)
 
         Assert::IsTrue(manifest.files.size() == zip64_count);
         const auto product = artifact::testing::ProductFixture::verified(manifest, fixture.stage);
-        dh::legacy::value_or_throw(artifact::export_zip(product, output));
+        dh::testing::expect_value(artifact::export_zip(product, output));
     }
 
     TEST_METHOD(ZipCommitPreservesADestinationCreatedWhileWriting)
@@ -120,23 +119,21 @@ TEST_CLASS(ArtifactZipTests)
         const auto product =
             artifact::testing::ProductFixture::verified(fixture.product.manifest, fixture.stage);
         bool inserted = false;
-        Assert::ExpectException<std::runtime_error>([&] {
-            dh::legacy::value_or_throw(artifact::export_zip(product, output, [&] {
-                if (!inserted &&
-                    std::ranges::any_of(fs::directory_iterator(fixture.root),
-                                        [](const auto &entry) { return entry.path().extension() == ".tmp"; }))
-                {
-                    Assert::IsTrue(fs::is_empty(output));
-                    write(destination, "owned by another writer");
-                    inserted = true;
-                }
+        dh::testing::expect_operation_failure(artifact::export_zip(product, output, [&] {
+            if (!inserted && std::ranges::any_of(fs::directory_iterator(fixture.root), [](const auto &entry) {
+                    return entry.path().extension() == ".tmp";
+                }))
+            {
+                Assert::IsTrue(fs::is_empty(output));
+                write(destination, "owned by another writer");
+                inserted = true;
+            }
 
-                return dh::Result<void>::success();
-            }));
-        });
+            return dh::Result<void>::success();
+        }));
         Assert::IsTrue(inserted);
-        Assert::IsTrue(dh::legacy::value_or_throw(artifact::measure(destination)).sha256 ==
-                       dh::legacy::value_or_throw(artifact::sha256("owned by another writer")));
+        Assert::IsTrue(dh::testing::expect_value(artifact::measure(destination)).sha256 ==
+                       dh::testing::expect_value(artifact::sha256("owned by another writer")));
         Assert::IsTrue(std::distance(fs::directory_iterator(output), fs::directory_iterator()) == 1);
         Assert::IsFalse(std::ranges::any_of(fs::directory_iterator(fixture.root), [](const auto &entry) {
             return entry.path().extension() == ".tmp";
@@ -150,22 +147,19 @@ TEST_CLASS(ArtifactZipTests)
         const auto output = fixture.root / "exports";
         const auto source = fixture.stage / "game/artifact.pak";
         const auto product = artifact::testing::ProductFixture::verified(manifest, fixture.stage);
-        const auto export_fixture = [&] {
-            return dh::legacy::value_or_throw(artifact::export_zip(product, output));
-        };
+        const auto export_fixture = [&] { return artifact::export_zip(product, output); };
 
         write(source, "xyz");
-        Assert::ExpectException<std::runtime_error>(export_fixture);
+        dh::testing::expect_operation_failure(export_fixture());
         write(source, "abc");
         write(fixture.stage / "extra", "");
-        Assert::ExpectException<std::runtime_error>(export_fixture);
+        dh::testing::expect_operation_failure(export_fixture());
         fs::remove(fixture.stage / "extra");
         const auto link = fixture.root / "hard-link";
         fs::create_hard_link(source, link);
-        Assert::ExpectException<std::invalid_argument>(export_fixture);
+        dh::testing::expect_failure(export_fixture());
         fs::remove(link);
-        Assert::ExpectException<std::invalid_argument>(
-            [&] { dh::legacy::value_or_throw(artifact::export_zip(product, fixture.stage / "exports")); });
+        dh::testing::expect_failure(artifact::export_zip(product, fixture.stage / "exports"));
         unsigned calls = 0;
         const auto interrupted = artifact::export_zip(product, output, [&] {
             if (++calls == 4)
@@ -186,21 +180,19 @@ TEST_CLASS(ArtifactZipTests)
             auto unsafe = manifest;
             unsafe.files.emplace(name, manifest.files.begin()->second);
             const auto bad = artifact::testing::ProductFixture::verified(unsafe, fixture.stage);
-            Assert::ExpectException<std::invalid_argument>(
-                [&] { dh::legacy::value_or_throw(artifact::export_zip(bad, output)); });
+            dh::testing::expect_failure(artifact::export_zip(bad, output));
         }
 
-        const auto archive = export_fixture();
+        const auto archive = dh::testing::expect_value(export_fixture());
         {
             std::fstream bytes(archive.path, std::ios::binary | std::ios::in | std::ios::out);
             bytes.seekp(30 + std::string_view("game/artifact.pak").size());
             bytes.put('z');
         }
 
-        Assert::ExpectException<std::runtime_error>(
-            [&] { dh::legacy::value_or_throw(artifact::verify_zip(archive.path, manifest.files)); });
+        dh::testing::expect_operation_failure(artifact::verify_zip(archive.path, manifest.files));
         fs::remove(archive.path);
-        const auto retry = export_fixture();
+        const auto retry = dh::testing::expect_value(export_fixture());
         {
             // The end record still fits, but the central directory signature is corrupt.
             constexpr auto central_offset = 30 + std::string_view("game/artifact.pak").size() + 3;
@@ -209,13 +201,11 @@ TEST_CLASS(ArtifactZipTests)
             bytes.put('Z');
         }
 
-        Assert::ExpectException<std::runtime_error>(
-            [&] { dh::legacy::value_or_throw(artifact::verify_zip(retry.path, manifest.files)); });
+        dh::testing::expect_operation_failure(artifact::verify_zip(retry.path, manifest.files));
         fs::remove(retry.path);
-        const auto complete = export_fixture();
+        const auto complete = dh::testing::expect_value(export_fixture());
         fs::resize_file(complete.path, complete.archive.bytes - 1);
-        Assert::ExpectException<std::runtime_error>(
-            [&] { dh::legacy::value_or_throw(artifact::verify_zip(complete.path, manifest.files)); });
+        dh::testing::expect_operation_failure(artifact::verify_zip(complete.path, manifest.files));
     }
 };
 } // namespace tests

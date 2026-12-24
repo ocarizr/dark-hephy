@@ -4,7 +4,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <map>
-#include <result/throwing_boundary.hpp>
+#include <test_support/result_test/assertions.hpp>
 #include <unreal/environment.hpp>
 #include <unreal/targets.hpp>
 
@@ -141,7 +141,7 @@ TEST_CLASS(UnrealTargetTests)
         const auto resolve = [&](dh::Capability capability) {
             const std::array capabilities{capability};
             using enum dh::UnrealEnvironmentPlatform;
-            return dh::legacy::value_or_throw(
+            return dh::testing::expect_value(
                 dh::resolve_unreal_environment(source, Win64, Win64, capabilities));
         };
         for (const auto capability : {dh::Capability::EditorBuild, dh::Capability::Packaging})
@@ -542,7 +542,7 @@ public class Harbor : ModuleRules
             const auto install = fs::path(root) / folder / folder;
             Assert::IsTrue(fs::is_regular_file(install / "Engine/Build/Build.version"),
                            (L"Blocked: missing Launcher installation at " + install.wstring()).c_str());
-            const auto qualified = dh::legacy::value_or_throw(dh::qualified_unreal_identity(build));
+            const auto qualified = dh::testing::expect_value(dh::qualified_unreal_identity(build));
             const auto identified = dh::identify_unreal_environment(install);
             Assert::IsTrue(identified && *identified.value_if() == qualified, install.c_str());
             const auto native_targets = dh::discover_unreal_targets(install, native.root / project, windows);

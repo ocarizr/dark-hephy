@@ -16,7 +16,7 @@ struct Providers
     source_control::InspectEngine engine_source;
     ugs::EditorPorts editor_distribution;
     ugs::ApplicationPorts ugs_application;
-    void (*validate_ugs_archive)(std::string_view, const std::filesystem::path &);
+    Result<void> (*validate_ugs_archive)(std::string_view, const std::filesystem::path &);
     ugs::PublishArchive publish_ugs_archive;
     std::unique_ptr<artifacts::PublicationProvider> (*directory)(std::filesystem::path,
                                                                  const artifacts::ZipExport *);

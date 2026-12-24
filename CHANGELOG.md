@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.32
+
+### Changed
+
+- Application, execution, production composition, and CLI rendering carry checked failures through all six commands. Runs retain the first failure, the status of attempted steps, and the evidence already collected.
+
 ## 0.6.31
 
 ### Changed

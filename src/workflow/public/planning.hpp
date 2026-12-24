@@ -100,16 +100,17 @@ struct EnvironmentInspection
     std::string checkout_blocker{};
 };
 
-using InspectEnvironment = std::function<std::optional<EnvironmentInspection>(const WorkflowEnvironment &)>;
-using FindPreparation = std::function<provisioning::Preview(const DependencyInspection &)>;
-using FindMachineInstallation = std::function<provisioning::MachineInstallPreview(
+using InspectEnvironment =
+    std::function<Result<std::optional<EnvironmentInspection>>(const WorkflowEnvironment &)>;
+using FindPreparation = std::function<Result<provisioning::Preview>(const DependencyInspection &)>;
+using FindMachineInstallation = std::function<Result<provisioning::MachineInstallPreview>(
     provisioning::MachineComponent, const environment::VersionConstraint &)>;
 Result<std::optional<std::string>> build_context_value(BuildContextVariable key, std::string_view project,
                                                        const build::Identity &identity,
                                                        const PackageNamingEvidence &evidence);
 
-using InspectPackageNaming =
-    std::function<PackageNamingEvidence(const ResolvedBuild &, std::span<const ContextInterpolation>)>;
+using InspectPackageNaming = std::function<Result<PackageNamingEvidence>(
+    const ResolvedBuild &, std::span<const ContextInterpolation>)>;
 
 enum class PlanningScope
 {
@@ -141,10 +142,11 @@ struct PlanningPolicy
 {
     using Steps = std::span<const Step>;
     StorePlanningFacts (*describe_store)(const StoreResource &) = nullptr;
-    EditorBundleSelection (*select_editor_bundle)(const Definition &, Steps, size_t, HostTarget) = nullptr;
-    void (*validate_independent_archive)(const Definition &, Steps, size_t, HostTarget) = nullptr;
-    ArchiveBinding (*bind_archive)(const Definition &, Steps, size_t, HostTarget,
-                                   const std::string &) = nullptr;
+    Result<EditorBundleSelection> (*select_editor_bundle)(const Definition &, Steps, size_t,
+                                                          HostTarget) = nullptr;
+    Result<void> (*validate_independent_archive)(const Definition &, Steps, size_t, HostTarget) = nullptr;
+    Result<ArchiveBinding> (*bind_archive)(const Definition &, Steps, size_t, HostTarget,
+                                           const std::string &) = nullptr;
 };
 
 Result<void> validate_bindings(const Definition &file, HostTarget host = current_host_target(),
@@ -158,7 +160,7 @@ struct PlanningOptions
     PlanningScope scope = PlanningScope::Definition;
     FindMachineInstallation find_machine_installation{};
     InspectPackageNaming inspect_package_naming{};
-    std::function<EditorSourceStamp()> inspect_editor_source{};
+    std::function<Result<EditorSourceStamp>()> inspect_editor_source{};
     PlanningPolicy policy{};
 };
 

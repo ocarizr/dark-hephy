@@ -61,7 +61,7 @@ Result<HostProfile> parse_host_profile(std::string_view text);
 struct Inputs
 {
     std::map<std::string, std::string, std::less<>> explicit_values{};
-    std::function<std::optional<std::string>(std::string_view)> environment{};
+    std::function<Result<std::optional<std::string>>(std::string_view)> environment{};
     bool structural = false;
 };
 

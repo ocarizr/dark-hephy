@@ -1,6 +1,7 @@
 #include <CppUnitTest.h>
 #include <artifacts/archive_replay.hpp>
 #include <test_support/artifacts_test/archive_fixture.hpp>
+#include <test_support/result_test/assertions.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 
@@ -60,8 +61,8 @@ TEST_CLASS(ArtifactPublicationPolicyTests)
         RecordedDrop store;
         const std::string predecessor(64, 'a');
         store.receipt = store.expected.serialize(dh::json_string(predecessor));
-        Assert::IsTrue(dh::legacy::value_or_throw(store.verify()) == predecessor);
-        Assert::IsTrue(dh::legacy::value_or_throw(store.verify()) == predecessor);
+        Assert::IsTrue(dh::testing::expect_value(store.verify()) == predecessor);
+        Assert::IsTrue(dh::testing::expect_value(store.verify()) == predecessor);
         Assert::AreEqual(size_t{2}, store.archive_reads);
     }
 
@@ -99,7 +100,7 @@ TEST_CLASS(ArtifactPublicationPolicyTests)
         Assert::IsTrue(failed.error_if()->code == dh::ErrorCode::IoFailure);
         Assert::IsTrue(failed.error_if()->message == "Interrupted readback");
         store.interrupted = false;
-        Assert::IsFalse(dh::legacy::value_or_throw(store.verify()).has_value());
+        Assert::IsFalse(dh::testing::expect_value(store.verify()).has_value());
     }
 };
 } // namespace tests

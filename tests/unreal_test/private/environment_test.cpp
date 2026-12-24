@@ -2,8 +2,8 @@
 #include <CppUnitTest.h>
 #include <chrono>
 #include <fstream>
-#include <result/throwing_boundary.hpp>
 #include <stdexcept>
+#include <test_support/result_test/assertions.hpp>
 #include <type_traits>
 #include <unreal/adapter.hpp>
 #include <unreal/environment.hpp>
@@ -96,7 +96,7 @@ TEST_CLASS(UnrealEnvironmentTests)
         const auto sdk_pin = VersionConstraint::exact({10, 0, 26100, 0});
         for (const auto &test : cases)
         {
-            const auto result = dh::legacy::value_or_throw(
+            const auto result = dh::testing::expect_value(
                 dh::resolve_unreal_environment(test.build, win64, win64, capabilities));
             Assert::AreEqual(2u, result.recipe_version);
             const auto &requirements = std::get<ResolvedEnvironment>(result.requirements);
@@ -114,8 +114,8 @@ TEST_CLASS(UnrealEnvironmentTests)
     {
         using dh::environment::InspectionState;
         constexpr Capability capabilities[]{Capability::AssetValidation};
-        const auto resolution = dh::legacy::value_or_throw(dh::resolve_unreal_environment(
-            dh::legacy::value_or_throw(dh::qualified_unreal_identity(dh::QualifiedUnrealBuild::ue53)), win64,
+        const auto resolution = dh::testing::expect_value(dh::resolve_unreal_environment(
+            dh::testing::expect_value(dh::qualified_unreal_identity(dh::QualifiedUnrealBuild::ue53)), win64,
             win64, capabilities));
         const auto &requirements = std::get<ResolvedEnvironment>(resolution.requirements);
         Assert::IsTrue(resolution.dotnet_scope == dh::UnrealDotnetScope::Host);
@@ -186,7 +186,7 @@ TEST_CLASS(UnrealEnvironmentTests)
     {
         for (const auto capability : {Capability::AssetValidation, Capability::AutomationTests})
         {
-            const auto result = dh::legacy::value_or_throw(
+            const auto result = dh::testing::expect_value(
                 dh::resolve_unreal_environment(ue58, win64, win64, std::span(&capability, 1)));
             const auto &requirements = std::get<ResolvedEnvironment>(result.requirements);
             Assert::AreEqual(size_t{3}, requirements.size());
@@ -196,7 +196,7 @@ TEST_CLASS(UnrealEnvironmentTests)
 
         for (const auto capability : {Capability::EditorBuild, Capability::Compilation})
         {
-            const auto build = dh::legacy::value_or_throw(
+            const auto build = dh::testing::expect_value(
                 dh::resolve_unreal_environment(ue58, win64, win64, std::span(&capability, 1)));
             const auto &build_requirements = std::get<ResolvedEnvironment>(build.requirements);
             Assert::AreEqual(size_t{5}, build_requirements.size());
@@ -206,20 +206,20 @@ TEST_CLASS(UnrealEnvironmentTests)
                            build_requirements.contains(dotnet));
         }
 
-        const auto empty = dh::legacy::value_or_throw(dh::resolve_unreal_environment(ue58, win64, win64, {}));
+        const auto empty = dh::testing::expect_value(dh::resolve_unreal_environment(ue58, win64, win64, {}));
         Assert::IsTrue(std::get<ResolvedEnvironment>(empty.requirements).empty());
 
         constexpr Capability mixed[]{Capability::AssetValidation, Capability::EditorBuild,
                                      Capability::Packaging, Capability::Packaging};
         const auto combined =
-            dh::legacy::value_or_throw(dh::resolve_unreal_environment(ue58, win64, win64, mixed));
+            dh::testing::expect_value(dh::resolve_unreal_environment(ue58, win64, win64, mixed));
         Assert::IsTrue(std::get<ResolvedEnvironment>(combined.requirements).at(compiler).sources.size() == 1);
     }
 
     TEST_METHOD(PinnedSourceIdentityKeepsItsQualifiedRevision)
     {
         const auto identity =
-            dh::legacy::value_or_throw(dh::qualified_unreal_identity(dh::QualifiedUnrealBuild::ue59_source));
+            dh::testing::expect_value(dh::qualified_unreal_identity(dh::QualifiedUnrealBuild::ue59_source));
         Assert::IsTrue(identity.distribution == UnrealDistribution::Source);
         Assert::IsTrue(identity.version == dh::environment::Version{5, 9, 0});
         Assert::AreEqual(0u, identity.changelist);
@@ -245,20 +245,15 @@ TEST_CLASS(UnrealEnvironmentTests)
         };
         for (const auto &build : mismatches)
         {
-            Assert::ExpectException<std::invalid_argument>(
-                [&] { dh::legacy::value_or_throw(dh::resolve_unreal_environment(build, win64, win64, {})); });
+            dh::testing::expect_failure(dh::resolve_unreal_environment(build, win64, win64, {}));
         }
 
         for (const auto platform :
              {UnrealEnvironmentPlatform::Linux, UnrealEnvironmentPlatform::MacOS,
               UnrealEnvironmentPlatform::WindowsArm64, UnrealEnvironmentPlatform::Unknown})
         {
-            Assert::ExpectException<std::invalid_argument>([&] {
-                dh::legacy::value_or_throw(dh::resolve_unreal_environment(ue58, platform, win64, {}));
-            });
-            Assert::ExpectException<std::invalid_argument>([&] {
-                dh::legacy::value_or_throw(dh::resolve_unreal_environment(ue58, win64, platform, {}));
-            });
+            dh::testing::expect_failure(dh::resolve_unreal_environment(ue58, platform, win64, {}));
+            dh::testing::expect_failure(dh::resolve_unreal_environment(ue58, win64, platform, {}));
         }
     }
 
@@ -268,7 +263,7 @@ TEST_CLASS(UnrealEnvironmentTests)
             UnrealDistribution::Source, {5, 9, 0}, 0, "", {}, {"3eff67728f3af055923319b71972e86b39cc77bd"}};
         constexpr Capability compile[]{Capability::Compilation};
         const auto resolution =
-            dh::legacy::value_or_throw(dh::resolve_unreal_environment(source, win64, win64, compile));
+            dh::testing::expect_value(dh::resolve_unreal_environment(source, win64, win64, compile));
         Assert::AreEqual(2u, resolution.recipe_version);
         Assert::IsTrue(resolution.distribution == UnrealDistribution::Source);
         const auto &requirements = std::get<ResolvedEnvironment>(resolution.requirements);
@@ -287,15 +282,14 @@ TEST_CLASS(UnrealEnvironmentTests)
 
         constexpr Capability build_editor[]{Capability::EditorBuild};
         const auto editor_resolution =
-            dh::legacy::value_or_throw(dh::resolve_unreal_environment(source, win64, win64, build_editor));
+            dh::testing::expect_value(dh::resolve_unreal_environment(source, win64, win64, build_editor));
         const auto &editor_requirements = std::get<ResolvedEnvironment>(editor_resolution.requirements);
         Assert::IsTrue(editor_requirements.contains(automation_tool));
         Assert::IsFalse(editor_requirements.contains(editor));
 
         auto different = source;
         different.changelist = 1;
-        Assert::ExpectException<std::invalid_argument>(
-            [&] { dh::legacy::value_or_throw(dh::resolve_unreal_environment(different, win64, win64, {})); });
+        dh::testing::expect_failure(dh::resolve_unreal_environment(different, win64, win64, {}));
     }
 
     TEST_METHOD(NetFxObservesPreferredAutoSdkThenPreferredRegistryBeforeNumericFallback)

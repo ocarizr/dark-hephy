@@ -3,7 +3,7 @@
 #include <artifacts/publication_compatibility.hpp>
 #include <chrono>
 #include <fstream>
-#include <result/throwing_boundary.hpp>
+#include <test_support/result_test/assertions.hpp>
 #include <ugs/distribution.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -57,8 +57,8 @@ dh::Result<source_control::UgsApplicationSource> materialize(source_control::Ugs
     const auto inputs = fs::exists(query.root / "changed") ? "changed" : "reviewed";
     const auto change = fs::exists(query.root / "newer") ? 42 : 41;
     return dh::Result<source_control::UgsApplicationSource>::success(source_control::UgsApplicationSource{
-        change, "//Depot/Main", dh::legacy::value_or_throw(artifacts::sha256(inputs)),
-        dh::legacy::value_or_throw(artifacts::sha256("fixture channel"))});
+        change, "//Depot/Main", dh::testing::expect_value(artifacts::sha256(inputs)),
+        dh::testing::expect_value(artifacts::sha256("fixture channel"))});
 }
 
 dh::Result<void> build(const fs::path &root, const fs::path &, const fs::path &output,
@@ -103,8 +103,8 @@ source_control::EditorSource editor_observation(const fs::path &, const fs::path
             change,
             "//Depot/Main",
             {source_control::State::Verified, 43, change},
-            {"fixture-import", 40, dh::legacy::value_or_throw(artifacts::sha256("engine"))},
-            dh::legacy::value_or_throw(
+            {"fixture-import", 40, dh::testing::expect_value(artifacts::sha256("engine"))},
+            dh::testing::expect_value(
                 artifacts::sha256(fs::exists(root / "inputs-changed") ? "changed inputs" : "editor inputs"))};
 }
 
@@ -115,7 +115,7 @@ dh::Result<source_control::EditorSource> inspect_editor(const fs::path &project,
 
 dh::Result<build::Identity> editor_identity(const ResolvedBuild &variant, std::int64_t code_change)
 {
-    auto identity = dh::legacy::value_or_throw(variant.identity("fixture"));
+    auto identity = dh::testing::expect_value(variant.identity("fixture"));
     identity.engine_build = "engine-" + std::to_string(code_change);
     return dh::Result<build::Identity>::success(std::move(identity));
 }
@@ -136,14 +136,14 @@ artifacts::VerifiedProduct editor_stage(const fs::path &stage, const fs::path &r
         const auto path = stage / name;
         fs::create_directories(path.parent_path());
         write(path, name);
-        files.emplace(name, dh::legacy::value_or_throw(artifacts::measure(path, checkpoint)));
+        files.emplace(name, dh::testing::expect_value(artifacts::measure(path, checkpoint)));
     }
 
     const auto *observed = bundle.full_source();
     Assert::IsNotNull(observed);
     const auto &source = *observed;
-    auto origin = dh::legacy::value_or_throw(artifacts::editor_origin(
-        relative, dh::legacy::value_or_throw(editor_identity(build, source.code_change)), source,
+    auto origin = dh::testing::expect_value(artifacts::editor_origin(
+        relative, dh::testing::expect_value(editor_identity(build, source.code_change)), source,
         std::to_string(42), 42, source.code_change, 42));
     return artifacts::testing::ProductFixture::verified(
         {artifacts::EditorBundle{}, std::move(origin), std::move(files), {}, bundle.name}, stage);
@@ -167,14 +167,14 @@ struct ApplicationFixture
 
     Archive produce() const
     {
-        return dh::legacy::value_or_throw(
+        return dh::testing::expect_value(
             build_application(source, artifacts::UgsChannel::Preview, producer, checkpoint, ports));
     }
 
-    Archive resume(artifacts::UgsChannel channel, std::string_view pin, std::string_view output) const
+    dh::Result<Archive> resume(artifacts::UgsChannel channel, std::string_view pin,
+                               std::string_view output) const
     {
-        return dh::legacy::value_or_throw(
-            resume_application(source, channel, run / output, receipt, pin, checkpoint, ports));
+        return resume_application(source, channel, run / output, receipt, pin, checkpoint, ports);
     }
 };
 } // namespace
@@ -191,9 +191,11 @@ TEST_CLASS(UgsDistribution)
         write(fixture.source / "no-build", "");
         write(fixture.source / "newer", "");
         const auto pin =
-            dh::legacy::value_or_throw(artifacts::measure(fixture.receipt, fixture.checkpoint)).sha256;
-        const auto replay = fixture.resume(artifacts::UgsChannel::Preview, pin, "replay");
-        const auto live = fixture.resume(artifacts::UgsChannel::Live, pin, "promotion");
+            dh::testing::expect_value(artifacts::measure(fixture.receipt, fixture.checkpoint)).sha256;
+        const auto replay =
+            dh::testing::expect_value(fixture.resume(artifacts::UgsChannel::Preview, pin, "replay"));
+        const auto live =
+            dh::testing::expect_value(fixture.resume(artifacts::UgsChannel::Live, pin, "promotion"));
         Assert::IsTrue(preview.zip.path == replay.zip.path);
         Assert::IsTrue(preview.version == replay.version);
         Assert::IsTrue(live.zip.path.filename() == "Release.zip");
@@ -208,16 +210,14 @@ TEST_CLASS(UgsDistribution)
         ApplicationFixture fixture;
         fixture.produce();
         const auto pin =
-            dh::legacy::value_or_throw(artifacts::measure(fixture.receipt, fixture.checkpoint)).sha256;
-        Assert::ExpectException<std::invalid_argument>(
-            [&] { fixture.resume(artifacts::UgsChannel::Preview, std::string(64, '0'), "bad-pin"); });
+            dh::testing::expect_value(artifacts::measure(fixture.receipt, fixture.checkpoint)).sha256;
+        dh::testing::expect_failure(
+            fixture.resume(artifacts::UgsChannel::Preview, std::string(64, '0'), "bad-pin"));
         write(fixture.source / "changed", "");
-        Assert::ExpectException<std::invalid_argument>(
-            [&] { fixture.resume(artifacts::UgsChannel::Live, pin, "changed"); });
+        dh::testing::expect_failure(fixture.resume(artifacts::UgsChannel::Live, pin, "changed"));
         fs::remove(fixture.source / "changed");
         write(fixture.producer / "payload/Toolbox.json", "changed payload");
-        Assert::ExpectException<std::runtime_error>(
-            [&] { fixture.resume(artifacts::UgsChannel::Live, pin, "tampered"); });
+        dh::testing::expect_operation_failure(fixture.resume(artifacts::UgsChannel::Live, pin, "tampered"));
         Assert::IsTrue(fs::is_empty(fixture.run));
     }
 
@@ -241,12 +241,12 @@ TEST_CLASS(UgsDistribution)
                                           editor_source_stamp(editor_observation(project, source))};
         const Checkpoint checkpoint = [] { return dh::Result<void>::success(); };
         const auto staged = editor_stage(producer / "stage", relative, build, bundle, checkpoint);
-        const auto original = dh::legacy::value_or_throw(
+        const auto original = dh::testing::expect_value(
             export_editor(source, project, bundle, producer, staged, true, checkpoint, inspect_editor));
         const auto receipt = producer / "editor-bundle.json";
-        const auto pin = dh::legacy::value_or_throw(artifacts::measure(receipt, checkpoint)).sha256;
+        const auto pin = dh::testing::expect_value(artifacts::measure(receipt, checkpoint)).sha256;
         const EditorPorts ports{inspect_editor, editor_payload, editor_identity, nullptr};
-        const auto resumed = dh::legacy::value_or_throw(
+        const auto resumed = dh::testing::expect_value(
             resume_editor(source, project, build, bundle, run / "reuse", receipt, pin, checkpoint, ports));
         Assert::IsTrue(resumed.zip.path == original.archive.path);
         Assert::IsTrue(resumed.version == *original.version);
@@ -256,41 +256,31 @@ TEST_CLASS(UgsDistribution)
             write(source / "inputs-changed", "");
             return dh::Result<void>::success();
         };
-        Assert::ExpectException<std::invalid_argument>([&] {
-            dh::legacy::value_or_throw(resume_editor(source, project, build, bundle, run / "late-change",
-                                                     receipt, pin, change_during_resume, ports));
-        });
+        dh::testing::expect_failure(resume_editor(source, project, build, bundle, run / "late-change",
+                                                  receipt, pin, change_during_resume, ports));
         Assert::IsFalse(fs::exists(run / "late-change"));
         fs::remove(source / "inputs-changed");
 
         const auto collision = source / "Game/Binaries/Win64/Game.dll";
         fs::create_directories(collision.parent_path());
         write(collision, "synced file");
-        Assert::ExpectException<std::invalid_argument>([&] {
-            dh::legacy::value_or_throw(resume_editor(source, project, build, bundle, run / "collision",
-                                                     receipt, pin, checkpoint, ports));
-        });
+        dh::testing::expect_failure(resume_editor(source, project, build, bundle, run / "collision", receipt,
+                                                  pin, checkpoint, ports));
         Assert::IsFalse(fs::exists(run / "collision"));
         write(source / "code-changed", "");
-        Assert::ExpectException<std::runtime_error>([&] {
-            dh::legacy::value_or_throw(resume_editor(source, project, build, bundle, run / "changed", receipt,
-                                                     pin, checkpoint, ports));
-        });
+        dh::testing::expect_operation_failure(
+            resume_editor(source, project, build, bundle, run / "changed", receipt, pin, checkpoint, ports));
         Assert::IsFalse(fs::exists(run / "changed"));
         fs::remove(source / "code-changed");
         fs::remove(collision);
         std::ofstream(receipt, std::ios::app) << ' ';
-        Assert::ExpectException<std::invalid_argument>([&] {
-            dh::legacy::value_or_throw(resume_editor(source, project, build, bundle, run / "tampered-receipt",
-                                                     receipt, pin, checkpoint, ports));
-        });
+        dh::testing::expect_failure(resume_editor(source, project, build, bundle, run / "tampered-receipt",
+                                                  receipt, pin, checkpoint, ports));
         Assert::IsFalse(fs::exists(run / "tampered-receipt"));
         std::ofstream(original.archive.path, std::ios::binary | std::ios::app) << 'x';
-        const auto new_pin = dh::legacy::value_or_throw(artifacts::measure(receipt)).sha256;
-        Assert::ExpectException<std::runtime_error>([&] {
-            dh::legacy::value_or_throw(resume_editor(source, project, build, bundle, run / "tampered-zip",
-                                                     receipt, new_pin, checkpoint, ports));
-        });
+        const auto new_pin = dh::testing::expect_value(artifacts::measure(receipt)).sha256;
+        dh::testing::expect_operation_failure(resume_editor(
+            source, project, build, bundle, run / "tampered-zip", receipt, new_pin, checkpoint, ports));
         Assert::IsFalse(fs::exists(run / "tampered-zip"));
     }
 
@@ -314,31 +304,28 @@ TEST_CLASS(UgsDistribution)
         const auto staged = editor_stage(scratch.root / "stage", relative, build, bundle, checkpoint);
         const EditorPorts ports{inspect_editor, editor_payload, editor_identity, nullptr};
         const auto resume = [&] {
-            dh::legacy::value_or_throw(
-                resume_editor(source, project, build, bundle, output / "replay", {}, {}, checkpoint, ports));
+            return resume_editor(source, project, build, bundle, output / "replay", {}, {}, checkpoint,
+                                 ports);
         };
         const auto export_bundle = [&] {
-            dh::legacy::value_or_throw(
-                export_editor(source, project, bundle, output, staged, true, checkpoint, inspect_editor));
+            return export_editor(source, project, bundle, output, staged, true, checkpoint, inspect_editor);
         };
 
         bundle.source.reset();
-        Assert::ExpectException<std::runtime_error>(resume);
-        Assert::ExpectException<std::runtime_error>(export_bundle);
+        dh::testing::expect_operation_failure(resume());
+        dh::testing::expect_operation_failure(export_bundle());
         bundle.source = EditorSourceStamp::from_summary(observed.stream_change, observed.code_change);
-        Assert::ExpectException<std::runtime_error>(resume);
-        Assert::ExpectException<std::runtime_error>(export_bundle);
+        dh::testing::expect_operation_failure(resume());
+        dh::testing::expect_operation_failure(export_bundle());
         bundle.source = editor_source_stamp(observed);
         write(source / "inputs-changed", "");
-        Assert::ExpectException<std::runtime_error>(resume);
-        Assert::ExpectException<std::runtime_error>(export_bundle);
+        dh::testing::expect_operation_failure(resume());
+        dh::testing::expect_operation_failure(export_bundle());
         fs::remove(source / "inputs-changed");
         auto mismatched_build = build;
         mismatched_build.editor_code_changelist = 40;
-        Assert::ExpectException<std::runtime_error>([&] {
-            dh::legacy::value_or_throw(resume_editor(source, project, mismatched_build, bundle,
-                                                     output / "replay", {}, {}, checkpoint, ports));
-        });
+        dh::testing::expect_operation_failure(resume_editor(source, project, mismatched_build, bundle,
+                                                            output / "replay", {}, {}, checkpoint, ports));
         Assert::IsTrue(fs::is_empty(output));
     }
 
@@ -378,21 +365,15 @@ TEST_CLASS(UgsDistribution)
         using artifacts::ArchiveVersion;
         using artifacts::EditorArchiveDecision;
         const ArchiveVersion head{42, {}, "preview", "reviewed"};
-        Assert::IsTrue(dh::legacy::value_or_throw(artifacts::archive_update(head, head)) ==
+        Assert::IsTrue(dh::testing::expect_value(artifacts::archive_update(head, head)) ==
                        EditorArchiveDecision::Reuse);
-        Assert::IsTrue(dh::legacy::value_or_throw(artifacts::archive_update(
+        Assert::IsTrue(dh::testing::expect_value(artifacts::archive_update(
                            {43, {}, "preview", "reviewed"}, head)) == EditorArchiveDecision::Reuse);
-        Assert::IsTrue(dh::legacy::value_or_throw(artifacts::archive_update(
+        Assert::IsTrue(dh::testing::expect_value(artifacts::archive_update(
                            {44, {}, "preview", "restored"}, head)) == EditorArchiveDecision::Publish);
-        Assert::ExpectException<std::invalid_argument>([&] {
-            dh::legacy::value_or_throw(artifacts::archive_update({41, {}, "preview", "reviewed"}, head));
-        });
-        Assert::ExpectException<std::invalid_argument>([&] {
-            dh::legacy::value_or_throw(artifacts::archive_update({43, {}, "live", "reviewed"}, head));
-        });
-        Assert::ExpectException<std::invalid_argument>([&] {
-            dh::legacy::value_or_throw(artifacts::archive_update({42, {}, "preview", "changed"}, head));
-        });
+        dh::testing::expect_failure(artifacts::archive_update({41, {}, "preview", "reviewed"}, head));
+        dh::testing::expect_failure(artifacts::archive_update({43, {}, "live", "reviewed"}, head));
+        dh::testing::expect_failure(artifacts::archive_update({42, {}, "preview", "changed"}, head));
     }
 };
 } // namespace tests

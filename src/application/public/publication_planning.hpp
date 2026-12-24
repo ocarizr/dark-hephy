@@ -1,7 +1,7 @@
 #pragma once
 
 #include <application/publication_policy.hpp>
-#include <result/throwing_boundary.hpp>
+#include <result/result.hpp>
 
 namespace dh::production::planning
 {
@@ -34,8 +34,24 @@ inline StorePlanningFacts describe_store(const StoreResource &store)
     return facts;
 }
 
-inline EditorBundleSelection select_editor_bundle(const Definition &file, std::span<const Step> steps,
-                                                  size_t index, HostTarget host)
+inline Result<std::string> editor_archive_name(const Definition &file, const auto &bundle)
+{
+    if (bundle.name)
+    {
+        return Result<std::string>::success(bundle.name->value);
+    }
+
+    auto stem = artifacts::project_stem(file.engine.project);
+    if (auto *error = stem.error_if())
+    {
+        return Result<std::string>::failure(std::move(*error));
+    }
+
+    return Result<std::string>::success(*stem.value_if() + "-Editor");
+}
+
+inline Result<EditorBundleSelection> select_editor_bundle(const Definition &file, std::span<const Step> steps,
+                                                          size_t index, HostTarget host)
 {
     const auto &bundle = steps[index];
     const auto prior = steps.first(index);
@@ -47,54 +63,86 @@ inline EditorBundleSelection select_editor_bundle(const Definition &file, std::s
         file.engine.provider != "unreal" || host != HostTarget::Windows || producer == prior.rend() ||
         producer->operation != Operation::Build || prior.front().operation == Operation::Setup)
     {
-        throw std::invalid_argument(
-            at_source(bundle.source, "UGS bundles require a preceding Windows Development Unreal Editor "
-                                     "build without in-place setup"));
+        return Result<EditorBundleSelection>::failure(
+            {ErrorCode::InvalidInput,
+             at_source(bundle.source, "UGS bundles require a preceding Windows Development Unreal Editor "
+                                      "build without in-place setup")});
     }
 
-    const auto variant = dh::legacy::value_or_throw(bind_build_request(*producer, host));
+    auto request = bind_build_request(*producer, host);
+    if (auto *error = request.error_if())
+    {
+        return Result<EditorBundleSelection>::failure(std::move(*error));
+    }
+
+    const auto &variant = *request.value_if();
     if (variant.role != build::BuildRole::Editor ||
         variant.configuration != build::BuildConfiguration::Development)
     {
-        throw std::invalid_argument(at_source(
-            bundle.source, "UGS bundles require a preceding Windows Development Unreal Editor build"));
+        return Result<EditorBundleSelection>::failure(
+            {ErrorCode::InvalidInput,
+             at_source(bundle.source,
+                       "UGS bundles require a preceding Windows Development Unreal Editor build")});
     }
 
     if (bundle.editor_bundle->name)
     {
-        dh::legacy::value_or_throw(artifacts::validate_logical_name(bundle.editor_bundle->name->value));
+        auto validated = artifacts::validate_logical_name(bundle.editor_bundle->name->value);
+        if (auto *error = validated.error_if())
+        {
+            return Result<EditorBundleSelection>::failure(std::move(*error));
+        }
     }
 
-    const auto name =
-        bundle.editor_bundle->name
-            ? bundle.editor_bundle->name->value
-            : dh::legacy::value_or_throw(artifacts::project_stem(file.engine.project)) + "-Editor";
-    return {static_cast<size_t>(std::distance(producer, prior.rend())), name,
-            "UGS editor target qualification is unavailable", "UGS game target qualification is unavailable"};
+    auto name = editor_archive_name(file, *bundle.editor_bundle);
+    if (auto *error = name.error_if())
+    {
+        return Result<EditorBundleSelection>::failure(std::move(*error));
+    }
+
+    return Result<EditorBundleSelection>::success(EditorBundleSelection{
+        static_cast<size_t>(std::distance(producer, prior.rend())), std::move(*name.value_if()),
+        "UGS editor target qualification is unavailable", "UGS game target qualification is unavailable"});
 }
 
-inline ArchiveBinding bind_archive(const Definition &file, std::span<const Step> steps, size_t index,
-                                   HostTarget host, const std::string &store_name)
+inline Result<ArchiveBinding> bind_archive(const Definition &file, std::span<const Step> steps, size_t index,
+                                           HostTarget host, const std::string &store_name)
 {
     const auto &step = steps[index];
     if (host != HostTarget::Windows || file.edition != DefinitionEdition::Format2 || step.publish_archive ||
         index == 0)
     {
-        throw std::invalid_argument(
-            at_source(step.source, "Perforce publish requires a preceding verified UGS archive on Windows"));
+        return Result<ArchiveBinding>::failure(
+            {ErrorCode::InvalidInput,
+             at_source(step.source,
+                       "Perforce publish requires a preceding verified UGS archive on Windows")});
     }
 
     const auto &producer = steps[index - 1];
-    const auto &path = file.stores.at(store_name).path.value;
+    const auto store = file.stores.find(store_name);
+    if (store == file.stores.end())
+    {
+        return Result<ArchiveBinding>::failure({ErrorCode::InvalidState, "Missing planned archive store"});
+    }
+
+    const auto &path = store->second.path.value;
     if (producer.editor_bundle)
     {
-        const auto name =
-            producer.editor_bundle->name
-                ? producer.editor_bundle->name->value
-                : dh::legacy::value_or_throw(artifacts::project_stem(file.engine.project)) + "-Editor";
-        if (path.ends_with('/' + dh::legacy::value_or_throw(artifacts::zip_filename(name))))
+        auto name = editor_archive_name(file, *producer.editor_bundle);
+        if (auto *error = name.error_if())
         {
-            return {store_name, path, index};
+            return Result<ArchiveBinding>::failure(std::move(*error));
+        }
+
+        auto filename = artifacts::zip_filename(*name.value_if());
+        if (auto *error = filename.error_if())
+        {
+            return Result<ArchiveBinding>::failure(std::move(*error));
+        }
+
+        if (path.ends_with('/' + *filename.value_if()))
+        {
+            return Result<ArchiveBinding>::success(ArchiveBinding{store_name, path, index});
         }
     }
     else if (producer.ugs_update && !path.ends_with(".zip"))
@@ -102,29 +150,41 @@ inline ArchiveBinding bind_archive(const Definition &file, std::span<const Step>
         const auto destination = path + '/' + std::string(artifacts::ugs_zip_name(*producer.ugs_update));
         if (artifacts::valid_depot_path(destination))
         {
-            return {store_name, destination, index};
+            return Result<ArchiveBinding>::success(ArchiveBinding{store_name, destination, index});
         }
     }
 
-    throw std::invalid_argument(at_source(
-        step.source, "Perforce store path does not match its preceding Editor ZIP or UGS update base"));
+    return Result<ArchiveBinding>::failure(
+        {ErrorCode::InvalidInput,
+         at_source(step.source,
+                   "Perforce store path does not match its preceding Editor ZIP or UGS update base")});
 }
 
-inline void validate_independent_archive(const Definition &file, std::span<const Step> steps, size_t index,
-                                         HostTarget host)
+inline bool perforce_archive_consumer(const Definition &file, const Step &step)
+{
+    if (step.operation != Operation::Publish || !step.publish_to)
+    {
+        return false;
+    }
+
+    const auto store = file.stores.find(step.publish_to->value);
+    return store != file.stores.end() && store->second.provider.value == artifacts::perforce_provider;
+}
+
+inline Result<void> validate_independent_archive(const Definition &file, std::span<const Step> steps,
+                                                 size_t index, HostTarget host)
 {
     const auto &step = steps[index];
     if (index != 0 || host != HostTarget::Windows || file.engine.provider != "unreal" || !step.ugs_update ||
-        steps.size() > 2 ||
-        (steps.size() == 2 &&
-         (steps.back().operation != Operation::Publish || !steps.back().publish_to ||
-          !file.stores.contains(steps.back().publish_to->value) ||
-          file.stores.at(steps.back().publish_to->value).provider.value != artifacts::perforce_provider)))
+        steps.size() > 2 || (steps.size() == 2 && !perforce_archive_consumer(file, steps.back())))
     {
-        throw std::invalid_argument(
-            at_source(step.source, "ugs_update requires an independent Windows Unreal workflow with "
-                                   "optional Perforce publication"));
+        return Result<void>::failure(
+            {ErrorCode::InvalidInput,
+             at_source(step.source, "ugs_update requires an independent Windows Unreal workflow with "
+                                    "optional Perforce publication")});
     }
+
+    return Result<void>::success();
 }
 
 inline constexpr PlanningPolicy policy{describe_store, select_editor_bundle, validate_independent_archive,

@@ -259,6 +259,11 @@ def test_source_override_reports_checkout_and_partial_tools(
         assert not engine["editor_command"]
         assert not engine["automation_tool"]
         assert "UnrealEditor-Cmd" in report["environment"]["reason"]
+        blockers = engine["blockers"]
+        assert "UnrealEditor-Cmd" in blockers["editor command"]
+        assert "AutomationTool.dll" not in blockers["editor command"]
+        assert "UnrealEditor-Cmd" in blockers["package"]
+        assert "AutomationTool.dll" in blockers["package"]
 
     assert run("check", stderr="") == "Definition valid\n"
     assert json.loads(descriptor.read_text())["EngineAssociation"] == "5.9"
