@@ -194,13 +194,15 @@ TEST_CLASS(UnrealOperationTests)
                                    41};
         ResolvedEditorBundle bundle{"Editor", 1, "Game"};
         const auto build = [&](source_control::InspectBoundEditor inspect) {
-            const auto built = unreal_detail::build_ugs_editor(
-                source, project, editor, bundle, output, {},
-                [] {
-                    Assert::Fail(L"Build started copying the source");
-                    return dh::Result<void>::success();
-                },
-                inspect);
+            bool copying_started = false;
+            const auto checkpoint = [&] {
+                copying_started = true;
+                return dh::Result<void>::failure(
+                    {ErrorCode::InvalidState, "Build started copying the source"});
+            };
+            const auto built = unreal_detail::build_ugs_editor(source, project, editor, bundle, output, {},
+                                                               checkpoint, inspect);
+            Assert::IsFalse(copying_started, L"Build started copying the source");
             Assert::IsTrue(built.error_if() && built.error_if()->code == ErrorCode::Unavailable);
         };
         build(nullptr);

@@ -346,15 +346,18 @@ TEST_CLASS(UgsDistribution)
     {
         ApplicationFixture fixture;
         const auto archive = fixture.produce();
+        static thread_local bool publisher_called = false;
+        publisher_called = false;
         const auto stopped = [](std::string_view, const artifacts::ZipExport &,
-                                const artifacts::ArchiveVersion &, const fs::path &,
-                                const Checkpoint &) -> dh::Result<std::string> {
-            Assert::Fail(L"Cancelled publisher continued");
-            return dh::Result<std::string>::success();
+                                const artifacts::ArchiveVersion &, const fs::path &, const Checkpoint &) {
+            publisher_called = true;
+            return dh::Result<std::string>::failure(
+                {dh::ErrorCode::InvalidState, "Cancelled publisher continued"});
         };
         const auto cancelled = dh::ugs::publish_archive(
             "//Depot/Editor.zip", archive.zip, archive.version, fixture.run,
             [] { return dh::Result<void>::failure({dh::ErrorCode::Cancelled, "Cancelled"}); }, stopped);
+        Assert::IsFalse(publisher_called, L"Cancelled publisher continued");
         Assert::IsTrue(cancelled.error_if() != nullptr);
         Assert::IsTrue(cancelled.error_if()->code == dh::ErrorCode::Cancelled);
         Assert::IsTrue(cancelled.error_if()->message == "Cancelled");

@@ -103,3 +103,23 @@ existing redaction before diagnostics leave the provider.
 
 Local logs, JUnit XML and ENG-05 TRX files are under ignored `out/cpp11` in the
 reusable checkout.
+
+## PR 111 build corrections
+
+Linux Release and Linux AddressSanitizer failed to link the typed Perforce
+materialization and publication callbacks. The POSIX definitions now match the
+public checkpoint signatures and preserve their `Unavailable` responses.
+A Windows Clang probe reproduced both undefined symbols before the fix. After
+the fix it linked both entry points and verified that materialization declined
+the request without invoking its checkpoint or writing output.
+
+Windows Debug rejected unreachable returns in two UGS and Unreal test
+callbacks after `Assert::Fail`. The callbacks now record unexpected invocations
+and return typed failures, and the tests assert that neither callback ran. The
+local v145 Debug solution built cleanly. Debug parity verified 75 standalone
+public headers and the effective compiler modes. ENG-05 recorded 275 passes
+and 11 opt-in skips, and focused pytest recorded 79 passes and one skip.
+[Original Native health run](https://github.com/ocarizr/dark-hephy/actions/runs/51504975061)
+
+The follow-up logs are under ignored `out/cpp11/pr111`. Native Linux and macOS
+builds remain for the hosted rerun.
