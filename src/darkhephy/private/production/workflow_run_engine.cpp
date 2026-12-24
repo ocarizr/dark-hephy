@@ -27,7 +27,8 @@ int WorkflowRun::perform_engine(execution::Step &current)
         qualify_step(step);
     }
 
-    verify_package_source(installed->project, step.package, o.providers.project_source);
+    dh::legacy::value_or_throw(
+        verify_package_source(installed->project, step.package, o.providers.project_source));
     const auto requested = publication_products.find(index);
     std::optional<artifacts::VerifiedProduct> verified;
     auto *capture = requested != publication_products.end() || step.package.archive ? &verified : nullptr;
@@ -51,8 +52,8 @@ int WorkflowRun::perform_engine(execution::Step &current)
 
     if (step.package.archive)
     {
-        const auto archive =
-            artifacts::export_zip(*verified, product / artifacts::zip_export_directory, stop_if_cancelled);
+        const auto archive = dh::legacy::value_or_throw(
+            artifacts::export_zip(*verified, product / artifacts::zip_export_directory, check_stop));
         o.report.archive({index, archive.path, archive.archive.bytes, archive.archive.sha256,
                           archive.content.sha256, archive.content_policy});
         if (requested != publication_products.end())

@@ -33,8 +33,13 @@ inline std::optional<fs::path> operator_file(std::string_view name, const fs::pa
     }
 
     const auto resolved = fs::canonical(requested, error);
-    if (error || !fs::is_regular_file(resolved, error) ||
-        artifacts::contains_physical_path(checkout, resolved))
+    if (error || !fs::is_regular_file(resolved, error))
+    {
+        return {};
+    }
+
+    auto inside = artifacts::contains_physical_path(checkout, resolved);
+    if (!inside || *inside.value_if())
     {
         return {};
     }

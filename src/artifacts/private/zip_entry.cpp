@@ -1,6 +1,5 @@
 #include "zip_entry.hpp"
 #include <array>
-#include <stdexcept>
 
 namespace dh::artifacts
 {
@@ -27,26 +26,40 @@ constexpr auto crc_table = [] {
 
 } // namespace
 
-EntryDigest::EntryDigest(const ZipHashes &hashes) : hash(hashes.open_hash())
+EntryDigest::EntryDigest(std::unique_ptr<FileHash> hash) : hash(std::move(hash))
 {
 }
 
-void EntryDigest::add(std::span<const unsigned char> bytes)
+Result<void> EntryDigest::add(std::span<const unsigned char> bytes)
 {
-    hash->add(bytes);
+    auto added = hash->add(bytes);
+    if (!added)
+    {
+        return added;
+    }
+
     for (const auto byte : bytes)
     {
         crc = (crc >> 8) ^ crc_table[(crc ^ byte) & 0xff];
     }
+
+    return Result<void>::success();
 }
 
-std::uint32_t EntryDigest::verify(const FileEvidence &evidence, std::string_view name)
+Result<std::uint32_t> EntryDigest::verify(const FileEvidence &evidence, std::string_view name)
 {
-    if (hash->finish() != evidence.sha256)
+    auto digest = hash->finish();
+    if (auto *error = digest.error_if())
     {
-        throw std::runtime_error("ZIP entry digest mismatch: " + std::string(name));
+        return Result<std::uint32_t>::failure(std::move(*error));
     }
 
-    return ~crc;
+    if (*digest.value_if() != evidence.sha256)
+    {
+        return Result<std::uint32_t>::failure(
+            {ErrorCode::DependencyFailure, "ZIP entry digest mismatch: " + std::string(name)});
+    }
+
+    return Result<std::uint32_t>::success(~crc);
 }
 } // namespace dh::artifacts

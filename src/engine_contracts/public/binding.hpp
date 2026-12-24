@@ -34,7 +34,7 @@ struct ResolvedBuild;
 struct PackageNamingRules
 {
     std::string_view display_name{};
-    bool (*use_project_name)(const ResolvedBuild &) = nullptr;
+    Result<bool> (*use_project_name)(const ResolvedBuild &) = nullptr;
 };
 
 struct EngineAdapter
@@ -119,7 +119,7 @@ struct EngineSetupAction
 };
 
 using QualifyBuildTarget =
-    std::function<std::string(const build::BuildSpecification &, const ResolvedPackageOptions &)>;
+    std::function<Result<std::string>(const build::BuildSpecification &, const ResolvedPackageOptions &)>;
 
 struct PackageNamingEvidence
 {

@@ -1,52 +1,55 @@
 #pragma once
 #include "adapter_internals.hpp"
 #include <algorithm>
+#include <platform_contracts/paths.hpp>
 
 namespace dh::unreal_detail
 {
 namespace fs = std::filesystem;
 
-inline std::string_view package_container_name(dh::PackageContainer container)
+inline Result<std::string_view> package_container_name(dh::PackageContainer container)
 {
     using dh::PackageContainer;
     switch (container)
     {
     case PackageContainer::Pak:
-        return "pak";
+        return Result<std::string_view>::success("pak");
     case PackageContainer::IoStore:
-        return "iostore";
+        return Result<std::string_view>::success("iostore");
     case PackageContainer::ProjectDefault:
-        return "project_default";
+        return Result<std::string_view>::success("project_default");
     }
 
-    throw std::logic_error("Unknown package container");
+    return Result<std::string_view>::failure({ErrorCode::InvalidState, "Unknown package container"});
 }
 
 inline constexpr std::string_view content_report_filename = "content-report.json";
 
-inline PackageContainer require_selected_build(bool qualified, bool io_store,
-                                               const ResolvedPackageOptions &options)
+inline Result<PackageContainer> require_selected_build(bool qualified, bool io_store,
+                                                       const ResolvedPackageOptions &options)
 {
     const auto requested = options.container.value_or(PackageContainer::Pak);
     if (!qualified || (requested != PackageContainer::Pak && !io_store))
     {
-        throw std::invalid_argument(
-            "Unreal selected packaging requires a qualified engine and container mode");
+        return Result<PackageContainer>::failure(
+            {ErrorCode::InvalidInput,
+             "Unreal selected packaging requires a qualified engine and container mode"});
     }
 
     if (options.content_policy && !io_store)
     {
-        throw std::invalid_argument(
-            "Unreal content policy enforcement requires a qualified UE 5.9.0 installation");
+        return Result<PackageContainer>::failure(
+            {ErrorCode::InvalidInput,
+             "Unreal content policy enforcement requires a qualified UE 5.9.0 installation"});
     }
 
-    return requested;
+    return Result<PackageContainer>::success(requested);
 }
 
 class StrictPackageVerification
 {
   public:
-    static artifacts::VerifiedProduct product(
+    static Result<artifacts::VerifiedProduct> product(
         const fs::path &source, const fs::path &stage, build::Identity identity,
         artifacts::FileInventory files, const ResolvedPackageOptions &options, std::string engine_revision,
         PackageContainer container, bool legacy_schema1,
@@ -73,12 +76,20 @@ class StrictPackageVerification
         const auto &perforce = options.project_snapshot;
         if (perforce && perforce->state != source_control::State::Verified)
         {
-            throw std::runtime_error("Verified package requires a clean, complete Perforce project snapshot");
+            return Result<artifacts::VerifiedProduct>::failure(
+                {ErrorCode::DependencyFailure,
+                 "Verified package requires a clean, complete Perforce project snapshot"});
+        }
+
+        auto project = platform::path_to_utf8(source.filename());
+        if (auto *error = project.error_if())
+        {
+            return Result<artifacts::VerifiedProduct>::failure(std::move(*error));
         }
 
         artifacts::Manifest manifest{
             artifacts::GamePackage{identity.role},
-            {.project = utf8(source.filename()),
+            {.project = std::move(*project.value_if()),
              .build = std::move(identity),
              .engine_revision = std::move(engine_revision),
              .source_provider = perforce                  ? std::optional(artifacts::SourceProvider::Perforce)
@@ -95,8 +106,9 @@ class StrictPackageVerification
             std::move(files),
             std::move(qualification),
             options.name};
-        return {std::move(manifest), stage, legacy_schema1,
-                options.content_policy ? stage.parent_path() / content_report_filename : fs::path{}};
+        return Result<artifacts::VerifiedProduct>::success(artifacts::VerifiedProduct{
+            std::move(manifest), stage, legacy_schema1,
+            options.content_policy ? stage.parent_path() / content_report_filename : fs::path{}});
     }
 };
 } // namespace dh::unreal_detail

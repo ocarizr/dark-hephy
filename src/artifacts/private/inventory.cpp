@@ -1,7 +1,7 @@
 #include "manifest_encoding.hpp"
 #include <artifacts/publication_compatibility.hpp>
 #include <map>
-#include <platform_contracts/legacy/paths.hpp>
+#include <platform_contracts/paths.hpp>
 #include <platform_contracts/publication_paths.hpp>
 
 namespace fs = std::filesystem;
@@ -20,11 +20,11 @@ struct LessPath
 
 } // namespace
 
-void validate_inventory(const FileInventory &files)
+Result<void> validate_inventory(const FileInventory &files)
 {
     if (files.empty())
     {
-        throw std::invalid_argument("Artifact manifest has no files");
+        return Result<void>::failure({ErrorCode::InvalidInput, "Artifact manifest has no files"});
     }
 
     // Remember the original spelling of directory prefixes as well as files.
@@ -34,7 +34,8 @@ void validate_inventory(const FileInventory &files)
         if (evidence.sha256.size() != sha256_bytes * 2 ||
             evidence.sha256.find_first_not_of(lower_hex) != std::string::npos)
         {
-            throw std::invalid_argument("Invalid staged SHA-256 evidence: " + name);
+            return Result<void>::failure(
+                {ErrorCode::InvalidInput, "Invalid staged SHA-256 evidence: " + name});
         }
 
         fs::path prefix;
@@ -43,13 +44,25 @@ void validate_inventory(const FileInventory &files)
         {
             const auto slash = rest.find('/');
             const auto component = rest.substr(0, slash);
-            validate_path_component(component);
-            prefix /= from_utf8(component);
+            auto valid = validate_path_component(component);
+            if (!valid)
+            {
+                return valid;
+            }
+
+            auto decoded = platform::path_from_utf8(component);
+            if (auto *error = decoded.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+
+            prefix /= *decoded.value_if();
             const bool file = slash == std::string_view::npos;
             const auto [entry, fresh] = entries.emplace(prefix, file);
             if (!fresh && (file || entry->second || entry->first.native() != prefix.native()))
             {
-                throw std::invalid_argument("Colliding artifact manifest paths: " + name);
+                return Result<void>::failure(
+                    {ErrorCode::InvalidInput, "Colliding artifact manifest paths: " + name});
             }
 
             if (file)
@@ -60,5 +73,7 @@ void validate_inventory(const FileInventory &files)
             rest.remove_prefix(slash + 1);
         }
     }
+
+    return Result<void>::success();
 }
 } // namespace dh::artifacts

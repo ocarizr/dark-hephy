@@ -42,8 +42,9 @@ application::OutputWrite create_command_file(const fs::path &path, std::string_v
 std::string configure_archive(std::string_view existing, const application::UgsConfigRequest &request)
 {
     using namespace ugs;
-    return configure_ugs_archive(existing, request.depot_project, request.editor_archive,
-                                 request.modern ? UgsArchiveSyntax::Modern : UgsArchiveSyntax::Legacy);
+    return dh::legacy::value_or_throw(
+        configure_ugs_archive(existing, request.depot_project, request.editor_archive,
+                              request.modern ? UgsArchiveSyntax::Modern : UgsArchiveSyntax::Legacy));
 }
 
 std::string read_definition(const fs::path &path)
@@ -70,7 +71,7 @@ void validate_engine_inputs(const Definition &file, const fs::path &path)
             {
                 try
                 {
-                    require_unreal_game_map(asset.value);
+                    dh::legacy::value_or_throw(require_unreal_game_map(asset.value));
                 }
                 catch (const std::runtime_error &error)
                 {
@@ -193,8 +194,8 @@ EngineLifecycleReport lifecycle_report(const UnrealEngineLifecycle &e)
                                                                e.perforce_import->attestation_sha256}}
                             : std::nullopt;
     return {e.root,
-            std::string(unreal_distribution_name(e.distribution)),
-            std::string(unreal_engine_state_name(e.state)),
+            std::string(dh::legacy::value_or_throw(unreal_distribution_name(e.distribution))),
+            std::string(dh::legacy::value_or_throw(unreal_engine_state_name(e.state))),
             e.changelist,
             e.source_revision,
             import,
@@ -245,7 +246,10 @@ application::Commands commands(std::span<const EngineAdapter> engines, Providers
                 return application::init(
                     request,
                     {.exists = [](const auto &path) { return fs::exists(path); },
-                     .discover_project = discover_unreal_project,
+                     .discover_project =
+                         [](const auto &path) {
+                             return dh::legacy::value_or_throw(discover_unreal_project(path));
+                         },
                      .is_project =
                          [](const auto &path) {
                              return path.extension() == unreal_project_extension && fs::is_regular_file(path);

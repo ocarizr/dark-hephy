@@ -1,56 +1,137 @@
 #include "distribution_detail.hpp"
 #include <artifacts/publication_compatibility.hpp>
 #include <fstream>
+#include <limits>
 #include <platform_contracts/bounded_metadata.hpp>
-#include <result/throwing_boundary.hpp>
 
 namespace dh::ugs::detail
 {
-namespace fs = std::filesystem;
 constexpr auto missing_string = "Missing string in UGS target or module metadata: ";
 
-void write_text(const fs::path &path, std::string_view data)
+Result<void> write_text(const fs::path &path, std::string_view data)
 {
+    if (data.size() > static_cast<size_t>(std::numeric_limits<std::streamsize>::max()))
+    {
+        return Result<void>::failure({ErrorCode::InvalidInput, "UGS receipt exceeds the supported size"});
+    }
+
     std::ofstream file(path, std::ios::binary);
-    file.exceptions(std::ios::badbit | std::ios::failbit);
-    file << data;
+    if (!file)
+    {
+        return Result<void>::failure({ErrorCode::IoFailure, "Cannot open UGS receipt for writing"});
+    }
+
+    file.write(data.data(), static_cast<std::streamsize>(data.size()));
     file.close();
+    if (!file)
+    {
+        return Result<void>::failure({ErrorCode::IoFailure, "Cannot write UGS receipt"});
+    }
+
+    return Result<void>::success();
 }
 
-std::uint64_t receipt_number(const json::Fields &fields, std::string_view key)
+Result<std::string_view> receipt_field(const json::Fields &fields, std::string_view key)
+{
+    const auto found = fields.find(key);
+    if (found == fields.end())
+    {
+        return Result<std::string_view>::failure({ErrorCode::InvalidInput, "invalid map<K, T> key"});
+    }
+
+    return Result<std::string_view>::success(found->second);
+}
+
+Result<json::Fields> receipt_object(const json::Fields &fields, std::string_view key)
+{
+    auto value = receipt_field(fields, key);
+    if (auto *error = value.error_if())
+    {
+        return Result<json::Fields>::failure(std::move(*error));
+    }
+
+    return json::json_fields(*value.value_if());
+}
+
+Result<std::uint64_t> receipt_number(const json::Fields &fields, std::string_view key)
 {
     if (!fields.contains(key))
     {
-        // Preserve the established native lookup diagnostic at this receipt boundary.
-        (void)fields.at(key);
+        return Result<std::uint64_t>::failure({ErrorCode::InvalidInput, "invalid map<K, T> key"});
     }
 
-    return dh::legacy::value_or_throw(
-        json::unsigned_field(fields, key, "Invalid number in the pinned UGS receipt"));
+    return json::unsigned_field(fields, key, "Invalid number in the pinned UGS receipt");
 }
 
-std::string_view required_string(const json::Fields &fields, std::string_view key)
+Result<std::string_view> required_string(const json::Fields &fields, std::string_view key)
 {
-    return dh::legacy::metadata_or_throw(json::require_string_field(fields, key, missing_string));
+    return json::require_string_field(fields, key, missing_string);
 }
 
-std::string pinned_receipt(const fs::path &root, const fs::path &output, const fs::path &receipt,
-                           std::string_view pin)
+Result<bool> receipt_outside_run(const fs::path &source, const fs::path &run, const fs::path &receipt)
 {
-    if (!receipt.is_absolute() || fs::canonical(receipt) != receipt ||
-        artifacts::contains_physical_path(root, receipt) ||
-        artifacts::contains_physical_path(output.parent_path(), receipt))
+    for (const auto *root : {&source, &run})
     {
-        throw std::invalid_argument("UGS resume requires a bounded receipt outside the source and run roots");
+        auto inside = artifacts::contains_physical_path(*root, receipt);
+        if (auto *error = inside.error_if())
+        {
+            return Result<bool>::failure(std::move(*error));
+        }
+
+        if (*inside.value_if())
+        {
+            return Result<bool>::success(false);
+        }
     }
 
-    const auto text = legacy::metadata_or_throw(platform::read_metadata(receipt));
-    if (text.size() != fs::file_size(receipt) || artifacts::sha256(text) != pin)
+    return Result<bool>::success(true);
+}
+
+Result<std::string> pinned_receipt(const fs::path &root, const fs::path &output, const fs::path &receipt,
+                                   std::string_view pin)
+{
+    std::error_code status;
+    const bool canonical = receipt.is_absolute() && fs::canonical(receipt, status) == receipt;
+    auto valid =
+        canonical ? receipt_outside_run(root, output.parent_path(), receipt) : Result<bool>::success(false);
+    if (auto *error = valid.error_if())
     {
-        throw std::invalid_argument("UGS resume receipt differs from the independent operator SHA-256 pin");
+        return Result<std::string>::failure(std::move(*error));
+    }
+
+    if (!*valid.value_if())
+    {
+        return Result<std::string>::failure(
+            {ErrorCode::InvalidInput,
+             "UGS resume requires a bounded receipt outside the source and run roots"});
+    }
+
+    auto text = platform::read_metadata(receipt);
+    if (!text)
+    {
+        return text;
+    }
+
+    const auto bytes = fs::file_size(receipt, status);
+    if (status)
+    {
+        return Result<std::string>::failure(
+            {ErrorCode::IoFailure, "Cannot measure UGS resume receipt: " + status.message()});
+    }
+
+    auto hash = artifacts::sha256(*text.value_if());
+    if (auto *error = hash.error_if())
+    {
+        return Result<std::string>::failure(std::move(*error));
+    }
+
+    if (text.value_if()->size() != bytes || *hash.value_if() != pin)
+    {
+        return Result<std::string>::failure(
+            {ErrorCode::InvalidInput,
+             "UGS resume receipt differs from the independent operator SHA-256 pin"});
     }
 
     return text;
 }
-
 } // namespace dh::ugs::detail

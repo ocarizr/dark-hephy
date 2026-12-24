@@ -2,6 +2,7 @@
 #include <CppUnitTest.h>
 #include <chrono>
 #include <fstream>
+#include <result/throwing_boundary.hpp>
 #include <stdexcept>
 #include <type_traits>
 #include <unreal/adapter.hpp>
@@ -95,7 +96,8 @@ TEST_CLASS(UnrealEnvironmentTests)
         const auto sdk_pin = VersionConstraint::exact({10, 0, 26100, 0});
         for (const auto &test : cases)
         {
-            const auto result = dh::resolve_unreal_environment(test.build, win64, win64, capabilities);
+            const auto result = dh::legacy::value_or_throw(
+                dh::resolve_unreal_environment(test.build, win64, win64, capabilities));
             Assert::AreEqual(2u, result.recipe_version);
             const auto &requirements = std::get<ResolvedEnvironment>(result.requirements);
             Assert::AreEqual(size_t{6}, requirements.size());
@@ -112,8 +114,9 @@ TEST_CLASS(UnrealEnvironmentTests)
     {
         using dh::environment::InspectionState;
         constexpr Capability capabilities[]{Capability::AssetValidation};
-        const auto resolution = dh::resolve_unreal_environment(
-            dh::qualified_unreal_identity(dh::QualifiedUnrealBuild::ue53), win64, win64, capabilities);
+        const auto resolution = dh::legacy::value_or_throw(dh::resolve_unreal_environment(
+            dh::legacy::value_or_throw(dh::qualified_unreal_identity(dh::QualifiedUnrealBuild::ue53)), win64,
+            win64, capabilities));
         const auto &requirements = std::get<ResolvedEnvironment>(resolution.requirements);
         Assert::IsTrue(resolution.dotnet_scope == dh::UnrealDotnetScope::Host);
         Assert::IsTrue(requirements.at(dotnet).versions == VersionConstraint{});
@@ -138,13 +141,14 @@ TEST_CLASS(UnrealEnvironmentTests)
             Assert::IsTrue(inspect(id) == InspectionState::satisfied);
         }
 
-        Assert::IsTrue(dh::locate(fixture.root, dh::HostTarget::Windows).dotnet == tools[2].second);
+        const auto available = dh::locate(fixture.root, dh::HostTarget::Windows);
+        Assert::IsTrue(available && available.value_if()->dotnet == tools[2].second);
         for (const auto &[id, path] : tools)
         {
             fs::remove(path);
             Assert::IsTrue(inspect(id) == InspectionState::missing);
-            Assert::ExpectException<std::runtime_error>(
-                [&] { dh::locate(fixture.root, dh::HostTarget::Windows); });
+            const auto missing = dh::locate(fixture.root, dh::HostTarget::Windows);
+            Assert::IsTrue(missing.error_if() && missing.error_if()->code == dh::ErrorCode::Unavailable);
             fixture.write(path);
         }
     }
@@ -182,7 +186,8 @@ TEST_CLASS(UnrealEnvironmentTests)
     {
         for (const auto capability : {Capability::AssetValidation, Capability::AutomationTests})
         {
-            const auto result = dh::resolve_unreal_environment(ue58, win64, win64, std::span(&capability, 1));
+            const auto result = dh::legacy::value_or_throw(
+                dh::resolve_unreal_environment(ue58, win64, win64, std::span(&capability, 1)));
             const auto &requirements = std::get<ResolvedEnvironment>(result.requirements);
             Assert::AreEqual(size_t{3}, requirements.size());
             Assert::IsTrue(requirements.contains(editor) && requirements.contains(automation_tool) &&
@@ -191,7 +196,8 @@ TEST_CLASS(UnrealEnvironmentTests)
 
         for (const auto capability : {Capability::EditorBuild, Capability::Compilation})
         {
-            const auto build = dh::resolve_unreal_environment(ue58, win64, win64, std::span(&capability, 1));
+            const auto build = dh::legacy::value_or_throw(
+                dh::resolve_unreal_environment(ue58, win64, win64, std::span(&capability, 1)));
             const auto &build_requirements = std::get<ResolvedEnvironment>(build.requirements);
             Assert::AreEqual(size_t{5}, build_requirements.size());
             Assert::IsTrue(build_requirements.contains(compiler) && build_requirements.contains(sdk) &&
@@ -200,18 +206,20 @@ TEST_CLASS(UnrealEnvironmentTests)
                            build_requirements.contains(dotnet));
         }
 
-        const auto empty = dh::resolve_unreal_environment(ue58, win64, win64, {});
+        const auto empty = dh::legacy::value_or_throw(dh::resolve_unreal_environment(ue58, win64, win64, {}));
         Assert::IsTrue(std::get<ResolvedEnvironment>(empty.requirements).empty());
 
         constexpr Capability mixed[]{Capability::AssetValidation, Capability::EditorBuild,
                                      Capability::Packaging, Capability::Packaging};
-        const auto combined = dh::resolve_unreal_environment(ue58, win64, win64, mixed);
+        const auto combined =
+            dh::legacy::value_or_throw(dh::resolve_unreal_environment(ue58, win64, win64, mixed));
         Assert::IsTrue(std::get<ResolvedEnvironment>(combined.requirements).at(compiler).sources.size() == 1);
     }
 
     TEST_METHOD(PinnedSourceIdentityKeepsItsQualifiedRevision)
     {
-        const auto identity = dh::qualified_unreal_identity(dh::QualifiedUnrealBuild::ue59_source);
+        const auto identity =
+            dh::legacy::value_or_throw(dh::qualified_unreal_identity(dh::QualifiedUnrealBuild::ue59_source));
         Assert::IsTrue(identity.distribution == UnrealDistribution::Source);
         Assert::IsTrue(identity.version == dh::environment::Version{5, 9, 0});
         Assert::AreEqual(0u, identity.changelist);
@@ -238,17 +246,19 @@ TEST_CLASS(UnrealEnvironmentTests)
         for (const auto &build : mismatches)
         {
             Assert::ExpectException<std::invalid_argument>(
-                [&] { dh::resolve_unreal_environment(build, win64, win64, {}); });
+                [&] { dh::legacy::value_or_throw(dh::resolve_unreal_environment(build, win64, win64, {})); });
         }
 
         for (const auto platform :
              {UnrealEnvironmentPlatform::Linux, UnrealEnvironmentPlatform::MacOS,
               UnrealEnvironmentPlatform::WindowsArm64, UnrealEnvironmentPlatform::Unknown})
         {
-            Assert::ExpectException<std::invalid_argument>(
-                [&] { dh::resolve_unreal_environment(ue58, platform, win64, {}); });
-            Assert::ExpectException<std::invalid_argument>(
-                [&] { dh::resolve_unreal_environment(ue58, win64, platform, {}); });
+            Assert::ExpectException<std::invalid_argument>([&] {
+                dh::legacy::value_or_throw(dh::resolve_unreal_environment(ue58, platform, win64, {}));
+            });
+            Assert::ExpectException<std::invalid_argument>([&] {
+                dh::legacy::value_or_throw(dh::resolve_unreal_environment(ue58, win64, platform, {}));
+            });
         }
     }
 
@@ -257,7 +267,8 @@ TEST_CLASS(UnrealEnvironmentTests)
         constexpr UnrealBuildIdentity source{
             UnrealDistribution::Source, {5, 9, 0}, 0, "", {}, {"3eff67728f3af055923319b71972e86b39cc77bd"}};
         constexpr Capability compile[]{Capability::Compilation};
-        const auto resolution = dh::resolve_unreal_environment(source, win64, win64, compile);
+        const auto resolution =
+            dh::legacy::value_or_throw(dh::resolve_unreal_environment(source, win64, win64, compile));
         Assert::AreEqual(2u, resolution.recipe_version);
         Assert::IsTrue(resolution.distribution == UnrealDistribution::Source);
         const auto &requirements = std::get<ResolvedEnvironment>(resolution.requirements);
@@ -275,7 +286,8 @@ TEST_CLASS(UnrealEnvironmentTests)
         Assert::IsFalse(requirements.contains(pak));
 
         constexpr Capability build_editor[]{Capability::EditorBuild};
-        const auto editor_resolution = dh::resolve_unreal_environment(source, win64, win64, build_editor);
+        const auto editor_resolution =
+            dh::legacy::value_or_throw(dh::resolve_unreal_environment(source, win64, win64, build_editor));
         const auto &editor_requirements = std::get<ResolvedEnvironment>(editor_resolution.requirements);
         Assert::IsTrue(editor_requirements.contains(automation_tool));
         Assert::IsFalse(editor_requirements.contains(editor));
@@ -283,7 +295,7 @@ TEST_CLASS(UnrealEnvironmentTests)
         auto different = source;
         different.changelist = 1;
         Assert::ExpectException<std::invalid_argument>(
-            [&] { dh::resolve_unreal_environment(different, win64, win64, {}); });
+            [&] { dh::legacy::value_or_throw(dh::resolve_unreal_environment(different, win64, win64, {})); });
     }
 
     TEST_METHOD(NetFxObservesPreferredAutoSdkThenPreferredRegistryBeforeNumericFallback)
@@ -299,13 +311,14 @@ TEST_CLASS(UnrealEnvironmentTests)
         std::map<std::string_view, fs::path> paths{
             {"4.8", registered}, {"4.8.10", registered}, {"4.8.2", registered}};
         std::vector<std::string> keys{"4.8", "4.8.10", "4.8.2", "v99.0", "2147483648.0"};
-        const NetFxRegistry registry{[&] { return keys; },
-                                     [&](auto version) -> std::optional<NetFxRegistration> {
-                                         const auto find = paths.find(version);
-                                         return find == paths.end() ? std::nullopt
-                                                                    : std::optional{NetFxRegistration{
-                                                                          find->second, "fixture registry"}};
-                                     }};
+        const NetFxRegistry registry{
+            [&] { return dh::Result<std::vector<std::string>>::success(keys); },
+            [&](auto version) -> dh::Result<std::optional<NetFxRegistration>> {
+                const auto find = paths.find(version);
+                return dh::Result<std::optional<NetFxRegistration>>::success(
+                    find == paths.end() ? std::nullopt
+                                        : std::optional{NetFxRegistration{find->second, "fixture registry"}});
+            }};
         const auto inspect = [&] { return inspect_netfx_sdk(auto_sdk, registry); };
         Assert::IsTrue(inspect().version == Version{4, 8, 10});
         paths.emplace("4.6", registered);
@@ -339,9 +352,11 @@ TEST_CLASS(UnrealEnvironmentTests)
         const auto minimum = VersionConstraint::at_least(Version{4, 6});
         std::vector<std::string> keys;
         std::optional<NetFxRegistration> registration;
-        const NetFxRegistry registry{
-            [&] { return keys; },
-            [&](auto version) { return version == "4.8" ? registration : std::nullopt; }};
+        const NetFxRegistry registry{[&] { return dh::Result<std::vector<std::string>>::success(keys); },
+                                     [&](auto version) {
+                                         return dh::Result<std::optional<NetFxRegistration>>::success(
+                                             version == "4.8" ? registration : std::nullopt);
+                                     }};
         const auto inspect = [&] {
             return dh::environment::inspect(minimum, inspect_netfx_sdk({}, registry));
         };
@@ -351,12 +366,13 @@ TEST_CLASS(UnrealEnvironmentTests)
         keys = {"4.8"};
         Assert::IsTrue(inspect().state == missing);
         keys = {"4.5.2"};
-        const NetFxRegistry legacy{
-            [&] { return keys; },
-            [&](auto version) -> std::optional<NetFxRegistration> {
-                return version == "4.5.2" ? std::optional{NetFxRegistration{sdk_root, "legacy registry"}}
-                                          : std::nullopt;
-            }};
+        const NetFxRegistry legacy{[&] { return dh::Result<std::vector<std::string>>::success(keys); },
+                                   [&](auto version) -> dh::Result<std::optional<NetFxRegistration>> {
+                                       return dh::Result<std::optional<NetFxRegistration>>::success(
+                                           version == "4.5.2"
+                                               ? std::optional{NetFxRegistration{sdk_root, "legacy registry"}}
+                                               : std::nullopt);
+                                   }};
         Assert::IsTrue(dh::environment::inspect(minimum, inspect_netfx_sdk({}, legacy)).state ==
                        incompatible);
         keys = {"4.8"};

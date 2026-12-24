@@ -30,7 +30,7 @@ struct SelectedPackageBuild
 
 extern const SelectedPackageBuild source_package_build;
 bool supports_io_store(const SelectedPackageBuild &build);
-const SelectedPackageBuild *selected_package_build(
+Result<const SelectedPackageBuild *> selected_package_build(
     const std::filesystem::path &root, HostTarget target,
     std::optional<source_control::EngineImport> *import = nullptr,
     source_control::InspectEngine inspect_source = nullptr);

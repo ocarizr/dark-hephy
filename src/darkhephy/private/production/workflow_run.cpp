@@ -59,8 +59,8 @@ void WorkflowRun::select_output()
     const auto default_parent = perforce_package ? fs::temp_directory_path() : o.file.parent_path();
     out = fs::absolute(o.out.empty() ? default_parent / state_directory / run_directory / id : o.out);
     if (perforce_package &&
-        artifacts::contains_physical_path(
-            fs::weakly_canonical(unreal_project(o, plan.engine()).parent_path()), fs::weakly_canonical(out)))
+        dh::legacy::value_or_throw(artifacts::contains_physical_path(
+            fs::weakly_canonical(unreal_project(o, plan.engine()).parent_path()), fs::weakly_canonical(out))))
     {
         throw std::invalid_argument("Use a run output directory outside the verified Perforce project scope");
     }
@@ -68,7 +68,7 @@ void WorkflowRun::select_output()
     if (installed &&
         std::ranges::any_of(plan.steps(), [](const auto &step) { return !step.package.scenes.empty(); }))
     {
-        dh::validate_unreal_package_output(installed->project, out);
+        dh::legacy::value_or_throw(dh::validate_unreal_package_output(installed->project, out));
     }
 
     resolved_out = fs::weakly_canonical(out);
@@ -82,8 +82,8 @@ void WorkflowRun::select_output()
 bool WorkflowRun::overlaps_worker_files(const fs::path &path) const
 {
     const auto overlaps = [&](const fs::path &protected_path) {
-        return artifacts::contains_physical_path(path, protected_path) ||
-               artifacts::contains_physical_path(protected_path, path);
+        return dh::legacy::value_or_throw(artifacts::contains_physical_path(path, protected_path)) ||
+               dh::legacy::value_or_throw(artifacts::contains_physical_path(protected_path, path));
     };
     return (std::ranges::any_of(environment.requirements,
                                 [](const auto &row) { return !row.dependency.from_engine; }) &&
@@ -94,15 +94,16 @@ bool WorkflowRun::overlaps_worker_files(const fs::path &path) const
 
 void WorkflowRun::validate_directory_store(const fs::path &store, const fs::path &project) const
 {
-    if (artifacts::contains_physical_path(store, resolved_out) ||
-        artifacts::contains_physical_path(resolved_out, store) ||
-        artifacts::contains_physical_path(store, fs::canonical(project)) || overlaps_worker_files(store))
+    if (dh::legacy::value_or_throw(artifacts::contains_physical_path(store, resolved_out)) ||
+        dh::legacy::value_or_throw(artifacts::contains_physical_path(resolved_out, store)) ||
+        dh::legacy::value_or_throw(artifacts::contains_physical_path(store, fs::canonical(project))) ||
+        overlaps_worker_files(store))
     {
         throw std::invalid_argument("Artifact store overlaps the run output, Unreal project or "
                                     "operator dependency files");
     }
 
-    dh::validate_unreal_package_output(project, store);
+    dh::legacy::value_or_throw(dh::validate_unreal_package_output(project, store));
 }
 
 EnvironmentInspection WorkflowRun::inspect_source() const
@@ -110,7 +111,9 @@ EnvironmentInspection WorkflowRun::inspect_source() const
     require_machine_recovery_clear();
     // The isolated producer revalidates its source itself. This check refreshes the machine requirements.
     return inspect_source_handoff(
-        o, file, plan, isolated_ugs ? *source_engine : reinspect_unreal_source(*source_engine, plan.host()));
+        o, file, plan,
+        isolated_ugs ? *source_engine
+                     : dh::legacy::value_or_throw(reinspect_unreal_source(*source_engine, plan.host())));
 }
 
 void WorkflowRun::prepare_output()
@@ -138,7 +141,8 @@ void WorkflowRun::qualify_step(const ResolvedStep &step)
         const auto qualify =
             unreal_build_target_resolver(installed->tools.root, installed->project, plan.host(), false,
                                          nullptr, {}, o.providers.engine_source);
-        if (qualify(step.build->specification, step.package) != *step.build->target)
+        if (dh::legacy::value_or_throw(qualify(step.build->specification, step.package)) !=
+            *step.build->target)
         {
             throw std::runtime_error("The qualified Unreal target changed during the run");
         }
@@ -171,17 +175,30 @@ void WorkflowRun::prepare_source(const EnvironmentPlan &selected_plan, Environme
         o.report.path({application::RunPathKind::SourceToolsPreparation, out / source_setup_directory});
     }
 
-    const auto verify_prerequisites = [&](const UnrealEngineLifecycle &current) {
-        require_machine_recovery_clear();
-        if (selected_plan.recipe_version)
+    const auto verify_prerequisites = [&](const UnrealEngineLifecycle &current) -> dh::Result<void> {
+        try
         {
-            report.verification = inspect_source_handoff(o, file, plan, current);
-            activate_environment(selected_plan, report.verification, process, true);
+            require_machine_recovery_clear();
+            if (selected_plan.recipe_version)
+            {
+                report.verification = inspect_source_handoff(o, file, plan, current);
+                activate_environment(selected_plan, report.verification, process, true);
+            }
         }
+        catch (const std::runtime_error &error)
+        {
+            return dh::Result<void>::failure({dh::ErrorCode::DependencyFailure, error.what()});
+        }
+        catch (const std::logic_error &error)
+        {
+            return dh::Result<void>::failure({dh::ErrorCode::InvalidState, error.what()});
+        }
+
+        return dh::Result<void>::success();
     };
-    prepare_unreal_source(*source_engine, plan.host(), unreal_step_operations(plan.steps()),
-                          selected_plan.engine_setup, out / source_setup_directory, process,
-                          verify_prerequisites);
+    dh::legacy::value_or_throw(prepare_unreal_source(
+        *source_engine, plan.host(), unreal_step_operations(plan.steps()), selected_plan.engine_setup,
+        out / source_setup_directory, process, verify_prerequisites));
     if (selected_plan.recipe_version)
     {
         report.verification = inspect_source();

@@ -2,7 +2,7 @@
 #include "packaging_discovery.hpp"
 #include <algorithm>
 #include <array>
-#include <stdexcept>
+#include <platform_contracts/paths.hpp>
 #include <unreal/adapter.hpp>
 
 namespace fs = std::filesystem;
@@ -186,13 +186,21 @@ bool supports_io_store(const SelectedPackageBuild &build)
            build.build == dh::QualifiedUnrealBuild::ue59_source;
 }
 
-const SelectedPackageBuild *selected_package_build(const fs::path &root, dh::HostTarget target,
-                                                   std::optional<dh::source_control::EngineImport> *import,
-                                                   dh::source_control::InspectEngine inspect_source)
+Result<const SelectedPackageBuild *> selected_package_build(
+    const fs::path &root, dh::HostTarget target, std::optional<dh::source_control::EngineImport> *import,
+    dh::source_control::InspectEngine inspect_source)
 {
     if (!root.empty() && supports_unreal_source_setup(target))
     {
-        if (!fs::exists(root / "Engine/Build/InstalledBuild.txt"))
+        std::error_code status;
+        const bool installed = fs::exists(root / "Engine/Build/InstalledBuild.txt", status);
+        if (status)
+        {
+            return Result<const SelectedPackageBuild *>::failure(
+                {ErrorCode::IoFailure, "Cannot inspect Unreal InstalledBuild.txt: " + status.message()});
+        }
+
+        if (!installed)
         {
             const auto engine = dh::inspect_unreal_engine(root, target, inspect_source);
             if (import)
@@ -200,54 +208,61 @@ const SelectedPackageBuild *selected_package_build(const fs::path &root, dh::Hos
                 *import = engine.perforce_import;
             }
 
-            return dh::matches_unreal_source_recipe(engine) ? &source_package_build : nullptr;
+            return Result<const SelectedPackageBuild *>::success(
+                dh::matches_unreal_source_recipe(engine) ? &source_package_build : nullptr);
         }
 
         for (const auto &build : qualified_builds)
         {
-            try
+            if (std::ranges::all_of(build.fingerprints, [&](const auto &file) {
+                    auto measured = dh::artifacts::measure(root / "Engine" / file.path);
+                    return measured && measured.value_if()->sha256 == file.sha256;
+                }))
             {
-                if (std::ranges::all_of(build.fingerprints, [&](const auto &file) {
-                        return dh::artifacts::measure(root / "Engine" / file.path).sha256 == file.sha256;
-                    }))
-                {
-                    return &build;
-                }
-            }
-            catch (const std::runtime_error &)
-            {
-                // An unreadable fingerprint cannot identify this build.
+                return Result<const SelectedPackageBuild *>::success(&build);
             }
         }
     }
 
-    return nullptr;
+    return Result<const SelectedPackageBuild *>::success(nullptr);
 }
 
 } // namespace dh::unreal_discovery
 
 namespace dh
 {
-using unreal_detail::utf8;
-
-UnrealBuildIdentity identify_unreal_environment(const fs::path &root)
+Result<UnrealBuildIdentity> identify_unreal_environment(const fs::path &root)
 {
     using namespace unreal_discovery;
     constexpr std::string_view version_file = "Build/Build.version";
     constexpr std::string_view installed_file = "Build/InstalledBuild.txt";
     constexpr std::string_view modules_file = "Binaries/Win64/UnrealEditor.modules";
     const auto engine = root / "Engine";
-    std::string version_digest, installed_digest, modules_digest;
-    try
+    const auto fingerprint = [&](std::string_view file) {
+        auto evidence = artifacts::measure(engine / file);
+        if (auto *error = evidence.error_if())
+        {
+            error->message = "Cannot identify Unreal engine.default installation: " + error->message;
+        }
+
+        return evidence;
+    };
+    auto version = fingerprint(version_file);
+    if (auto *error = version.error_if())
     {
-        version_digest = artifacts::measure(engine / version_file).sha256;
-        installed_digest = artifacts::measure(engine / installed_file).sha256;
-        modules_digest = artifacts::measure(engine / modules_file).sha256;
+        return Result<UnrealBuildIdentity>::failure(std::move(*error));
     }
-    catch (const std::runtime_error &error)
+
+    auto installed = fingerprint(installed_file);
+    if (auto *error = installed.error_if())
     {
-        throw std::runtime_error("Cannot identify Unreal engine.default installation: " +
-                                 std::string(error.what()));
+        return Result<UnrealBuildIdentity>::failure(std::move(*error));
+    }
+
+    auto modules = fingerprint(modules_file);
+    if (auto *error = modules.error_if())
+    {
+        return Result<UnrealBuildIdentity>::failure(std::move(*error));
     }
 
     const auto matches_identity = [&](std::span<const BuildFingerprint> fingerprints) {
@@ -255,8 +270,9 @@ UnrealBuildIdentity identify_unreal_environment(const fs::path &root)
             const auto file = std::ranges::find(fingerprints, path, &BuildFingerprint::path);
             return file != fingerprints.end() && file->sha256 == digest;
         };
-        return matches(version_file, version_digest) && matches(installed_file, installed_digest) &&
-               matches(modules_file, modules_digest);
+        return matches(version_file, version.value_if()->sha256) &&
+               matches(installed_file, installed.value_if()->sha256) &&
+               matches(modules_file, modules.value_if()->sha256);
     };
     for (const auto &build : qualified_builds)
     {
@@ -266,44 +282,46 @@ UnrealBuildIdentity identify_unreal_environment(const fs::path &root)
         }
     }
 
-    throw std::runtime_error("Unreal engine.default has no qualified recipe for the installation at " +
-                             utf8(root) +
-                             ". Select an exact Epic Launcher build listed in "
-                             "docs/unreal-package-qualification.md.");
+    auto name = platform::path_to_utf8(root);
+    if (auto *error = name.error_if())
+    {
+        return Result<UnrealBuildIdentity>::failure(std::move(*error));
+    }
+
+    return Result<UnrealBuildIdentity>::failure(
+        {ErrorCode::Unavailable,
+         "Unreal engine.default has no qualified recipe for the installation at " + *name.value_if() +
+             ". Select an exact Epic Launcher build listed in docs/unreal-package-qualification.md."});
 }
 
 EngineAdapter unreal_package_adapter(const fs::path &root, HostTarget target,
                                      source_control::InspectEngine inspect_source)
 {
     using namespace unreal_discovery;
-    if (const auto *build = selected_package_build(root, target, nullptr, inspect_source))
+    auto selected = selected_package_build(root, target, nullptr, inspect_source);
+    if (selected && *selected.value_if())
     {
-        try
-        {
-            if (build != &source_package_build)
-            {
-                locate(root, target);
-            }
-
-            static constexpr Capability capabilities[]{
-                Capability::EditorBuild,      Capability::AssetValidation, Capability::AutomationTests,
-                Capability::Compilation,      Capability::Packaging,       Capability::PackageSceneSelection,
-                Capability::PackageBootScene, Capability::StrictPackage};
-            static constexpr auto ue59_capabilities = [] {
-                std::array<Capability, std::size(capabilities) + 2> extended{};
-                std::ranges::copy(capabilities, extended.begin());
-                extended[std::size(capabilities)] = Capability::PackageIoStore;
-                extended.back() = Capability::PackageContentPolicy;
-                return extended;
-            }();
-            return {unreal_provider,
-                    supports_io_store(*build) ? std::span<const Capability>(ue59_capabilities) : capabilities,
-                    unreal_package_naming};
-        }
-        catch (const std::runtime_error &)
+        const auto *build = *selected.value_if();
+        if (build != &source_package_build && !locate(root, target))
         {
             // Missing or unreadable tools leave the base capabilities available.
+            return unreal_adapter;
         }
+
+        static constexpr Capability capabilities[]{
+            Capability::EditorBuild,      Capability::AssetValidation, Capability::AutomationTests,
+            Capability::Compilation,      Capability::Packaging,       Capability::PackageSceneSelection,
+            Capability::PackageBootScene, Capability::StrictPackage};
+        static constexpr auto ue59_capabilities = [] {
+            std::array<Capability, std::size(capabilities) + 2> extended{};
+            std::ranges::copy(capabilities, extended.begin());
+            extended[std::size(capabilities)] = Capability::PackageIoStore;
+            extended.back() = Capability::PackageContentPolicy;
+            return extended;
+        }();
+        return {unreal_provider,
+                supports_io_store(*build) ? std::span<const Capability>(ue59_capabilities) : capabilities,
+                unreal_package_naming};
     }
 
     return unreal_adapter;

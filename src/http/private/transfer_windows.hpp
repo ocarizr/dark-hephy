@@ -36,8 +36,10 @@ struct HttpWireBody
 inline constexpr std::string_view report_digest_header = "x-darkhephy-content-report-sha256";
 
 HttpWireBody make_http_body(const HttpPublication &settings, std::string_view filename, std::string_view key);
-HttpOutcome send_http(const HttpPublication &settings, const File &source, const FileEvidence &evidence,
-                      const std::optional<ContentQualification> &content_policy, const HttpWireBody &body,
-                      const std::string &key, std::wstring_view token,
-                      const std::function<void()> &checkpoint, const std::function<void()> &mark_pending);
+Result<HttpOutcome> send_http(const HttpPublication &settings, const File &source,
+                              const FileEvidence &evidence,
+                              const std::optional<ContentQualification> &content_policy,
+                              const HttpWireBody &body, const std::string &key, std::wstring_view token,
+                              const std::function<dh::Result<void>()> &checkpoint,
+                              const std::function<Result<void>()> &mark_pending);
 } // namespace dh::artifacts::http_detail

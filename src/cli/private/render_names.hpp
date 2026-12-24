@@ -2,15 +2,16 @@
 
 #include <models/operation.hpp>
 #include <stdexcept>
+#include <utility>
 
 namespace dh::cli
 {
 // CPP-12 will propagate failures from rendering through the typed CLI outcome.
-inline std::string_view rendered_name(Result<std::string_view> spelling)
+template <typename T> T rendered_name(Result<T> spelling)
 {
-    if (const auto *value = spelling.value_if())
+    if (auto *value = spelling.value_if())
     {
-        return *value;
+        return std::move(*value);
     }
 
     const auto &error = *spelling.error_if();
@@ -19,6 +20,11 @@ inline std::string_view rendered_name(Result<std::string_view> spelling)
         throw std::invalid_argument(error.message);
     }
 
-    throw std::logic_error(error.message);
+    if (error.code == ErrorCode::InvalidState)
+    {
+        throw std::logic_error(error.message);
+    }
+
+    throw std::runtime_error(error.message);
 }
 } // namespace dh::cli

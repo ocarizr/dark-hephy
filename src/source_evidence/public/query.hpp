@@ -88,12 +88,12 @@ struct UgsApplicationQuery
     const std::filesystem::path &root;
     GitRevisionView pinned_revision;
     const std::filesystem::path &work;
-    const std::function<void()> &checkpoint;
+    const std::function<dh::Result<void>()> &checkpoint;
 };
 
 using InspectBoundEditor = Result<EditorSource> (*)(const std::filesystem::path &project,
                                                     const std::filesystem::path &root);
-using MaterializeUgsApplication = UgsApplicationSource (*)(UgsApplicationQuery);
+using MaterializeUgsApplication = Result<UgsApplicationSource> (*)(UgsApplicationQuery);
 using InspectEngine = Result<EngineSource> (*)(EngineQuery);
 using InspectProject = Result<ProjectSource> (*)(ProjectQuery);
 } // namespace dh::source_control

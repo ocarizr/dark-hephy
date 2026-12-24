@@ -1,6 +1,7 @@
 #include <CppUnitTest.h>
 #include <artifacts/models/products.hpp>
 #include <future>
+#include <result/throwing_boundary.hpp>
 #include <test_support/artifacts_test/archive_fixture.hpp>
 #include <thread>
 #include <type_traits>
@@ -67,31 +68,66 @@ TEST_CLASS(ArtifactProductTests)
         using dh::build::BuildRole;
         artifact::Manifest manifest{
             artifact::GamePackage{BuildRole::Game}, {}, fixture.product.manifest.files};
-        const auto first = artifact::content_identity(manifest);
+        const auto first = dh::legacy::value_or_throw(artifact::content_identity(manifest));
         constexpr std::string_view canonical =
             R"({"schema":1,"product":"game-package","role":"game","files":[{"path":"game/artifact.pak","bytes":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}]})";
-        Assert::IsTrue(first.sha256 == artifact::sha256(canonical));
+        Assert::IsTrue(first.sha256 == dh::legacy::value_or_throw(artifact::sha256(canonical)));
 
         manifest.origin.project = "AnotherProject";
         manifest.origin.source_provider = artifact::SourceProvider::Git;
         manifest.origin.source_revision = "known-source-revision";
-        Assert::IsTrue(artifact::source_provider_name(*manifest.origin.source_provider) == "git");
-        Assert::IsTrue(first == artifact::content_identity(manifest));
+        Assert::IsTrue(dh::legacy::value_or_throw(
+                           artifact::source_provider_name(*manifest.origin.source_provider)) == "git");
+        Assert::IsTrue(first == dh::legacy::value_or_throw(artifact::content_identity(manifest)));
         ++manifest.files.begin()->second.bytes;
-        Assert::IsTrue(first != artifact::content_identity(manifest));
+        Assert::IsTrue(first != dh::legacy::value_or_throw(artifact::content_identity(manifest)));
         --manifest.files.begin()->second.bytes;
 
         manifest.product = artifact::GamePackage{BuildRole::Client};
-        Assert::IsTrue(first != artifact::content_identity(manifest));
+        Assert::IsTrue(first != dh::legacy::value_or_throw(artifact::content_identity(manifest)));
         manifest.product = artifact::GamePackage{BuildRole::Server};
-        Assert::IsTrue(first != artifact::content_identity(manifest));
+        Assert::IsTrue(first != dh::legacy::value_or_throw(artifact::content_identity(manifest)));
         manifest.product = artifact::EditorBundle{};
-        Assert::IsTrue(first != artifact::content_identity(manifest));
+        Assert::IsTrue(first != dh::legacy::value_or_throw(artifact::content_identity(manifest)));
         manifest.product = artifact::ToolBundle{};
-        Assert::IsTrue(first != artifact::content_identity(manifest));
+        Assert::IsTrue(first != dh::legacy::value_or_throw(artifact::content_identity(manifest)));
 
         manifest.product = artifact::GamePackage{BuildRole::Editor};
-        Assert::ExpectException<std::invalid_argument>([&] { artifact::content_identity(manifest); });
+        Assert::ExpectException<std::invalid_argument>(
+            [&] { dh::legacy::value_or_throw(artifact::content_identity(manifest)); });
+    }
+
+    TEST_METHOD(InterruptedCopyReturnsCheckpointErrorAndRemovesPartialFile)
+    {
+        Fixture fixture;
+        const auto source = fixture.root / "source";
+        const auto destination = fixture.root / "copy";
+        const std::string bytes(2 * 1024 * 1024, 'x');
+        write(source, bytes);
+        unsigned checkpoints = 0;
+
+        const auto interrupted = artifact::copy_verified_file(source, destination, [&] {
+            if (++checkpoints == 2)
+            {
+                return dh::Result<void>::failure({dh::ErrorCode::Cancelled, "fixture stopped during copy"});
+            }
+
+            return dh::Result<void>::success();
+        });
+        Assert::IsTrue(interrupted.error_if() != nullptr);
+        Assert::IsTrue(interrupted.error_if()->code == dh::ErrorCode::Cancelled);
+        Assert::IsTrue(interrupted.error_if()->message == "fixture stopped during copy");
+        Assert::IsTrue(checkpoints == 2);
+        Assert::IsFalse(fs::exists(destination));
+        Assert::IsTrue(fs::file_size(source) == bytes.size());
+
+        const auto retried = artifact::copy_verified_file(source, destination, {});
+        Assert::IsTrue(retried.value_if() != nullptr);
+        Assert::IsTrue(retried.value_if()->bytes == bytes.size());
+        const auto collision = artifact::copy_verified_file(source, destination, {});
+        Assert::IsTrue(collision.error_if() != nullptr);
+        Assert::IsTrue(collision.error_if()->code == dh::ErrorCode::IoFailure);
+        Assert::IsTrue(fs::file_size(destination) == bytes.size());
     }
 
     TEST_METHOD(CancelledPublicationNeverCallsProvider)
@@ -101,10 +137,12 @@ TEST_CLASS(ArtifactProductTests)
         const artifact::PublicationRequest request{"qa", manifest.product, manifest.origin.build.value()};
         const auto product = artifact::testing::ProductFixture::verified(manifest, fixture.stage);
         RecordingProvider provider;
-        Assert::ExpectException<std::runtime_error>([&] {
-            artifact::publish_verified(provider, request, product, {},
-                                       [] { throw std::runtime_error("Cancelled"); });
+        const auto cancelled = artifact::publish_verified(provider, request, product, {}, [] {
+            return dh::Result<void>::failure({dh::ErrorCode::Cancelled, "Cancelled"});
         });
+        Assert::IsTrue(cancelled.error_if() != nullptr);
+        Assert::IsTrue(cancelled.error_if()->code == dh::ErrorCode::Cancelled);
+        Assert::IsTrue(cancelled.error_if()->message == "Cancelled");
         Assert::AreEqual(size_t{0}, provider.calls);
     }
 
@@ -116,7 +154,7 @@ TEST_CLASS(ArtifactProductTests)
         RecordingProvider provider;
         const auto publish = [&] {
             const auto product = artifact::testing::ProductFixture::verified(manifest, fixture.stage);
-            return artifact::publish_verified(provider, request, product);
+            return dh::legacy::value_or_throw(artifact::publish_verified(provider, request, product));
         };
 
         manifest.strict_game.reset();
@@ -168,24 +206,27 @@ TEST_CLASS(ArtifactProductTests)
         auto origin = test_manifest({}).origin;
         origin.project = "HarborGame.uproject";
         origin.build->target.reset();
-        Assert::IsTrue(artifact::default_logical_name(artifact::GamePackage{BuildRole::Game}, origin) ==
+        Assert::IsTrue(dh::legacy::value_or_throw(
+                           artifact::default_logical_name(artifact::GamePackage{BuildRole::Game}, origin)) ==
                        "HarborGame-Win64-Development");
         origin.build->role = BuildRole::Client;
-        Assert::IsTrue(artifact::default_logical_name(artifact::GamePackage{BuildRole::Client}, origin) ==
+        Assert::IsTrue(dh::legacy::value_or_throw(artifact::default_logical_name(
+                           artifact::GamePackage{BuildRole::Client}, origin)) ==
                        "HarborGameClient-Win64-Development");
         origin.build->role = BuildRole::Server;
-        Assert::IsTrue(artifact::default_logical_name(artifact::GamePackage{BuildRole::Server}, origin) ==
+        Assert::IsTrue(dh::legacy::value_or_throw(artifact::default_logical_name(
+                           artifact::GamePackage{BuildRole::Server}, origin)) ==
                        "HarborGameServer-Win64-Development");
         origin.build->role = BuildRole::Editor;
         origin.project = "HarborGameEditor.uproject";
-        Assert::IsTrue(artifact::default_logical_name(artifact::EditorBundle{}, origin) ==
-                       "HarborGameEditor-Win64-Development");
+        Assert::IsTrue(dh::legacy::value_or_throw(artifact::default_logical_name(
+                           artifact::EditorBundle{}, origin)) == "HarborGameEditor-Win64-Development");
         origin.project = "HarborGame.uproject";
-        Assert::IsTrue(artifact::default_logical_name(artifact::EditorBundle{}, origin) ==
-                       "HarborGameEditor-Win64-Development");
+        Assert::IsTrue(dh::legacy::value_or_throw(artifact::default_logical_name(
+                           artifact::EditorBundle{}, origin)) == "HarborGameEditor-Win64-Development");
         origin.build->target = "StudioTools";
-        Assert::IsTrue(artifact::default_logical_name(artifact::EditorBundle{}, origin) ==
-                       "StudioTools-Win64-Development");
+        Assert::IsTrue(dh::legacy::value_or_throw(artifact::default_logical_name(
+                           artifact::EditorBundle{}, origin)) == "StudioTools-Win64-Development");
     }
 
     TEST_METHOD(UgsReuseRequiresVerifiedMatchingArchivesAndCodeInputs)
@@ -213,29 +254,33 @@ TEST_CLASS(ArtifactProductTests)
         };
 
         const auto first = build();
-        const auto original = artifact::export_zip(first, fixture.root / "first");
-        const auto retained = artifact::verify_zip_export(original.path, manifest, original.archive);
+        const auto original = dh::legacy::value_or_throw(artifact::export_zip(first, fixture.root / "first"));
+        const auto retained = dh::legacy::value_or_throw(
+            artifact::verify_zip_export(original.path, manifest, original.archive));
         Assert::IsTrue(retained.content == original.content && retained.archive == original.archive);
         const artifact::FileEvidence wrong_digest{original.archive.bytes, std::string(64, '0')};
-        Assert::ExpectException<std::runtime_error>(
-            [&] { artifact::verify_zip_export(original.path, manifest, wrong_digest); });
+        Assert::ExpectException<std::runtime_error>([&] {
+            dh::legacy::value_or_throw(artifact::verify_zip_export(original.path, manifest, wrong_digest));
+        });
         const artifact::VerifiedEditorArchive previous{first, original};
-        Assert::IsTrue(artifact::editor_archive_update(previous, {}) ==
+        Assert::IsTrue(dh::legacy::value_or_throw(artifact::editor_archive_update(previous, {})) ==
                        artifact::EditorArchiveDecision::Publish);
 
         origin.source_changelist = 7;
         origin.source_revision = "7";
         origin.stream_changelist = 7;
         const auto content = build();
-        const auto second = artifact::export_zip(content, fixture.root / "second");
+        const auto second =
+            dh::legacy::value_or_throw(artifact::export_zip(content, fixture.root / "second"));
         Assert::IsTrue(original.path.filename() == second.path.filename());
-        Assert::IsTrue(artifact::editor_archive_update({content, second}, previous) ==
-                       artifact::EditorArchiveDecision::Reuse);
+        Assert::IsTrue(dh::legacy::value_or_throw(artifact::editor_archive_update(
+                           {content, second}, previous)) == artifact::EditorArchiveDecision::Reuse);
 
         origin.editor_inputs_sha256 = std::string(64, 'd');
         const auto conflict = build();
-        Assert::ExpectException<std::invalid_argument>(
-            [&] { artifact::editor_archive_update({conflict, second}, previous); });
+        Assert::ExpectException<std::invalid_argument>([&] {
+            dh::legacy::value_or_throw(artifact::editor_archive_update({conflict, second}, previous));
+        });
 
         origin.source_revision = "8";
         origin.source_changelist = 8;
@@ -243,14 +288,16 @@ TEST_CLASS(ArtifactProductTests)
         origin.engine_build_changelist = 8;
         origin.editor_code_changelist = 8;
         const auto code = build();
-        const auto third = artifact::export_zip(code, fixture.root / "third");
-        Assert::IsTrue(artifact::editor_archive_update({code, third}, previous) ==
+        const auto third = dh::legacy::value_or_throw(artifact::export_zip(code, fixture.root / "third"));
+        Assert::IsTrue(dh::legacy::value_or_throw(artifact::editor_archive_update({code, third}, previous)) ==
                        artifact::EditorArchiveDecision::Publish);
-        Assert::ExpectException<std::invalid_argument>(
-            [&] { artifact::editor_archive_update(previous, artifact::VerifiedEditorArchive{code, third}); });
+        Assert::ExpectException<std::invalid_argument>([&] {
+            dh::legacy::value_or_throw(
+                artifact::editor_archive_update(previous, artifact::VerifiedEditorArchive{code, third}));
+        });
         write(original.path, "corrupt");
         Assert::ExpectException<std::runtime_error>(
-            [&] { artifact::editor_archive_update({code, third}, previous); });
+            [&] { dh::legacy::value_or_throw(artifact::editor_archive_update({code, third}, previous)); });
     }
 };
 } // namespace tests

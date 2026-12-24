@@ -174,15 +174,15 @@ InstalledUnreal locate_unreal(const WorkflowOptions &o, const dh::EngineResource
                (step.operation == dh::Operation::Build && step.build &&
                 step.build->specification.role == dh::build::BuildRole::Program);
     });
-    return {std::move(project), program_only ? dh::locate_program_tools(root, host) : dh::locate(root, host)};
+    auto tools = program_only ? dh::locate_program_tools(root, host) : dh::locate(root, host);
+    return {std::move(project), dh::legacy::value_or_throw(std::move(tools))};
 }
 
 namespace
 {
-UnrealEnvironmentResolution resolve_selected_recipe(const fs::path &root, const WorkflowEnvironment &selected,
-                                                    std::span<const environment::Recipe> catalog,
-                                                    const UnrealEngineLifecycle *source_engine,
-                                                    std::span<const EngineSetupAction> checkout_actions)
+Result<UnrealEnvironmentResolution> resolve_selected_recipe(
+    const fs::path &root, const WorkflowEnvironment &selected, std::span<const environment::Recipe> catalog,
+    const UnrealEngineLifecycle *source_engine, std::span<const EngineSetupAction> checkout_actions)
 {
     const auto build_step =
         std::ranges::find_if(selected.steps, [](const auto &step) { return step.build.has_value(); });
@@ -226,8 +226,8 @@ EnvironmentInspection inspect_workflow_environment(const WorkflowOptions &o, con
         resolve_engine = [&](std::span<const environment::Recipe> catalog) {
             return inspect_unreal_dependency<environment::EngineRecipe>([&] {
                 engine = require_engine_root(o);
-                auto resolved =
-                    resolve_selected_recipe(engine, selected, catalog, source_engine, checkout_actions);
+                auto resolved = dh::legacy::value_or_throw(
+                    resolve_selected_recipe(engine, selected, catalog, source_engine, checkout_actions));
                 dotnet_scope = resolved.dotnet_scope;
                 return environment::EngineRecipe{std::move(resolved.requirements),
                                                  resolved.distribution == UnrealDistribution::Source

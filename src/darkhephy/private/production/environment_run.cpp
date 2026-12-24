@@ -11,12 +11,19 @@ namespace dh::production
 using platform::cancellation_requested;
 using platform::watch_cancellation;
 
-void stop_if_cancelled()
+Result<void> check_stop()
 {
     if (cancellation_requested())
     {
-        throw std::runtime_error("Run cancelled");
+        return Result<void>::failure({ErrorCode::Cancelled, "Run cancelled"});
     }
+
+    return Result<void>::success();
+}
+
+void stop_if_cancelled()
+{
+    dh::legacy::value_or_throw(check_stop());
 }
 
 Result<provisioning::Grants> read_preparation_grants(

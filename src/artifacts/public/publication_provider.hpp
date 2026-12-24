@@ -23,15 +23,17 @@ class PublicationProvider
     virtual ~PublicationProvider() = default;
 
   private:
-    friend Receipt publish_verified(PublicationProvider &, const PublicationRequest &,
-                                    const VerifiedProduct &, const std::function<void()> &,
-                                    const std::function<void()> &);
+    friend Result<Receipt> publish_verified(PublicationProvider &, const PublicationRequest &,
+                                            const VerifiedProduct &, const std::function<Result<void>()> &,
+                                            const std::function<Result<void>()> &);
 
-    virtual PublicationLocation commit(const PublicationRequest &request, const VerifiedProduct &product,
-                                       const std::function<void()> &checkpoint) = 0;
+    virtual Result<PublicationLocation> commit(const PublicationRequest &request,
+                                               const VerifiedProduct &product,
+                                               const std::function<dh::Result<void>()> &checkpoint) = 0;
 };
 
-Receipt publish_verified(PublicationProvider &provider, const PublicationRequest &request,
-                         const VerifiedProduct &product, const std::function<void()> &checkpoint = {},
-                         const std::function<void()> &before_delivery = {});
+Result<Receipt> publish_verified(PublicationProvider &provider, const PublicationRequest &request,
+                                 const VerifiedProduct &product,
+                                 const std::function<dh::Result<void>()> &checkpoint = {},
+                                 const std::function<Result<void>()> &before_delivery = {});
 } // namespace dh::artifacts

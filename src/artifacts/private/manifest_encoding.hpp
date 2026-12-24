@@ -8,8 +8,10 @@ inline constexpr std::string_view lower_hex = "0123456789abcdef";
 inline constexpr size_t sha256_bytes = 32;
 
 bool is_digest(std::string_view text);
-void require_artifact_host(const char *message);
-std::string hash_artifact_text(std::string_view contents, const char *unavailable);
+Result<void> verify_archive_stage(const VerifiedProduct &product,
+                                  const std::function<Result<void>()> &checkpoint);
+Result<void> require_artifact_host(const char *message);
+Result<std::string> hash_artifact_text(std::string_view contents, const char *unavailable);
 
 enum class DirectorySchema
 {
@@ -18,8 +20,9 @@ enum class DirectorySchema
 };
 
 std::string files_json(const FileInventory &files);
-std::string provenance_json(const Origin &origin);
-std::string directory_manifest(std::string_view store, const Manifest &manifest, DirectorySchema schema);
-ContentIdentity identify_content(const Manifest &manifest);
-void validate_inventory(const FileInventory &inventory);
+Result<std::string> provenance_json(const Origin &origin);
+Result<std::string> directory_manifest(std::string_view store, const Manifest &manifest,
+                                       DirectorySchema schema);
+Result<ContentIdentity> identify_content(const Manifest &manifest);
+Result<void> validate_inventory(const FileInventory &inventory);
 } // namespace dh::artifacts

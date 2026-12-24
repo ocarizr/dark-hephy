@@ -132,7 +132,13 @@ Result<fs::path> external_file(const fs::path &root, std::string_view configured
         return Result<fs::path>::failure(workspace_error());
     }
 
-    if (artifacts::contains_physical_path(root, canonical))
+    auto contains = artifacts::contains_physical_path(root, canonical);
+    if (!contains)
+    {
+        return Result<fs::path>::failure(workspace_error());
+    }
+
+    if (*contains.value_if())
     {
         return Result<fs::path>::failure(
             evidence_error("Perforce requires absolute operator files outside the workspace"));

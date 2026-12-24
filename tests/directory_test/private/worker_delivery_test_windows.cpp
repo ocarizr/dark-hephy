@@ -56,9 +56,11 @@ pipeline drop { package { scenes = [@harbor] strict = $verify } publish { to = @
         artifact::DirectoryProvider provider(path);
         const auto product =
             artifact::testing::ProductFixture::verified(fixture.product.manifest, fixture.stage);
-        const auto receipt = artifact::publish_verified(provider, publication.request, product);
+        const auto receipt =
+            dh::legacy::value_or_throw(artifact::publish_verified(provider, publication.request, product));
         Assert::IsTrue(drop_directory(receipt).parent_path() == path);
-        Assert::IsTrue(artifact::measure(drop_directory(receipt) / "files/game/artifact.pak") ==
+        Assert::IsTrue(dh::legacy::value_or_throw(
+                           artifact::measure(drop_directory(receipt) / "files/game/artifact.pak")) ==
                        fixture.product.manifest.files.begin()->second);
     }
 
@@ -75,9 +77,10 @@ pipeline drop { package { scenes = [@harbor] strict = $verify } publish { to = @
         const auto file = stage / "artifact.pak";
         Assert::IsTrue(fs::is_regular_file(file),
                        L"Blocked: archive interruption fixture is missing artifact.pak.");
-        const auto manifest = test_manifest({{"artifact.pak", artifact::measure(file)}});
+        const auto manifest =
+            test_manifest({{"artifact.pak", dh::legacy::value_or_throw(artifact::measure(file))}});
         const auto product = artifact::testing::ProductFixture::verified(manifest, stage);
-        const auto archive = artifact::export_zip(product, work / "exports");
+        const auto archive = dh::legacy::value_or_throw(artifact::export_zip(product, work / "exports"));
         const artifact::PublicationRequest request{
             "qa",
             manifest.product,
@@ -87,12 +90,14 @@ pipeline drop { package { scenes = [@harbor] strict = $verify } publish { to = @
         artifact::DirectoryProvider provider(work / "store", &archive);
         const bool interrupt = !fs::exists(work / "retry");
         unsigned checkpoints = 0;
-        artifact::publish_verified(provider, request, product, [&] {
+        dh::legacy::value_or_throw(artifact::publish_verified(provider, request, product, [&] {
             if (interrupt && ++checkpoints == 2)
             {
                 std::_Exit(82);
             }
-        });
+
+            return dh::Result<void>::success();
+        }));
     }
 
     TEST_METHOD(QualificationPublisherWorker)
@@ -116,21 +121,24 @@ pipeline drop { package { scenes = [@harbor] strict = $verify } publish { to = @
         const auto root = environment_path(L"DARKHEPHY_TEST_PUBLISH_ROOT");
         Assert::IsTrue(root.is_absolute() && fs::is_directory(root),
                        L"Blocked: DARKHEPHY_TEST_PUBLISH_ROOT must name an existing directory.");
-        const auto store = artifact::resolve_destination(root, root, "qa");
+        const auto store = dh::legacy::value_or_throw(artifact::resolve_destination(root, root, "qa"));
         const auto stage = control.parent_path() / "stage";
         Assert::IsTrue(fs::is_regular_file(stage / "artifact.pak"),
                        L"Blocked: directory worker stage is missing artifact.pak.");
         const Fixture::StagedFixture product{
-            test_manifest({{"artifact.pak", artifact::measure(stage / "artifact.pak")}}), stage};
+            test_manifest(
+                {{"artifact.pak", dh::legacy::value_or_throw(artifact::measure(stage / "artifact.pak"))}}),
+            stage};
         write(control / "pid", std::to_string(GetCurrentProcessId()));
         unsigned calls = 0;
-        const auto receipt = publish_directory(store, "qa", product, [&] {
+        const auto receipt = publish_directory(store, "qa", product, [&]() -> dh::Result<void> {
             ++calls;
             if (mode == L"contender")
             {
                 if (fs::is_directory(control / "release"))
                 {
-                    throw std::runtime_error("Qualification observer stopped the contender");
+                    return dh::Result<void>::failure(
+                        {dh::ErrorCode::Cancelled, "Qualification observer stopped the contender"});
                 }
 
                 if (calls == 2)
@@ -138,7 +146,7 @@ pipeline drop { package { scenes = [@harbor] strict = $verify } publish { to = @
                     fs::create_directory(control / "ready");
                 }
 
-                return;
+                return dh::Result<void>::success();
             }
 
             bool pause = mode == L"interrupt" && calls == 2;
@@ -156,7 +164,7 @@ pipeline drop { package { scenes = [@harbor] strict = $verify } publish { to = @
 
             if (!pause)
             {
-                return;
+                return dh::Result<void>::success();
             }
 
             fs::create_directory(control / "ready");
@@ -165,7 +173,8 @@ pipeline drop { package { scenes = [@harbor] strict = $verify } publish { to = @
             {
                 if (std::chrono::steady_clock::now() >= deadline)
                 {
-                    throw std::runtime_error("Timed out waiting for the qualification observer");
+                    return dh::Result<void>::failure(
+                        {dh::ErrorCode::Unavailable, "Timed out waiting for the qualification observer"});
                 }
 
                 std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -176,6 +185,8 @@ pipeline drop { package { scenes = [@harbor] strict = $verify } publish { to = @
                 // Exit only this disposable test host without unwinding the publish call.
                 std::_Exit(81);
             }
+
+            return dh::Result<void>::success();
         });
         write(control / "key", receipt.location.key);
     }

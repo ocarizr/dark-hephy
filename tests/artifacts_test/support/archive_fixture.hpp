@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <platform_contracts/legacy/paths.hpp>
+#include <result/throwing_boundary.hpp>
 #include <stdexcept>
 
 namespace fs = std::filesystem;
@@ -75,7 +76,9 @@ struct Fixture
         fs::create_directories(stage / "game");
         const auto file = stage / "game/artifact.pak";
         write(file, "abc");
-        product = {test_manifest({{"game/artifact.pak", artifact::measure(file)}}), stage};
+        product = {
+            test_manifest({{"game/artifact.pak", dh::legacy::value_or_throw(artifact::measure(file))}}),
+            stage};
     }
 
     ~Fixture()
@@ -98,13 +101,14 @@ class RecordingProvider final : public artifact::PublicationProvider
     std::optional<std::string> name;
 
   private:
-    artifact::PublicationLocation commit(const artifact::PublicationRequest &request,
-                                         const artifact::VerifiedProduct &,
-                                         const std::function<void()> &) override
+    dh::Result<artifact::PublicationLocation> commit(const artifact::PublicationRequest &request,
+                                                     const artifact::VerifiedProduct &,
+                                                     const std::function<dh::Result<void>()> &) override
     {
         ++calls;
         name = request.logical_name;
-        return {"test-key", "test-reference"};
+        return dh::Result<artifact::PublicationLocation>::success(
+            artifact::PublicationLocation{"test-key", "test-reference"});
     }
 };
 

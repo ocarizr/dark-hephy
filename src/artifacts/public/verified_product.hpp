@@ -40,8 +40,8 @@ struct ContentIdentity
     bool operator==(const ContentIdentity &) const = default;
 };
 
-void validate_manifest(const Manifest &manifest);
-ContentIdentity content_identity(const Manifest &manifest);
+Result<void> validate_manifest(const Manifest &manifest);
+Result<ContentIdentity> content_identity(const Manifest &manifest);
 
 // Product-specific verifiers issue this only after qualifying the staged product.
 class VerifiedProduct
@@ -49,7 +49,7 @@ class VerifiedProduct
   public:
     const Manifest &manifest() const;
     const std::filesystem::path &stage() const;
-    void verify_content_report(const std::function<void()> &checkpoint = {}) const;
+    Result<void> verify_content_report(const std::function<dh::Result<void>()> &checkpoint = {}) const;
 
     bool allows_legacy_directory_replay() const;
 

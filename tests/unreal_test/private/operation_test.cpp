@@ -1,8 +1,10 @@
 #include "adapter_internals.hpp"
+#include "build_evidence.hpp"
 #include "package_product.hpp"
 #include <CppUnitTest.h>
 #include <chrono>
 #include <fstream>
+#include <platform_contracts/paths.hpp>
 #include <result/throwing_boundary.hpp>
 #include <unreal/adapter.hpp>
 #include <unreal/editor_bundle.hpp>
@@ -65,7 +67,7 @@ TEST_CLASS(UnrealOperationTests)
         using source_control::Cleanliness;
         using source_control::State;
         const auto verify = [](const ResolvedPackageOptions &options) {
-            verify_package_source("Game.uproject", options, inspect_package);
+            dh::legacy::value_or_throw(verify_package_source("Game.uproject", options, inspect_package));
         };
         source_reads = 0;
         verify({});
@@ -113,6 +115,26 @@ TEST_CLASS(UnrealOperationTests)
             [&] { verify({.strict = true, .project_snapshot = unavailable.project_snapshot}); });
     }
 
+    TEST_METHOD(RejectsTruncatedUtf16BuildManifestAsEvidenceFailure)
+    {
+        const SmokeFiles scratch;
+        const auto manifest = scratch.root / "ubt-manifest.xml";
+        auto output = std::ofstream(manifest, std::ios::binary);
+        output.write("\xff\xfe\x00", 3);
+        output.close();
+        Assert::IsTrue(output.good());
+
+        const auto spec = dh::build::resolve(dh::build::BuildOperation::Build, {}, dh::HostTarget::Windows);
+        Assert::IsTrue(spec.value_if() != nullptr);
+        const dh::ResolvedBuild build{*spec.value_if()};
+        const auto result = dh::unreal_detail::collect_build_evidence(
+            manifest, build, dh::HostTarget::Windows, scratch.root / "Game.uproject",
+            scratch.root / "engine");
+        Assert::IsTrue(result.error_if() && result.error_if()->code == dh::ErrorCode::DependencyFailure);
+        Assert::IsTrue(result.error_if()->message == "Invalid UTF-16 Unreal build manifest");
+        Assert::IsFalse(fs::exists(scratch.root / "target-receipt.json"));
+    }
+
     TEST_METHOD(StrictProductCarriesPackageSourceAndEngineIdentity)
     {
         using namespace dh;
@@ -134,25 +156,28 @@ TEST_CLASS(UnrealOperationTests)
                                            SourceSnapshot{SourceSnapshotState::Verified, 81, 56}};
         const auto perforce =
             strict_product(options, false, source_control::EngineImport{"engine-revision", 50, "pin"});
-        const auto &origin = perforce.manifest().origin;
+        Assert::IsTrue(perforce.value_if() != nullptr);
+        const auto &origin = perforce.value_if()->manifest().origin;
         Assert::IsTrue(origin.source_provider == artifacts::SourceProvider::Perforce &&
                        origin.source_revision == "81" && origin.source_changelist == 81 &&
                        origin.source_code_changelist == 56);
         Assert::IsTrue(origin.build == identity && origin.engine_revision == "engine-revision" &&
                        origin.engine_import_changelist == 50 && origin.engine_import_sha256 == "pin" &&
                        origin.engine_build_changelist == 70);
-        Assert::IsFalse(perforce.allows_legacy_directory_replay());
+        Assert::IsFalse(perforce.value_if()->allows_legacy_directory_replay());
         options.project_snapshot->state = SourceSnapshotState::Inconsistent;
-        Assert::ExpectException<std::runtime_error>([&] { strict_product(options, false, {}); });
+        const auto invalid = strict_product(options, false, {});
+        Assert::IsTrue(invalid.error_if() != nullptr);
 
         options.project_snapshot.reset();
         options.source_revision = "git-fixture";
         const auto git = strict_product(options, true, {});
-        const auto &git_origin = git.manifest().origin;
+        Assert::IsTrue(git.value_if() != nullptr);
+        const auto &git_origin = git.value_if()->manifest().origin;
         Assert::IsTrue(git_origin.source_provider == artifacts::SourceProvider::Git &&
                        git_origin.source_revision == "git-fixture" && !git_origin.source_changelist &&
                        !git_origin.source_code_changelist && !git_origin.engine_import_changelist);
-        Assert::IsTrue(git.allows_legacy_directory_replay());
+        Assert::IsTrue(git.value_if()->allows_legacy_directory_replay());
     }
 
     TEST_METHOD(EditorBuildRejectsAbsentSummaryAndStaleEvidenceBeforeMaterializing)
@@ -169,29 +194,32 @@ TEST_CLASS(UnrealOperationTests)
                                    41};
         ResolvedEditorBundle bundle{"Editor", 1, "Game"};
         const auto build = [&](source_control::InspectBoundEditor inspect) {
-            unreal_detail::build_ugs_editor(
+            const auto built = unreal_detail::build_ugs_editor(
                 source, project, editor, bundle, output, {},
-                [] { Assert::Fail(L"Build started copying the source"); }, inspect);
+                [] {
+                    Assert::Fail(L"Build started copying the source");
+                    return dh::Result<void>::success();
+                },
+                inspect);
+            Assert::IsTrue(built.error_if() && built.error_if()->code == ErrorCode::Unavailable);
         };
-        Assert::ExpectException<std::runtime_error>([&] { build(nullptr); });
+        build(nullptr);
         bundle.source = EditorSourceStamp::from_summary(44, 41);
-        Assert::ExpectException<std::runtime_error>([&] { build(nullptr); });
+        build(nullptr);
         bundle.source = editor_source_stamp({44,
                                              41,
                                              "//Depot/Main",
                                              {SourceSnapshotState::Verified, 43, 41},
                                              {"engine", 40, "pin"},
                                              "inputs"});
-        Assert::ExpectException<std::runtime_error>([&] {
-            build([](const auto &, const auto &) -> dh::Result<EditorSourceEvidence> {
-                return dh::Result<EditorSourceEvidence>::success(
-                    EditorSourceEvidence{44,
-                                         41,
-                                         "//Depot/Main",
-                                         {SourceSnapshotState::Verified, 43, 41},
-                                         {"engine", 40, "pin"},
-                                         "different inputs"});
-            });
+        build([](const auto &, const auto &) -> dh::Result<EditorSourceEvidence> {
+            return dh::Result<EditorSourceEvidence>::success(
+                EditorSourceEvidence{44,
+                                     41,
+                                     "//Depot/Main",
+                                     {SourceSnapshotState::Verified, 43, 41},
+                                     {"engine", 40, "pin"},
+                                     "different inputs"});
         });
         Assert::IsFalse(fs::exists(output));
     }
@@ -221,9 +249,11 @@ TEST_CLASS(UnrealOperationTests)
                                    41};
         const ResolvedEditorBundle bundle{
             "Editor", 1, "Game", editor_source_stamp(dh::legacy::value_or_throw(inspect(project, source)))};
-        Assert::ExpectException<std::runtime_error>([&] {
-            unreal_detail::build_ugs_editor(source, project, editor, bundle, output, {}, [] {}, inspect);
-        });
+        const auto result = unreal_detail::build_ugs_editor(
+            source, project, editor, bundle, output, {}, [] { return dh::Result<void>::success(); }, inspect);
+        Assert::IsTrue(result.error_if() && result.error_if()->code == ErrorCode::Unavailable);
+        Assert::IsTrue(result.error_if()->message ==
+                       "UGS source changed while materializing the build directory");
         Assert::IsTrue(fs::is_regular_file(output / "source/Game.uproject"));
         Assert::IsFalse(fs::exists(output / "editor.xml"));
     }
@@ -273,6 +303,45 @@ TEST_CLASS(UnrealOperationTests)
         expect_invalid(report);
     }
 
+    TEST_METHOD(ProjectAndArchivePathsAreSingleArguments)
+    {
+        const auto result =
+            dh::package_arguments("My Game/Game.uproject", "My Products", dh::HostTarget::Windows);
+        Assert::IsTrue(result.value_if() != nullptr);
+        const auto &args = *result.value_if();
+        for (std::string arg : {"-project=My Game/Game.uproject", "-archive", "-archivedirectory=My Products",
+                                "-platform=Win64"})
+        {
+            Assert::IsTrue(std::find(args.begin(), args.end(), arg) != args.end());
+        }
+    }
+
+    TEST_METHOD(BuildArgumentsSelectExactClientAndServerNamesAndNativeSpellings)
+    {
+        using namespace dh::build;
+        const dh::UnrealTools tools{{}, "dotnet", "AutomationTool.dll", "Fixture Engine"};
+        const auto check = [&](BuildRole role, BuildConfiguration configuration, dh::HostTarget host,
+                               const char *target, const char *platform, const char *config) {
+            const dh::ResolvedBuild build{
+                dh::legacy::value_or_throw(resolve(BuildOperation::Build, {role, configuration}, host)),
+                std::string(target)};
+            const auto args = dh::unreal_detail::build_arguments(tools, build, host, "Game Dir/Game.uproject",
+                                                                 "Output Dir/manifest.xml");
+            Assert::IsTrue(args.value_if() != nullptr);
+            Assert::IsTrue(
+                *args.value_if() ==
+                std::vector<std::string>{
+                    dh::legacy::value_or_throw(dh::platform::path_to_utf8(
+                        tools.root / "Engine/Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.dll")),
+                    target, platform, config, "-Project=Game Dir/Game.uproject", "-NoUBTMakefiles",
+                    "-WaitMutex", "-Manifest=Output Dir/manifest.xml"});
+        };
+        check(BuildRole::Client, BuildConfiguration::Test, dh::HostTarget::Linux, "Breakwater", "Linux",
+              "Test");
+        check(BuildRole::Server, BuildConfiguration::Shipping, dh::HostTarget::MacOS, "Lighthouse", "Mac",
+              "Shipping");
+    }
+
     TEST_METHOD(LowersUnrealPackagingDeterministicallyWithoutWriting)
     {
         namespace fs = std::filesystem;
@@ -284,9 +353,9 @@ TEST_CLASS(UnrealOperationTests)
         auto probe = adapter.probe({{}, host});
         BoundOperation bound{dh::Operation::Package};
         const LowerRequest request{probe, bound, host, project, output};
-        const auto ordinary = adapter.lower(request);
+        const auto ordinary = dh::legacy::value_or_throw(adapter.lower(request));
         Assert::IsTrue(ordinary.status == Status::Ready);
-        Assert::IsTrue(ordinary.work == adapter.lower(request).work);
+        Assert::IsTrue(ordinary.work == dh::legacy::value_or_throw(adapter.lower(request)).work);
         const auto &invocation = std::get<Invocation>(ordinary.work.front());
         Assert::IsTrue(invocation.executable == "dotnet");
         const std::vector<std::string> arguments{"AutomationTool.dll",
@@ -307,11 +376,11 @@ TEST_CLASS(UnrealOperationTests)
         Assert::IsTrue(ordinary.writable.front() == output);
 
         bound.package.strict = true;
-        Assert::IsTrue(adapter.lower(request).status == Status::Unsupported);
+        Assert::IsTrue(dh::legacy::value_or_throw(adapter.lower(request)).status == Status::Unsupported);
         static constexpr dh::Capability selected[]{
             dh::Capability::Packaging, dh::Capability::PackageSceneSelection, dh::Capability::StrictPackage};
         probe.adapter.capabilities = selected;
-        const auto strict = adapter.lower(request);
+        const auto strict = dh::legacy::value_or_throw(adapter.lower(request));
         Assert::IsTrue(strict.status == Status::Ready);
         Assert::IsTrue(std::get<Action>(strict.work.front()) == Action::PackageSelected);
         Assert::IsTrue(strict.expected == EvidenceKind::StrictPackage);
@@ -330,7 +399,7 @@ TEST_CLASS(UnrealOperationTests)
         const auto probe = adapter.probe({{}, host});
         BoundOperation bound{dh::Operation::Test};
         const LowerRequest request{probe, bound, host, project, output};
-        const auto smoke = adapter.lower(request);
+        const auto smoke = dh::legacy::value_or_throw(adapter.lower(request));
         const auto &smoke_command = std::get<Invocation>(smoke.work.front());
         const std::vector<std::string> smoke_arguments{"Harbor Game.uproject",
                                                        "-ExecCmds=Automation RunFilter Smoke; Quit",
@@ -345,7 +414,7 @@ TEST_CLASS(UnrealOperationTests)
         Assert::IsTrue(smoke.expected == EvidenceKind::Smoke);
 
         bound.operation = dh::Operation::Validate;
-        const auto validation = adapter.lower(request);
+        const auto validation = dh::legacy::value_or_throw(adapter.lower(request));
         const auto &validation_command = std::get<Invocation>(validation.work.front());
         const std::vector<std::string> validation_arguments{
             "Harbor Game.uproject", "-run=DataValidation", "-unattended", "-nop4", "-NullRHI", "-stdout"};

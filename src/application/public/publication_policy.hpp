@@ -15,6 +15,11 @@ namespace dh::production
 {
 namespace fs = std::filesystem;
 
+inline bool inspect_publication_path(const fs::path &root, const fs::path &candidate)
+{
+    return dh::legacy::value_or_throw(artifacts::contains_physical_path(root, candidate));
+}
+
 inline constexpr auto state_directory = ".darkhephy";
 
 struct Destinations
@@ -55,8 +60,7 @@ class OperatorProfile
 
     bool outside(const fs::path &checkout) const
     {
-        return profile_path &&
-               !artifacts::contains_physical_path(checkout, fs::canonical(from_utf8(profile_path)));
+        return profile_path && !inspect_publication_path(checkout, fs::canonical(from_utf8(profile_path)));
     }
 
     std::optional<HostProfile> current() const
@@ -281,9 +285,9 @@ class PublicationAuthorization
         }
 
         const auto root = from_utf8(grant.receipt_root);
-        if (!root.is_absolute() || (!defer_destinations && (!fs::is_directory(root) ||
-                                                            artifacts::contains_physical_path(base, root) ||
-                                                            artifacts::contains_physical_path(root, base))))
+        if (!root.is_absolute() ||
+            (!defer_destinations && (!fs::is_directory(root) || inspect_publication_path(base, root) ||
+                                     inspect_publication_path(root, base))))
         {
             throw std::invalid_argument("HTTP publication requires an existing operator receiptRoot");
         }
@@ -373,14 +377,15 @@ class PublicationAuthorization
         // A policy-qualified publication may only inspect destination paths after the package passes.
         // Authenticated shares always use the isolated network logon for physical inspection.
         const bool lexical = store.credential || defer_destinations;
-        auto path = lexical ? artifacts::authorize_destination(base, root, store.path.value)
-                            : artifacts::resolve_destination(base, root, store.path.value);
+        auto path = dh::legacy::value_or_throw(
+            lexical ? artifacts::authorize_destination(base, root, store.path.value)
+                    : artifacts::resolve_destination(base, root, store.path.value));
         if (defer_destinations && !store.credential)
         {
             result.deferred_directory_roots.emplace(name, root);
         }
 
-        const auto contains = lexical ? artifacts::contains_path : artifacts::contains_physical_path;
+        const auto contains = lexical ? artifacts::contains_path : inspect_publication_path;
         if (contains(path, base) || contains(base / ".git", path) || contains(base / state_directory, path))
         {
             throw std::invalid_argument("Artifact store overlaps the definition or reserved state: " + name);
@@ -388,9 +393,8 @@ class PublicationAuthorization
 
         for (const auto &[other, destination] : result.directories)
         {
-            const auto overlap = lexical || file.stores.at(other).credential
-                                     ? artifacts::contains_path
-                                     : artifacts::contains_physical_path;
+            const auto overlap = lexical || file.stores.at(other).credential ? artifacts::contains_path
+                                                                             : inspect_publication_path;
             if (overlap(destination, path) || overlap(path, destination))
             {
                 throw std::invalid_argument("Overlapping artifact stores: " + other + " and " + name);

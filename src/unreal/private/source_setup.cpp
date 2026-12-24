@@ -1,9 +1,7 @@
 #include "adapter_internals.hpp"
 #include <algorithm>
-#include <fstream>
 #include <models/legacy/host_target.hpp>
-#include <platform_contracts/legacy/paths.hpp>
-#include <result/throwing_boundary.hpp>
+#include <platform_contracts/paths.hpp>
 #include <stdexcept>
 #include <unreal/environment.hpp>
 
@@ -18,54 +16,124 @@ constexpr auto win_binaries = "Engine/Binaries/Win64";
 constexpr auto git_dependencies = "Engine/Binaries/DotNET/GitDependencies/win-x64/GitDependencies.exe";
 constexpr auto win_registration = "Engine/Source/Programs/UnrealBuildTool/Platform/Windows/UEBuildWindows.cs";
 
-bool tool_available(const fs::path &path)
-{
-    return !path.empty() && fs::is_regular_file(path) && fs::file_size(path) != 0;
-}
-
-bool dotnet_sdk_available(const fs::path &host)
+Result<bool> dotnet_sdk_available(const fs::path &host)
 {
     const auto sdk = host.parent_path() / "sdk";
-    if (!tool_available(host) || !fs::is_directory(sdk))
+    auto executable = unreal_detail::unreal_nonempty_file(host);
+    if (!executable || !*executable.value_if())
     {
-        return false;
+        return executable;
     }
 
-    return std::ranges::any_of(fs::directory_iterator(sdk), [](const auto &version) {
-        return tool_available(version.path() / "dotnet.dll");
-    });
+    std::error_code status;
+    if (!fs::is_directory(sdk, status))
+    {
+        if (status && status != std::errc::no_such_file_or_directory)
+        {
+            return Result<bool>::failure(
+                {ErrorCode::IoFailure, "Cannot inspect Unreal SDK directory: " + status.message()});
+        }
+
+        return Result<bool>::success(false);
+    }
+
+    const fs::directory_iterator end;
+    for (fs::directory_iterator it(sdk, status); it != end && !status; it.increment(status))
+    {
+        auto found = unreal_detail::unreal_nonempty_file(it->path() / "dotnet.dll");
+        if (!found || *found.value_if())
+        {
+            return found;
+        }
+    }
+
+    if (status)
+    {
+        return Result<bool>::failure(
+            {ErrorCode::IoFailure, "Cannot enumerate Unreal SDK directory: " + status.message()});
+    }
+
+    return Result<bool>::success(false);
 }
 
 } // namespace
 
-bool unreal_detail::automation_scripts_available(const fs::path &automation)
+namespace
 {
-    const auto scripts = automation.parent_path() / "AutomationScripts";
-    if (!tool_available(automation) || !fs::is_directory(scripts))
-    {
-        return false;
-    }
-
+struct ScriptAssemblies
+{
     bool core = false;
     bool windows = false;
-    for (const auto &item : fs::recursive_directory_iterator(scripts))
+
+    Result<void> observe(const fs::path &path)
     {
-        if (tool_available(item.path()))
+        const auto directory = path.parent_path().parent_path().filename();
+        const bool core_candidate =
+            directory == "Scripts" && path.filename() == "AutomationScripts.Automation.dll";
+        const bool windows_candidate =
+            (directory == "Windows" || directory == "Win") && path.filename() == "Win.Automation.dll";
+        if (!core_candidate && !windows_candidate)
         {
-            const auto module_directory = item.path().parent_path().parent_path().filename();
-            core |=
-                module_directory == "Scripts" && item.path().filename() == "AutomationScripts.Automation.dll";
-            windows |= (module_directory == "Windows" || module_directory == "Win") &&
-                       item.path().filename() == "Win.Automation.dll";
+            return Result<void>::success();
         }
 
-        if (core && windows)
+        auto found = unreal_detail::unreal_nonempty_file(path);
+        if (auto *error = found.error_if())
         {
-            return true;
+            return Result<void>::failure(std::move(*error));
+        }
+
+        core |= *found.value_if() && core_candidate;
+        windows |= *found.value_if() && windows_candidate;
+        return Result<void>::success();
+    }
+};
+} // namespace
+
+Result<bool> unreal_detail::automation_scripts_available(const fs::path &automation)
+{
+    const auto scripts = automation.parent_path() / "AutomationScripts";
+    auto available = unreal_nonempty_file(automation);
+    if (!available || !*available.value_if())
+    {
+        return available;
+    }
+
+    std::error_code status;
+    if (!fs::is_directory(scripts, status))
+    {
+        if (status && status != std::errc::no_such_file_or_directory)
+        {
+            return Result<bool>::failure(
+                {ErrorCode::IoFailure, "Cannot inspect Unreal automation scripts: " + status.message()});
+        }
+
+        return Result<bool>::success(false);
+    }
+
+    ScriptAssemblies assemblies;
+    const fs::recursive_directory_iterator end;
+    for (fs::recursive_directory_iterator it(scripts, status); it != end && !status; it.increment(status))
+    {
+        auto checked = assemblies.observe(it->path());
+        if (auto *error = checked.error_if())
+        {
+            return Result<bool>::failure(std::move(*error));
+        }
+
+        if (assemblies.core && assemblies.windows)
+        {
+            return Result<bool>::success(true);
         }
     }
 
-    return false;
+    if (status)
+    {
+        return Result<bool>::failure(
+            {ErrorCode::IoFailure, "Cannot enumerate Unreal automation scripts: " + status.message()});
+    }
+
+    return Result<bool>::success(false);
 }
 
 bool supports_unreal_source_setup(HostTarget host)
@@ -80,7 +148,14 @@ bool inspect_build_prerequisites(const UnrealEngineLifecycle &engine, bool quali
 {
     const auto &root = engine.root;
     const auto batch = root / batch_directory;
-    if (!fs::is_regular_file(root / win_registration))
+    auto registration = unreal_detail::unreal_regular_file(root / win_registration);
+    if (auto *error = registration.error_if())
+    {
+        result.blocker = std::move(error->message);
+        return false;
+    }
+
+    if (!*registration.value_if())
     {
         result.blocker = "Restore the native Win64 UBT platform registration in the selected checkout";
         return false;
@@ -98,7 +173,15 @@ bool inspect_build_prerequisites(const UnrealEngineLifecycle &engine, bool quali
         return observe_unreal_source_requirement(engine, {kind, name}, {}).state ==
                environment::ObservationState::missing;
     };
-    if (engine.dotnet_hosts.empty() || !dotnet_sdk_available(engine.dotnet_hosts.front()) ||
+    auto dotnet = engine.dotnet_hosts.empty() ? Result<bool>::success(false)
+                                              : dotnet_sdk_available(engine.dotnet_hosts.front());
+    if (auto *error = dotnet.error_if())
+    {
+        result.blocker = std::move(error->message);
+        return false;
+    }
+
+    if (!*dotnet.value_if() ||
         (qualified_recipe && (missing(RequirementKind::tool, unreal_source_dependencies) ||
                               missing(RequirementKind::runtime, unreal_dotnet_runtime) ||
                               (package && missing(RequirementKind::runtime, unreal_dotnet_desktop)))))
@@ -107,7 +190,14 @@ bool inspect_build_prerequisites(const UnrealEngineLifecycle &engine, bool quali
             {unreal_dotnet, unreal_dotnet_runtime, unreal_dotnet_desktop});
     }
 
-    if (!tool_available(engine.build_tool))
+    auto build_tool = unreal_detail::unreal_nonempty_file(engine.build_tool);
+    if (auto *error = build_tool.error_if())
+    {
+        result.blocker = std::move(error->message);
+        return false;
+    }
+
+    if (!*build_tool.value_if())
     {
         add("unreal_build_tool", batch / "BuildUBT.bat", {"quiet"});
     }
@@ -118,8 +208,35 @@ bool inspect_build_prerequisites(const UnrealEngineLifecycle &engine, bool quali
 
 namespace
 {
-void inspect_target_prerequisites(const UnrealEngineLifecycle &engine, bool automation, bool build_editor,
-                                  bool build_shader_worker, bool package, const auto &add)
+Result<void> inspect_package_tools(const fs::path &binaries, const auto &build_target)
+{
+    auto pak = unreal_detail::unreal_nonempty_file(binaries / "UnrealPak.exe");
+    auto bootstrap =
+        unreal_detail::unreal_nonempty_file(binaries / "BootstrapPackagedGame-Win64-Shipping.exe");
+    for (auto *file : {&pak, &bootstrap})
+    {
+        if (auto *error = file->error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+    }
+
+    if (!*pak.value_if())
+    {
+        build_target("unreal_pak", "UnrealPak");
+    }
+
+    if (!*bootstrap.value_if())
+    {
+        build_target("unreal_bootstrap_packaged_game", "BootstrapPackagedGame", "Shipping");
+    }
+
+    return Result<void>::success();
+}
+
+Result<void> inspect_target_prerequisites(const UnrealEngineLifecycle &engine, bool automation,
+                                          bool build_editor, bool build_shader_worker, bool package,
+                                          const auto &add)
 {
     const auto binaries = engine.root / win_binaries;
     const auto batch = engine.root / batch_directory;
@@ -128,10 +245,19 @@ void inspect_target_prerequisites(const UnrealEngineLifecycle &engine, bool auto
         add(std::move(name), batch / "Build.bat",
             {std::move(target), "Win64", std::move(configuration), "-WaitMutex"});
     };
-    if (automation && !unreal_detail::automation_scripts_available(engine.automation_tool))
+    if (automation)
     {
-        add(unreal_requirements::unreal_automation_tool, batch / "RunUAT.bat", {"-List"},
-            {unreal_requirements::unreal_automation_scripts});
+        auto scripts = unreal_detail::automation_scripts_available(engine.automation_tool);
+        if (auto *error = scripts.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        if (!*scripts.value_if())
+        {
+            add(unreal_requirements::unreal_automation_tool, batch / "RunUAT.bat", {"-List"},
+                {unreal_requirements::unreal_automation_scripts});
+        }
     }
 
     if (build_editor)
@@ -146,16 +272,10 @@ void inspect_target_prerequisites(const UnrealEngineLifecycle &engine, bool auto
 
     if (package)
     {
-        if (!tool_available(binaries / "UnrealPak.exe"))
-        {
-            build_target("unreal_pak", "UnrealPak");
-        }
-
-        if (!tool_available(binaries / "BootstrapPackagedGame-Win64-Shipping.exe"))
-        {
-            build_target("unreal_bootstrap_packaged_game", "BootstrapPackagedGame", "Shipping");
-        }
+        return inspect_package_tools(binaries, build_target);
     }
+
+    return Result<void>::success();
 }
 
 struct SourceSetupNeeds
@@ -169,24 +289,67 @@ struct SourceSetupNeeds
     bool qualified_recipe;
 };
 
-SourceSetupNeeds source_setup_needs(const UnrealEngineLifecycle &engine,
-                                    std::span<const Operation> selected_operations)
+Result<SourceSetupNeeds> source_setup_needs(const UnrealEngineLifecycle &engine,
+                                            std::span<const Operation> selected_operations)
 {
     const auto has = [&](Operation operation) {
         return std::ranges::find(selected_operations, operation) != selected_operations.end();
     };
     const bool package = has(Operation::Package);
     const bool requires_editor = package || has(Operation::Validate) || has(Operation::Test);
-    const bool build_editor = requires_editor && !tool_available(engine.editor_command);
+    auto editor = !requires_editor ? Result<bool>::success(true)
+                                   : unreal_detail::unreal_nonempty_file(engine.editor_command);
+    if (auto *error = editor.error_if())
+    {
+        return Result<SourceSetupNeeds>::failure(std::move(*error));
+    }
+
+    const bool build_editor = !*editor.value_if();
     const bool qualified_recipe = matches_unreal_source_recipe(engine);
-    const bool build_shader_worker =
-        requires_editor && !tool_available(engine.root / win_binaries / "ShaderCompileWorker.exe");
+    auto shader =
+        !requires_editor
+            ? Result<bool>::success(true)
+            : unreal_detail::unreal_nonempty_file(engine.root / win_binaries / "ShaderCompileWorker.exe");
+    if (auto *error = shader.error_if())
+    {
+        return Result<SourceSetupNeeds>::failure(std::move(*error));
+    }
+
+    const bool build_shader_worker = !*shader.value_if();
     const bool build = build_editor || (qualified_recipe && build_shader_worker) || package ||
                        has(Operation::Build) || has(Operation::BuildEditor);
     const bool automation = package || has(Operation::BuildEditor);
 
-    return {build, requires_editor, automation, build_editor, build_shader_worker, package, qualified_recipe};
+    return Result<SourceSetupNeeds>::success(SourceSetupNeeds{
+        build, requires_editor, automation, build_editor, build_shader_worker, package, qualified_recipe});
 }
+
+Result<bool> owned_setup_script(const fs::path &root, const fs::path &source)
+{
+    auto available = unreal_detail::unreal_nonempty_file(source);
+    if (!available || !*available.value_if())
+    {
+        return available;
+    }
+
+    std::error_code status;
+    const auto canonical_root = fs::canonical(root, status);
+    if (status)
+    {
+        return Result<bool>::failure(
+            {ErrorCode::IoFailure, "Cannot resolve Unreal source checkout: " + status.message()});
+    }
+
+    const auto executable = fs::canonical(source, status);
+    if (status)
+    {
+        return Result<bool>::failure(
+            {ErrorCode::IoFailure, "Cannot resolve Unreal setup entry point: " + status.message()});
+    }
+
+    return Result<bool>::success(artifacts::contains_path(canonical_root, executable));
+}
+
 } // namespace
 
 UnrealSourcePreparation inspect_unreal_source_setup(const UnrealEngineLifecycle &engine, HostTarget host,
@@ -198,7 +361,14 @@ UnrealSourcePreparation inspect_unreal_source_setup(const UnrealEngineLifecycle 
         return result;
     }
 
-    const auto needs = source_setup_needs(engine, selected_operations);
+    auto required = source_setup_needs(engine, selected_operations);
+    if (auto *error = required.error_if())
+    {
+        result.blocker = std::move(error->message);
+        return result;
+    }
+
+    const auto &needs = *required.value_if();
     if (!needs.build && !needs.requires_editor)
     {
         return result;
@@ -207,11 +377,16 @@ UnrealSourcePreparation inspect_unreal_source_setup(const UnrealEngineLifecycle 
     const auto &root = engine.root;
     const auto add = [&](std::string name, const fs::path &source, std::vector<std::string> arguments,
                          std::vector<std::string_view> provides = {}) {
-        if (!tool_available(source) || !artifacts::contains_path(fs::canonical(root), fs::canonical(source)))
+        auto available = owned_setup_script(root, source);
+        if (!available || !*available.value_if())
         {
             if (result.blocker.empty())
             {
-                result.blocker = "Restore the Unreal source setup entry point " + path_utf8(source);
+                auto script_name = platform::path_to_utf8(source);
+                result.blocker = available
+                                     ? "Restore the Unreal source setup entry point " +
+                                           (script_name ? *script_name.value_if() : std::string("script"))
+                                     : available.error_if()->message;
             }
 
             return;
@@ -231,8 +406,13 @@ UnrealSourcePreparation inspect_unreal_source_setup(const UnrealEngineLifecycle 
         return result;
     }
 
-    inspect_target_prerequisites(engine, needs.automation, needs.build_editor, needs.build_shader_worker,
-                                 needs.package, add);
+    auto targets = inspect_target_prerequisites(engine, needs.automation, needs.build_editor,
+                                                needs.build_shader_worker, needs.package, add);
+    if (auto *error = targets.error_if())
+    {
+        result.blocker = std::move(error->message);
+        return result;
+    }
 
     if (engine.perforce_import && !result.actions.empty())
     {
@@ -243,191 +423,4 @@ UnrealSourcePreparation inspect_unreal_source_setup(const UnrealEngineLifecycle 
     return result;
 }
 
-UnrealEngineLifecycle reinspect_unreal_source(const UnrealEngineLifecycle &engine, HostTarget host)
-{
-    auto current = inspect_unreal_engine(engine.root, host, engine.inspect_source);
-    if (!current.metadata_blocker.empty() || current.distribution != UnrealBuildDistribution::SourceBuilt ||
-        current.source_version != engine.source_version ||
-        current.source_revision != engine.source_revision || current.changelist != engine.changelist ||
-        current.perforce_import != engine.perforce_import)
-    {
-        throw std::runtime_error("The selected Unreal source checkout changed during setup or execution");
-    }
-
-    return current;
-}
-
-namespace
-{
-[[maybe_unused]] int run_source_setup_action(const EngineSetupAction &action, const fs::path &root,
-                                             const fs::path &output, const fs::path &log,
-                                             const fs::path &command_interpreter,
-                                             const UnrealProcessContext &context)
-{
-    auto exe = action.source;
-    auto args = action.arguments;
-    std::string windows_command_tail;
-    if (action.source.extension() == ".bat")
-    {
-        // cmd.exe requires its own quoting. Every token here comes from the fixed adapter catalog.
-        const auto script = action.source.lexically_relative(root).make_preferred();
-        windows_command_tail = "/d /s /v:off /c \"call " + path_utf8(script);
-        for (const auto &arg : action.arguments)
-        {
-            windows_command_tail += ' ' + arg;
-        }
-
-        windows_command_tail += '"';
-        exe = command_interpreter;
-        args.clear();
-    }
-
-    const auto exit_code = unreal_detail::launch(exe, args, context, log, 0, root, windows_command_tail);
-    std::ofstream receipt(output / (action.name + ".json"), std::ios::binary);
-    receipt.exceptions(std::ios::badbit | std::ios::failbit);
-    receipt << "{\"source\":" << artifacts::json_string(path_utf8(action.source))
-            << ",\"cwd\":" << artifacts::json_string(path_utf8(root)) << ",\"arguments\":[";
-    std::string_view separator;
-    for (const auto &arg : action.arguments)
-    {
-        receipt << separator << artifacts::json_string(arg);
-        separator = ",";
-    }
-
-    receipt << "],\"exit_code\":" << exit_code << "}\n";
-    receipt.close();
-
-    return exit_code;
-}
-
-[[maybe_unused]] void run_source_setup_actions(const fs::path &root, const fs::path &output,
-                                               const fs::path &command_interpreter,
-                                               const UnrealProcessContext &process,
-                                               std::span<const EngineSetupAction> planned,
-                                               std::vector<EngineSetupAction> pending, const auto &checkpoint,
-                                               const auto &inspect)
-{
-    auto context = process;
-    context.environment.insert_or_assign("UE_USE_SYSTEM_DOTNET", "0");
-    context.environment.insert_or_assign("UE_DOTNET_VERSION", "0");
-    context.environment.insert_or_assign("ForcePrecompiledUAT", fs::path{});
-    for (const auto &action : planned)
-    {
-        if (std::ranges::find(pending, action) == pending.end())
-        {
-            continue;
-        }
-
-        checkpoint();
-        const auto log = output / (action.name + ".log");
-        const auto exit_code =
-            run_source_setup_action(action, root, output, log, command_interpreter, context);
-        checkpoint();
-        if (exit_code != 0)
-        {
-            throw std::runtime_error("Unreal source setup failed for " + action.name + " (exit " +
-                                     std::to_string(exit_code) + "). See " + path_utf8(log));
-        }
-
-        pending = inspect();
-        if (std::ranges::find(pending, action) != pending.end())
-        {
-            throw std::runtime_error("Unreal source setup did not produce " + action.name + ". See " +
-                                     path_utf8(log));
-        }
-    }
-
-    if (!pending.empty())
-    {
-        throw std::runtime_error("Unreal source setup left required tools unavailable");
-    }
-}
-} // namespace
-
-void prepare_unreal_source(const UnrealEngineLifecycle &engine, HostTarget host,
-                           std::span<const Operation> selected_operations,
-                           std::span<const EngineSetupAction> planned, const fs::path &output,
-                           const UnrealProcessContext &process,
-                           const VerifySourcePrerequisites &verify_prerequisites)
-{
-    if (current_host_target() != HostTarget::Windows)
-    {
-        throw std::logic_error("Unreal source setup requires Windows x64");
-    }
-
-    const auto checkpoint = [&] {
-        if (process.cancelled && process.cancelled())
-        {
-            throw std::runtime_error("Run cancelled");
-        }
-    };
-    const auto inspect = [&] {
-        const auto current = reinspect_unreal_source(engine, host);
-        verify_prerequisites(current);
-        auto state = inspect_unreal_source_setup(current, host, selected_operations);
-        if (!state.blocker.empty())
-        {
-            throw std::runtime_error(state.blocker);
-        }
-
-        return state.actions;
-    };
-    if (planned.empty())
-    {
-        if (!inspect().empty())
-        {
-            throw std::runtime_error("The required Unreal source setup actions changed during the run");
-        }
-
-        return;
-    }
-
-    // CPP-11 Unreal still uses exceptions across source setup checkpoints and evidence writes.
-    const auto invoke = [](const auto &work) -> dh::Result<void> {
-        try
-        {
-            work();
-            return dh::Result<void>::success();
-        }
-        catch (const std::runtime_error &error)
-        {
-            return dh::Result<void>::failure({ErrorCode::DependencyFailure, error.what()});
-        }
-        catch (const std::logic_error &error)
-        {
-            return dh::Result<void>::failure({ErrorCode::InvalidState, error.what()});
-        }
-    };
-    dh::legacy::value_or_throw(platform::with_session_lock(
-        L"Local\\DarkHephy.Unreal.SourceSetup", [&] { return invoke(checkpoint); },
-        [&] {
-            return invoke([&] {
-                auto pending = inspect();
-                if (std::ranges::any_of(pending, [&](const auto &action) {
-                        return std::ranges::find(planned, action) == planned.end();
-                    }))
-                {
-                    throw std::runtime_error(
-                        "The required Unreal source setup actions changed during the run");
-                }
-
-                if (pending.empty())
-                {
-                    return;
-                }
-
-                if (!fs::create_directory(output))
-                {
-                    throw std::runtime_error("Source setup evidence directory already exists: " +
-                                             path_utf8(output));
-                }
-
-                const auto command_interpreter =
-                    dh::legacy::value_or_throw(platform::system_command_interpreter());
-                run_source_setup_actions(engine.root, output, command_interpreter, process, planned,
-                                         std::move(pending), checkpoint, inspect);
-            });
-        },
-        "Could not open the Unreal source setup lock", "Could not acquire the Unreal source setup lock"));
-}
 } // namespace dh

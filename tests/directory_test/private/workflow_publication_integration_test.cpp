@@ -132,7 +132,8 @@ pipeline artists { build { role = editor configuration = development } editor_bu
         const dh::PlanningOptions options{
             .qualify_build =
                 [](const auto &spec, const auto &) {
-                    return spec.role == dh::build::BuildRole::Editor ? "HarborEditor" : "HarborGame";
+                    return dh::Result<std::string>::success(
+                        spec.role == dh::build::BuildRole::Editor ? "HarborEditor" : "HarborGame");
                 },
             .inspect_editor_source = [] { return dh::EditorSourceStamp::from_summary(8, 6); },
             .policy = dh::production::planning::policy};
@@ -176,7 +177,8 @@ pipeline drops {
             dh::Capability::Packaging, dh::Capability::PackageSceneSelection, dh::Capability::StrictPackage};
         const dh::EngineAdapter adapter{"studio", capabilities};
         const dh::PlanningOptions options{
-            .qualify_build = [](const auto &, const auto &) { return "Harbor"; },
+            .qualify_build = [](const auto &,
+                                const auto &) { return dh::Result<std::string>::success("Harbor"); },
             .policy = dh::production::planning::policy};
         const auto plan = dh::legacy::value_or_throw(
             dh::plan(definition, "drops", std::span(&adapter, 1), dh::HostTarget::Windows, options));

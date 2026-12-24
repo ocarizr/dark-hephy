@@ -2,6 +2,13 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.31
+
+### Changed
+
+- Artifact verification and publication carry checked failures through ZIP export, local directory and SMB delivery, HTTP confirmation, and UGS replay. Interrupted file copies stop at the next checkpoint and reclaim their partial output.
+- Engine adapters carry typed failures through target qualification, Unreal discovery and setup, build and package evidence, and UGS producer callbacks. Smoke and packaging retain their existing outcome and report formats.
+
 ## 0.6.30
 
 ### Changed

@@ -51,7 +51,9 @@ void tar(const fs::path &path, std::initializer_list<Member> members)
 
 prep::Grants pinned_archive(const fs::path &path)
 {
-    return {{sdk, {version, prep::ManagedArchive{path, dh::artifacts::measure(path).sha256}}}};
+    return {{sdk,
+             {version,
+              prep::ManagedArchive{path, dh::legacy::value_or_throw(dh::artifacts::measure(path)).sha256}}}};
 }
 
 } // namespace
@@ -314,7 +316,8 @@ TEST_CLASS(StagedProvisioningTests)
         const auto source = dh::legacy::value_or_throw(dh::dependency_installation(worker.source, tool));
         write(source / "version.txt", "3.2\n");
         fs::create_directory(source / "bin");
-        dh::artifacts::copy_verified_file(fixture_binary(), source / "bin" / "tool.exe", {});
+        Assert::IsTrue(
+            dh::artifacts::copy_verified_file(fixture_binary(), source / "bin" / "tool.exe", {}).has_value());
         const prep::Grants grants{{tool, {version, prep::StagedDirectory{worker.source}}}};
         const auto result =
             prep::preview(tool, env::VersionConstraint::exact(version), worker.target, grants);

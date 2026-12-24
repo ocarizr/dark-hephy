@@ -1,11 +1,10 @@
 #include <artifacts/verified_product.hpp>
-#include <stdexcept>
 
 namespace fs = std::filesystem;
 
 namespace dh::artifacts
 {
-std::string_view product_name(const ProductDescriptor &product)
+Result<std::string_view> product_name(const ProductDescriptor &product)
 {
     if (const auto *game = std::get_if<GamePackage>(&product))
     {
@@ -14,31 +13,31 @@ std::string_view product_name(const ProductDescriptor &product)
         case build::BuildRole::Game:
         case build::BuildRole::Client:
         case build::BuildRole::Server:
-            return "game-package";
+            return Result<std::string_view>::success("game-package");
         default:
-            throw std::invalid_argument("Invalid game package role");
+            return Result<std::string_view>::failure({ErrorCode::InvalidInput, "Invalid game package role"});
         }
     }
 
     if (std::holds_alternative<EditorBundle>(product))
     {
-        return "editor-bundle";
+        return Result<std::string_view>::success("editor-bundle");
     }
 
-    return "tool-bundle";
+    return Result<std::string_view>::success("tool-bundle");
 }
 
-std::string_view source_provider_name(SourceProvider provider)
+Result<std::string_view> source_provider_name(SourceProvider provider)
 {
     switch (provider)
     {
     case SourceProvider::Git:
-        return "git";
+        return Result<std::string_view>::success("git");
     case SourceProvider::Perforce:
-        return "perforce";
+        return Result<std::string_view>::success("perforce");
     }
 
-    throw std::invalid_argument("Invalid artifact source provider");
+    return Result<std::string_view>::failure({ErrorCode::InvalidInput, "Invalid artifact source provider"});
 }
 
 VerifiedProduct::VerifiedProduct(Manifest manifest, fs::path stage, bool legacy_schema1,
@@ -58,14 +57,32 @@ const fs::path &VerifiedProduct::stage() const
     return stage_path;
 }
 
-void VerifiedProduct::verify_content_report(const std::function<void()> &checkpoint) const
+Result<void> VerifiedProduct::verify_content_report(const std::function<Result<void>()> &checkpoint) const
 {
-    if (evidence.strict_game && evidence.strict_game->content_policy &&
-        (content_report.empty() ||
-         measure(content_report, checkpoint).sha256 != evidence.strict_game->content_policy->report_sha256))
+    if (!evidence.strict_game || !evidence.strict_game->content_policy)
     {
-        throw std::runtime_error("Content report does not match the verified package evidence");
+        return Result<void>::success();
     }
+
+    if (content_report.empty())
+    {
+        return Result<void>::failure(
+            {ErrorCode::DependencyFailure, "Content report does not match the verified package evidence"});
+    }
+
+    auto measured = measure(content_report, checkpoint);
+    if (auto *error = measured.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    if (measured.value_if()->sha256 != evidence.strict_game->content_policy->report_sha256)
+    {
+        return Result<void>::failure(
+            {ErrorCode::DependencyFailure, "Content report does not match the verified package evidence"});
+    }
+
+    return Result<void>::success();
 }
 
 bool VerifiedProduct::allows_legacy_directory_replay() const

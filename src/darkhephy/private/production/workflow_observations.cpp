@@ -62,7 +62,7 @@ struct UnrealWorkflowObservations
         return *editor_source;
     }
 
-    std::string qualify(const build::BuildSpecification &spec, const ResolvedPackageOptions &package)
+    Result<std::string> qualify(const build::BuildSpecification &spec, const ResolvedPackageOptions &package)
     {
         if (!discovery)
         {

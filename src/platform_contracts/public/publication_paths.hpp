@@ -26,6 +26,25 @@ inline Result<std::string> generic_path_to_utf8(const std::filesystem::path &pat
     }
 }
 
+inline Result<std::filesystem::path> absolute_publication_path(const std::filesystem::path &path)
+{
+    std::error_code status;
+    auto absolute = std::filesystem::absolute(path, status).make_preferred();
+    if (status)
+    {
+        auto name = generic_path_to_utf8(path);
+        auto message = status.message();
+        if (name)
+        {
+            message += ": " + *name.value_if();
+        }
+
+        return Result<std::filesystem::path>::failure({ErrorCode::IoFailure, std::move(message)});
+    }
+
+    return Result<std::filesystem::path>::success(std::move(absolute));
+}
+
 enum class PathKind
 {
     Missing,

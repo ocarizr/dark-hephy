@@ -58,7 +58,7 @@ Result<bool> within_root(const fs::path &root, const fs::path &path);
 Result<void> check_import(const ImportManifest &manifest, const Client &client, const fs::path &root,
                           const Scope &engine, const Revisions &have, std::int64_t change,
                           GitRevisionView expected_engine, const fs::path &work = {},
-                          const std::function<void()> &checkpoint = {});
+                          const std::function<dh::Result<void>()> &checkpoint = {});
 Result<bool> recheck_snapshot(const Client &client, const Scope &scope, const Revisions &have,
                               const std::vector<std::string> &compare, bool allow_empty = false,
                               std::optional<std::int64_t> expected_change = {});
@@ -67,28 +67,14 @@ dh::Error workspace_error();
 Result<fs::path> selected_path(std::string_view value);
 Result<bool> equivalent_path(const fs::path &expected, std::string_view observed);
 
-// CPP-11 Artifacts still reports file verification failures by exception.
-template <typename Operation>
-Result<std::invoke_result_t<Operation>> inspect_artifact(Operation &&operation, std::string_view diagnostic)
+template <typename T> Result<T> redact_artifact_failure(Result<T> result, std::string_view diagnostic)
 {
-    using Value = std::invoke_result_t<Operation>;
-    try
+    if (const auto *error = result.error_if(); error && error->code != ErrorCode::Cancelled)
     {
-        return Result<Value>::success(std::forward<Operation>(operation)());
+        return Result<T>::failure({ErrorCode::DependencyFailure, std::string(diagnostic)});
     }
-    catch (const std::runtime_error &)
-    {
-        if (platform::cancellation_requested())
-        {
-            return Result<Value>::failure({ErrorCode::Cancelled, "Run cancelled"});
-        }
 
-        return Result<Value>::failure({ErrorCode::DependencyFailure, std::string(diagnostic)});
-    }
-    catch (const std::invalid_argument &)
-    {
-        return Result<Value>::failure({ErrorCode::DependencyFailure, std::string(diagnostic)});
-    }
+    return result;
 }
 
 bool digest(std::string_view text);

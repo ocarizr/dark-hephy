@@ -62,11 +62,13 @@ inline EditorBundleSelection select_editor_bundle(const Definition &file, std::s
 
     if (bundle.editor_bundle->name)
     {
-        artifacts::validate_logical_name(bundle.editor_bundle->name->value);
+        dh::legacy::value_or_throw(artifacts::validate_logical_name(bundle.editor_bundle->name->value));
     }
 
-    const auto name = bundle.editor_bundle->name ? bundle.editor_bundle->name->value
-                                                 : artifacts::project_stem(file.engine.project) + "-Editor";
+    const auto name =
+        bundle.editor_bundle->name
+            ? bundle.editor_bundle->name->value
+            : dh::legacy::value_or_throw(artifacts::project_stem(file.engine.project)) + "-Editor";
     return {static_cast<size_t>(std::distance(producer, prior.rend())), name,
             "UGS editor target qualification is unavailable", "UGS game target qualification is unavailable"};
 }
@@ -86,10 +88,11 @@ inline ArchiveBinding bind_archive(const Definition &file, std::span<const Step>
     const auto &path = file.stores.at(store_name).path.value;
     if (producer.editor_bundle)
     {
-        const auto name = producer.editor_bundle->name
-                              ? producer.editor_bundle->name->value
-                              : artifacts::project_stem(file.engine.project) + "-Editor";
-        if (path.ends_with('/' + artifacts::zip_filename(name)))
+        const auto name =
+            producer.editor_bundle->name
+                ? producer.editor_bundle->name->value
+                : dh::legacy::value_or_throw(artifacts::project_stem(file.engine.project)) + "-Editor";
+        if (path.ends_with('/' + dh::legacy::value_or_throw(artifacts::zip_filename(name))))
         {
             return {store_name, path, index};
         }

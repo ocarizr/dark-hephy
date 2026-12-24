@@ -100,7 +100,8 @@ Outcome run_machine_setup(const WorkflowOptions &o, const Definition &file, cons
     }
 
     const auto inspect = [&] {
-        return inspect_source_handoff(o, file, plan, reinspect_unreal_source(*source, plan.host()));
+        return inspect_source_handoff(
+            o, file, plan, dh::legacy::value_or_throw(reinspect_unreal_source(*source, plan.host())));
     };
     if (!dh::legacy::value_or_throw(provisioning::has_machine_install_authority()))
     {
@@ -127,7 +128,8 @@ Outcome run_machine_setup(const WorkflowOptions &o, const Definition &file, cons
         const provisioning::MachineHandoff handoff{
             [&] { return inspect().requirements; },
             [&](provisioning::MachineComponent component, std::optional<environment::Version> exact) {
-                const auto current = reinspect_unreal_source(*source, plan.host());
+                const auto current =
+                    dh::legacy::value_or_throw(reinspect_unreal_source(*source, plan.host()));
                 const auto inspected = inspect_source_handoff(o, file, plan, current);
                 const auto found = std::ranges::find_if(inspected.requirements, [&](const auto &dependency) {
                     return dependency.scope == DependencyScope::Machine &&

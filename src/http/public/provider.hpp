@@ -18,8 +18,8 @@ class HttpProvider final : public PublicationProvider
     }
 
   private:
-    PublicationLocation commit(const PublicationRequest &request, const VerifiedProduct &product,
-                               const std::function<void()> &checkpoint) override;
+    Result<PublicationLocation> commit(const PublicationRequest &request, const VerifiedProduct &product,
+                                       const std::function<dh::Result<void>()> &checkpoint) override;
 
     HttpPublication settings;
     const ZipExport &archive;

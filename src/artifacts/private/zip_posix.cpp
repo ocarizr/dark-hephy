@@ -1,42 +1,29 @@
 #include "manifest_encoding.hpp"
-#include <artifacts/publication_compatibility.hpp>
-#include <stdexcept>
+#include <artifacts/verified_archive.hpp>
 
 namespace fs = std::filesystem;
 
 namespace dh::artifacts
 {
-void verify_archive_stage(const VerifiedProduct &product, const std::function<void()> &checkpoint)
+Result<void> verify_archive_stage(const VerifiedProduct &, const std::function<Result<void>()> &)
 {
-    (void)product;
-    (void)checkpoint;
+    return Result<void>::success();
 }
 
-FileEvidence verify_zip(const fs::path &path, const FileInventory &inventory,
-                        const std::function<void()> &checkpoint)
+Result<FileEvidence> verify_zip(const fs::path &, const FileInventory &,
+                                const std::function<Result<void>()> &)
 {
-    (void)path;
-    (void)inventory;
-    (void)checkpoint;
-    throw std::runtime_error("Verified ZIP export requires Windows");
+    return Result<FileEvidence>::failure({ErrorCode::Unavailable, "Verified ZIP export requires Windows"});
 }
 
-ZipExport verify_zip_export(const fs::path &path, const Manifest &manifest, const FileEvidence &expected,
-                            const std::function<void()> &checkpoint)
+Result<ZipExport> verify_zip_export(const fs::path &, const Manifest &, const FileEvidence &,
+                                    const std::function<Result<void>()> &)
 {
-    (void)path;
-    (void)manifest;
-    (void)expected;
-    (void)checkpoint;
-    throw std::runtime_error("Verified ZIP reuse requires Windows");
+    return Result<ZipExport>::failure({ErrorCode::Unavailable, "Verified ZIP reuse requires Windows"});
 }
 
-ZipExport export_zip(const VerifiedProduct &product, const fs::path &directory,
-                     const std::function<void()> &checkpoint)
+Result<ZipExport> export_zip(const VerifiedProduct &, const fs::path &, const std::function<Result<void>()> &)
 {
-    (void)product;
-    (void)directory;
-    (void)checkpoint;
-    throw std::runtime_error("Verified ZIP export requires Windows");
+    return Result<ZipExport>::failure({ErrorCode::Unavailable, "Verified ZIP export requires Windows"});
 }
 } // namespace dh::artifacts

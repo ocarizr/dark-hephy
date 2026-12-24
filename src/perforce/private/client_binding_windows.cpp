@@ -119,7 +119,13 @@ static Result<bool> overlaps_source(const Client &client, const fs::path &ticket
         return Result<bool>::failure(workspace_error());
     }
 
-    if (artifacts::contains_physical_path(client.root, source_root))
+    auto contains = artifacts::contains_physical_path(client.root, source_root);
+    if (!contains)
+    {
+        return Result<bool>::failure(workspace_error());
+    }
+
+    if (*contains.value_if())
     {
         return Result<bool>::success(true);
     }

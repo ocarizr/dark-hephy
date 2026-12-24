@@ -37,13 +37,14 @@ dh::artifacts::ZipExport export_perforce_fixture(const std::filesystem::path &di
     std::ofstream file(payload / "application.dll", std::ios::binary);
     file << text;
     file.close();
-    const artifacts::Manifest manifest{artifacts::ToolBundle{},
-                                       {},
-                                       {{"application.dll", artifacts::measure(payload / "application.dll")}},
-                                       {},
-                                       path_utf8(filename.stem())};
+    const artifacts::Manifest manifest{
+        artifacts::ToolBundle{},
+        {},
+        {{"application.dll", dh::legacy::value_or_throw(artifacts::measure(payload / "application.dll"))}},
+        {},
+        path_utf8(filename.stem())};
     const auto product = artifacts::testing::ProductFixture::verified(manifest, payload);
-    return artifacts::export_zip(product, directory / "exports");
+    return dh::legacy::value_or_throw(artifacts::export_zip(product, directory / "exports"));
 }
 
 const char *required_environment(const char *name)
@@ -84,7 +85,7 @@ void verify_perforce_publication_revisions(const std::filesystem::path &root,
                                                   "same inputs, different reproducible-build bytes");
     auto newer = initial;
     newer.code_change = 11;
-    newer.inputs_sha256 = artifacts::sha256("next inputs");
+    newer.inputs_sha256 = dh::legacy::value_or_throw(artifacts::sha256("next inputs"));
     assert_perforce_error(
         source_control::publish_archive(depot + "-outside.zip", first, initial, root / "denied"),
         ErrorCode::InvalidInput);
@@ -93,7 +94,8 @@ void verify_perforce_publication_revisions(const std::filesystem::path &root,
         assert_perforce_value(source_control::publish_archive(depot, first, initial, root / "posted"));
     Assert::IsTrue(posted.find("\"revision\":1") != posted.npos);
     const auto recovered = root / "failed-attempt/first/exports" / filename;
-    const auto expected_first = fs::exists(recovered) ? artifacts::measure(recovered) : first.archive;
+    const auto expected_first =
+        fs::exists(recovered) ? dh::legacy::value_or_throw(artifacts::measure(recovered)) : first.archive;
     Assert::IsTrue(posted.find(expected_first.sha256) != posted.npos);
     std::error_code lock_error;
     auto lock =
@@ -138,13 +140,20 @@ TEST_CLASS(UnrealTests)
         const std::filesystem::path project("Game");
         const std::filesystem::path plugin("Engine/Plugins/Experimental/PythonScriptPlugin");
         const auto scripts = plugin / "Content/Python";
-        Assert::IsTrue(ugs_editor_payload_path(scripts / "init_unreal.py", project));
-        Assert::IsTrue(ugs_editor_payload_path(scripts / "_unreal_content_lifecycle.py", project));
-        Assert::IsTrue(ugs_editor_payload_path(scripts / "package/helpers.py", project));
-        Assert::IsFalse(ugs_editor_payload_path(scripts / "__pycache__/helpers.pyc", project));
-        Assert::IsFalse(ugs_editor_payload_path(scripts / "Private/helpers.py", project));
-        Assert::IsFalse(ugs_editor_payload_path(plugin / "Source/Python/helper.py", project));
-        Assert::IsFalse(ugs_editor_payload_path("Engine/Plugins/Other/Content/Python/helper.py", project));
+        Assert::IsTrue(
+            dh::legacy::value_or_throw(ugs_editor_payload_path(scripts / "init_unreal.py", project)));
+        Assert::IsTrue(dh::legacy::value_or_throw(
+            ugs_editor_payload_path(scripts / "_unreal_content_lifecycle.py", project)));
+        Assert::IsTrue(
+            dh::legacy::value_or_throw(ugs_editor_payload_path(scripts / "package/helpers.py", project)));
+        Assert::IsFalse(dh::legacy::value_or_throw(
+            ugs_editor_payload_path(scripts / "__pycache__/helpers.pyc", project)));
+        Assert::IsFalse(
+            dh::legacy::value_or_throw(ugs_editor_payload_path(scripts / "Private/helpers.py", project)));
+        Assert::IsFalse(
+            dh::legacy::value_or_throw(ugs_editor_payload_path(plugin / "Source/Python/helper.py", project)));
+        Assert::IsFalse(dh::legacy::value_or_throw(
+            ugs_editor_payload_path("Engine/Plugins/Other/Content/Python/helper.py", project)));
     }
 
     TEST_METHOD(PerforceArchivePublicationCommitsAndReusesRealServerRevisions)
@@ -173,7 +182,8 @@ TEST_CLASS(UnrealTests)
             root / "first", filename, fail_submit ? "retained interrupted build" : "first studio build");
         const artifacts::ArchiveVersion initial{
             10, filename == "Editor.zip" ? std::optional<std::int64_t>(12) : std::nullopt,
-            artifacts::sha256(depot), artifacts::sha256("first inputs")};
+            dh::legacy::value_or_throw(artifacts::sha256(depot)),
+            dh::legacy::value_or_throw(artifacts::sha256("first inputs"))};
         if (fail_submit)
         {
             assert_perforce_error(source_control::publish_archive(depot, first, initial, root / "posted"),
@@ -275,13 +285,13 @@ TEST_CLASS(UnrealTests)
     TEST_METHOD(IoStoreAndPakAgreeOnPluginMountAndMapIdentity)
     {
         const std::string entry = "Engine/Plugins/Runtime/Waves/Content/Maps/Quay.umap";
-        const auto pak =
+        const auto pak = dh::legacy::value_or_throw(
             dh::parse_pak_listing("LogPakFile: Display: Listing x.pak with mount point \"../../../\"\n"
                                   "LogPakFile: Display: \"" +
                                       entry +
                                       "\" offset: 0\n"
                                       "LogPakFile: Display: 1 files (9 bytes)\n",
-                                  "Harbor");
+                                  "Harbor"));
         const auto io =
             std::string(dh::io_store_listing_header) +
             "\n"
@@ -293,7 +303,8 @@ TEST_CLASS(UnrealTests)
             ", Harbor-Windows, 9, 512, 9, 9, 0x1111111111111111111111111111111111111111, "
             "ExportBundleData, , Harbor, Windows, Base, Installed, 1, 0\n";
         const std::array<std::uint64_t, 2> partitions{1, 9};
-        const auto packages = dh::parse_io_store_listing(io, "Harbor", "Harbor-Windows", 2, partitions);
+        const auto packages = dh::legacy::value_or_throw(
+            dh::parse_io_store_listing(io, "Harbor", "Harbor-Windows", 2, partitions));
         Assert::IsTrue(pak.at("/waves/maps/quay").map && packages.at("/waves/maps/quay").map);
         const auto normalized = dh::content::normalize_policy(
             {.restricted_content = dh::content::Severity::Report, .restricted_paths = {"/Waves/Maps/"}});
@@ -308,10 +319,13 @@ TEST_CLASS(UnrealTests)
 
         auto unsafe = io;
         unsafe.replace(unsafe.find(entry), entry.size(), "Engine/Plugins/../Waves/Content/Maps/Quay.umap");
-        Assert::ExpectException<std::runtime_error>(
-            [&] { dh::parse_io_store_listing(unsafe, "Harbor", "Harbor-Windows", 2, partitions); });
         Assert::ExpectException<std::runtime_error>([&] {
-            dh::parse_io_store_listing(io, "Harbor", "Harbor-Windows", 2, std::span(partitions).first(1));
+            dh::legacy::value_or_throw(
+                dh::parse_io_store_listing(unsafe, "Harbor", "Harbor-Windows", 2, partitions));
+        });
+        Assert::ExpectException<std::runtime_error>([&] {
+            dh::legacy::value_or_throw(dh::parse_io_store_listing(io, "Harbor", "Harbor-Windows", 2,
+                                                                  std::span(partitions).first(1)));
         });
     }
 
@@ -328,51 +342,21 @@ TEST_CLASS(UnrealTests)
             "9, 9, 1, 1, 0x1111111111111111111111111111111111111111, ContainerHeader, , pakchunk0, "
             "Windows, Base, Installed, 0, 9\n";
         const std::vector<std::uint64_t> partitions{10};
-        const auto entries =
-            dh::parse_io_store_listing(listing, "Harbor", "pakchunk0-Windows", 2, partitions);
+        const auto entries = dh::legacy::value_or_throw(
+            dh::parse_io_store_listing(listing, "Harbor", "pakchunk0-Windows", 2, partitions));
         Assert::IsTrue(entries.at("/game/maps/quay").map);
-        Assert::ExpectException<std::runtime_error>(
-            [&] { dh::parse_io_store_listing(listing, "Harbor", "pakchunk0-Windows", 3, partitions); });
         Assert::ExpectException<std::runtime_error>([&] {
-            dh::parse_io_store_listing(listing, "Harbor", "pakchunk0-Windows", 2,
-                                       std::array<std::uint64_t, 1>{8});
+            dh::legacy::value_or_throw(
+                dh::parse_io_store_listing(listing, "Harbor", "pakchunk0-Windows", 3, partitions));
         });
-        Assert::ExpectException<std::runtime_error>(
-            [&] { dh::parse_io_store_listing(listing, "Harbor", "pakchunk1-Windows", 2, partitions); });
-    }
-
-    TEST_METHOD(ProjectAndArchivePathsAreSingleArguments)
-    {
-        auto args = dh::package_arguments("My Game/Game.uproject", "My Products", dh::HostTarget::Windows);
-        for (std::string arg : {"-project=My Game/Game.uproject", "-archive", "-archivedirectory=My Products",
-                                "-platform=Win64"})
-        {
-            Assert::IsTrue(std::find(args.begin(), args.end(), arg) != args.end());
-        }
-    }
-
-    TEST_METHOD(BuildArgumentsSelectExactClientAndServerNamesAndNativeSpellings)
-    {
-        using namespace dh::build;
-        const dh::UnrealTools tools{{}, "dotnet", "AutomationTool.dll", "Fixture Engine"};
-        const auto check = [&](BuildRole role, BuildConfiguration configuration, dh::HostTarget host,
-                               const char *target, const char *platform, const char *config) {
-            const dh::ResolvedBuild build{
-                dh::legacy::value_or_throw(resolve(BuildOperation::Build, {role, configuration}, host)),
-                std::string(target)};
-            const auto args = dh::unreal_detail::build_arguments(tools, build, host, "Game Dir/Game.uproject",
-                                                                 "Output Dir/manifest.xml");
-            Assert::IsTrue(args ==
-                           std::vector<std::string>{
-                               dh::unreal_detail::utf8(
-                                   tools.root / "Engine/Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.dll"),
-                               target, platform, config, "-Project=Game Dir/Game.uproject", "-NoUBTMakefiles",
-                               "-WaitMutex", "-Manifest=Output Dir/manifest.xml"});
-        };
-        check(BuildRole::Client, BuildConfiguration::Test, dh::HostTarget::Linux, "Breakwater", "Linux",
-              "Test");
-        check(BuildRole::Server, BuildConfiguration::Shipping, dh::HostTarget::MacOS, "Lighthouse", "Mac",
-              "Shipping");
+        Assert::ExpectException<std::runtime_error>([&] {
+            dh::legacy::value_or_throw(dh::parse_io_store_listing(listing, "Harbor", "pakchunk0-Windows", 2,
+                                                                  std::array<std::uint64_t, 1>{8}));
+        });
+        Assert::ExpectException<std::runtime_error>([&] {
+            dh::legacy::value_or_throw(
+                dh::parse_io_store_listing(listing, "Harbor", "pakchunk1-Windows", 2, partitions));
+        });
     }
 
     TEST_METHOD(ComparesIndependentClosureAndReportsBothDiscrepancies)
@@ -381,8 +365,8 @@ TEST_CLASS(UnrealTests)
                                {"/Game/Material", {}},
                                {"/Engine/Startup", {"/Engine/Tex"}},
                                {"/Engine/Tex", {}}};
-        const auto expected = dh::expected_packages(graph, {{"/Game/Coast", "selected scene 'harbor'"}},
-                                                    {{"/Engine/Startup", "BaseEngine.ini"}});
+        const auto expected = dh::legacy::value_or_throw(dh::expected_packages(
+            graph, {{"/Game/Coast", "selected scene 'harbor'"}}, {{"/Engine/Startup", "BaseEngine.ini"}}));
         const auto complete =
             dh::compare_packages(expected, {"/game/coast", "/game/material", "/engine/tex"});
         Assert::IsTrue(complete.verified());
@@ -396,15 +380,18 @@ TEST_CLASS(UnrealTests)
     TEST_METHOD(RejectsIncompleteSourceEvidenceAndOrphanPakSidecars)
     {
         Assert::ExpectException<std::runtime_error>([] {
-            dh::expected_packages({{"/Game/Coast", {"/Game/Missing"}}}, {{"/Game/Coast", "selected"}}, {});
+            dh::legacy::value_or_throw(dh::expected_packages({{"/Game/Coast", {"/Game/Missing"}}},
+                                                             {{"/Game/Coast", "selected"}}, {}));
         });
         Assert::ExpectException<std::runtime_error>([] {
-            dh::parse_pak_listing("LogPakFile: Display: Listing x.pak with mount point \"../../../\"\n"
-                                  "LogPakFile: Display: \"Arbitrary/Content/Coast.uexp\" offset: 0\n"
-                                  "LogPakFile: Display: 1 files (0 bytes)\n",
-                                  "Arbitrary");
+            dh::legacy::value_or_throw(
+                dh::parse_pak_listing("LogPakFile: Display: Listing x.pak with mount point \"../../../\"\n"
+                                      "LogPakFile: Display: \"Arbitrary/Content/Coast.uexp\" offset: 0\n"
+                                      "LogPakFile: Display: 1 files (0 bytes)\n",
+                                      "Arbitrary"));
         });
-        Assert::ExpectException<std::runtime_error>([] { dh::parse_pak_listing("", "Arbitrary"); });
+        Assert::ExpectException<std::runtime_error>(
+            [] { dh::legacy::value_or_throw(dh::parse_pak_listing("", "Arbitrary")); });
     }
 
     TEST_METHOD(RequiresCompleteUncookedAssetRegistryEvidence)
@@ -414,12 +401,14 @@ TEST_CLASS(UnrealTests)
                                  "\t\t\t/script/engine\n\t\tsoft\n\t\t\t/engine/texture\n"
                                  "\t/game/material\n\t\treferences\n\t\t\t/game/coast\n"
                                  "\t/engine/texture\n--- end cacheddependsnodes : 3 entries ---\n");
-        const auto graph = dh::source_package_graph(input);
-        const auto expected = dh::expected_packages(graph, {{"/game/coast", "selected"}}, {});
+        const auto graph = dh::legacy::value_or_throw(dh::source_package_graph(input));
+        const auto expected =
+            dh::legacy::value_or_throw(dh::expected_packages(graph, {{"/game/coast", "selected"}}, {}));
         Assert::AreEqual(size_t{3}, expected.size());
         Assert::IsTrue(expected.at("/engine/texture").required);
         std::istringstream truncated("--- begin cacheddependsnodes ---\n\t/game/coast\n");
-        Assert::ExpectException<std::runtime_error>([&] { dh::source_package_graph(truncated); });
+        Assert::ExpectException<std::runtime_error>(
+            [&] { dh::legacy::value_or_throw(dh::source_package_graph(truncated)); });
     }
 
     TEST_METHOD(OnlyAdmitsDocumentedCookListRootsAndDependencyChains)
@@ -432,23 +421,25 @@ TEST_CLASS(UnrealTests)
             "LogCookList: Display: /Game/Extra, Instigator: /Game/Injected -> HardDependency\n"
             "LogCookList: Display: /Engine/Injected, Instigator: AlwaysCookMap\n"
             "LogInit: Display: Success - 0 error(s), 0 warning(s)\n";
-        const auto expected = dh::cook_list_packages(log, {{"/game/coast", "selected"}});
+        const auto expected =
+            dh::legacy::value_or_throw(dh::cook_list_packages(log, {{"/game/coast", "selected"}}));
         Assert::AreEqual(size_t{3}, expected.size());
         Assert::IsTrue(expected.at("/game/coast").required);
         Assert::IsFalse(expected.at("/engine/tex").required);
 
-        const auto with_injected =
-            dh::cook_list_packages(log, {{"/game/coast", "selected"}, {"/game/injected", "selected"}});
+        const auto with_injected = dh::legacy::value_or_throw(
+            dh::cook_list_packages(log, {{"/game/coast", "selected"}, {"/game/injected", "selected"}}));
         Assert::IsTrue(with_injected.at("/game/injected").required);
         Assert::IsTrue(with_injected.at("/game/extra").required);
         Assert::IsFalse(with_injected.contains("/engine/injected"));
-        Assert::ExpectException<std::runtime_error>(
-            [&] { dh::cook_list_packages(log, {{"/game/extra", "not a map root"}}); });
+        Assert::ExpectException<std::runtime_error>([&] {
+            dh::legacy::value_or_throw(dh::cook_list_packages(log, {{"/game/extra", "not a map root"}}));
+        });
     }
 
     TEST_METHOD(ReadsLegacyCookListDependencyInstigators)
     {
-        const auto expected = dh::cook_list_packages(
+        const auto expected = dh::legacy::value_or_throw(dh::cook_list_packages(
             "LogCookList: Display: /Engine/Entry, Instigator: CommandLinePackage\n"
             "LogCookList: Display: /Engine/EntryData, Instigator: HardDependency: /Engine/Entry\n"
             "LogCookList: Display: /Engine/Startup, Instigator: StartupPackage\n"
@@ -456,7 +447,7 @@ TEST_CLASS(UnrealTests)
             "LogCookList: Display: /Engine/Injected, Instigator: AlwaysCookMap\n"
             "LogCookList: Display: /Engine/Extra, Instigator: HardDependency: /Engine/Injected\n"
             "LogInit: Display: Success - 0 error(s), 0 warning(s)\n",
-            {{"/engine/entry", "Installed ServerDefaultMap"}});
+            {{"/engine/entry", "Installed ServerDefaultMap"}}));
         Assert::AreEqual(size_t{4}, expected.size());
         Assert::IsTrue(expected.at("/engine/entrydata").required);
         Assert::IsFalse(expected.at("/engine/tex").required);
@@ -465,21 +456,21 @@ TEST_CLASS(UnrealTests)
     TEST_METHOD(ChecksFirstWorldStartedForPlay)
     {
         constexpr auto coast = "LogWorld: Bringing World /Game/Coast.Coast up for play (max tick rate 0)";
-        Assert::IsTrue(dh::package_booted(coast, "/Game/Coast"));
-        Assert::IsFalse(dh::package_booted(
-            std::string("LogWorld: Bringing World /Game/Other.Other up for play\n") + coast, "/Game/Coast"));
-        Assert::IsFalse(
-            dh::package_booted("LogWorld: Bringing World /Game/Coast.Coast up for playing", "/Game/Coast"));
+        Assert::IsTrue(dh::legacy::value_or_throw(dh::package_booted(coast, "/Game/Coast")));
+        Assert::IsFalse(dh::legacy::value_or_throw(dh::package_booted(
+            std::string("LogWorld: Bringing World /Game/Other.Other up for play\n") + coast, "/Game/Coast")));
+        Assert::IsFalse(dh::legacy::value_or_throw(
+            dh::package_booted("LogWorld: Bringing World /Game/Coast.Coast up for playing", "/Game/Coast")));
     }
 
     TEST_METHOD(ParsesPakEvidenceForTheActualProjectMount)
     {
-        const auto entries = dh::parse_pak_listing(
+        const auto entries = dh::legacy::value_or_throw(dh::parse_pak_listing(
             "LogPakFile: Display: Listing x.pak with mount point \"../../../Arbitrary/Content/\"\n"
             "LogPakFile: Display: \"Areas/Coast.umap\" offset: 0\n"
             "LogPakFile: Display: \"Areas/Coast.uexp\" offset: 10\n"
             "LogPakFile: Display: 2 files (10 bytes)\n",
-            "Arbitrary");
+            "Arbitrary"));
         Assert::IsTrue(entries.contains("/game/areas/coast"));
         Assert::IsTrue(entries.at("/game/areas/coast").map);
     }
@@ -491,13 +482,18 @@ TEST_CLASS(UnrealTests)
                                     "LogPakFile: Display: \"Harbor/Content/Coast.uexp\" offset: 10\n"
                                     "LogPakFile: Display: 2 files (10 bytes), (0 filtered bytes).\n";
         const auto legacy = dh::PakListingFormat::LegacyMount;
-        const auto packages = dh::parse_pak_listing(listing, "Harbor", legacy);
+        const auto packages = dh::legacy::value_or_throw(dh::parse_pak_listing(listing, "Harbor", legacy));
         Assert::IsTrue(packages.at("/game/coast").map);
-        Assert::ExpectException<std::runtime_error>([&] { dh::parse_pak_listing(listing, "Harbor"); });
         Assert::ExpectException<std::runtime_error>(
-            [&] { dh::parse_pak_listing(listing.substr(listing.find('\n') + 1), "Harbor", legacy); });
-        Assert::ExpectException<std::runtime_error>(
-            [&] { dh::parse_pak_listing(listing.substr(0, listing.rfind("LogPakFile")), "Harbor", legacy); });
+            [&] { dh::legacy::value_or_throw(dh::parse_pak_listing(listing, "Harbor")); });
+        Assert::ExpectException<std::runtime_error>([&] {
+            dh::legacy::value_or_throw(
+                dh::parse_pak_listing(listing.substr(listing.find('\n') + 1), "Harbor", legacy));
+        });
+        Assert::ExpectException<std::runtime_error>([&] {
+            dh::legacy::value_or_throw(
+                dh::parse_pak_listing(listing.substr(0, listing.rfind("LogPakFile")), "Harbor", legacy));
+        });
     }
 
     TEST_METHOD(UnqualifiedAndUnidentifiedInstallationsNeverAdvertiseStrict)
@@ -512,8 +508,8 @@ TEST_CLASS(UnrealTests)
 
     TEST_METHOD(IncompleteInstallationFailsDiscovery)
     {
-        Assert::ExpectException<std::runtime_error>(
-            [] { dh::locate("absent-unreal-fixture", dh::current_host_target()); });
+        const auto result = dh::locate("absent-unreal-fixture", dh::current_host_target());
+        Assert::IsTrue(result.error_if() && result.error_if()->code == dh::ErrorCode::Unavailable);
     }
 
     TEST_METHOD(RejectsBootForExactShippingVariant)
@@ -527,16 +523,11 @@ TEST_CLASS(UnrealTests)
         options.strict = true;
         const auto spec = dh::legacy::value_or_throw(
             resolve(BuildOperation::Package, {{}, BuildConfiguration::Shipping}, host));
-        try
-        {
-            qualify(spec, options);
-            Assert::Fail(L"Expected boot verification to reject Shipping");
-        }
-        catch (const std::invalid_argument &error)
-        {
-            Assert::IsTrue(std::string_view(error.what()).find("Shipping boot verification is unsupported") !=
-                           std::string_view::npos);
-        }
+        const auto qualified = qualify(spec, options);
+        Assert::IsTrue(qualified.error_if() != nullptr);
+        Assert::IsTrue(qualified.error_if()->code == dh::ErrorCode::InvalidInput);
+        Assert::IsTrue(qualified.error_if()->message.find("Shipping boot verification is unsupported") !=
+                       std::string::npos);
     }
 
     TEST_METHOD(RejectsSelectedClientAndServerBeforeDiscovery)
@@ -551,16 +542,11 @@ TEST_CLASS(UnrealTests)
         {
             const auto spec = dh::legacy::value_or_throw(
                 resolve(BuildOperation::Package, {role, BuildConfiguration::Development}, host));
-            try
-            {
-                qualify(spec, options);
-                Assert::Fail(L"Expected selected packaging to require a Game target");
-            }
-            catch (const std::invalid_argument &error)
-            {
-                Assert::IsTrue(std::string_view(error.what()).find("require the Game role on Win64") !=
-                               std::string_view::npos);
-            }
+            const auto qualified = qualify(spec, options);
+            Assert::IsTrue(qualified.error_if() != nullptr);
+            Assert::IsTrue(qualified.error_if()->code == dh::ErrorCode::InvalidInput);
+            Assert::IsTrue(qualified.error_if()->message.find("require the Game role on Win64") !=
+                           std::string::npos);
         }
     }
 
@@ -570,7 +556,9 @@ TEST_CLASS(UnrealTests)
         step.package.scenes.push_back({"harbor", "/Game/Harbor", {}});
         const dh::UnrealOperationPorts port;
         const auto host = dh::current_host_target();
-        const auto lower = [&](const auto &probe) { return port.lower({probe, step, host, {}, {}}).status; };
+        const auto lower = [&](const auto &probe) {
+            return dh::legacy::value_or_throw(port.lower({probe, step, host, {}, {}})).status;
+        };
         Assert::IsTrue(lower(port.probe({{}, host, true})) == dh::engine::Status::Unsupported);
         step.package.scenes.clear();
         step.package.strict = true;

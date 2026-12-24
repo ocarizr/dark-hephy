@@ -5,7 +5,6 @@
 #include <functional>
 #include <map>
 #include <platform_contracts/process.hpp>
-#include <result/throwing_boundary.hpp>
 #include <source_evidence/snapshot.hpp>
 #include <string>
 #include <unreal/package_evidence.hpp>
@@ -20,8 +19,18 @@ inline constexpr Capability unreal_capabilities[]{Capability::EditorBuild, Capab
                                                   Capability::Packaging};
 inline constexpr PackageNamingRules unreal_package_naming{
     "Unreal", [](const ResolvedBuild &build) {
-        return build.target && *build.target == "Unreal" + dh::legacy::value_or_throw(
-                                                               build::role_label(build.specification.role));
+        if (!build.target)
+        {
+            return Result<bool>::success(false);
+        }
+
+        auto label = build::role_label(build.specification.role);
+        if (auto *error = label.error_if())
+        {
+            return Result<bool>::failure(std::move(*error));
+        }
+
+        return Result<bool>::success(*build.target == "Unreal" + *label.value_if());
     }};
 inline constexpr EngineAdapter unreal_adapter{unreal_provider, unreal_capabilities, unreal_package_naming};
 
@@ -47,23 +56,39 @@ inline PackageNamingEvidence package_source_naming(const UnrealProjectSource &so
     return evidence;
 }
 
-inline void verify_package_source(const std::filesystem::path &project, const ResolvedPackageOptions &package,
-                                  source_control::InspectProject inspect)
+inline Result<void> verify_package_source(const std::filesystem::path &project,
+                                          const ResolvedPackageOptions &package,
+                                          source_control::InspectProject inspect)
 {
     if (package.source_revision || package.project_snapshot)
     {
-        const auto current = dh::legacy::value_or_throw(inspect({project}));
+        if (!inspect)
+        {
+            return Result<void>::failure(
+                {ErrorCode::Unavailable, "Project source inspection is unavailable"});
+        }
+
+        auto inspected = inspect({project});
+        if (auto *error = inspected.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        const auto &current = *inspected.value_if();
         if (current.revision() != package.source_revision || current.perforce != package.project_snapshot)
         {
-            throw std::runtime_error("Project source changed after planning the package");
+            return Result<void>::failure(
+                {ErrorCode::DependencyFailure, "Project source changed after planning the package"});
         }
 
         if (current.perforce && package.strict.value_or(false) &&
             current.perforce->state != source_control::State::Verified)
         {
-            throw std::runtime_error(current.perforce->diagnostic);
+            return Result<void>::failure({ErrorCode::DependencyFailure, current.perforce->diagnostic});
         }
     }
+
+    return Result<void>::success();
 }
 
 using UnrealProcessContext = platform::ProcessContext;
@@ -91,13 +116,13 @@ struct UnrealSourcePreparation
 bool supports_unreal_source_setup(HostTarget host);
 UnrealSourcePreparation inspect_unreal_source_setup(const UnrealEngineLifecycle &engine, HostTarget host,
                                                     std::span<const Operation> selected_operations);
-UnrealEngineLifecycle reinspect_unreal_source(const UnrealEngineLifecycle &engine, HostTarget host);
-using VerifySourcePrerequisites = std::function<void(const UnrealEngineLifecycle &)>;
-void prepare_unreal_source(const UnrealEngineLifecycle &engine, HostTarget host,
-                           std::span<const Operation> selected_operations,
-                           std::span<const EngineSetupAction> planned, const std::filesystem::path &output,
-                           const UnrealProcessContext &process,
-                           const VerifySourcePrerequisites &verify_prerequisites);
+Result<UnrealEngineLifecycle> reinspect_unreal_source(const UnrealEngineLifecycle &engine, HostTarget host);
+using VerifySourcePrerequisites = std::function<Result<void>(const UnrealEngineLifecycle &)>;
+Result<void> prepare_unreal_source(const UnrealEngineLifecycle &engine, HostTarget host,
+                                   std::span<const Operation> selected_operations,
+                                   std::span<const EngineSetupAction> planned,
+                                   const std::filesystem::path &output, const UnrealProcessContext &process,
+                                   const VerifySourcePrerequisites &verify_prerequisites);
 
 class UnrealOperationPorts final : public engine::DescribePort,
                                    public engine::ProbePort,
@@ -109,13 +134,13 @@ class UnrealOperationPorts final : public engine::DescribePort,
 
     EngineAdapter describe() const override;
     engine::ProbeResult probe(const engine::ProbeRequest &request) const override;
-    engine::LoweredOperation lower(const engine::LowerRequest &request) const override;
+    Result<engine::LoweredOperation> lower(const engine::LowerRequest &request) const override;
     engine::Collection collect(engine::EvidenceKind expected,
                                const engine::CompletedOperation &completed) const override;
 
-    engine::CompletedOperation run(const engine::LowerRequest &request, const engine::Work &work,
-                                   std::optional<artifacts::VerifiedProduct> *verified,
-                                   const UnrealProcessContext &process) const;
+    Result<engine::CompletedOperation> run(const engine::LowerRequest &request, const engine::Work &work,
+                                           std::optional<artifacts::VerifiedProduct> *verified,
+                                           const UnrealProcessContext &process) const;
 
   private:
     UnrealTools tools;
@@ -123,10 +148,10 @@ class UnrealOperationPorts final : public engine::DescribePort,
 
 EngineAdapter unreal_package_adapter(const std::filesystem::path &root, HostTarget target,
                                      source_control::InspectEngine inspect_source = nullptr);
-void validate_unreal_package_output(const std::filesystem::path &project,
-                                    const std::filesystem::path &output);
-UnrealTools locate(const std::filesystem::path &root, HostTarget target);
-UnrealTools locate_program_tools(const std::filesystem::path &root, HostTarget target);
-std::vector<std::string> package_arguments(const std::string &project, const std::string &archive,
-                                           HostTarget target);
+Result<void> validate_unreal_package_output(const std::filesystem::path &project,
+                                            const std::filesystem::path &output);
+Result<UnrealTools> locate(const std::filesystem::path &root, HostTarget target);
+Result<UnrealTools> locate_program_tools(const std::filesystem::path &root, HostTarget target);
+Result<std::vector<std::string>> package_arguments(const std::string &project, const std::string &archive,
+                                                   HostTarget target);
 } // namespace dh

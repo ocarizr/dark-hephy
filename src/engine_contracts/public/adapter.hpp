@@ -245,7 +245,7 @@ struct ProbePort
 struct LowerPort
 {
     virtual ~LowerPort() = default;
-    virtual LoweredOperation lower(const LowerRequest &request) const = 0;
+    virtual Result<LoweredOperation> lower(const LowerRequest &request) const = 0;
 };
 
 struct CollectPort

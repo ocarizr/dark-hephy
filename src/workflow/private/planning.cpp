@@ -19,15 +19,13 @@ Result<std::string> qualify_target(const QualifyBuildTarget &qualify, const buil
         return Result<std::string>::failure({ErrorCode::Unavailable, std::bad_function_call{}.what()});
     }
 
-    try
+    auto qualified = qualify(spec, package);
+    if (auto *error = qualified.error_if(); error && source && error->code == ErrorCode::InvalidInput)
     {
-        return Result<std::string>::success(qualify(spec, package));
+        error->message = at_source(*source, error->message);
     }
-    catch (const std::invalid_argument &error)
-    {
-        return Result<std::string>::failure(
-            {ErrorCode::InvalidInput, source ? at_source(*source, error.what()) : error.what()});
-    }
+
+    return qualified;
 }
 
 Result<void> qualify_step_build(const Step &step, ResolvedStep &resolved, const QualifyBuildTarget &qualify)

@@ -111,13 +111,15 @@
     <NativeIncludeEdge Include="result" Owner="source_evidence" Public="true" />
     <NativeIncludeEdge Include="result" Owner="result_test" Public="true" />
     <NativeIncludeEdge Include="result" Owner="application" Public="true" />
-    <NativeIncludeEdge Include="result" Owner="artifacts" />
+    <NativeIncludeEdge Include="result" Owner="artifacts" Public="true" ContractPublic="true" />
     <NativeIncludeEdge Include="result" Owner="darkhephy" />
+    <NativeIncludeEdge Include="result" Owner="artifacts_test" Public="true" />
     <NativeIncludeEdge Include="result" Owner="directory_test" />
+    <NativeIncludeEdge Include="result" Owner="http_test" />
     <NativeIncludeEdge Include="result" Owner="execution" />
     <NativeIncludeEdge Include="result" Owner="execution_test" />
     <NativeIncludeEdge Include="result" Owner="synthetic_engine_test" />
-    <NativeIncludeEdge Include="result" Owner="ugs" />
+    <NativeIncludeEdge Include="result" Owner="ugs" Public="true" />
     <NativeIncludeEdge Include="result" Owner="ugs_test" />
     <NativeIncludeEdge Include="result" Owner="unreal" Public="true" />
     <NativeIncludeEdge Include="result" Owner="unreal_test" />

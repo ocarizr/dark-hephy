@@ -2,6 +2,7 @@
 
 #include <application/command_ports.hpp>
 #include <application/publication_policy.hpp>
+#include <result/throwing_boundary.hpp>
 
 namespace dh::production
 {
@@ -20,18 +21,20 @@ inline fs::path publication_directory(const fs::path &definition, const std::str
     }
 
     const auto base = definition.parent_path();
-    const auto destination = artifacts::resolve_destination(base, deferred->second, store_path);
-    if (artifacts::contains_physical_path(destination, base) ||
-        artifacts::contains_physical_path(base / ".git", destination) ||
-        artifacts::contains_physical_path(base / state_directory, destination))
+    const auto destination =
+        dh::legacy::value_or_throw(artifacts::resolve_destination(base, deferred->second, store_path));
+    if (dh::legacy::value_or_throw(artifacts::contains_physical_path(destination, base)) ||
+        dh::legacy::value_or_throw(artifacts::contains_physical_path(base / ".git", destination)) ||
+        dh::legacy::value_or_throw(artifacts::contains_physical_path(base / state_directory, destination)))
     {
         throw std::invalid_argument("Artifact store overlaps the definition or reserved state: " + store);
     }
 
     for (const auto &[other, path] : resolved_publication_paths)
     {
-        if (other != store && (artifacts::contains_physical_path(destination, path) ||
-                               artifacts::contains_physical_path(path, destination)))
+        if (other != store &&
+            (dh::legacy::value_or_throw(artifacts::contains_physical_path(destination, path)) ||
+             dh::legacy::value_or_throw(artifacts::contains_physical_path(path, destination))))
         {
             throw std::invalid_argument("Overlapping artifact stores: " + other + " and " + store);
         }
@@ -51,7 +54,7 @@ inline const artifacts::ZipExport *prepare_publication_archive(const PublishEffe
                                                                const artifacts::VerifiedProduct &verified,
                                                                const fs::path &producer_output,
                                                                PublicationExports &publication_exports,
-                                                               const std::function<void()> &stop)
+                                                               const std::function<Result<void>()> &stop)
 {
     const artifacts::ZipExport *archive = nullptr;
     if (effect.request.archive)
@@ -61,7 +64,8 @@ inline const artifacts::ZipExport *prepare_publication_archive(const PublishEffe
         {
             const auto exports = producer_output / artifacts::zip_export_directory;
             found = publication_exports
-                        .emplace(effect.package_step, artifacts::export_zip(verified, exports, stop))
+                        .emplace(effect.package_step,
+                                 dh::legacy::value_or_throw(artifacts::export_zip(verified, exports, stop)))
                         .first;
         }
 

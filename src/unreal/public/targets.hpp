@@ -12,7 +12,7 @@ namespace dh
 {
 inline constexpr auto unreal_project_extension = ".uproject";
 
-std::filesystem::path discover_unreal_project(const std::filesystem::path &base);
+Result<std::filesystem::path> discover_unreal_project(const std::filesystem::path &base);
 
 enum class UnrealBuildDistribution
 {
@@ -59,8 +59,8 @@ UnrealEngineLifecycle inspect_unreal_engine(const std::filesystem::path &root, H
 
 using UnrealProjectSource = source_control::ProjectSource;
 
-std::string_view unreal_distribution_name(UnrealBuildDistribution distribution);
-std::string_view unreal_engine_state_name(UnrealEngineState state);
+Result<std::string_view> unreal_distribution_name(UnrealBuildDistribution distribution);
+Result<std::string_view> unreal_engine_state_name(UnrealEngineState state);
 enum class UnrealProjectKind
 {
     Unknown,

@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <fstream>
 #include <future>
+#include <result/throwing_boundary.hpp>
 #include <thread>
 #include <utility>
 
@@ -242,7 +243,8 @@ TEST_CLASS(ProvisioningTests)
         recipe.arguments.pop_back();
         Assert::IsTrue(std::get<prep::Unavailable>(preview()).failure == prep::Failure::Unavailable);
         recipe = approved;
-        recipe.payload.sha256 = dh::artifacts::measure(recipe.payload.file).sha256;
+        recipe.payload.sha256 =
+            dh::legacy::value_or_throw(dh::artifacts::measure(recipe.payload.file)).sha256;
         Assert::IsTrue(std::get<prep::Unavailable>(preview()).failure == prep::Failure::Unavailable);
     }
 
@@ -389,8 +391,8 @@ TEST_CLASS(ProvisioningTests)
                        L"Blocked: managed installer qualification requires an elevated worker.");
         const fs::path payload(protected_fixture);
         Assert::IsTrue(fs::is_regular_file(payload), L"Blocked: managed installer fixture is missing.");
-        Assert::IsTrue(dh::artifacts::measure(payload).sha256 ==
-                       dh::artifacts::measure(fixture_binary()).sha256);
+        Assert::IsTrue(dh::legacy::value_or_throw(dh::artifacts::measure(payload)).sha256 ==
+                       dh::legacy::value_or_throw(dh::artifacts::measure(fixture_binary())).sha256);
         const ManagedFixture installer(payload, worker.target, "success");
         const std::array components{managed_scope.component};
         const auto blocked =
@@ -425,8 +427,8 @@ TEST_CLASS(ProvisioningTests)
 
         const fs::path payload(protected_fixture);
         Assert::IsTrue(fs::is_regular_file(payload), L"Blocked: managed installer fixture is missing.");
-        Assert::IsTrue(dh::artifacts::measure(payload).sha256 ==
-                       dh::artifacts::measure(fixture_binary()).sha256);
+        Assert::IsTrue(dh::legacy::value_or_throw(dh::artifacts::measure(payload)).sha256 ==
+                       dh::legacy::value_or_throw(dh::artifacts::measure(fixture_binary())).sha256);
         Assert::IsFalse(dh::legacy::value_or_throw(prep::machine_recovery_blocker()).has_value(),
                         L"Use a clean disposable worker");
         const auto boot = dh::legacy::value_or_throw(prep::detail::current_machine_boot());

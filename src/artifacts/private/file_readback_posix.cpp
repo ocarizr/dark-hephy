@@ -1,24 +1,35 @@
 #include "manifest_encoding.hpp"
-#include <stdexcept>
+#include <artifacts/contracts/file_readback.hpp>
 
 namespace dh::artifacts
 {
-void require_artifact_host(const char *message)
+Result<void> require_artifact_host(const char *message)
 {
-    throw std::runtime_error(message);
+    return Result<void>::failure({ErrorCode::Unavailable, message});
 }
 
-std::string hash_artifact_text(std::string_view contents, const char *unavailable)
+Result<std::string> hash_artifact_text(std::string_view, const char *unavailable)
 {
-    (void)contents;
-    throw std::runtime_error(unavailable);
+    return Result<std::string>::failure({ErrorCode::Unavailable, unavailable});
 }
 
-FileEvidence measure(const std::filesystem::path &file, const std::function<void()> &checkpoint)
+Result<std::string> sha256(std::string_view)
 {
-    (void)file;
-    (void)checkpoint;
-    throw std::runtime_error("Verified package evidence is unavailable on this host");
+    return Result<std::string>::failure(
+        {ErrorCode::Unavailable, "Artifact content hashing is unavailable on this host"});
+}
+
+Result<FileEvidence> measure(const std::filesystem::path &, const std::function<Result<void>()> &)
+{
+    return Result<FileEvidence>::failure(
+        {ErrorCode::Unavailable, "Verified package evidence is unavailable on this host"});
+}
+
+Result<FileEvidence> copy_verified_file(const std::filesystem::path &, const std::filesystem::path &,
+                                        const std::function<Result<void>()> &)
+{
+    return Result<FileEvidence>::failure(
+        {ErrorCode::Unavailable, "Verified package evidence is unavailable on this host"});
 }
 
 } // namespace dh::artifacts

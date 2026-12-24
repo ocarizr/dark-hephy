@@ -10,9 +10,9 @@ inline constexpr size_t zip_buffer_bytes = 1024 * 1024;
 class EntryDigest
 {
   public:
-    explicit EntryDigest(const ZipHashes &hashes);
-    void add(std::span<const unsigned char> bytes);
-    std::uint32_t verify(const FileEvidence &evidence, std::string_view name);
+    explicit EntryDigest(std::unique_ptr<FileHash> hash);
+    Result<void> add(std::span<const unsigned char> bytes);
+    Result<std::uint32_t> verify(const FileEvidence &evidence, std::string_view name);
 
   private:
     std::unique_ptr<FileHash> hash;
@@ -20,20 +20,31 @@ class EntryDigest
 };
 
 template <class Transfer>
-void transfer_entry(std::span<unsigned char> buffer, std::uint64_t bytes,
-                    const std::function<void()> &checkpoint, const Transfer &transfer)
+Result<void> transfer_entry(std::span<unsigned char> buffer, std::uint64_t bytes,
+                            const std::function<dh::Result<void>()> &checkpoint, const Transfer &transfer)
 {
     while (bytes != 0)
     {
         if (checkpoint)
         {
-            checkpoint();
+            auto permitted = checkpoint();
+            if (!permitted)
+            {
+                return permitted;
+            }
         }
 
         const auto chunk = static_cast<size_t>(std::min<std::uint64_t>(bytes, buffer.size()));
-        transfer(buffer.first(chunk));
+        auto transferred = transfer(buffer.first(chunk));
+        if (!transferred)
+        {
+            return transferred;
+        }
+
         bytes -= chunk;
     }
+
+    return Result<void>::success();
 }
 
 } // namespace dh::artifacts
