@@ -1,4 +1,5 @@
 #pragma once
+#include <result/throwing_boundary.hpp>
 
 #include "setup_internals.hpp"
 #include <CppUnitTest.h>
@@ -34,19 +35,14 @@ inline prep::Grants pinned_installer(const fs::path &path)
     return {{sdk, {version, prep::UnattendedInstaller{path, dh::artifacts::measure(path).sha256}}}};
 }
 
-template <typename Function> void fails_with(prep::Failure expected, Function operation)
+template <typename T> void fails_with(prep::Failure expected, const dh::Result<T> &result)
 {
-    try
-    {
-        operation();
-        Assert::Fail(L"Expected provisioning to fail");
-    }
-    catch (const prep::Error &error)
-    {
-        Assert::IsTrue(
-            error.failure == expected,
-            std::wstring(error.what(), error.what() + std::char_traits<char>::length(error.what())).c_str());
-    }
+    Assert::IsTrue(result.error_if() && prep::preparation_failure(result.error_if()->code) == expected);
+}
+
+inline bool completed(const dh::Result<prep::Outcome> &result, prep::Outcome expected)
+{
+    return result.value_if() && *result.value_if() == expected;
 }
 
 void require_standard_installer_worker();
@@ -78,7 +74,7 @@ struct Worker
 
     prep::Grants staged() const
     {
-        const auto payload = dh::dependency_installation(source, sdk);
+        const auto payload = dh::legacy::value_or_throw(dh::dependency_installation(source, sdk));
         write(payload / "include" / "fixture.h", "#define FIXTURE 1\n");
         write(payload / "version.txt", "3.2\n");
         return {{sdk, {version, prep::StagedDirectory{source}}}};

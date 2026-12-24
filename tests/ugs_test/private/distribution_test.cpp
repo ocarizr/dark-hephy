@@ -103,6 +103,11 @@ source_control::EditorSource editor_observation(const fs::path &, const fs::path
             artifacts::sha256(fs::exists(root / "inputs-changed") ? "changed inputs" : "editor inputs")};
 }
 
+dh::Result<source_control::EditorSource> inspect_editor(const fs::path &project, const fs::path &root)
+{
+    return dh::Result<source_control::EditorSource>::success(editor_observation(project, root));
+}
+
 build::Identity editor_identity(const ResolvedBuild &variant, std::int64_t code_change)
 {
     auto identity = dh::legacy::value_or_throw(variant.identity("fixture"));
@@ -227,10 +232,10 @@ TEST_CLASS(UgsDistribution)
         const Checkpoint checkpoint = [] {};
         const auto staged = editor_stage(producer / "stage", relative, build, bundle, checkpoint);
         const auto original =
-            export_editor(source, project, bundle, producer, staged, true, checkpoint, editor_observation);
+            export_editor(source, project, bundle, producer, staged, true, checkpoint, inspect_editor);
         const auto receipt = producer / "editor-bundle.json";
         const auto pin = artifacts::measure(receipt, checkpoint).sha256;
-        const EditorPorts ports{editor_observation, editor_payload, editor_identity, nullptr};
+        const EditorPorts ports{inspect_editor, editor_payload, editor_identity, nullptr};
         const auto resumed =
             resume_editor(source, project, build, bundle, run / "reuse", receipt, pin, checkpoint, ports);
         Assert::IsTrue(resumed.zip.path == original.archive.path);
@@ -292,12 +297,12 @@ TEST_CLASS(UgsDistribution)
         ResolvedEditorBundle bundle{"Editor", 1, "Game", editor_source_stamp(observed)};
         const Checkpoint checkpoint = [] {};
         const auto staged = editor_stage(scratch.root / "stage", relative, build, bundle, checkpoint);
-        const EditorPorts ports{editor_observation, editor_payload, editor_identity, nullptr};
+        const EditorPorts ports{inspect_editor, editor_payload, editor_identity, nullptr};
         const auto resume = [&] {
             resume_editor(source, project, build, bundle, output / "replay", {}, {}, checkpoint, ports);
         };
         const auto export_bundle = [&] {
-            export_editor(source, project, bundle, output, staged, true, checkpoint, editor_observation);
+            export_editor(source, project, bundle, output, staged, true, checkpoint, inspect_editor);
         };
 
         bundle.source.reset();

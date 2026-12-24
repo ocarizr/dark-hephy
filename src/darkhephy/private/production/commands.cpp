@@ -8,6 +8,7 @@
 #include <models/path_text.hpp>
 #include <platform_contracts/effects.hpp>
 #include <platform_contracts/files.hpp>
+#include <result/throwing_boundary.hpp>
 #include <sstream>
 #include <ugs/config.hpp>
 #include <unreal/environment.hpp>
@@ -16,7 +17,7 @@ namespace dh::production
 {
 std::optional<std::string> public_environment(std::string_view name)
 {
-    return platform::environment_value(name);
+    return dh::legacy::value_or_throw(platform::environment_value(name));
 }
 
 using application::ExecutionMode;
@@ -83,7 +84,7 @@ void validate_engine_inputs(const Definition &file, const fs::path &path)
 
 std::string read_ugs_config(const fs::path &path)
 {
-    return platform::read_file(path, "Cannot open the UGS configuration");
+    return legacy::metadata_or_throw(platform::read_file(path, "Cannot open the UGS configuration"));
 }
 
 struct CommandServices
@@ -119,8 +120,8 @@ application::ProjectReport CommandServices::inspect_project(const Definition &fi
 
     engine.lifecycle =
         inspect_unreal_engine(require_engine_root(o), current_host_target(), o.providers.engine_source);
-    const auto project_source =
-        o.providers.project_source({project, source_control::ProjectInspection::Workspace});
+    const auto project_source = dh::legacy::value_or_throw(
+        o.providers.project_source({project, source_control::ProjectInspection::Workspace}));
     const auto blocked =
         !engine.lifecycle->metadata_blocker.empty() || !engine.lifecycle->package_blocker.empty();
     return {project, project_source.perforce, blocked ? Outcome::Blocked : Outcome::Complete,
@@ -132,7 +133,7 @@ Outcome CommandServices::require_worker() const
     if (engine.source())
     {
         require_machine_recovery_clear();
-        if (provisioning::has_machine_install_authority())
+        if (dh::legacy::value_or_throw(provisioning::has_machine_install_authority()))
         {
             o.report.notice(application::RunNotice::StandardWorkerRequired);
             return Outcome::Blocked;
@@ -154,7 +155,7 @@ Outcome CommandServices::execute(const Definition &file, const ResolvedPlan &pla
         return run_machine_setup(o, file, plan, operator_profile, engine.source());
     }
 
-    platform::watch_cancellation();
+    dh::legacy::value_or_throw(platform::watch_cancellation());
     if (source)
     {
         o.report.source(*source);
@@ -220,8 +221,8 @@ WorkflowPresentation presentation(WorkflowReport report, const CommandServices &
     }
 
     const auto *observed = services.engine.report(!services.o.engine.empty());
-    const bool authority =
-        !report.plan.environment().machine_installs.empty() && provisioning::has_machine_install_authority();
+    const bool authority = !report.plan.environment().machine_installs.empty() &&
+                           dh::legacy::value_or_throw(provisioning::has_machine_install_authority());
     return {std::move(report), std::move(publication),
             observed ? std::optional{lifecycle_report(*observed)} : std::nullopt, authority};
 }

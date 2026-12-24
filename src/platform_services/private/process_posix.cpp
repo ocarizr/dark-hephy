@@ -4,7 +4,6 @@
 #include <platform_contracts/effects.hpp>
 #include <platform_contracts/process.hpp>
 #include <spawn.h>
-#include <stdexcept>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
@@ -16,15 +15,17 @@ namespace dh::platform
 {
 namespace
 {
+Error process_error(std::string_view message, int status)
+{
+    return {ErrorCode::DependencyFailure,
+            std::string(message) + " (POSIX error " + std::to_string(status) + ")"};
+}
+
 class SpawnActions
 {
   public:
-    SpawnActions()
+    SpawnActions() : status(posix_spawn_file_actions_init(&value))
     {
-        if (posix_spawn_file_actions_init(&value) != 0)
-        {
-            throw std::runtime_error("Could not initialize Unreal process log");
-        }
     }
 
     SpawnActions(const SpawnActions &) = delete;
@@ -32,21 +33,21 @@ class SpawnActions
 
     ~SpawnActions()
     {
-        posix_spawn_file_actions_destroy(&value);
+        if (status == 0)
+        {
+            posix_spawn_file_actions_destroy(&value);
+        }
     }
 
     posix_spawn_file_actions_t value;
+    int status;
 };
 
 class SpawnGroup
 {
   public:
-    SpawnGroup()
+    SpawnGroup() : status(posix_spawnattr_init(&value))
     {
-        if (posix_spawnattr_init(&value) != 0)
-        {
-            throw std::runtime_error("Could not initialize process group");
-        }
     }
 
     SpawnGroup(const SpawnGroup &) = delete;
@@ -54,10 +55,14 @@ class SpawnGroup
 
     ~SpawnGroup()
     {
-        posix_spawnattr_destroy(&value);
+        if (status == 0)
+        {
+            posix_spawnattr_destroy(&value);
+        }
     }
 
     posix_spawnattr_t value;
+    int status;
 };
 
 class Child
@@ -85,11 +90,11 @@ class Child
         }
     }
 
-    bool poll()
+    Result<bool> poll()
     {
         if (leader_ == 0)
         {
-            return true;
+            return Result<bool>::success(true);
         }
 
         const auto waited = waitpid(leader_, &status_, WNOHANG);
@@ -99,15 +104,16 @@ class Child
         }
         else if (waited < 0 && errno != EINTR)
         {
-            if (errno == ECHILD)
+            const auto status = errno;
+            if (status == ECHILD)
             {
                 leader_ = 0;
             }
 
-            throw std::runtime_error("Failed waiting for engine");
+            return Result<bool>::failure(process_error("Failed waiting for engine", status));
         }
 
-        return leader_ == 0;
+        return Result<bool>::success(leader_ == 0);
     }
 
     bool group_exited()
@@ -178,30 +184,128 @@ int change_child_directory(posix_spawn_file_actions_t &actions, const std::files
     return result;
 }
 
-void configure_actions(SpawnActions &actions, const ProcessRequest &request)
+class ProcessLog
 {
-    if (!request.directory.empty() && change_child_directory(actions.value, request.directory) != 0)
+  public:
+    ~ProcessLog()
     {
-        throw std::runtime_error("Could not start " + request.executable.string());
-    }
-
-    const bool discard = request.output == ProcessOutput::Discard;
-    if (discard || !request.log.empty())
-    {
-        const auto log =
-            discard ? std::filesystem::path("/dev/null") : std::filesystem::absolute(request.log);
-        const auto mode = discard ? O_WRONLY : O_CREAT | O_EXCL | O_WRONLY;
-        if (posix_spawn_file_actions_addopen(&actions.value, STDOUT_FILENO, log.c_str(), mode, 0600) != 0 ||
-            posix_spawn_file_actions_adddup2(&actions.value, STDOUT_FILENO, STDERR_FILENO) != 0 ||
-            (discard &&
-             posix_spawn_file_actions_addopen(&actions.value, STDIN_FILENO, "/dev/null", O_RDONLY, 0) != 0))
+        if (descriptor_ >= 0)
         {
-            throw std::runtime_error("Could not configure Unreal process log " + request.log.string());
+            close(descriptor_);
         }
     }
+
+    Result<void> open_log(const std::filesystem::path &log, bool discard)
+    {
+        const auto mode = discard ? O_WRONLY : O_CREAT | O_EXCL | O_WRONLY;
+        descriptor_ = open(discard ? "/dev/null" : log.c_str(), mode | O_CLOEXEC, 0600);
+        if (descriptor_ < 0)
+        {
+            const auto status = errno;
+            return Result<void>::failure(
+                process_error("Could not configure Unreal process log " + log.native(), status));
+        }
+
+        created_ = !discard;
+        if (descriptor_ <= STDERR_FILENO)
+        {
+            const auto duplicate = fcntl(descriptor_, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+            if (duplicate < 0)
+            {
+                const auto status = errno;
+                return Result<void>::failure(
+                    process_error("Could not reserve process log descriptor", status));
+            }
+
+            close(descriptor_);
+            descriptor_ = duplicate;
+        }
+
+        return Result<void>::success();
+    }
+
+    int descriptor() const
+    {
+        return descriptor_;
+    }
+
+    Error discard(const std::filesystem::path &path, Error error) const
+    {
+        if (created_ && unlink(path.c_str()) != 0)
+        {
+            const auto status = errno;
+            error.message +=
+                "; could not remove the unstarted process log (POSIX error " + std::to_string(status) + ")";
+        }
+
+        return error;
+    }
+
+  private:
+    int descriptor_ = -1;
+    bool created_ = false;
+};
+
+Result<void> configure_actions(SpawnActions &actions, const ProcessRequest &request, const ProcessLog &log)
+{
+    if (!request.directory.empty())
+    {
+        const auto status = change_child_directory(actions.value, request.directory);
+        if (status)
+        {
+            return Result<void>::failure(
+                process_error("Could not start " + request.executable.native(), status));
+        }
+    }
+
+    if (log.descriptor() >= 0)
+    {
+        for (const auto stream : {STDOUT_FILENO, STDERR_FILENO})
+        {
+            const auto status = posix_spawn_file_actions_adddup2(&actions.value, log.descriptor(), stream);
+            if (status)
+            {
+                return Result<void>::failure(
+                    process_error("Could not configure Unreal process log " + request.log.native(), status));
+            }
+        }
+    }
+
+    if (request.output == ProcessOutput::Discard)
+    {
+        const auto status =
+            posix_spawn_file_actions_addopen(&actions.value, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+        if (status)
+        {
+            return Result<void>::failure(process_error("Could not discard private process streams", status));
+        }
+    }
+
+    return Result<void>::success();
 }
 
-int wait_for_exit(Child &child, const ProcessRequest &request)
+Result<void> configure_group(SpawnGroup &group)
+{
+    if (group.status)
+    {
+        return Result<void>::failure(process_error("Could not initialize process group", group.status));
+    }
+
+    auto status = posix_spawnattr_setflags(&group.value, POSIX_SPAWN_SETPGROUP);
+    if (!status)
+    {
+        status = posix_spawnattr_setpgroup(&group.value, 0);
+    }
+
+    if (status)
+    {
+        return Result<void>::failure(process_error("Could not configure process group", status));
+    }
+
+    return Result<void>::success();
+}
+
+Result<int> wait_for_exit(Child &child, const ProcessRequest &request)
 {
     using namespace std::chrono_literals;
     const auto deadline = MonotonicClock::now() + request.timeout;
@@ -210,59 +314,102 @@ int wait_for_exit(Child &child, const ProcessRequest &request)
     {
         if (request.context.cancelled && request.context.cancelled())
         {
-            throw std::runtime_error("Run cancelled");
+            return Result<int>::failure({ErrorCode::Cancelled, "Run cancelled"});
         }
 
         if (request.timeout.count() && MonotonicClock::now() >= deadline)
         {
-            return 1;
+            return Result<int>::failure({ErrorCode::Unavailable, "Process timed out"});
         }
 
-        if (child.poll() && (child.group_exited() || !supervised))
+        auto polled = child.poll();
+        if (auto *error = polled.error_if())
         {
-            return child.exit_code();
+            return Result<int>::failure(std::move(*error));
+        }
+
+        if (*polled.value_if() && (child.group_exited() || !supervised))
+        {
+            return Result<int>::success(child.exit_code());
         }
 
         std::this_thread::sleep_for(10ms);
     }
 }
-} // namespace
 
-int run_process(const ProcessRequest &request)
+Result<int> spawn(const ProcessRequest &request, const std::filesystem::path &executable)
 {
-    if (request.context.cancelled && request.context.cancelled())
-    {
-        throw std::runtime_error("Run cancelled");
-    }
-
-    if (!request.windows_command_tail.empty() || !request.private_response.empty() ||
-        request.allow_empty_response || !request.private_input.empty())
-    {
-        throw std::logic_error("This Unreal invocation mode is unavailable on this host");
-    }
-
-    std::vector<std::string> arguments{request.executable.string()};
+    std::vector<std::string> arguments{request.executable.native()};
     arguments.insert(arguments.end(), request.arguments.begin(), request.arguments.end());
     auto argv = pointers(arguments);
     auto values = environment_strings(request.context);
     auto environment = pointers(values);
     SpawnActions actions;
-    configure_actions(actions, request);
-    SpawnGroup group;
-    if (posix_spawnattr_setflags(&group.value, POSIX_SPAWN_SETPGROUP) != 0 ||
-        posix_spawnattr_setpgroup(&group.value, 0) != 0)
+    if (actions.status)
     {
-        throw std::runtime_error("Could not configure process group");
+        return Result<int>::failure(process_error("Could not initialize Unreal process log", actions.status));
+    }
+
+    SpawnGroup group;
+    auto grouped = configure_group(group);
+    if (auto *error = grouped.error_if())
+    {
+        return Result<int>::failure(std::move(*error));
+    }
+
+    ProcessLog log;
+    const bool discard = request.output == ProcessOutput::Discard;
+    if (discard || !request.log.empty())
+    {
+        auto opened = log.open_log(request.log, discard);
+        if (auto *error = opened.error_if())
+        {
+            return Result<int>::failure(log.discard(request.log, std::move(*error)));
+        }
+    }
+
+    auto configured = configure_actions(actions, request, log);
+    if (auto *error = configured.error_if())
+    {
+        return Result<int>::failure(log.discard(request.log, std::move(*error)));
     }
 
     pid_t pid = 0;
-    const auto exe = std::filesystem::absolute(request.executable);
-    if (posix_spawn(&pid, exe.c_str(), &actions.value, &group.value, argv.data(), environment.data()) != 0)
+    const auto status =
+        posix_spawn(&pid, executable.c_str(), &actions.value, &group.value, argv.data(), environment.data());
+    if (status)
     {
-        throw std::runtime_error("Could not start " + request.executable.string());
+        return Result<int>::failure(log.discard(
+            request.log, process_error("Could not start " + request.executable.native(), status)));
     }
 
     Child child(pid);
     return wait_for_exit(child, request);
+}
+} // namespace
+
+Result<int> run_process(const ProcessRequest &request)
+{
+    if (request.context.cancelled && request.context.cancelled())
+    {
+        return Result<int>::failure({ErrorCode::Cancelled, "Run cancelled"});
+    }
+
+    if (!request.windows_command_tail.empty() || !request.private_response.empty() ||
+        request.allow_empty_response || !request.private_input.empty())
+    {
+        return Result<int>::failure(
+            {ErrorCode::InvalidState, "This Unreal invocation mode is unavailable on this host"});
+    }
+
+    std::error_code status;
+    auto executable = std::filesystem::absolute(request.executable, status);
+    if (status)
+    {
+        return Result<int>::failure(
+            process_error("Could not start " + request.executable.native(), status.value()));
+    }
+
+    return spawn(request, executable);
 }
 } // namespace dh::platform

@@ -37,19 +37,21 @@ void cancel(int)
 }
 } // namespace
 
-void watch_cancellation()
+Result<void> watch_cancellation()
 {
     const auto previous = std::signal(SIGINT, cancel);
     if (previous == SIG_ERR)
     {
-        throw std::runtime_error("Could not enable run cancellation");
+        return Result<void>::failure({ErrorCode::IoFailure, "Could not enable run cancellation"});
     }
 
     if (std::signal(SIGTERM, cancel) == SIG_ERR)
     {
         std::signal(SIGINT, previous);
-        throw std::runtime_error("Could not enable run cancellation");
+        return Result<void>::failure({ErrorCode::IoFailure, "Could not enable run cancellation"});
     }
+
+    return Result<void>::success();
 }
 
 bool cancellation_requested() noexcept
@@ -57,14 +59,20 @@ bool cancellation_requested() noexcept
     return cancelled != 0;
 }
 
-std::optional<std::string> environment_value(std::string_view name)
+Result<std::optional<std::string>> environment_value(std::string_view name)
 {
-    if (const auto *value = std::getenv(std::string(name).c_str()))
+    if (name.empty() || name.find('\0') != name.npos)
     {
-        return std::string(value);
+        return Result<std::optional<std::string>>::failure(
+            {ErrorCode::InvalidInput, "Invalid environment input name"});
     }
 
-    return {};
+    if (const auto *value = std::getenv(std::string(name).c_str()))
+    {
+        return Result<std::optional<std::string>>::success(std::string(value));
+    }
+
+    return Result<std::optional<std::string>>::success();
 }
 
 std::optional<WindowsExecutable> windows_executable(const std::filesystem::path &)
@@ -151,8 +159,10 @@ std::error_code move_file(const std::filesystem::path &from, const std::filesyst
     return {};
 }
 
-void binary_stdout()
+Result<void> binary_stdout()
 {
+
+    return Result<void>::success();
 }
 
 ExclusiveWrite create_exclusive_file(const std::filesystem::path &path, std::string_view bytes)
@@ -168,25 +178,39 @@ ExclusiveWrite create_exclusive_file(const std::filesystem::path &path, std::str
     return written == bytes.size() && closed == 0 ? ExclusiveWrite::Complete : ExclusiveWrite::Incomplete;
 }
 
-PathKind inspect_path(const fs::path &path)
+Result<PathKind> inspect_path(const fs::path &path)
 {
-    const auto status = fs::symlink_status(path);
+    std::error_code error;
+    const auto status = fs::symlink_status(path, error);
+    if (error && error != std::errc::no_such_file_or_directory)
+    {
+        return Result<PathKind>::failure(
+            {ErrorCode::IoFailure, "Cannot inspect artifact path: " + error.message()});
+    }
+
     if (!fs::exists(status))
     {
-        return PathKind::Missing;
+        return Result<PathKind>::success(PathKind::Missing);
     }
 
     if (fs::is_directory(status))
     {
-        return PathKind::Directory;
+        return Result<PathKind>::success(PathKind::Directory);
     }
 
     if (fs::is_regular_file(status))
     {
-        return PathKind::File;
+        return Result<PathKind>::success(PathKind::File);
     }
 
-    throw std::invalid_argument("Linked or special artifact path: " + generic_path_utf8(path));
+    auto text = generic_path_to_utf8(path);
+    if (auto *failure = text.error_if())
+    {
+        return Result<PathKind>::failure(std::move(*failure));
+    }
+
+    return Result<PathKind>::failure(
+        {ErrorCode::InvalidInput, "Linked or special artifact path: " + *text.value_if()});
 }
 
 bool is_share_root(const fs::path &)
@@ -199,15 +223,16 @@ bool host_path_less(const fs::path &left, const fs::path &right)
     return left < right;
 }
 
-void with_session_lock(std::wstring_view, const std::function<void()> &, const std::function<void()> &,
-                       std::string_view open_error, std::string_view)
+Result<void> with_session_lock(std::wstring_view, const std::function<Result<void>()> &,
+                               const std::function<Result<void>()> &, std::string_view open_error,
+                               std::string_view)
 {
-    throw std::runtime_error(std::string(open_error));
+    return Result<void>::failure({ErrorCode::Unavailable, std::string(open_error)});
 }
 
-fs::path system_command_interpreter()
+Result<fs::path> system_command_interpreter()
 {
-    return "/bin/sh";
+    return Result<fs::path>::success("/bin/sh");
 }
 
 bool same_path_component(const fs::path &left, const fs::path &right)

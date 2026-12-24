@@ -3,6 +3,7 @@
     "result": [],
     "models": ["result"],
     "platform_contracts": [
+      "result",
       "models"
     ],
     "platform_services": [
@@ -14,11 +15,13 @@
       "models"
     ],
     "environment": [
+      "result",
       "models",
       "build_specification",
       "platform_contracts"
     ],
     "provisioning": [
+      "result",
       "models",
       "environment",
       "platform_contracts",
@@ -37,6 +40,7 @@
       "platform_contracts"
     ],
     "source_evidence": [
+      "result",
       "models"
     ],
     "engine_contracts": [
@@ -118,11 +122,13 @@
       "platform_contracts"
     ],
     "git": [
+      "result",
       "source_evidence",
       "models",
       "platform_contracts"
     ],
     "perforce": [
+      "result",
       "source_evidence",
       "models",
       "artifacts:contract",
@@ -138,11 +144,13 @@
       "platform_contracts"
     ],
     "directory": [
+      "result",
       "artifacts:contract",
       "models",
       "platform_contracts"
     ],
     "http": [
+      "result",
       "artifacts:contract",
       "models",
       "platform_contracts"
@@ -192,6 +200,8 @@
   "windows_native_boundaries": {
     "src/provisioning/private/installer_windows.cpp": {"project": "provisioning", "purpose": "Token-constrained child launch and its inherited streams"},
     "src/provisioning/private/setup_host_windows.cpp": {"project": "provisioning", "purpose": "Handle-pinned staging, lock exclusion and protected writes"},
+    "src/provisioning/private/setup_inventory_windows.cpp": {"project": "provisioning", "purpose": "Checks and flushes pinned Win32 staging entries"},
+    "src/provisioning/private/setup_staging_windows.hpp": {"project": "provisioning", "purpose": "Owns Win32 staging pins and handle lifetime"},
     "src/provisioning/private/machine_journal_windows.cpp": {"project": "provisioning", "purpose": "Protected machine recovery journal, token checks and boot identity"},
     "src/provisioning/private/machine_inputs_windows.cpp": {"project": "provisioning", "purpose": "Handle-pinned protected inputs and private installer scratch"},
     "src/provisioning/private/machine_process_windows.cpp": {"project": "provisioning", "purpose": "Managed installer job supervision and bounded diagnostic capture"},

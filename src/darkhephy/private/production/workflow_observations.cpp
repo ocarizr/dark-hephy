@@ -1,5 +1,6 @@
 #include "production/workflow_observations.hpp"
 #include <algorithm>
+#include <result/throwing_boundary.hpp>
 #include <unreal/environment.hpp>
 
 namespace dh::production
@@ -54,8 +55,8 @@ struct UnrealWorkflowObservations
     {
         if (!editor_source)
         {
-            editor_source = o.providers.editor_distribution.inspect(unreal_project(o, file.engine),
-                                                                    require_engine_root(o));
+            editor_source = dh::legacy::value_or_throw(o.providers.editor_distribution.inspect(
+                unreal_project(o, file.engine), require_engine_root(o)));
         }
 
         return *editor_source;
@@ -239,8 +240,8 @@ application::WorkflowPlanning observe_unreal_workflow(const WorkflowOptions &o, 
         use,
         host,
         engine,
-        o.providers.project_source(
-            {unreal_project(o, file.engine), source_control::ProjectInspection::Workspace}),
+        dh::legacy::value_or_throw(o.providers.project_source(
+            {unreal_project(o, file.engine), source_control::ProjectInspection::Workspace})),
     });
     const auto source = observed->project_source.perforce;
 

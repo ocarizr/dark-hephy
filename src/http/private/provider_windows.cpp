@@ -7,6 +7,7 @@
 #include <models/json.hpp>
 #include <platform_contracts/legacy/paths.hpp>
 #include <platform_contracts/windows_files.hpp>
+#include <result/throwing_boundary.hpp>
 #include <thread>
 
 namespace fs = std::filesystem;
@@ -64,26 +65,26 @@ bool replay_confirmation(const ReceiptPaths &markers, const std::string &summary
             throw std::runtime_error("HTTP publication source does not match the verified ZIP");
         }
     };
-    if (inspect_path(markers.receipt) != PathKind::Missing)
+    if (dh::legacy::value_or_throw(inspect_path(markers.receipt)) != PathKind::Missing)
     {
-        require_receipt_match(read_document(markers.receipt, summary.size()), summary,
-                              "HTTP publication receipt conflicts with verified evidence");
+        require_receipt_match(dh::legacy::value_or_throw(read_document(markers.receipt, summary.size())),
+                              summary, "HTTP publication receipt conflicts with verified evidence");
 
         verify_replay_source();
         return true;
     }
 
-    if (inspect_path(markers.confirming) != PathKind::Missing)
+    if (dh::legacy::value_or_throw(inspect_path(markers.confirming)) != PathKind::Missing)
     {
-        require_receipt_match(read_document(markers.confirming, summary.size()), summary,
-                              "Incomplete HTTP receipt requires operator reconciliation");
+        require_receipt_match(dh::legacy::value_or_throw(read_document(markers.confirming, summary.size())),
+                              summary, "Incomplete HTTP receipt requires operator reconciliation");
 
         verify_replay_source();
-        rename_exclusive(markers.confirming, markers.receipt);
+        dh::legacy::value_or_throw(rename_exclusive(markers.confirming, markers.receipt));
         return true;
     }
 
-    if (inspect_path(markers.blocked) != PathKind::Missing)
+    if (dh::legacy::value_or_throw(inspect_path(markers.blocked)) != PathKind::Missing)
     {
         throw std::runtime_error("HTTP publication requires operator reconciliation");
     }
@@ -95,8 +96,9 @@ constexpr std::string_view replayable = "idempotency-key-v1\n";
 
 bool has_pending_transfer(const fs::path &pending, bool idempotency)
 {
-    const bool started = inspect_path(pending) != PathKind::Missing;
-    if (started && (!idempotency || read_document(pending, replayable.size()) != replayable))
+    const bool started = dh::legacy::value_or_throw(inspect_path(pending)) != PathKind::Missing;
+    if (started &&
+        (!idempotency || dh::legacy::value_or_throw(read_document(pending, replayable.size())) != replayable))
     {
         throw std::runtime_error("HTTP publication has an unconfirmed outcome; reconcile before resending");
     }
@@ -116,8 +118,8 @@ void deliver(const HttpPublication &settings, const File &file, const FileEviden
             send_http(settings, file, evidence, content_policy, body, key, token, checkpoint, mark_pending))
         {
         case HttpOutcome::Confirmed:
-            write_document(markers.confirming, summary);
-            rename_exclusive(markers.confirming, markers.receipt);
+            dh::legacy::value_or_throw(write_document(markers.confirming, summary));
+            dh::legacy::value_or_throw(rename_exclusive(markers.confirming, markers.receipt));
             return;
         case HttpOutcome::Transient:
             if (settings.idempotency && attempt + 1 < http_retry_limit)
@@ -128,10 +130,10 @@ void deliver(const HttpPublication &settings, const File &file, const FileEviden
 
             break;
         case HttpOutcome::Rejected:
-            write_document(markers.blocked, "rejected\n");
+            dh::legacy::value_or_throw(write_document(markers.blocked, "rejected\n"));
             throw std::runtime_error("HTTP publication rejected or conflicted; reconcile before resending");
         case HttpOutcome::InvalidConfirmation:
-            write_document(markers.blocked, "invalid-confirmation\n");
+            dh::legacy::value_or_throw(write_document(markers.blocked, "invalid-confirmation\n"));
             throw std::runtime_error("HTTP response did not confirm the verified ZIP digest and size");
         }
     }
@@ -163,8 +165,9 @@ PublicationLocation HttpProvider::commit(const PublicationRequest &request, cons
         throw std::invalid_argument("HTTP publication receiptRoot must use a fixed local drive");
     }
 
-    const DirectoryPins receipt_pins(root, validate_path_component, false);
-    const StoreLock lock(root / (key + ".lock"), checkpoint);
+    const auto receipt_pins =
+        dh::legacy::value_or_throw(DirectoryPins::open(root, validate_path_component, false));
+    const auto lock = dh::legacy::value_or_throw(lock_store(root / (key + ".lock"), checkpoint));
     const ReceiptPaths markers{root / (key + ".pending"), root / (key + ".blocked"), root / (key + ".json"),
                                root / (key + ".confirming")};
     const PublicationLocation location{key, path_utf8(markers.receipt)};
@@ -174,8 +177,10 @@ PublicationLocation HttpProvider::commit(const PublicationRequest &request, cons
     }
 
     bool started = has_pending_transfer(markers.pending, settings.idempotency);
-    const DirectoryPins source_pins(archive.path.parent_path(), validate_path_component, false);
-    const File file(archive.path, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING);
+    const auto source_pins = dh::legacy::value_or_throw(
+        DirectoryPins::open(archive.path.parent_path(), validate_path_component, false));
+    const auto file =
+        dh::legacy::value_or_throw(File::open(archive.path, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING));
     if (stream_open_file(file, archive.path, {}, checkpoint) != evidence)
     {
         throw std::runtime_error("HTTP publication source does not match the verified ZIP");
@@ -185,7 +190,8 @@ PublicationLocation HttpProvider::commit(const PublicationRequest &request, cons
     const auto mark_pending = [&] {
         if (!started)
         {
-            write_document(markers.pending, settings.idempotency ? replayable : "single-attempt\n");
+            dh::legacy::value_or_throw(
+                write_document(markers.pending, settings.idempotency ? replayable : "single-attempt\n"));
             started = true;
         }
     };

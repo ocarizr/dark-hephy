@@ -1,7 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <optional>
-#include <stdexcept>
+#include <result/result.hpp>
 #include <string>
 #include <string_view>
 
@@ -15,21 +15,21 @@ enum class State
     Unavailable,
 };
 
-inline std::string_view state_name(State state)
+inline Result<std::string_view> state_name(State state)
 {
     switch (state)
     {
     case State::Verified:
-        return "verified";
+        return Result<std::string_view>::success("verified");
     case State::Modified:
-        return "modified";
+        return Result<std::string_view>::success("modified");
     case State::Inconsistent:
-        return "inconsistent";
+        return Result<std::string_view>::success("inconsistent");
     case State::Unavailable:
-        return "unavailable";
+        return Result<std::string_view>::success("unavailable");
     }
 
-    throw std::invalid_argument("Unknown source snapshot state");
+    return Result<std::string_view>::failure({ErrorCode::InvalidInput, "Unknown source snapshot state"});
 }
 
 struct Snapshot

@@ -5,6 +5,7 @@
 #include <models/json.hpp>
 #include <platform_contracts/legacy/paths.hpp>
 #include <platform_contracts/windows_files.hpp>
+#include <result/throwing_boundary.hpp>
 
 namespace dh::artifacts::directory_detail
 {
@@ -15,7 +16,7 @@ using platform::PathKind;
 
 void remove_orphan(const fs::path &path)
 {
-    const auto kind = inspect_path(path);
+    const auto kind = dh::legacy::value_or_throw(inspect_path(path));
     if (kind == PathKind::Missing)
     {
         return;
@@ -28,7 +29,7 @@ void remove_orphan(const fs::path &path)
 
     for (const auto &entry : fs::recursive_directory_iterator(path))
     {
-        inspect_path(entry.path());
+        dh::legacy::value_or_throw(inspect_path(entry.path()));
     }
 
     fs::remove_all(path);
@@ -37,15 +38,15 @@ void remove_orphan(const fs::path &path)
 void recover_staging(const fs::path &staging)
 {
     const auto marker = staging / staging_marker;
-    if (inspect_path(marker) == PathKind::Missing)
+    if (dh::legacy::value_or_throw(inspect_path(marker)) == PathKind::Missing)
     {
         if (!fs::is_empty(staging))
         {
             throw std::runtime_error("Unowned private artifact staging: " + generic_path_utf8(staging));
         }
 
-        const File owner(marker, GENERIC_WRITE, 0, CREATE_NEW);
-        flush_file(owner, marker);
+        const auto owner = dh::legacy::value_or_throw(File::open(marker, GENERIC_WRITE, 0, CREATE_NEW));
+        dh::legacy::value_or_throw(flush_file(owner, marker));
         return;
     }
 
@@ -65,7 +66,7 @@ void recover_staging(const fs::path &staging)
         }
 
         const auto name = generic_path_utf8(entry.path().filename());
-        if (!is_digest(name) || inspect_path(entry.path()) != PathKind::Directory)
+        if (!is_digest(name) || dh::legacy::value_or_throw(inspect_path(entry.path())) != PathKind::Directory)
         {
             throw std::runtime_error("Conflicting entry in private artifact staging: " +
                                      generic_path_utf8(entry.path()));
@@ -100,8 +101,9 @@ void probe_rename(const fs::path &workspace)
         windows_error("Artifact commit collision probe failed", to, error);
     }
 
-    rename_exclusive(from, to);
-    if (inspect_path(from) != PathKind::Missing || inspect_path(to) != PathKind::Directory)
+    dh::legacy::value_or_throw(rename_exclusive(from, to));
+    if (dh::legacy::value_or_throw(inspect_path(from)) != PathKind::Missing ||
+        dh::legacy::value_or_throw(inspect_path(to)) != PathKind::Directory)
     {
         throw std::runtime_error("Destination did not expose the expected atomic rename");
     }
@@ -122,10 +124,11 @@ void probe_replace(const fs::path &work)
 {
     const auto from = work / "replace-from";
     const auto to = work / "replace-to";
-    write_document(from, "new");
-    write_document(to, "old");
+    dh::legacy::value_or_throw(write_document(from, "new"));
+    dh::legacy::value_or_throw(write_document(to, "old"));
     rename_replace(from, to);
-    if (inspect_path(from) != PathKind::Missing || read_document(to, 3) != "new")
+    if (dh::legacy::value_or_throw(inspect_path(from)) != PathKind::Missing ||
+        dh::legacy::value_or_throw(read_document(to, 3)) != "new")
     {
         throw std::runtime_error("Destination did not expose the expected latest replacement");
     }
@@ -144,13 +147,13 @@ std::string latest_record(std::string_view key)
 std::string read_latest(const fs::path &root)
 {
     const auto path = root / latest_filename;
-    if (inspect_path(path) == PathKind::Missing)
+    if (dh::legacy::value_or_throw(inspect_path(path)) == PathKind::Missing)
     {
         return {};
     }
 
     constexpr std::string_view prefix = "{\"schema\":1,\"key\":\"";
-    const auto text = read_document(path, latest_record_limit);
+    const auto text = dh::legacy::value_or_throw(read_document(path, latest_record_limit));
     const auto key = std::string_view(text).substr(std::min(prefix.size(), text.size()), sha256_text_length);
     if (!is_digest(key) || latest_record(key) != text)
     {
@@ -159,7 +162,8 @@ std::string read_latest(const fs::path &root)
 
     const auto build = root / builds_directory / key;
     check_artifact_directories(build, true);
-    const File receipt(build / receipt_filename, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING);
+    const auto receipt = dh::legacy::value_or_throw(
+        File::open(build / receipt_filename, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING));
     return text;
 }
 
@@ -168,7 +172,7 @@ void advance_latest(const fs::path &work, const fs::path &root, const std::strin
     const auto pending = work / latest_filename;
     const auto latest = root / latest_filename;
     const auto text = latest_record(key);
-    write_document(pending, text);
+    dh::legacy::value_or_throw(write_document(pending, text));
     try
     {
         rename_replace(pending, latest);

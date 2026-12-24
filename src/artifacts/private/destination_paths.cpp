@@ -2,6 +2,7 @@
 #include <artifacts/contracts/file_readback.hpp>
 #include <platform_contracts/legacy/paths.hpp>
 #include <platform_contracts/publication_paths.hpp>
+#include <result/throwing_boundary.hpp>
 #include <stdexcept>
 
 namespace fs = std::filesystem;
@@ -21,7 +22,7 @@ void check_artifact_directories(const fs::path &path, bool must_exist)
             continue;
         }
 
-        const auto kind = platform::inspect_path(current);
+        const auto kind = dh::legacy::value_or_throw(platform::inspect_path(current));
         if (kind == platform::PathKind::File || (must_exist && kind != platform::PathKind::Directory))
         {
             throw std::invalid_argument("Expected an artifact directory: " +

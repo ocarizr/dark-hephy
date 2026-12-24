@@ -1,4 +1,4 @@
-#include "provider_detail.hpp"
+#include "publication_detail.hpp"
 
 namespace dh::source_control
 {
@@ -6,52 +6,8 @@ namespace fs = std::filesystem;
 
 using namespace detail;
 
-namespace
+namespace detail
 {
-constexpr unsigned archive_timeout_ms = 4 * 60 * 60 * 1000u;
-constexpr std::string_view marker = "darkhephy-archive-v1";
-
-struct Head
-{
-    std::int64_t revision;
-    std::int64_t change;
-    bool operator==(const Head &) const = default;
-};
-
-std::optional<Head> archive_head(const Client &client, const std::string &path)
-{
-    const auto rows = client.read({"fstat", "-T", "depotFile,headRev,headChange,headAction", path},
-                                  {"depotFile", "headRev", "headChange", "headAction"}, true);
-    if (rows.empty())
-    {
-        return {};
-    }
-
-    const auto &row = rows.front();
-    if (rows.size() == 1 && field(row, "depotFile") == path && !row.contains("headRev") &&
-        !row.contains("headChange") && !row.contains("headAction"))
-    {
-        // fstat also reports a mapped file opened for its first add.
-        return {};
-    }
-
-    const auto action = field(row, "headAction");
-    if (rows.size() != 1 || field(row, "depotFile") != path || action == "delete" ||
-        action == "move/delete" || action == "purge")
-    {
-        fail("Perforce ZIP HEAD is ambiguous, deleted or purged");
-    }
-
-    return Head{number(field(row, "headRev")), number(field(row, "headChange"))};
-}
-
-struct ArchiveEvidence
-{
-    artifacts::ArchiveVersion version;
-    artifacts::FileEvidence file;
-    bool operator==(const ArchiveEvidence &) const = default;
-};
-
 std::string description(const ArchiveEvidence &evidence)
 {
     const auto &v = evidence.version;
@@ -61,7 +17,7 @@ std::string description(const ArchiveEvidence &evidence)
            " " + file.sha256 + " " + std::to_string(file.bytes);
 }
 
-std::optional<ArchiveEvidence> parse_archive_description(std::string_view desc)
+Result<std::optional<ArchiveEvidence>> parse_archive_description(std::string_view desc)
 {
     std::istringstream line{std::string(desc)};
     std::string cl, code, tag, project, channel, inputs, sha, size, extra;
@@ -69,40 +25,182 @@ std::optional<ArchiveEvidence> parse_archive_description(std::string_view desc)
         cl != "[CL" || !code.ends_with(']') || tag != marker || !digest(channel) || !digest(inputs) ||
         !digest(sha))
     {
-        return {};
+        return Result<std::optional<ArchiveEvidence>>::success();
     }
 
     code.pop_back();
-    return ArchiveEvidence{
-        {number(code), project == "0" ? std::nullopt : std::optional(number(project)), channel, inputs},
-        {static_cast<std::uint64_t>(number(size)), sha}};
+    auto code_change_result = number(code);
+    if (auto *error = code_change_result.error_if())
+    {
+        return Result<std::optional<ArchiveEvidence>>::failure(std::move(*error));
+    }
+
+    const auto &code_change = *code_change_result.value_if();
+
+    std::optional<std::int64_t> project_change;
+    if (project != "0")
+    {
+        auto parsed_project_result = number(project);
+        if (auto *error = parsed_project_result.error_if())
+        {
+            return Result<std::optional<ArchiveEvidence>>::failure(std::move(*error));
+        }
+
+        const auto &parsed_project = *parsed_project_result.value_if();
+
+        project_change = parsed_project;
+    }
+
+    auto bytes_result = number(size);
+    if (auto *error = bytes_result.error_if())
+    {
+        return Result<std::optional<ArchiveEvidence>>::failure(std::move(*error));
+    }
+
+    const auto &bytes = *bytes_result.value_if();
+
+    return Result<std::optional<ArchiveEvidence>>::success(
+        ArchiveEvidence{{code_change, project_change, std::move(channel), std::move(inputs)},
+                        {static_cast<std::uint64_t>(bytes), std::move(sha)}});
 }
 
-std::optional<ArchiveEvidence> committed(const Client &client, const std::string &path, Head head)
+} // namespace detail
+
+namespace
 {
-    const auto row =
+Result<std::optional<Head>> archive_head(const Client &client, const std::string &path)
+{
+    auto rows_result = client.read({"fstat", "-T", "depotFile,headRev,headChange,headAction", path},
+                                   {"depotFile", "headRev", "headChange", "headAction"}, true);
+    if (auto *error = rows_result.error_if())
+    {
+        return Result<std::optional<Head>>::failure(std::move(*error));
+    }
+
+    const auto &rows = *rows_result.value_if();
+    if (rows.empty())
+    {
+        return Result<std::optional<Head>>::success();
+    }
+
+    const auto &row = rows.front();
+    if (rows.size() == 1 && field(row, "depotFile") == path && !row.contains("headRev") &&
+        !row.contains("headChange") && !row.contains("headAction"))
+    {
+        // fstat also reports a mapped file opened for its first add.
+        return Result<std::optional<Head>>::success();
+    }
+
+    const auto action = field(row, "headAction");
+    if (rows.size() != 1 || field(row, "depotFile") != path || action == "delete" ||
+        action == "move/delete" || action == "purge")
+    {
+        return Result<std::optional<Head>>::failure(
+            evidence_error("Perforce ZIP HEAD is ambiguous, deleted or purged"));
+    }
+
+    auto revision_result = number(field(row, "headRev"));
+    if (auto *error = revision_result.error_if())
+    {
+        return Result<std::optional<Head>>::failure(std::move(*error));
+    }
+
+    const auto &revision = *revision_result.value_if();
+    auto change_result = number(field(row, "headChange"));
+    if (auto *error = change_result.error_if())
+    {
+        return Result<std::optional<Head>>::failure(std::move(*error));
+    }
+
+    const auto &change = *change_result.value_if();
+
+    return Result<std::optional<Head>>::success(Head{revision, change});
+}
+
+Result<std::optional<ArchiveEvidence>> committed(const Client &client, const std::string &path, Head head)
+{
+    auto row_result =
         client.one({"describe", "-s", std::to_string(head.change)},
                    {"change", "status", "user", "client", "desc", "depotFile0", "depotFile1", "rev0"});
-    if (field(row, "status") != "submitted" || number(field(row, "change")) != head.change ||
-        field(row, "user") != client.user || field(row, "client") != client.name ||
-        field(row, "depotFile0") != path || row.contains("depotFile1") ||
-        number(field(row, "rev0")) != head.revision)
+    if (auto *error = row_result.error_if())
     {
-        return {};
+        return Result<std::optional<ArchiveEvidence>>::failure(std::move(*error));
+    }
+
+    const auto &row = *row_result.value_if();
+
+    if (field(row, "status") != "submitted" || field(row, "user") != client.user ||
+        field(row, "client") != client.name || field(row, "depotFile0") != path || row.contains("depotFile1"))
+    {
+        return Result<std::optional<ArchiveEvidence>>::success();
+    }
+
+    auto change_result = number(field(row, "change"));
+    if (auto *error = change_result.error_if())
+    {
+        return Result<std::optional<ArchiveEvidence>>::failure(std::move(*error));
+    }
+
+    const auto &change = *change_result.value_if();
+    auto revision_result = number(field(row, "rev0"));
+    if (auto *error = revision_result.error_if())
+    {
+        return Result<std::optional<ArchiveEvidence>>::failure(std::move(*error));
+    }
+
+    const auto &revision = *revision_result.value_if();
+
+    if (change != head.change || revision != head.revision)
+    {
+        return Result<std::optional<ArchiveEvidence>>::success();
     }
 
     return parse_archive_description(field(row, "desc"));
 }
 
-artifacts::FileEvidence read_archive(const Client &client, const std::string &path, Head head,
-                                     const fs::path &scratch, const std::function<void()> &checkpoint)
+Result<artifacts::FileEvidence> read_archive(const Client &client, const std::string &path, Head head,
+                                             const fs::path &scratch, const std::function<void()> &checkpoint)
 {
     const auto copy = scratch / "readback.zip";
-    client.write({"print", "-q", "-o", generic(copy), path + "#" + std::to_string(head.revision)},
-                 archive_timeout_ms);
-    const auto file = artifacts::measure(copy, checkpoint);
-    fs::remove(copy);
-    return file;
+    auto destination_result = generic(copy);
+    if (auto *error = destination_result.error_if())
+    {
+        return Result<artifacts::FileEvidence>::failure(std::move(*error));
+    }
+
+    const auto &destination = *destination_result.value_if();
+
+    auto printed = client.write(
+        {"print", "-q", "-o", destination, path + "#" + std::to_string(head.revision)}, archive_timeout_ms);
+    if (auto *error = printed.error_if())
+    {
+        std::error_code cleanup;
+        fs::remove(copy, cleanup);
+        if (cleanup)
+        {
+            error->message += "; cannot remove incomplete Perforce readback";
+        }
+
+        return Result<artifacts::FileEvidence>::failure(std::move(*error));
+    }
+
+    auto file = inspect_artifact([&] { return artifacts::measure(copy, checkpoint); },
+                                 "Cannot verify Perforce archive readback");
+    std::error_code cleanup;
+    fs::remove(copy, cleanup);
+    if (!cleanup)
+    {
+        return file;
+    }
+
+    if (auto *error = file.error_if())
+    {
+        error->message += "; cannot remove incomplete Perforce readback";
+        return file;
+    }
+
+    return Result<artifacts::FileEvidence>::failure(
+        {ErrorCode::IoFailure, "Cannot remove Perforce readback"});
 }
 
 std::string publication_receipt(const std::string &path, Head head, const ArchiveEvidence &evidence,
@@ -122,256 +220,297 @@ std::string publication_receipt(const std::string &path, Head head, const Archiv
            ",\"reused\":" + (reused ? "true" : "false") + "}\n";
 }
 
-std::unique_ptr<platform::ExclusiveFileLock> lock_publisher(const fs::path &root)
+Result<std::unique_ptr<platform::ExclusiveFileLock>> lock_publisher(const fs::path &root)
 {
     std::error_code error;
     auto lock = platform::ExclusiveFileLock::try_open(root / ".darkhephy-publisher.lock", error);
     if (!lock)
     {
-        fail("Perforce publisher client is already in use");
+        return Result<std::unique_ptr<platform::ExclusiveFileLock>>::failure(
+            evidence_error("Perforce publisher client is already in use"));
     }
 
-    return lock;
+    return Result<std::unique_ptr<platform::ExclusiveFileLock>>::success(std::move(lock));
 }
 
-std::string_view description_line(std::string_view text)
-{
-    while (text.ends_with('\n') || text.ends_with('\r'))
-    {
-        text.remove_suffix(1);
-    }
-
-    return text;
-}
-
-std::string find_pending(const Client &client, const std::string &desc)
-{
-    const auto changes = client.read({"changes", "-s", "pending", "-c", client.name, "-u", client.user, "-l"},
-                                     {"change", "desc", "client", "user", "status"}, true);
-    std::string result;
-    for (const auto &row : changes)
-    {
-        if (field(row, "client") == client.name && field(row, "user") == client.user &&
-            field(row, "status") == "pending" && description_line(field(row, "desc")) == desc)
-        {
-            if (!result.empty())
-            {
-                fail("More than one pending Perforce changelist matches this upload");
-            }
-
-            result = std::to_string(number(field(row, "change")));
-        }
-    }
-
-    return result;
-}
-
-std::string open_pending(const Client &client, const std::string &desc, const fs::path &scratch)
-{
-    auto pending = find_pending(client, desc);
-    if (!pending.empty())
-    {
-        return pending;
-    }
-
-    const auto input = scratch / "change.form";
-    std::ofstream form(input, std::ios::binary);
-    form.exceptions(std::ios::badbit | std::ios::failbit);
-    form << "Change: new\nClient: " << client.name << "\nUser: " << client.user << "\nDescription:\n\t"
-         << desc << "\nFiles:\n";
-    form.close();
-    client.write({"change", "-i"}, small_command_timeout_ms, input);
-    fs::remove(input);
-    pending = find_pending(client, desc);
-    if (pending.empty())
-    {
-        fail("Cannot identify the newly created Perforce publication changelist");
-    }
-
-    return pending;
-}
-
-struct PendingArchive
-{
-    std::string change;
-    ArchiveEvidence evidence;
-};
-
-void stage_pending(const Client &client, const std::string &path, const fs::path &local,
-                   const artifacts::ZipExport &archive, const std::optional<Head> &head,
-                   const ArchiveEvidence &candidate, const fs::path &scratch,
-                   const std::function<void()> &checkpoint)
-{
-    if (fs::exists(local))
-    {
-        fs::permissions(local, fs::perms::owner_write, fs::perm_options::add);
-        fs::remove(local);
-    }
-
-    if (artifacts::copy_verified_file(archive.path, local, checkpoint) != archive.archive)
-    {
-        fail("Archive changed while staging the Perforce upload");
-    }
-
-    const auto pending = open_pending(client, description(candidate), scratch);
-    if (head)
-    {
-        client.write({"sync", "-k", path + "#" + std::to_string(head->revision)});
-        client.write({"edit", "-c", pending, "-t", "binary+Fl", path});
-    }
-    else
-    {
-        client.write({"add", "-c", pending, "-t", "binary+Fl", generic(local)});
-    }
-}
-
-const Row &verify_pending_file(const Rows &open, const std::string &path, const std::optional<Head> &head)
-{
-    const auto &file = open.front();
-    if (open.size() != 1 || field(file, "depotFile") != path || field(file, "change") == "default" ||
-        field(file, "action") != (head ? "edit" : "add") ||
-        (head && number(field(file, "rev")) != head->revision))
-    {
-        fail("Publisher client contains an unrecognized or stale pending file");
-    }
-
-    return file;
-}
-
-PendingArchive prepare_submit(const Client &client, const std::string &path, const fs::path &local,
-                              const artifacts::ZipExport &archive, const std::optional<Head> &head,
-                              const ArchiveEvidence &candidate, const fs::path &scratch,
-                              const std::function<void()> &checkpoint)
-{
-    auto open = client.read({"opened"}, {"depotFile", "action", "change", "rev"}, true);
-    if (open.empty())
-    {
-        stage_pending(client, path, local, archive, head, candidate, scratch, checkpoint);
-        open = client.read({"opened"}, {"depotFile", "action", "change", "rev"});
-        if (open.empty())
-        {
-            fail("Perforce archive was not opened in the numbered publication change");
-        }
-    }
-
-    const auto &file = verify_pending_file(open, path, head);
-    const std::string pending(field(file, "change"));
-    const auto row = client.one({"change", "-o", pending}, {"Status", "Description", "User", "Client"});
-    const auto evidence = parse_archive_description(field(row, "Description"));
-    if (!evidence || field(row, "Status") != "pending" || field(row, "User") != client.user ||
-        field(row, "Client") != client.name ||
-        candidate.version.code_change != evidence->version.code_change ||
-        artifacts::archive_update(candidate.version, evidence->version) !=
-            artifacts::EditorArchiveDecision::Reuse ||
-        artifacts::measure(local, checkpoint) != evidence->file ||
-        client.read({"opened", "-c", pending}, {"depotFile"}).size() != 1)
-    {
-        fail("Perforce pending change does not belong to this exact upload");
-    }
-
-    return {pending, *evidence};
-}
-
-void verify_legacy_migration(const Client &client, Head head, const artifacts::FileEvidence &bytes,
-                             const artifacts::ArchiveVersion &version)
+Result<void> verify_legacy_migration(const Client &client, Head head, const artifacts::FileEvidence &bytes,
+                                     const artifacts::ArchiveVersion &version)
 {
     const auto prefix = std::to_string(head.revision) + ":" + bytes.sha256 + ":";
-    const auto grant = setting("DARKHEPHY_P4_PUBLISH_MIGRATION");
+    auto grant_result = setting("DARKHEPHY_P4_PUBLISH_MIGRATION");
+    if (auto *error = grant_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    const auto &grant = *grant_result.value_if();
     if (!grant.starts_with(prefix))
     {
-        fail("Legacy archive requires an exact revision and digest in the operator migration grant");
+        return Result<void>::failure(evidence_error(
+            "Legacy archive requires an exact revision and digest in the operator migration grant"));
     }
 
     const auto reviewed = grant.substr(prefix.size());
     if (reviewed == "placeholder" && version.project_change)
     {
-        const auto row = client.one({"describe", "-s", std::to_string(head.change)}, {"desc"});
+        auto row_result = client.one({"describe", "-s", std::to_string(head.change)}, {"desc"});
+        if (auto *error = row_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        const auto &row = *row_result.value_if();
         const auto description = field(row, "desc");
         if (description.starts_with("[CL") || description.find(marker) != std::string::npos)
         {
-            fail("A versioned Editor head cannot migrate as a placeholder");
+            return Result<void>::failure(
+                evidence_error("A versioned Editor head cannot migrate as a placeholder"));
         }
     }
-    else if (version.code_change <= number(reviewed))
+    else
     {
-        fail("Legacy archive migration requires a reviewed earlier code CL");
+        auto earlier_result = number(reviewed);
+        if (auto *error = earlier_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        const auto &earlier = *earlier_result.value_if();
+
+        if (version.code_change <= earlier)
+        {
+            return Result<void>::failure(
+                evidence_error("Legacy archive migration requires a reviewed earlier code CL"));
+        }
     }
+
+    return Result<void>::success();
+}
+
+Result<std::optional<std::string>> verify_prior_archive(const Client &client, const std::string &path,
+                                                        Head head, const artifacts::ArchiveVersion &version,
+                                                        const fs::path &scratch,
+                                                        const std::function<void()> &checkpoint)
+{
+    auto prior_result = committed(client, path, head);
+    if (auto *error = prior_result.error_if())
+    {
+        return Result<std::optional<std::string>>::failure(std::move(*error));
+    }
+
+    const auto &prior = *prior_result.value_if();
+    auto bytes_result = read_archive(client, path, head, scratch, checkpoint);
+    if (auto *error = bytes_result.error_if())
+    {
+        return Result<std::optional<std::string>>::failure(std::move(*error));
+    }
+
+    const auto &bytes = *bytes_result.value_if();
+    if (prior)
+    {
+        if (bytes != prior->file)
+        {
+            return Result<std::optional<std::string>>::failure(
+                evidence_error("Perforce readback differs from trusted submission evidence"));
+        }
+
+        auto decision_result = archive_decision(version, prior->version);
+        if (auto *error = decision_result.error_if())
+        {
+            return Result<std::optional<std::string>>::failure(std::move(*error));
+        }
+
+        const auto &decision = *decision_result.value_if();
+        if (decision == artifacts::EditorArchiveDecision::Reuse)
+        {
+            return Result<std::optional<std::string>>::success(publication_receipt(path, head, *prior, true));
+        }
+    }
+    else
+    {
+        auto migration_result = verify_legacy_migration(client, head, bytes, version);
+        if (auto *error = migration_result.error_if())
+        {
+            return Result<std::optional<std::string>>::failure(std::move(*error));
+        }
+    }
+
+    return Result<std::optional<std::string>>::success();
 }
 
 } // namespace
 
-std::string publish_archive(std::string_view depot_path, const artifacts::ZipExport &archive,
-                            const artifacts::ArchiveVersion &version, const fs::path &scratch,
-                            const std::function<void()> &checkpoint)
+static Result<std::string> submit_archive(const Client &client, const std::string &path,
+                                          const std::optional<Head> &head, const PendingArchive &pending,
+                                          const fs::path &scratch, const std::function<void()> &checkpoint)
 {
-    validate_archive_publication_grant(depot_path, scratch);
-    const Client client(depot_path);
-    const auto lock = lock_publisher(client.root);
-    const std::string path(depot_path);
-    const auto &local = client.publication_file;
-    if (archive.path.filename() != local.filename() ||
-        artifacts::measure(archive.path, checkpoint) != archive.archive || !fs::create_directory(scratch))
+    auto current_result = archive_head(client, path);
+    if (auto *error = current_result.error_if())
     {
-        fail("Perforce ZIP, mapped file or isolated scratch does not match the grant");
+        return Result<std::string>::failure(std::move(*error));
     }
 
-    const auto head = archive_head(client, path);
-    if (head)
-    {
-        const auto prior = committed(client, path, *head);
-        const auto bytes = read_archive(client, path, *head, scratch, checkpoint);
-        if (prior)
-        {
-            if (bytes != prior->file)
-            {
-                fail("Perforce readback differs from trusted submission evidence");
-            }
+    const auto &current = *current_result.value_if();
 
-            if (artifacts::archive_update(version, prior->version) == artifacts::EditorArchiveDecision::Reuse)
-            {
-                return publication_receipt(path, *head, *prior, true);
-            }
-        }
-        else
-        {
-            verify_legacy_migration(client, *head, bytes, version);
-        }
+    if (current != head)
+    {
+        return Result<std::string>::failure(
+            evidence_error("Perforce ZIP HEAD changed while staging the submit"));
     }
 
-    fs::create_directories(local.parent_path());
-    const ArchiveEvidence evidence{version, archive.archive};
-    const auto pending = prepare_submit(client, path, local, archive, head, evidence, scratch, checkpoint);
-    if (archive_head(client, path) != head)
+    // The client response can be lost after the server commits the change. Read the head once.
+    auto submission = client.write({"submit", "-c", pending.change}, archive_timeout_ms);
+    auto submitted_result = archive_head(client, path);
+    if (auto *error = submitted_result.error_if())
     {
-        fail("Perforce ZIP HEAD changed while staging the submit");
+        return Result<std::string>::failure(std::move(*error));
     }
 
-    try
-    {
-        client.write({"submit", "-c", pending.change}, archive_timeout_ms);
-    }
-    catch (const std::runtime_error &)
-    {
-        // The client response can be lost after the server commits the change.
-    }
-
-    const auto submitted = archive_head(client, path);
+    const auto &submitted = *submitted_result.value_if();
     if (!submitted || submitted == head)
     {
-        fail("Perforce submit did not advance the depot revision. Check the dedicated client before "
-             "retrying.");
+        constexpr auto reason =
+            "Perforce submit did not advance the depot revision. Check the dedicated client before retrying.";
+        if (auto *error = submission.error_if())
+        {
+            error->message += std::string("; ") + reason;
+            return Result<std::string>::failure(std::move(*error));
+        }
+
+        return Result<std::string>::failure(evidence_error(reason));
     }
 
-    if (committed(client, path, *submitted) != pending.evidence)
+    auto confirmed_result = committed(client, path, *submitted);
+    if (auto *error = confirmed_result.error_if())
     {
-        fail("Perforce submit advanced the head but its version evidence differs from this upload");
+        return Result<std::string>::failure(std::move(*error));
     }
 
-    if (read_archive(client, path, *submitted, scratch, checkpoint) != pending.evidence.file)
+    const auto &confirmed = *confirmed_result.value_if();
+
+    if (confirmed != pending.evidence)
     {
-        fail("Perforce submitted archive does not match the staged bytes");
+        return Result<std::string>::failure(evidence_error(
+            "Perforce submit advanced the head but its version evidence differs from this upload"));
     }
 
-    return publication_receipt(path, *submitted, pending.evidence, false);
+    auto bytes_result = read_archive(client, path, *submitted, scratch, checkpoint);
+    if (auto *error = bytes_result.error_if())
+    {
+        return Result<std::string>::failure(std::move(*error));
+    }
+
+    const auto &bytes = *bytes_result.value_if();
+
+    if (bytes != pending.evidence.file)
+    {
+        return Result<std::string>::failure(
+            evidence_error("Perforce submitted archive does not match the staged bytes"));
+    }
+
+    return Result<std::string>::success(publication_receipt(path, *submitted, pending.evidence, false));
+}
+
+static Result<void> prepare_scratch(const artifacts::ZipExport &archive, const fs::path &local,
+                                    const fs::path &scratch, const std::function<void()> &checkpoint)
+{
+    constexpr auto mismatch = "Perforce ZIP, mapped file or isolated scratch does not match the grant";
+    if (archive.path.filename() != local.filename())
+    {
+        return Result<void>::failure(evidence_error(mismatch));
+    }
+
+    auto file_result =
+        inspect_artifact([&] { return artifacts::measure(archive.path, checkpoint); }, mismatch);
+    if (auto *error = file_result.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    const auto &file = *file_result.value_if();
+
+    std::error_code status;
+    if (file != archive.archive || !fs::create_directory(scratch, status))
+    {
+        return Result<void>::failure(
+            {status ? ErrorCode::IoFailure : ErrorCode::DependencyFailure, mismatch});
+    }
+
+    return Result<void>::success();
+}
+
+Result<std::string> publish_archive(std::string_view depot_path, const artifacts::ZipExport &archive,
+                                    const artifacts::ArchiveVersion &version, const fs::path &scratch,
+                                    const std::function<void()> &checkpoint)
+{
+    auto grant_result = validate_archive_publication_grant(depot_path, scratch);
+    if (auto *error = grant_result.error_if())
+    {
+        return Result<std::string>::failure(std::move(*error));
+    }
+
+    auto client_result = connect(depot_path);
+    if (auto *error = client_result.error_if())
+    {
+        return Result<std::string>::failure(std::move(*error));
+    }
+
+    const auto &client = *client_result.value_if();
+    auto lock_result = lock_publisher(client.root);
+    if (auto *error = lock_result.error_if())
+    {
+        return Result<std::string>::failure(std::move(*error));
+    }
+
+    const std::string path(depot_path);
+    const auto &local = client.publication_file;
+    auto scratch_ready_result = prepare_scratch(archive, local, scratch, checkpoint);
+    if (auto *error = scratch_ready_result.error_if())
+    {
+        return Result<std::string>::failure(std::move(*error));
+    }
+
+    auto head_result = archive_head(client, path);
+    if (auto *error = head_result.error_if())
+    {
+        return Result<std::string>::failure(std::move(*error));
+    }
+
+    const auto &head = *head_result.value_if();
+
+    if (head)
+    {
+        auto reused_result = verify_prior_archive(client, path, *head, version, scratch, checkpoint);
+        if (auto *error = reused_result.error_if())
+        {
+            return Result<std::string>::failure(std::move(*error));
+        }
+
+        const auto &reused = *reused_result.value_if();
+
+        if (reused)
+        {
+            return Result<std::string>::success(*reused);
+        }
+    }
+
+    std::error_code status;
+    fs::create_directories(local.parent_path(), status);
+    if (status)
+    {
+        return Result<std::string>::failure(
+            {ErrorCode::IoFailure, "Cannot prepare the mapped Perforce upload"});
+    }
+
+    const ArchiveEvidence evidence{version, archive.archive};
+    auto pending_result = prepare_submit(client, path, local, archive, head, evidence, scratch, checkpoint);
+    if (auto *error = pending_result.error_if())
+    {
+        return Result<std::string>::failure(std::move(*error));
+    }
+
+    const auto &pending = *pending_result.value_if();
+
+    return submit_archive(client, path, head, pending, scratch, checkpoint);
 }
 } // namespace dh::source_control

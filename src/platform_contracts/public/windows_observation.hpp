@@ -2,6 +2,7 @@
 #include <array>
 #include <filesystem>
 #include <optional>
+#include <result/result.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -21,10 +22,11 @@ enum class RegistryString
 };
 
 // Reads the 64-bit registry view. The caller chooses the keys and the diagnostic context.
-std::optional<std::wstring> registry_string(RegistryHive hive, const std::wstring &key, const wchar_t *name,
-                                            RegistryString format, std::string_view failure);
-std::vector<std::wstring> registry_subkeys(RegistryHive hive, const std::wstring &key,
-                                           std::string_view failure);
+Result<std::optional<std::wstring>> registry_string(RegistryHive hive, const std::wstring &key,
+                                                    const wchar_t *name, RegistryString format,
+                                                    std::string_view failure);
+Result<std::vector<std::wstring>> registry_subkeys(RegistryHive hive, const std::wstring &key,
+                                                   std::string_view failure);
 
 enum class BinaryVersionResource
 {

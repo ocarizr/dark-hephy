@@ -1,8 +1,8 @@
 #include "binding_context.hpp"
-#include "source_path.hpp"
 #include <array>
 #include <deque>
 #include <fstream>
+#include <platform_contracts/paths.hpp>
 #include <set>
 #include <syntax/grammar.hpp>
 #include <utility>
@@ -22,7 +22,7 @@ static Error variable_issue(std::string_view file, SourceLocation source, std::s
 Result<std::filesystem::path> checked_module_path(const Located<std::string> &path, std::string_view file)
 {
     constexpr std::string_view extension = ".dh";
-    auto converted = source_path(path.value);
+    auto converted = platform::path_from_utf8(path.value);
     if (!converted)
     {
         return converted;
@@ -134,7 +134,7 @@ struct PendingModule
 Error module_path_error(const VariableSource &source, std::string_view operation,
                         const std::filesystem::path &path)
 {
-    auto text = display_path(path);
+    auto text = platform::path_to_utf8(path);
     if (auto *error = text.error_if())
     {
         return std::move(*error);
@@ -176,7 +176,7 @@ Result<void> read_module(const std::filesystem::path &path, const ModuleImport &
         return Result<void>::failure(std::move(*error));
     }
 
-    auto displayed = display_path(path);
+    auto displayed = platform::path_to_utf8(path);
     if (auto *error = displayed.error_if())
     {
         return Result<void>::failure(std::move(*error));

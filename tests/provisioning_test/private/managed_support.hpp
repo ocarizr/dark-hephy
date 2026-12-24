@@ -1,4 +1,5 @@
 #pragma once
+#include <result/throwing_boundary.hpp>
 
 #include "worker_support.hpp"
 
@@ -31,7 +32,8 @@ struct ManagedFixture
 
     env::Inspection probe() const
     {
-        return env::inspect(action.required, dh::observe_custom_installation(destination, sdk.kind));
+        return env::inspect(action.required, dh::legacy::value_or_throw(
+                                                 dh::observe_custom_installation(destination, sdk.kind)));
     }
 
     prep::MachineInstallResult execute(const prep::Cancellation &stop = {}) const
@@ -41,8 +43,28 @@ struct ManagedFixture
         return prep::detail::execute_machine_install(
             action, [&](auto) { return probe(); },
             [&] {
-                prep::detail::verify_machine_install_inputs(action, [&] { return policy; }, stop);
-                return prep::detail::run_machine_installer(action.install, destination, stop);
+                auto verified =
+                    prep::detail::verify_machine_install_inputs(action, [&] { return policy; }, stop);
+                if (const auto *error = verified.error_if())
+                {
+                    return prep::MachineInstallResult{error->code == dh::ErrorCode::Cancelled
+                                                          ? prep::MachineInstallOutcome::Cancelled
+                                                          : prep::MachineInstallOutcome::Failed,
+                                                      {},
+                                                      error->message};
+                }
+
+                auto launched = prep::detail::run_machine_installer(action.install, destination, stop);
+                if (const auto *error = launched.error_if())
+                {
+                    return prep::MachineInstallResult{error->code == dh::ErrorCode::Cancelled
+                                                          ? prep::MachineInstallOutcome::Cancelled
+                                                          : prep::MachineInstallOutcome::Failed,
+                                                      {},
+                                                      error->message};
+                }
+
+                return std::move(*launched.value_if());
             },
             stop);
     }

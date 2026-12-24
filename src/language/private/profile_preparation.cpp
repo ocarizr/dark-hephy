@@ -1,8 +1,8 @@
 #include "profile_reader.hpp"
-#include "source_path.hpp"
 #include <algorithm>
 #include <charconv>
 #include <environment/requirements_and_recipes.hpp>
+#include <platform_contracts/paths.hpp>
 
 namespace dh::language
 {
@@ -216,7 +216,7 @@ Result<void> ProfileReader::managed_entry(provisioning::MachineInstallPolicy &po
                      "and unattended arguments"));
         }
 
-        auto payload = source_path(entry.payload);
+        auto payload = platform::path_from_utf8(entry.payload);
         if (auto *error = payload.error_if())
         {
             return Result<void>::failure(std::move(*error));
@@ -282,9 +282,9 @@ Result<void> ProfileReader::preparation_grants(HostProfile &profile)
 {
     using environment::RequirementKind;
     return read_object([&](const std::string &key) {
-        const auto kind = key == environment::kind_name(RequirementKind::tool)  ? RequirementKind::tool
-                          : key == environment::kind_name(RequirementKind::sdk) ? RequirementKind::sdk
-                                                                                : RequirementKind::runtime;
+        const auto kind = key == "tool"  ? RequirementKind::tool
+                          : key == "sdk" ? RequirementKind::sdk
+                                         : RequirementKind::runtime;
         if (kind == RequirementKind::runtime)
         {
             return Result<void>::failure(fail("unknown profile preparation kind: " + key));
@@ -366,7 +366,7 @@ Result<provisioning::Grant> ProfileReader::read_preparation_grant()
             return Result<Grant>::failure(fail("a staged grant requires only version and sourceRoot"));
         }
 
-        auto path = source_path(text.source_root);
+        auto path = platform::path_from_utf8(text.source_root);
         if (auto *error = path.error_if())
         {
             return Result<Grant>::failure(std::move(*error));
@@ -387,7 +387,7 @@ Result<provisioning::Grant> ProfileReader::read_preparation_grant()
         return Result<Grant>::failure(fail("unknown preparation provider: " + text.provider));
     }
 
-    auto path = source_path(text.payload);
+    auto path = platform::path_from_utf8(text.payload);
     if (auto *error = path.error_if())
     {
         return Result<Grant>::failure(std::move(*error));

@@ -4,23 +4,26 @@
 
 namespace dh::provisioning
 {
-void verify_machine_requirements(std::span<const DependencyInspection> requirements)
+Result<void> verify_machine_requirements(std::span<const DependencyInspection> requirements)
 {
     for (const auto &dependency : requirements)
     {
         if (dependency.scope == DependencyScope::Machine &&
             dependency.inspection.state != environment::InspectionState::satisfied)
         {
-            throw std::runtime_error("Could not verify " + dependency.id.name + ": " +
-                                     dependency.inspection.detected.detail);
+            return Result<void>::failure(
+                {ErrorCode::Unavailable,
+                 "Could not verify " + dependency.id.name + ": " + dependency.inspection.detected.detail});
         }
     }
+
+    return Result<void>::success();
 }
 
 namespace
 {
-void verify_install_plan(std::span<const DependencyInspection> fresh,
-                         std::span<const MachineInstallAction> actions)
+Result<void> verify_install_plan(std::span<const DependencyInspection> fresh,
+                                 std::span<const MachineInstallAction> actions)
 {
     for (const auto &dependency : fresh)
     {
@@ -34,16 +37,25 @@ void verify_install_plan(std::span<const DependencyInspection> fresh,
                 return action.install.scope.component == *dependency.machine_component;
             }))
         {
-            throw std::runtime_error("The machine prerequisite " + dependency.id.name +
-                                     " changed. Rerun doctor. " + dependency.inspection.detected.detail);
+            return Result<void>::failure(
+                {ErrorCode::DependencyFailure, "The machine prerequisite " + dependency.id.name +
+                                                   " changed. Rerun doctor. " +
+                                                   dependency.inspection.detected.detail});
         }
     }
+
+    return Result<void>::success();
 }
 
-void verify_machine_scope(std::span<const PlannedDependency> planned_requirements,
-                          std::span<const DependencyInspection> current)
+Result<void> verify_machine_scope(std::span<const PlannedDependency> planned_requirements,
+                                  std::span<const DependencyInspection> current)
 {
-    verify_machine_requirements(current);
+    auto verified = verify_machine_requirements(current);
+    if (!verified)
+    {
+        return verified;
+    }
+
     for (const auto &planned : planned_requirements)
     {
         if (planned.dependency.machine_component &&
@@ -52,9 +64,12 @@ void verify_machine_scope(std::span<const PlannedDependency> planned_requirement
                        dependency.inspection.required == planned.dependency.inspection.required;
             }))
         {
-            throw std::runtime_error("The source machine requirements changed. Rerun doctor");
+            return Result<void>::failure(
+                {ErrorCode::DependencyFailure, "The source machine requirements changed. Rerun doctor"});
         }
     }
+
+    return Result<void>::success();
 }
 } // namespace
 
@@ -72,11 +87,27 @@ std::vector<MachineComponent> machine_scope(std::span<const PlannedDependency> r
     return components;
 }
 
-bool prepare_machine_requirements(std::span<const PlannedDependency> planned,
-                                  std::span<const MachineInstallAction> actions,
-                                  const MachineHandoff &handoff, const MachineInstall &install)
+Result<bool> prepare_machine_requirements(std::span<const PlannedDependency> planned,
+                                          std::span<const MachineInstallAction> actions,
+                                          const MachineHandoff &handoff, const MachineInstall &install)
 {
-    verify_install_plan(handoff.inspect(), actions);
+    if (!handoff.inspect)
+    {
+        return Result<bool>::failure({ErrorCode::InvalidState, "Missing managed preparation inspector"});
+    }
+
+    auto planned_install = verify_install_plan(handoff.inspect(), actions);
+    if (auto *error = planned_install.error_if())
+    {
+        return Result<bool>::failure(std::move(*error));
+    }
+
+    if (!actions.empty() && (!handoff.report || !install))
+    {
+        return Result<bool>::failure(
+            {ErrorCode::InvalidState, "Missing managed preparation install or report callback"});
+    }
+
     std::vector<const MachineInstallRecipe *> completed_installers;
     for (const auto &action : actions)
     {
@@ -92,7 +123,7 @@ bool prepare_machine_requirements(std::span<const PlannedDependency> planned,
         using enum MachineInstallOutcome;
         if (result.outcome != Installed && result.outcome != Reused)
         {
-            return false;
+            return Result<bool>::success(false);
         }
 
         if (result.outcome == Installed)
@@ -101,8 +132,13 @@ bool prepare_machine_requirements(std::span<const PlannedDependency> planned,
         }
     }
 
-    verify_machine_scope(planned, handoff.inspect());
-    return true;
+    auto verified = verify_machine_scope(planned, handoff.inspect());
+    if (auto *error = verified.error_if())
+    {
+        return Result<bool>::failure(std::move(*error));
+    }
+
+    return Result<bool>::success(true);
 }
 
 std::optional<MachineInstallResult> detail::machine_recovery_gate(const MachineRecovery &record,

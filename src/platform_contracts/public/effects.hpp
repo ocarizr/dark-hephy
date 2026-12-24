@@ -2,17 +2,18 @@
 #include <chrono>
 #include <filesystem>
 #include <optional>
+#include <result/result.hpp>
 #include <system_error>
 
 namespace dh::platform
 {
-void binary_stdout();
+Result<void> binary_stdout();
 
 using MonotonicClock = std::chrono::steady_clock;
 using WallClock = std::chrono::system_clock;
 
 // A CLI process installs these handlers once, before dispatching cancellable work.
-void watch_cancellation();
+Result<void> watch_cancellation();
 bool cancellation_requested() noexcept;
 enum class WindowsExecutable
 {

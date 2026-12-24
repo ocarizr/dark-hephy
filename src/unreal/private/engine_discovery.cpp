@@ -132,20 +132,15 @@ void observe_source(UnrealEngineLifecycle &evidence, const source_control::Engin
     }
     else if (evidence.inspect_source)
     {
-        try
+        auto observed = evidence.inspect_source({evidence.root, unreal_detail::pinned_revision()});
+        if (auto *error = observed.error_if())
         {
-            auto observed = evidence.inspect_source({evidence.root, unreal_detail::pinned_revision()});
-            evidence.source_revision = std::move(observed.revision);
-            evidence.perforce_import = std::move(observed.perforce_import);
+            evidence.source_blocker = std::move(error->message);
+            return;
         }
-        catch (const fs::filesystem_error &)
-        {
-            evidence.source_blocker = "Cannot inspect engine source metadata";
-        }
-        catch (const std::runtime_error &error)
-        {
-            evidence.source_blocker = error.what();
-        }
+
+        evidence.source_revision = std::move(observed.value_if()->revision);
+        evidence.perforce_import = std::move(observed.value_if()->perforce_import);
     }
 }
 

@@ -1,7 +1,7 @@
 #include "binding_context.hpp"
 #include "inputs.hpp"
-#include "source_path.hpp"
 #include <language/definition_binding.hpp>
+#include <platform_contracts/paths.hpp>
 #include <utility>
 
 namespace dh::language
@@ -71,7 +71,7 @@ Result<Definition> parse(std::string_view text, const std::filesystem::path &ent
 {
     language::Imports imports;
     language::FieldReads reads;
-    auto displayed = language::display_path(entry_file);
+    auto displayed = platform::path_to_utf8(entry_file);
     if (auto *error = displayed.error_if())
     {
         return Result<Definition>::failure(std::move(*error));

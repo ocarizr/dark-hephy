@@ -217,9 +217,14 @@ Result<void> report_version_conflict(const Definition &file, const environment::
         return Result<void>::failure({ErrorCode::InvalidState, "Missing environment conflict requirement"});
     }
 
-    const auto message = std::string("conflicting versions for ") +
-                         std::string(environment::kind_name(conflict.id.kind)) + " '" + conflict.id.name +
-                         "' in environments '" + *inherited + "' and '" + *local + "'";
+    auto kind = environment::kind_name(conflict.id.kind);
+    if (auto *error = kind.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    const auto message = std::string("conflicting versions for ") + std::string(*kind.value_if()) + " '" +
+                         conflict.id.name + "' in environments '" + *inherited + "' and '" + *local + "'";
     return Result<void>::failure(
         {ErrorCode::InvalidInput, at_source(requirement->second.version.source, message)});
 }

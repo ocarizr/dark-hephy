@@ -10,6 +10,7 @@
 #include <platform_contracts/effects.hpp>
 #include <platform_contracts/legacy/paths.hpp>
 #include <platform_contracts/windows_files.hpp>
+#include <result/throwing_boundary.hpp>
 #include <set>
 #include <span>
 #include <stdexcept>
@@ -30,7 +31,7 @@ namespace
 {
 void read_exact(const File &file, const fs::path &path, std::span<unsigned char> bytes)
 {
-    if (read_zip_bytes(file, path, bytes) != bytes.size())
+    if (dh::legacy::value_or_throw(read_zip_bytes(file, path, bytes)) != bytes.size())
     {
         throw std::runtime_error("Truncated ZIP data or staged input: " + generic_path_utf8(path));
     }
@@ -39,7 +40,7 @@ void read_exact(const File &file, const fs::path &path, std::span<unsigned char>
 void require_eof(const File &file, const fs::path &path)
 {
     std::array<unsigned char, 1> extra{};
-    if (read_zip_bytes(file, path, extra) != 0)
+    if (dh::legacy::value_or_throw(read_zip_bytes(file, path, extra)) != 0)
     {
         throw std::runtime_error("Unexpected trailing ZIP data or staged input: " + generic_path_utf8(path));
     }
@@ -67,11 +68,11 @@ void check_zip_stage(const fs::path &root, const FileInventory &inventory, Direc
             checkpoint();
         }
 
-        if (inspect_path(entry.path()) == PathKind::Directory)
+        if (dh::legacy::value_or_throw(inspect_path(entry.path())) == PathKind::Directory)
         {
             if (pins)
             {
-                pins->pin(entry.path());
+                dh::legacy::value_or_throw(pins->pin(entry.path()));
             }
 
             continue;
@@ -123,7 +124,8 @@ class StagedZipInput final : public ZipInput
 {
   public:
     explicit StagedZipInput(const fs::path &path)
-        : file(path, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING), input(file, path)
+        : file(dh::legacy::value_or_throw(File::open(path, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING))),
+          input(file, path)
     {
     }
 
@@ -156,22 +158,23 @@ class OpenZipOutput final : public ZipOutput
 
     std::uint64_t position() override
     {
-        return file_position(file, path);
+        return dh::legacy::value_or_throw(file_position(file, path));
     }
 
     void seek(std::uint64_t offset) override
     {
-        file_position(file, path, offset);
+        dh::legacy::value_or_throw(file_position(file, path, offset));
     }
 
     void write(std::span<const unsigned char> bytes) override
     {
-        write_bytes(file, bytes.data(), static_cast<std::uint32_t>(bytes.size()), path);
+        dh::legacy::value_or_throw(
+            write_bytes(file, bytes.data(), static_cast<std::uint32_t>(bytes.size()), path));
     }
 
     void flush() override
     {
-        flush_file(file, path);
+        dh::legacy::value_or_throw(flush_file(file, path));
     }
 
   private:
@@ -230,7 +233,9 @@ class PrivateZip
 {
   public:
     explicit PrivateZip(const fs::path &directory)
-        : path(zip_temporary_path(directory)), file(path, GENERIC_WRITE | DELETE, FILE_SHARE_READ, CREATE_NEW)
+        : path(zip_temporary_path(directory)),
+          file(dh::legacy::value_or_throw(
+              File::open(path, GENERIC_WRITE | DELETE, FILE_SHARE_READ, CREATE_NEW)))
     {
     }
 
@@ -244,7 +249,7 @@ class PrivateZip
 
     void commit(const fs::path &destination)
     {
-        rename_open_file_exclusive(file, destination);
+        dh::legacy::value_or_throw(rename_open_file_exclusive(file, destination));
 
         committed = true;
     }
@@ -269,8 +274,10 @@ FileEvidence verify_zip(const fs::path &path, const FileInventory &inventory,
     check_zip_name_lengths(inventory);
     const auto absolute = fs::absolute(path).make_preferred();
     validate_path_component(generic_path_utf8(absolute.filename()));
-    const DirectoryPins pins(absolute.parent_path(), validate_path_component, false);
-    const File file(absolute, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING);
+    const auto pins = dh::legacy::value_or_throw(
+        DirectoryPins::open(absolute.parent_path(), validate_path_component, false));
+    const auto file =
+        dh::legacy::value_or_throw(File::open(absolute, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING));
     return read_zip(file, absolute, inventory, checkpoint);
 }
 
@@ -287,14 +294,17 @@ ZipExport verify_zip_export(const fs::path &path, const Manifest &manifest, cons
     check_zip_name_lengths(manifest.files);
     const auto absolute = fs::absolute(path).make_preferred();
     validate_path_component(generic_path_utf8(absolute.filename()));
-    const DirectoryPins pins(absolute.parent_path(), validate_path_component, false);
-    const File file(absolute, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING);
+    const auto pins = dh::legacy::value_or_throw(
+        DirectoryPins::open(absolute.parent_path(), validate_path_component, false));
+    const auto file =
+        dh::legacy::value_or_throw(File::open(absolute, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING));
     if (read_zip(file, absolute, manifest.files, checkpoint) != expected)
     {
         throw std::runtime_error("Retained ZIP differs from the pinned producer receipt");
     }
 
-    return ZipExport(absolute, expected, identity, std::nullopt, file_identity(file, absolute));
+    return ZipExport(absolute, expected, identity, std::nullopt,
+                     dh::legacy::value_or_throw(file_identity(file, absolute)));
 }
 
 ZipExport export_zip(const VerifiedProduct &product, const fs::path &directory,
@@ -312,7 +322,8 @@ ZipExport export_zip(const VerifiedProduct &product, const fs::path &directory,
     const auto output_path = fs::absolute(directory).make_preferred();
     check_artifact_directories(stage_path, true);
     check_artifact_directories(output_path, false);
-    DirectoryPins source_pins(stage_path, validate_path_component, false);
+    auto source_pins =
+        dh::legacy::value_or_throw(DirectoryPins::open(stage_path, validate_path_component, false));
     const auto stage = fs::canonical(stage_path);
     const auto output = fs::weakly_canonical(output_path);
     if (contains_path(stage, output) || contains_path(output, stage))
@@ -321,14 +332,15 @@ ZipExport export_zip(const VerifiedProduct &product, const fs::path &directory,
     }
 
     check_zip_stage(stage, inventory, &source_pins, checkpoint);
-    const DirectoryPins output_pins(output_path, validate_path_component);
+    const auto output_pins =
+        dh::legacy::value_or_throw(DirectoryPins::open(output_path, validate_path_component));
     if (fs::canonical(output_path) != output)
     {
         throw std::invalid_argument("ZIP export directory changed during preparation");
     }
 
     const auto destination = output / from_utf8(name);
-    if (inspect_path(destination) != PathKind::Missing)
+    if (dh::legacy::value_or_throw(inspect_path(destination)) != PathKind::Missing)
     {
         throw std::runtime_error("ZIP export already exists: " + generic_path_utf8(destination));
     }
@@ -338,8 +350,8 @@ ZipExport export_zip(const VerifiedProduct &product, const fs::path &directory,
     PrivateZip archive(output.parent_path());
     OpenZipOutput target(archive.file, archive.path);
     generate_zip(target, NativeZipSources(stage), inventory, checkpoint);
-    const File reopened(archive.path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                        OPEN_EXISTING);
+    const auto reopened = dh::legacy::value_or_throw(File::open(
+        archive.path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, OPEN_EXISTING));
     const auto evidence = read_zip(reopened, archive.path, inventory, checkpoint);
     check_zip_stage(stage, inventory, nullptr, checkpoint);
     if (checkpoint)
@@ -349,7 +361,7 @@ ZipExport export_zip(const VerifiedProduct &product, const fs::path &directory,
 
     ZipExport result{destination, evidence, content,
                      manifest.strict_game ? manifest.strict_game->content_policy : std::nullopt,
-                     file_identity(archive.file, archive.path)};
+                     dh::legacy::value_or_throw(file_identity(archive.file, archive.path))};
     archive.commit(destination);
     return result;
 }

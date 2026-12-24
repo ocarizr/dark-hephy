@@ -13,6 +13,7 @@ SETTINGS = INCLUDE_EDGES
 KEY = re.compile(r"(?:[a-z][a-z0-9_]*/)+[a-z][a-z0-9_]*\.hpp")
 FIXTURE = "test_support/artifacts_test/archive_fixture.hpp"
 PRIVATE_ACCESS = {
+    "perforce_test": ["src/perforce/private"],
     "provisioning_test": ["src/provisioning/private"],
     "provisioning_worker_fixture": ["src/provisioning/private"],
     "unreal_test": ["src/unreal/private"],

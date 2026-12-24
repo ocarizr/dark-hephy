@@ -3,6 +3,7 @@
 #include <CppUnitTest.h>
 #include <chrono>
 #include <fstream>
+#include <result/throwing_boundary.hpp>
 #include <unreal/adapter.hpp>
 #include <unreal/editor_bundle.hpp>
 
@@ -22,12 +23,12 @@ constexpr auto smoke_report = R"({"succeeded":0,"succeededWithWarnings":1,"faile
 thread_local dh::UnrealProjectSource observed_package_source;
 thread_local int source_reads;
 
-dh::UnrealProjectSource inspect_package(dh::source_control::ProjectQuery query)
+dh::Result<dh::UnrealProjectSource> inspect_package(dh::source_control::ProjectQuery query)
 {
     Assert::IsTrue(query.descriptor == "Game.uproject" &&
                    query.inspection == dh::source_control::ProjectInspection::Revision);
     ++source_reads;
-    return observed_package_source;
+    return dh::Result<dh::UnrealProjectSource>::success(observed_package_source);
 }
 
 struct SmokeFiles
@@ -182,13 +183,14 @@ TEST_CLASS(UnrealOperationTests)
                                              {"engine", 40, "pin"},
                                              "inputs"});
         Assert::ExpectException<std::runtime_error>([&] {
-            build([](const auto &, const auto &) -> EditorSourceEvidence {
-                return {44,
-                        41,
-                        "//Depot/Main",
-                        {SourceSnapshotState::Verified, 43, 41},
-                        {"engine", 40, "pin"},
-                        "different inputs"};
+            build([](const auto &, const auto &) -> dh::Result<EditorSourceEvidence> {
+                return dh::Result<EditorSourceEvidence>::success(
+                    EditorSourceEvidence{44,
+                                         41,
+                                         "//Depot/Main",
+                                         {SourceSnapshotState::Verified, 43, 41},
+                                         {"engine", 40, "pin"},
+                                         "different inputs"});
             });
         });
         Assert::IsFalse(fs::exists(output));
@@ -203,20 +205,22 @@ TEST_CLASS(UnrealOperationTests)
         const auto project = source / "Game.uproject";
         std::ofstream(project) << "{}";
         const auto output = scratch.root / "producer";
-        const auto inspect = [](const fs::path &, const fs::path &root) -> EditorSourceEvidence {
+        const auto inspect = [](const fs::path &, const fs::path &root) -> dh::Result<EditorSourceEvidence> {
             const auto copied = fs::exists(root.parent_path() / "producer/source/Game.uproject");
-            return {44,
-                    41,
-                    "//Depot/Main",
-                    {SourceSnapshotState::Verified, 43, 41},
-                    {"engine", 40, "pin"},
-                    copied ? "different inputs" : "inputs"};
+            return dh::Result<EditorSourceEvidence>::success(
+                EditorSourceEvidence{44,
+                                     41,
+                                     "//Depot/Main",
+                                     {SourceSnapshotState::Verified, 43, 41},
+                                     {"engine", 40, "pin"},
+                                     copied ? "different inputs" : "inputs"});
         };
         const ResolvedBuild editor{{build::BuildOperation::Build, build::BuildRole::Editor,
                                     build::BuildConfiguration::Development, build::TargetPlatform::Windows},
                                    "GameEditor",
                                    41};
-        const ResolvedEditorBundle bundle{"Editor", 1, "Game", editor_source_stamp(inspect(project, source))};
+        const ResolvedEditorBundle bundle{
+            "Editor", 1, "Game", editor_source_stamp(dh::legacy::value_or_throw(inspect(project, source)))};
         Assert::ExpectException<std::runtime_error>([&] {
             unreal_detail::build_ugs_editor(source, project, editor, bundle, output, {}, [] {}, inspect);
         });

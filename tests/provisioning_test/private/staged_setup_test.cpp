@@ -2,6 +2,7 @@
 #include <array>
 #include <future>
 #include <platform_contracts/process.hpp>
+#include <result/throwing_boundary.hpp>
 #include <thread>
 
 namespace tests
@@ -68,18 +69,46 @@ TEST_CLASS(StagedProvisioningTests)
             false};
         const std::array planned{dh::PlannedDependency{ready, dh::DependencyDisposition::Reused}};
         const std::array verified{ready};
-        const auto root = [&] { return worker.target; };
+        const auto root = [&] { return dh::Result<std::filesystem::path>::success(worker.target); };
         dh::platform::ProcessContext child;
         const auto parent = dh::platform::environment_value("DARKHEPHY_SDK_FIXTURE");
-        prep::activate_dependencies(planned, verified, {}, root, child);
-        Assert::IsTrue(child.environment.at("DARKHEPHY_SDK_FIXTURE") ==
-                       dh::dependency_installation(worker.target, sdk));
-        Assert::IsTrue(dh::platform::environment_value("DARKHEPHY_SDK_FIXTURE") == parent);
+        Assert::IsTrue(prep::activate_dependencies(planned, verified, {}, root, child).has_value());
+        const auto installation = dh::dependency_installation(worker.target, sdk);
+        Assert::IsTrue(installation.value_if() &&
+                       child.environment.at("DARKHEPHY_SDK_FIXTURE") == *installation.value_if());
+        const auto current = dh::platform::environment_value("DARKHEPHY_SDK_FIXTURE");
+        Assert::IsTrue(parent.value_if() && current.value_if() && *current.value_if() == *parent.value_if());
 
         auto changed = verified;
         changed.front().inspection.required = env::VersionConstraint::exact({2, 0});
-        Assert::ExpectException<std::runtime_error>(
-            [&] { prep::activate_dependencies(planned, changed, {}, root, child); });
+        const auto mismatch = prep::activate_dependencies(planned, changed, {}, root, child);
+        Assert::IsTrue(mismatch.error_if() && mismatch.error_if()->code == dh::ErrorCode::InvalidState);
+    }
+
+    TEST_METHOD(FailedActivationLeavesChildEnvironmentWithoutPartialGrants)
+    {
+        auto ready =
+            dh::DependencyInspection{sdk, env::inspect({}, {env::ObservationState::present, {}, {}}), false};
+        auto unavailable = ready;
+        unavailable.id.name = "missing";
+        unavailable.inspection = env::inspect({}, {env::ObservationState::missing, {}, "fixture missing"});
+        const std::array requirements{dh::PlannedDependency{ready, dh::DependencyDisposition::Reused},
+                                      dh::PlannedDependency{unavailable, dh::DependencyDisposition::Blocked}};
+        const std::array verified{ready, unavailable};
+        const auto root = [] { return dh::Result<std::filesystem::path>::success(); };
+        dh::platform::ProcessContext child;
+        const auto failed = prep::activate_dependencies(requirements, verified, {}, root, child);
+        Assert::IsTrue(failed.error_if() && failed.error_if()->code == dh::ErrorCode::Unavailable);
+        Assert::IsTrue(child.environment.empty());
+    }
+
+    TEST_METHOD(InventoryReportsMissingInputAsIoFailure)
+    {
+        const Worker worker;
+        const auto result = prep::detail::inventory(worker.source / "missing", false);
+        Assert::IsTrue(result.error_if() && result.error_if()->code == dh::ErrorCode::IoFailure);
+        Assert::IsTrue(result.error_if()->message.find("Cannot pin provisioning directory") !=
+                       std::string::npos);
     }
 
     TEST_METHOD(RequiresExplicitInstallerGrantAndConfinesRealInstaller)
@@ -92,20 +121,11 @@ TEST_CLASS(StagedProvisioningTests)
         fs::copy_file(fixture_binary(), path);
         const auto grants = pinned_installer(path);
         const auto action = worker.preview(grants);
-        fails_with(prep::Failure::Denied, [&] { prep::prepare(action, worker.target, legacy); });
-        fails_with(prep::Failure::Denied, [&] { prep::prepare(action, worker.target, {}); });
+        fails_with(prep::Failure::Denied, prep::prepare(action, worker.target, legacy));
+        fails_with(prep::Failure::Denied, prep::prepare(action, worker.target, {}));
 
-        try
-        {
-            Assert::IsTrue(prep::prepare(action, worker.target, grants) == prep::Outcome::Installed);
-            Assert::IsTrue(prep::prepare(action, worker.target, grants) == prep::Outcome::Reused);
-        }
-        catch (const prep::Error &error)
-        {
-            Assert::Fail(
-                std::wstring(error.what(), error.what() + std::char_traits<char>::length(error.what()))
-                    .c_str());
-        }
+        Assert::IsTrue(completed(prep::prepare(action, worker.target, grants), prep::Outcome::Installed));
+        Assert::IsTrue(completed(prep::prepare(action, worker.target, grants), prep::Outcome::Reused));
 
         Assert::IsFalse(fs::exists(worker.directory / "unexpected-write.txt"));
         Assert::IsTrue(dh::observe_custom_requirement(worker.target, sdk).version == version);
@@ -121,10 +141,10 @@ TEST_CLASS(StagedProvisioningTests)
         const auto grants = pinned_installer(path);
         const auto action = worker.preview(grants);
         write(worker.directory / "fail-installer", "");
-        fails_with(prep::Failure::Unavailable, [&] { prep::prepare(action, worker.target, grants); });
+        fails_with(prep::Failure::Unavailable, prep::prepare(action, worker.target, grants));
         Assert::IsFalse(fs::exists(action.destination));
         fs::remove(worker.directory / "fail-installer");
-        Assert::IsTrue(prep::prepare(action, worker.target, grants) == prep::Outcome::Installed);
+        Assert::IsTrue(completed(prep::prepare(action, worker.target, grants), prep::Outcome::Installed));
     }
 
     TEST_METHOD(CancellationReapsInstallerAndRecoversItsPartialOutput)
@@ -140,17 +160,18 @@ TEST_CLASS(StagedProvisioningTests)
         std::promise<prep::Failure> result;
         auto cancelled = result.get_future();
         std::jthread running([&](std::stop_token stop) {
-            try
+            bool acknowledged = false;
+            const auto outcome = prep::prepare(action, worker.target, grants, [&] {
+                return stop.stop_requested() && !std::exchange(acknowledged, true);
+            });
+            if (const auto *error = outcome.error_if())
             {
-                bool acknowledged = false;
-                prep::prepare(action, worker.target, grants,
-                              [&] { return stop.stop_requested() && !std::exchange(acknowledged, true); });
+                result.set_value(prep::preparation_failure(error->code));
+            }
+            else
+            {
                 result.set_exception(
                     std::make_exception_ptr(std::logic_error("Preparation unexpectedly succeeded")));
-            }
-            catch (const prep::Error &error)
-            {
-                result.set_value(error.failure);
             }
         });
         wait_for_file(workspace(action) / "io/installation/include/fixture.h");
@@ -159,7 +180,7 @@ TEST_CLASS(StagedProvisioningTests)
         Assert::IsTrue(cancelled.get() == prep::Failure::Cancelled);
         Assert::IsFalse(fs::exists(action.destination));
         fs::remove(worker.directory / "hold-installer");
-        Assert::IsTrue(prep::prepare(action, worker.target, grants) == prep::Outcome::Installed);
+        Assert::IsTrue(completed(prep::prepare(action, worker.target, grants), prep::Outcome::Installed));
         Assert::IsFalse(fs::exists(workspace(action)));
     }
 
@@ -169,11 +190,11 @@ TEST_CLASS(StagedProvisioningTests)
         const auto grants = worker.staged();
         const auto action = worker.preview(grants);
         Assert::IsFalse(fs::exists(action.destination));
-        Assert::IsTrue(prep::prepare(action, worker.target, grants) == prep::Outcome::Installed);
+        Assert::IsTrue(completed(prep::prepare(action, worker.target, grants), prep::Outcome::Installed));
         const auto observed = dh::observe_custom_requirement(worker.target, sdk);
         Assert::IsTrue(env::inspect(env::VersionConstraint::exact(version), observed).state ==
                        env::InspectionState::satisfied);
-        Assert::IsTrue(prep::prepare(action, worker.target, grants) == prep::Outcome::Reused);
+        Assert::IsTrue(completed(prep::prepare(action, worker.target, grants), prep::Outcome::Reused));
     }
 
     TEST_METHOD(RevalidatesTheGrantAndStagedBytesBeforeWriting)
@@ -181,9 +202,9 @@ TEST_CLASS(StagedProvisioningTests)
         const Worker worker;
         const auto grants = worker.staged();
         const auto action = worker.preview(grants);
-        Assert::ExpectException<prep::Error>([&] { prep::prepare(action, worker.target, {}); });
+        Assert::IsFalse(prep::prepare(action, worker.target, {}).has_value());
         write(action.source / "include" / "fixture.h", "#define FIXTURE 2\n");
-        Assert::ExpectException<prep::Error>([&] { prep::prepare(action, worker.target, grants); });
+        Assert::IsFalse(prep::prepare(action, worker.target, grants).has_value());
         Assert::IsFalse(fs::exists(action.destination));
     }
 
@@ -194,7 +215,7 @@ TEST_CLASS(StagedProvisioningTests)
         const auto action = worker.preview(grants);
         write(action.destination / "include" / "existing.h", "existing");
         write(action.destination / "version.txt", "3.2\n");
-        Assert::ExpectException<prep::Error>([&] { prep::prepare(action, worker.target, grants); });
+        Assert::IsFalse(prep::prepare(action, worker.target, grants).has_value());
         Assert::IsTrue(fs::exists(action.destination / "include" / "existing.h"));
     }
 
@@ -206,12 +227,12 @@ TEST_CLASS(StagedProvisioningTests)
         const auto grants = pinned_archive(path);
         const auto action = worker.preview(grants);
         Assert::IsFalse(fs::exists(action.destination.parent_path()));
-        Assert::IsTrue(prep::prepare(action, worker.target, grants) == prep::Outcome::Installed);
-        Assert::IsTrue(prep::prepare(action, worker.target, grants) == prep::Outcome::Reused);
+        Assert::IsTrue(completed(prep::prepare(action, worker.target, grants), prep::Outcome::Installed));
+        Assert::IsTrue(completed(prep::prepare(action, worker.target, grants), prep::Outcome::Reused));
         write(action.destination / "include" / "fixture.h", "tampered");
-        fails_with(prep::Failure::Conflict, [&] { prep::prepare(action, worker.target, grants); });
+        fails_with(prep::Failure::Conflict, prep::prepare(action, worker.target, grants));
         tar(path, {{"include/fixture.h", "#define FIXTURE 2\n"}, {"version.txt", "3.2\n"}});
-        fails_with(prep::Failure::Integrity, [&] { prep::prepare(action, worker.target, grants); });
+        fails_with(prep::Failure::Integrity, prep::prepare(action, worker.target, grants));
     }
 
     TEST_METHOD(BlocksEscapingAndLinkedArchivesReadOnly)
@@ -243,11 +264,12 @@ TEST_CLASS(StagedProvisioningTests)
         tar(path, {{"include/fixture.h", "fixture"}, {"version.txt", "9\n"}});
         const auto bad = pinned_archive(path);
         const auto action = worker.preview(bad);
-        fails_with(prep::Failure::Integrity, [&] { prep::prepare(action, worker.target, bad); });
+        fails_with(prep::Failure::Integrity, prep::prepare(action, worker.target, bad));
         Assert::IsFalse(fs::exists(action.destination));
         tar(path, {{"include/fixture.h", "fixture"}, {"version.txt", "3.2\n"}});
         const auto good = pinned_archive(path);
-        Assert::IsTrue(prep::prepare(worker.preview(good), worker.target, good) == prep::Outcome::Installed);
+        Assert::IsTrue(
+            completed(prep::prepare(worker.preview(good), worker.target, good), prep::Outcome::Installed));
     }
 
     TEST_METHOD(ConcurrentPreparationsCommitOneVerifiedInstallation)
@@ -259,7 +281,7 @@ TEST_CLASS(StagedProvisioningTests)
         const auto start = go.get_future().share();
         const auto activate = [&] {
             start.wait();
-            return prep::prepare(action, worker.target, grants);
+            return dh::legacy::value_or_throw(prep::prepare(action, worker.target, grants));
         };
         auto one = std::async(std::launch::async, activate);
         auto two = std::async(std::launch::async, activate);
@@ -281,7 +303,7 @@ TEST_CLASS(StagedProvisioningTests)
             prep::preview(sdk, env::VersionConstraint::exact(version), worker.target, grants)));
         fs::remove(other);
         write(workspace(action) / "unknown.txt", "keep");
-        fails_with(prep::Failure::Conflict, [&] { prep::prepare(action, worker.target, grants); });
+        fails_with(prep::Failure::Conflict, prep::prepare(action, worker.target, grants));
         Assert::IsTrue(fs::exists(workspace(action) / "unknown.txt"));
     }
 
@@ -289,7 +311,7 @@ TEST_CLASS(StagedProvisioningTests)
     {
         const Worker worker;
         const env::RequirementId tool{env::RequirementKind::tool, "fixture"};
-        const auto source = dh::dependency_installation(worker.source, tool);
+        const auto source = dh::legacy::value_or_throw(dh::dependency_installation(worker.source, tool));
         write(source / "version.txt", "3.2\n");
         fs::create_directory(source / "bin");
         dh::artifacts::copy_verified_file(fixture_binary(), source / "bin" / "tool.exe", {});
@@ -302,7 +324,7 @@ TEST_CLASS(StagedProvisioningTests)
         }
 
         const auto &action = std::get<prep::Action>(result);
-        Assert::IsTrue(prep::prepare(action, worker.target, grants) == prep::Outcome::Installed);
+        Assert::IsTrue(completed(prep::prepare(action, worker.target, grants), prep::Outcome::Installed));
         Assert::IsTrue(dh::observe_custom_requirement(worker.target, tool).version == version);
     }
 };

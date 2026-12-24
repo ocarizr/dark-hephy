@@ -14,6 +14,8 @@ struct EnvironmentRunReport
     EnvironmentInspection verification;
 };
 
+Result<provisioning::Grants> read_preparation_grants(
+    const std::function<std::optional<HostProfile>()> &read_profile);
 void prepare_workflow_dependencies(std::span<const provisioning::Action>, const OperatorProfile &,
                                    EnvironmentRunReport &);
 void write_environment_report(const std::filesystem::path &, const EnvironmentPlan &,

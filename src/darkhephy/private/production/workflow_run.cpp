@@ -6,6 +6,7 @@
 #include <fstream>
 #include <models/path_text.hpp>
 #include <platform_contracts/effects.hpp>
+#include <result/throwing_boundary.hpp>
 #include <unreal/environment.hpp>
 #include <unreal/package_evidence.hpp>
 
@@ -71,7 +72,7 @@ void WorkflowRun::select_output()
     }
 
     resolved_out = fs::weakly_canonical(out);
-    dependency_root = worker_dependency_root();
+    dependency_root = dh::legacy::value_or_throw(worker_dependency_root());
     if (overlaps_worker_files(resolved_out))
     {
         throw std::invalid_argument("Run output overlaps operator dependency files");
@@ -117,7 +118,7 @@ void WorkflowRun::prepare_output()
     stop_if_cancelled();
     if (source_engine && environment.recipe_version)
     {
-        provisioning::verify_machine_requirements(inspect_source().requirements);
+        dh::legacy::value_or_throw(provisioning::verify_machine_requirements(inspect_source().requirements));
     }
 
     fs::create_directories(out.parent_path());
@@ -198,7 +199,8 @@ void WorkflowRun::verify(const EnvironmentPlan &selected_plan)
         if (selected_plan.recipe_version)
         {
             report.verification = inspect_source();
-            provisioning::verify_machine_requirements(report.verification.requirements);
+            dh::legacy::value_or_throw(
+                provisioning::verify_machine_requirements(report.verification.requirements));
         }
 
         prepare_workflow_dependencies(selected_plan.actions, operator_profile, report);

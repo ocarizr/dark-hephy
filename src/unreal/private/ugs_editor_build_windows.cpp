@@ -102,9 +102,9 @@ artifacts::VerifiedProduct build_ugs_editor(const fs::path &source_root, const f
 {
     const auto root = fs::canonical(source_root);
     const auto *planned_source = bundle.full_source();
-    if (!planned_source || !editor.target || !bundle.game_target ||
+    if (!planned_source || !inspect || !editor.target || !bundle.game_target ||
         editor.editor_code_changelist != planned_source->code_change ||
-        inspect(project, root) != *planned_source)
+        dh::legacy::value_or_throw(inspect(project, root)) != *planned_source)
     {
         throw std::runtime_error("UGS build source changed after planning");
     }
@@ -137,7 +137,7 @@ artifacts::VerifiedProduct build_ugs_editor(const fs::path &source_root, const f
         }
     }
 
-    if (inspect(project, root) != *planned_source)
+    if (dh::legacy::value_or_throw(inspect(project, root)) != *planned_source)
     {
         throw std::runtime_error("UGS source changed while materializing the build directory");
     }

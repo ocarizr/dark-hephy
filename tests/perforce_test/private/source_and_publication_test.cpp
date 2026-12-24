@@ -1,3 +1,5 @@
+#include "command_binding.hpp"
+#include "tagged_response.hpp"
 #include <CppUnitTest.h>
 #include <perforce/source.hpp>
 
@@ -8,6 +10,39 @@ namespace dh
 TEST_CLASS(PerforceSnapshotTests)
 {
   public:
+    TEST_METHOD(TaggedReadOwnsSafeErrorsAndPreservesNoMatches)
+    {
+        using namespace dh::source_control::detail;
+        const std::string_view keys[]{"depotFile", "desc"};
+        const auto ok =
+            parse_response("{\"depotFile\":\"//seed/main/file\",\"desc\":\"view\\nentry\"}\n", keys, false);
+        Assert::IsTrue(ok.value_if() && ok.value_if()->size() == 1);
+        Assert::IsTrue(ok.value_if()->front().at("desc") == "view\nentry");
+        const auto absent =
+            parse_response("{\"severity\":2,\"generic\":17,\"data\":\"private-token\"}\n", keys, true);
+        Assert::IsTrue(absent.value_if() && absent.value_if()->empty());
+        const auto rejected =
+            parse_response("{\"severity\":2,\"generic\":17,\"data\":\"private-token\"}\n", keys, false);
+        Assert::IsTrue(rejected.error_if() && rejected.error_if()->code == ErrorCode::DependencyFailure);
+        Assert::IsTrue(rejected.error_if()->message.find("private-token") == std::string::npos);
+        const auto truncated = parse_response("{\"data\":\"private-token\"}", keys, false);
+        Assert::IsTrue(truncated.error_if() && truncated.error_if()->code == ErrorCode::InvalidInput);
+        Assert::IsTrue(truncated.error_if()->message.find("private-token") == std::string::npos);
+    }
+
+    TEST_METHOD(NumericEvidenceRejectsIncompleteOrOutOfRangeFields)
+    {
+        using namespace dh::source_control::detail;
+        for (const auto value : {"", "0", "-2", "2x", "9223372036854775808"})
+        {
+            const auto invalid = number(value);
+            Assert::IsTrue(invalid.error_if() && invalid.error_if()->code == ErrorCode::DependencyFailure);
+        }
+
+        const auto valid = number("9223372036854775807");
+        Assert::IsTrue(valid.value_if() && *valid.value_if() == 9223372036854775807LL);
+    }
+
     TEST_METHOD(PerforceIdentityUsesTheSyncedRevisionAndTheLastCodeChange)
     {
         using namespace dh::source_control;

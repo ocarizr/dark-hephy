@@ -336,7 +336,7 @@ TEST_CLASS(UnrealEnvironmentTests)
         using enum dh::environment::InspectionState;
         const ProbeFixture fixture;
         const auto sdk_root = fixture.root / "sdk";
-        const VersionConstraint minimum{Version{4, 6}};
+        const auto minimum = VersionConstraint::at_least(Version{4, 6});
         std::vector<std::string> keys;
         std::optional<NetFxRegistration> registration;
         const NetFxRegistry registry{
@@ -376,15 +376,20 @@ TEST_CLASS(UnrealEnvironmentTests)
         fixture.write(fixture.root / "Engine/Source/Programs/UnrealBuildTool/UnrealBuildTool.csproj",
                       "<Project/>");
         const auto git_source =
-            +[](dh::source_control::EngineQuery query) -> dh::source_control::EngineSource {
-            return {std::string(query.pinned_revision.hex), {}};
+            +[](dh::source_control::EngineQuery query) -> dh::Result<dh::source_control::EngineSource> {
+            return dh::Result<dh::source_control::EngineSource>::success(
+                dh::source_control::EngineSource{std::string(query.pinned_revision.hex), {}});
         };
-        const auto perforce = +[](dh::source_control::EngineQuery query) -> dh::source_control::EngineSource {
+        const auto perforce =
+            +[](dh::source_control::EngineQuery query) -> dh::Result<dh::source_control::EngineSource> {
             const std::string revision(query.pinned_revision.hex);
-            return {revision, dh::source_control::EngineImport{revision, 42, std::string(64, 'a')}};
+            return dh::Result<dh::source_control::EngineSource>::success(dh::source_control::EngineSource{
+                revision, dh::source_control::EngineImport{revision, 42, std::string(64, 'a')}});
         };
-        const auto wrong = +[](dh::source_control::EngineQuery) -> dh::source_control::EngineSource {
-            return {std::string(40, '0'), {}};
+        const auto wrong =
+            +[](dh::source_control::EngineQuery) -> dh::Result<dh::source_control::EngineSource> {
+            return dh::Result<dh::source_control::EngineSource>::success(
+                dh::source_control::EngineSource{std::string(40, '0'), {}});
         };
         constexpr auto host = dh::HostTarget::Windows;
         const auto git = dh::inspect_unreal_engine(fixture.root, host, git_source);
@@ -397,6 +402,13 @@ TEST_CLASS(UnrealEnvironmentTests)
         Assert::IsFalse(
             dh::matches_unreal_source_recipe(dh::inspect_unreal_engine(fixture.root, host, wrong)));
         Assert::IsFalse(dh::matches_unreal_source_recipe(dh::inspect_unreal_engine(fixture.root, host)));
+        const auto unavailable = +[](dh::source_control::EngineQuery) {
+            return dh::Result<dh::source_control::EngineSource>::failure(
+                {dh::ErrorCode::IoFailure, "Cannot inspect fixture engine metadata"});
+        };
+        const auto failed = dh::inspect_unreal_engine(fixture.root, host, unavailable);
+        Assert::IsTrue(failed.source_blocker == "Cannot inspect fixture engine metadata");
+        Assert::IsFalse(dh::matches_unreal_source_recipe(failed));
 
         const dh::UnrealOperationPorts ports({.engine_source = perforce});
         const auto observed = ports.probe({fixture.root, host, true});

@@ -66,6 +66,12 @@ constexpr unsigned long fixture_failed = 13;
 TEST_CLASS(ProvisioningTests)
 {
   public:
+    TEST_METHOD(ManagedArchiveUnreadableInputHasTypedFailure)
+    {
+        const auto invalid = prep::detail::scan_archive(std::filesystem::path(__FILE__) / "invalid.tar");
+        Assert::IsTrue(invalid.error_if() && invalid.error_if()->code == dh::ErrorCode::IoFailure);
+    }
+
     TEST_METHOD(ManagedRetryReusesVerifiedPartialProgressWithoutAnInstallerSuccessMarker)
     {
         const ManagedProcessFixture fixture;
@@ -81,7 +87,9 @@ TEST_CLASS(ProvisioningTests)
     TEST_METHOD(ManagedRecoveryDecodesOnlyKnownStatesAndUsesTheWindowsBootIdentity)
     {
         const std::array<unsigned long, 8> valid{1, 4, 1, 2, 3, 4, installer_restart_required, 2};
-        const auto record = prep::detail::decode_machine_recovery(valid);
+        const auto decoded = prep::detail::decode_machine_recovery(valid);
+        Assert::IsTrue(decoded.value_if() != nullptr);
+        const auto &record = *decoded.value_if();
         Assert::IsTrue(record.state == prep::MachineRecoveryState::Restart);
         Assert::AreEqual(static_cast<unsigned long>(installer_restart_required), record.restart_code);
 
@@ -89,14 +97,17 @@ TEST_CLASS(ProvisioningTests)
         {
             auto corrupt = valid;
             corrupt[corrupt_word] = 99;
-            fails_with(prep::Failure::Integrity, [&] { prep::detail::decode_machine_recovery(corrupt); });
+            const auto rejected = prep::detail::decode_machine_recovery(corrupt);
+            Assert::IsTrue(rejected.error_if() &&
+                           rejected.error_if()->code == dh::ErrorCode::DependencyFailure);
         }
 
-        const auto current = prep::detail::current_machine_boot();
+        const auto current = dh::legacy::value_or_throw(prep::detail::current_machine_boot());
         Assert::IsFalse(current.id == prep::detail::MachineBootId{});
-        Assert::IsTrue(current.id == prep::detail::current_machine_boot().id);
+        Assert::IsTrue(current.id == dh::legacy::value_or_throw(prep::detail::current_machine_boot()).id);
         Assert::IsTrue(current.sequence > 0);
-        Assert::AreEqual(current.sequence, prep::detail::current_machine_boot().sequence);
+        Assert::AreEqual(current.sequence,
+                         dh::legacy::value_or_throw(prep::detail::current_machine_boot()).sequence);
     }
 
     TEST_METHOD(ManagedInstallerReceivesWindowsAndProfileFolders)
@@ -118,7 +129,9 @@ TEST_CLASS(ProvisioningTests)
                                    (1UL << static_cast<unsigned>(prep::MachineComponent::NetFxSdk));
         const prep::detail::MachineRecoveryData valid{2,         4, 1, 2, 3, 4, installer_restart_required,
                                                       sdk_scope, 41};
-        const auto record = prep::detail::decode_machine_recovery(valid);
+        const auto decoded = prep::detail::decode_machine_recovery(valid);
+        Assert::IsTrue(decoded.value_if() != nullptr);
+        const auto &record = *decoded.value_if();
         Assert::IsTrue(record.state == prep::MachineRecoveryState::Restart);
         Assert::AreEqual(41ul, record.boot_sequence);
 
@@ -139,9 +152,12 @@ TEST_CLASS(ProvisioningTests)
 
         auto invalid = valid;
         invalid.back() = 0;
-        fails_with(prep::Failure::Integrity, [&] { prep::detail::decode_machine_recovery(invalid); });
-        fails_with(prep::Failure::Integrity,
-                   [&] { prep::detail::decode_machine_recovery(std::span(valid).first(8)); });
+        const auto invalid_boot = prep::detail::decode_machine_recovery(invalid);
+        Assert::IsTrue(invalid_boot.error_if() &&
+                       invalid_boot.error_if()->code == dh::ErrorCode::DependencyFailure);
+        const auto truncated = prep::detail::decode_machine_recovery(std::span(valid).first(8));
+        Assert::IsTrue(truncated.error_if() &&
+                       truncated.error_if()->code == dh::ErrorCode::DependencyFailure);
     }
 
     TEST_METHOD(ManagedRecoveryRequiresADifferentBootAndAnAdministratorReprobe)
@@ -208,7 +224,7 @@ TEST_CLASS(ProvisioningTests)
             {fixture_binary(), std::string(prep::netfx_developer_pack_sha256)},
             {"/install", "/quiet", "/norestart"}};
         auto &recipe = policy.recipes.emplace(name, approved).first->second;
-        const env::VersionConstraint compatible{env::Version{4, 6}};
+        const auto compatible = env::VersionConstraint::at_least(env::Version{4, 6});
         const auto preview = [&] { return prep::preview_machine_install(component, compatible, policy); };
         Assert::IsTrue(std::get<prep::Unavailable>(preview()).failure == prep::Failure::Denied);
         policy.grants.emplace(name, managed_scope);
@@ -234,7 +250,7 @@ TEST_CLASS(ProvisioningTests)
     {
         using enum prep::MachineInstallOutcome;
         const auto pinned = prep::netfx_developer_pack_version;
-        const env::VersionConstraint required{env::Version{4, 6}};
+        const auto required = env::VersionConstraint::at_least(env::Version{4, 6});
         const prep::MachineInstallAction action{
             "ue59-netfx_sdk",
             {{prep::managed_install_revision, prep::MachinePlatform::Win64, prep::MachineComponent::NetFxSdk},
@@ -332,7 +348,7 @@ TEST_CLASS(ProvisioningTests)
     {
         using enum prep::MachineInstallOutcome;
         const Worker worker;
-        if (prep::has_machine_install_authority())
+        if (dh::legacy::value_or_throw(prep::has_machine_install_authority()))
         {
             Assert::Fail(
                 L"[DarkHephy qualification skipped] This denial case requires a standard Windows worker.");
@@ -340,8 +356,7 @@ TEST_CLASS(ProvisioningTests)
 
         const auto unprotected_profile = worker.source / "profile.json";
         write(unprotected_profile, R"({"schema":1})");
-        fails_with(prep::Failure::Denied,
-                   [&] { static_cast<void>(prep::read_machine_install_profile(unprotected_profile)); });
+        fails_with(prep::Failure::Denied, prep::read_machine_install_profile(unprotected_profile));
         const ManagedFixture installer(fixture_binary(), worker.target, "success");
         bool entered = false;
         const auto result = prep::run_machine_install_phase({}, [&](const auto &) {
@@ -370,7 +385,7 @@ TEST_CLASS(ProvisioningTests)
                          L"disposable elevated worker.");
         }
 
-        Assert::IsTrue(prep::has_machine_install_authority(),
+        Assert::IsTrue(dh::legacy::value_or_throw(prep::has_machine_install_authority()),
                        L"Blocked: managed installer qualification requires an elevated worker.");
         const fs::path payload(protected_fixture);
         Assert::IsTrue(fs::is_regular_file(payload), L"Blocked: managed installer fixture is missing.");
@@ -405,15 +420,16 @@ TEST_CLASS(ProvisioningTests)
                          L"disposable elevated worker.");
         }
 
-        Assert::IsTrue(prep::has_machine_install_authority(),
+        Assert::IsTrue(dh::legacy::value_or_throw(prep::has_machine_install_authority()),
                        L"Blocked: managed installer qualification requires an elevated worker.");
 
         const fs::path payload(protected_fixture);
         Assert::IsTrue(fs::is_regular_file(payload), L"Blocked: managed installer fixture is missing.");
         Assert::IsTrue(dh::artifacts::measure(payload).sha256 ==
                        dh::artifacts::measure(fixture_binary()).sha256);
-        Assert::IsFalse(prep::machine_recovery_blocker().has_value(), L"Use a clean disposable worker");
-        const auto boot = prep::detail::current_machine_boot();
+        Assert::IsFalse(dh::legacy::value_or_throw(prep::machine_recovery_blocker()).has_value(),
+                        L"Use a clean disposable worker");
+        const auto boot = dh::legacy::value_or_throw(prep::detail::current_machine_boot());
         Assert::IsTrue(boot.full && boot.sequence > 1, L"Start the disposable guest with Restart");
 
         const Worker worker;
@@ -436,13 +452,13 @@ TEST_CLASS(ProvisioningTests)
         });
         Assert::IsFalse(entered);
         Assert::IsTrue(early && early->outcome == RestartRequired);
-        const auto standard = prep::machine_recovery_blocker();
+        const auto standard = dh::legacy::value_or_throw(prep::machine_recovery_blocker());
         Assert::IsTrue(standard && standard->outcome == RestartRequired);
 
         // Decrement the fixture's saved boot sequence to simulate a reboot.
         simulate_recovery_after_restart(boot.sequence);
 
-        const auto post_boot = prep::machine_recovery_blocker();
+        const auto post_boot = dh::legacy::value_or_throw(prep::machine_recovery_blocker());
         Assert::IsTrue(post_boot && post_boot->outcome == Failed);
         const std::array unrelated{prep::MachineComponent::VcRuntime};
         const auto wrong_scope =
@@ -453,7 +469,7 @@ TEST_CLASS(ProvisioningTests)
             return fixture.probe().state == env::InspectionState::satisfied;
         });
         Assert::IsFalse(recovered.has_value(), recovered ? dh::from_utf8(recovered->reason).c_str() : L"");
-        Assert::IsFalse(prep::machine_recovery_blocker().has_value());
+        Assert::IsFalse(dh::legacy::value_or_throw(prep::machine_recovery_blocker()).has_value());
     }
 
     TEST_METHOD(IndependentProcessContentionAndAbruptExitRecoverSafely)
@@ -474,15 +490,16 @@ TEST_CLASS(ProvisioningTests)
             std::promise<prep::Failure> result;
             auto cancelled = result.get_future();
             std::jthread contender([&](std::stop_token stop) {
-                try
-                {
+                const auto outcome =
                     prep::prepare(action, worker.target, grants, [stop] { return stop.stop_requested(); });
+                if (const auto *error = outcome.error_if())
+                {
+                    result.set_value(prep::preparation_failure(error->code));
+                }
+                else
+                {
                     result.set_exception(
                         std::make_exception_ptr(std::logic_error("Contender unexpectedly succeeded")));
-                }
-                catch (const prep::Error &error)
-                {
-                    result.set_value(error.failure);
                 }
             });
             Assert::IsTrue(cancelled.wait_for(std::chrono::milliseconds(150)) == std::future_status::timeout);
@@ -493,8 +510,8 @@ TEST_CLASS(ProvisioningTests)
         }
 
         fs::remove(worker.directory / "hold-installer");
-        Assert::IsTrue(prep::prepare(action, worker.target, grants) == prep::Outcome::Installed);
-        Assert::IsTrue(prep::prepare(action, worker.target, grants) == prep::Outcome::Reused);
+        Assert::IsTrue(completed(prep::prepare(action, worker.target, grants), prep::Outcome::Installed));
+        Assert::IsTrue(completed(prep::prepare(action, worker.target, grants), prep::Outcome::Reused));
         Assert::IsFalse(fs::exists(workspace(action)));
     }
 };

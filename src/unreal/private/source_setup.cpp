@@ -3,6 +3,7 @@
 #include <fstream>
 #include <models/legacy/host_target.hpp>
 #include <platform_contracts/legacy/paths.hpp>
+#include <result/throwing_boundary.hpp>
 #include <stdexcept>
 #include <unreal/environment.hpp>
 
@@ -381,32 +382,52 @@ void prepare_unreal_source(const UnrealEngineLifecycle &engine, HostTarget host,
         return;
     }
 
-    platform::with_session_lock(
-        L"Local\\DarkHephy.Unreal.SourceSetup", checkpoint,
+    // CPP-11 Unreal still uses exceptions across source setup checkpoints and evidence writes.
+    const auto invoke = [](const auto &work) -> dh::Result<void> {
+        try
+        {
+            work();
+            return dh::Result<void>::success();
+        }
+        catch (const std::runtime_error &error)
+        {
+            return dh::Result<void>::failure({ErrorCode::DependencyFailure, error.what()});
+        }
+        catch (const std::logic_error &error)
+        {
+            return dh::Result<void>::failure({ErrorCode::InvalidState, error.what()});
+        }
+    };
+    dh::legacy::value_or_throw(platform::with_session_lock(
+        L"Local\\DarkHephy.Unreal.SourceSetup", [&] { return invoke(checkpoint); },
         [&] {
-            auto pending = inspect();
-            if (std::ranges::any_of(pending, [&](const auto &action) {
-                    return std::ranges::find(planned, action) == planned.end();
-                }))
-            {
-                throw std::runtime_error("The required Unreal source setup actions changed during the run");
-            }
+            return invoke([&] {
+                auto pending = inspect();
+                if (std::ranges::any_of(pending, [&](const auto &action) {
+                        return std::ranges::find(planned, action) == planned.end();
+                    }))
+                {
+                    throw std::runtime_error(
+                        "The required Unreal source setup actions changed during the run");
+                }
 
-            if (pending.empty())
-            {
-                return;
-            }
+                if (pending.empty())
+                {
+                    return;
+                }
 
-            if (!fs::create_directory(output))
-            {
-                throw std::runtime_error("Source setup evidence directory already exists: " +
-                                         path_utf8(output));
-            }
+                if (!fs::create_directory(output))
+                {
+                    throw std::runtime_error("Source setup evidence directory already exists: " +
+                                             path_utf8(output));
+                }
 
-            const auto command_interpreter = platform::system_command_interpreter();
-            run_source_setup_actions(engine.root, output, command_interpreter, process, planned,
-                                     std::move(pending), checkpoint, inspect);
+                const auto command_interpreter =
+                    dh::legacy::value_or_throw(platform::system_command_interpreter());
+                run_source_setup_actions(engine.root, output, command_interpreter, process, planned,
+                                         std::move(pending), checkpoint, inspect);
+            });
         },
-        "Could not open the Unreal source setup lock", "Could not acquire the Unreal source setup lock");
+        "Could not open the Unreal source setup lock", "Could not acquire the Unreal source setup lock"));
 }
 } // namespace dh

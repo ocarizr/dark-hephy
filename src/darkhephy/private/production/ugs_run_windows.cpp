@@ -1,6 +1,7 @@
 #include "production/workflow_runtime.hpp"
 #include <application/secret_access.hpp>
 #include <platform_contracts/effects.hpp>
+#include <result/throwing_boundary.hpp>
 #include <unreal/package_evidence.hpp>
 
 namespace dh::production
@@ -19,7 +20,8 @@ std::optional<std::string> public_environment(std::string_view name);
 
 application::Outcome run_ugs_application(const WorkflowOptions &o, const ResolvedPlan &plan)
 {
-    if (o.managed_setup_only || provisioning::has_machine_install_authority() || o.out.empty())
+    if (o.managed_setup_only || dh::legacy::value_or_throw(provisioning::has_machine_install_authority()) ||
+        o.out.empty())
     {
         throw std::invalid_argument(
             "Run the independent UGS workflow from a standard worker with --engine and fresh external --out");
@@ -46,7 +48,7 @@ application::Outcome run_ugs_application(const WorkflowOptions &o, const Resolve
         throw std::runtime_error("UGS application run output is already in use");
     }
 
-    platform::watch_cancellation();
+    dh::legacy::value_or_throw(platform::watch_cancellation());
     const auto resume_receipt = public_environment(ugs_resume_receipt);
     const auto resume_pin = public_environment(ugs_resume_sha256);
     if (resume_receipt.has_value() != resume_pin.has_value())

@@ -184,7 +184,13 @@ void print_project_source(std::ostream &out, const SourceSnapshot &snapshot, boo
 
 void print_project_source(std::ostream &out, const GitWorkspace &workspace, bool json)
 {
-    const auto state = cleanliness_name(workspace.cleanliness);
+    const auto label = cleanliness_name(workspace.cleanliness);
+    if (const auto *error = label.error_if())
+    {
+        throw std::invalid_argument(error->message);
+    }
+
+    const auto state = *label.value_if();
     if (json)
     {
         out << ",\"project_source\":{\"provider\":\"git\",\"cleanliness\":" << json_string(state);

@@ -1,7 +1,7 @@
 #include "windows_handle.hpp"
 #include <algorithm>
+#include <exception>
 #include <platform_contracts/network_logon.hpp>
-#include <stdexcept>
 
 namespace dh::platform
 {
@@ -10,59 +10,92 @@ namespace
 class SmbLogon final : public NetworkLogon
 {
   public:
-    explicit SmbLogon(std::span<const wchar_t> credential)
+    explicit SmbLogon(windows::Handle token) : token_(std::move(token))
     {
-        const auto field = [&] {
-            const auto end = std::ranges::find(credential, L'\0');
-            if (end == credential.end())
-            {
-                throw std::runtime_error("Invalid SMB credential response");
-            }
+    }
 
-            const auto *text = credential.data();
-            credential = credential.subspan(static_cast<size_t>(end - credential.begin()) + 1);
-            return text;
-        };
-
-        const auto *username = field();
-        const auto *domain = field();
-        const auto *password = field();
-        if (!*username || !*password ||
-            !LogonUserW(username, *domain ? domain : nullptr, password, LOGON32_LOGON_NEW_CREDENTIALS,
-                        LOGON32_PROVIDER_WINNT50, &token))
+    Result<void> activate()
+    {
+        if (!ImpersonateLoggedOnUser(token_.get()))
         {
-            throw std::runtime_error("Could not establish the isolated SMB network logon");
+            const auto status = GetLastError();
+            return Result<void>::failure(
+                {ErrorCode::DependencyFailure,
+                 "Could not activate the isolated SMB network logon (Windows error " +
+                     std::to_string(status) + ")"});
         }
 
-        if (!ImpersonateLoggedOnUser(token))
-        {
-            CloseHandle(token);
-            throw std::runtime_error("Could not activate the isolated SMB network logon");
-        }
+        active_ = true;
+        return Result<void>::success();
     }
 
     ~SmbLogon() override
     {
-        if (!RevertToSelf())
+        if (active_ && !RevertToSelf())
         {
             std::terminate();
         }
-
-        CloseHandle(token);
     }
 
     SmbLogon(const SmbLogon &) = delete;
     SmbLogon &operator=(const SmbLogon &) = delete;
 
   private:
-    HANDLE token = nullptr;
+    windows::Handle token_;
+    bool active_ = false;
 };
 
+const wchar_t *credential_field(std::span<const wchar_t> &credential)
+{
+    const auto end = std::ranges::find(credential, L'\0');
+    if (end == credential.end())
+    {
+        return nullptr;
+    }
+
+    const auto *text = credential.data();
+    credential = credential.subspan(static_cast<size_t>(end - credential.begin()) + 1);
+    return text;
+}
 } // namespace
 
-std::unique_ptr<NetworkLogon> start_network_logon(std::span<const wchar_t> credential)
+Result<std::unique_ptr<NetworkLogon>> start_network_logon(std::span<const wchar_t> credential)
 {
-    return std::make_unique<SmbLogon>(credential);
+    const auto *username = credential_field(credential);
+    const auto *domain = credential_field(credential);
+    const auto *password = credential_field(credential);
+    if (!username || !domain || !password)
+    {
+        return Result<std::unique_ptr<NetworkLogon>>::failure(
+            {ErrorCode::DependencyFailure, "Invalid SMB credential response"});
+    }
+
+    if (!*username || !*password)
+    {
+        return Result<std::unique_ptr<NetworkLogon>>::failure(
+            {ErrorCode::DependencyFailure, "Could not establish the isolated SMB network logon"});
+    }
+
+    HANDLE token{};
+    if (!LogonUserW(username, *domain ? domain : nullptr, password, LOGON32_LOGON_NEW_CREDENTIALS,
+                    LOGON32_PROVIDER_WINNT50, &token))
+    {
+        const auto status = GetLastError();
+        return Result<std::unique_ptr<NetworkLogon>>::failure(
+            {ErrorCode::DependencyFailure,
+             "Could not establish the isolated SMB network logon (Windows error " + std::to_string(status) +
+                 ")"});
+    }
+
+    auto owned = windows::own_handle(token);
+    auto session = std::make_unique<SmbLogon>(std::move(owned));
+    auto activated = session->activate();
+    if (auto *error = activated.error_if())
+    {
+        return Result<std::unique_ptr<NetworkLogon>>::failure(std::move(*error));
+    }
+
+    return Result<std::unique_ptr<NetworkLogon>>::success(std::move(session));
 }
 
 bool fixed_local_path(const std::filesystem::path &path)

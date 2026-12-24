@@ -1,7 +1,9 @@
+#include "production/environment_run.hpp"
 #include "production/workflow_runtime.hpp"
 #include <algorithm>
 #include <environment/dependency_inspection.hpp>
 #include <platform_contracts/effects.hpp>
+#include <result/throwing_boundary.hpp>
 #include <unreal/environment.hpp>
 
 namespace dh::production
@@ -12,10 +14,13 @@ using application::Outcome;
 FindPreparation preparation_preview(OperatorProfile &operator_profile)
 {
     return [&operator_profile](const DependencyInspection &dependency) {
-        return provisioning::preview_dependency(dependency, worker_dependency_root, [&] {
-            const auto *profile = operator_profile.get();
-            return profile ? profile->preparation : provisioning::Grants{};
-        });
+        return dh::legacy::value_or_throw(
+            provisioning::preview_dependency(dependency, worker_dependency_root, [&] {
+                return read_preparation_grants([&]() -> std::optional<HostProfile> {
+                    const auto *profile = operator_profile.get();
+                    return profile ? std::optional(*profile) : std::nullopt;
+                });
+            }));
     };
 }
 
@@ -36,7 +41,7 @@ Outcome machine_outcome(provisioning::MachineInstallOutcome outcome)
 
 void require_machine_recovery_clear()
 {
-    if (auto blocker = provisioning::machine_recovery_blocker())
+    if (auto blocker = dh::legacy::value_or_throw(provisioning::machine_recovery_blocker()))
     {
         throw application::MachineRecoveryBlocked(std::move(*blocker));
     }
@@ -69,7 +74,7 @@ Outcome standard_worker_setup(const WorkflowOptions &o, const EnvironmentPlan &e
     require_machine_recovery_clear();
     if (environment.machine_installs.empty() && !environment_unready(environment))
     {
-        provisioning::verify_machine_requirements(inspect().requirements);
+        dh::legacy::value_or_throw(provisioning::verify_machine_requirements(inspect().requirements));
         o.report.notice(application::RunNotice::AlreadyPrepared);
         return Outcome::Complete;
     }
@@ -97,7 +102,7 @@ Outcome run_machine_setup(const WorkflowOptions &o, const Definition &file, cons
     const auto inspect = [&] {
         return inspect_source_handoff(o, file, plan, reinspect_unreal_source(*source, plan.host()));
     };
-    if (!provisioning::has_machine_install_authority())
+    if (!dh::legacy::value_or_throw(provisioning::has_machine_install_authority()))
     {
         return standard_worker_setup(o, environment, inspect);
     }
@@ -109,7 +114,7 @@ Outcome run_machine_setup(const WorkflowOptions &o, const Definition &file, cons
         return Outcome::Blocked;
     }
 
-    platform::watch_cancellation();
+    dh::legacy::value_or_throw(platform::watch_cancellation());
     auto status = Outcome::Complete;
     const auto work = [&](const provisioning::MachineInstall &install) {
         if (environment_unready(environment))
@@ -151,8 +156,8 @@ Outcome run_machine_setup(const WorkflowOptions &o, const Definition &file, cons
                 o.report.machine_install(action, result);
                 status = machine_outcome(result.outcome);
             }};
-        return provisioning::prepare_machine_requirements(environment.requirements,
-                                                          environment.machine_installs, handoff, install);
+        return dh::legacy::value_or_throw(provisioning::prepare_machine_requirements(
+            environment.requirements, environment.machine_installs, handoff, install));
     };
 
     const auto components = provisioning::machine_scope(environment.requirements);

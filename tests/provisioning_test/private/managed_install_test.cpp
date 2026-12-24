@@ -7,6 +7,24 @@ namespace tests
 TEST_CLASS(ManagedProvisioningTests)
 {
   public:
+    TEST_METHOD(ManagedProcessRejectsInvalidEncodingBeforeLaunchCallback)
+    {
+        const Worker worker;
+        const ManagedFixture installer(fixture_binary(), worker.target, "success");
+        auto recipe = installer.action.install;
+        recipe.arguments.emplace_back("\xff");
+        bool entered = false;
+        const auto result = prep::detail::run_machine_installer(recipe, worker.target, {}, [&] {
+            entered = true;
+            return dh::Result<void>::success();
+        });
+        const auto *error = result.error_if();
+        Assert::IsTrue(error && error->code == dh::ErrorCode::IoFailure &&
+                       error->message == "Cannot decode UTF-8 path");
+        Assert::IsFalse(entered);
+        Assert::IsTrue(fs::is_empty(worker.target));
+    }
+
     TEST_METHOD(MachineHandoffRejectsUnplannedPrerequisitesAndStopsOnRestart)
     {
         using enum prep::MachineInstallOutcome;
@@ -39,12 +57,13 @@ TEST_CLASS(ManagedProvisioningTests)
         windows_sdk.id.name = "windows_sdk";
         windows_sdk.machine_component = prep::MachineComponent::WindowsSdk;
         facts.push_back(windows_sdk);
-        Assert::ExpectException<std::runtime_error>(
-            [&] { prep::prepare_machine_requirements(planned, actions, handoff, install); });
+        const auto mismatch = prep::prepare_machine_requirements(planned, actions, handoff, install);
+        Assert::IsTrue(mismatch.error_if() && mismatch.error_if()->code == dh::ErrorCode::DependencyFailure);
         Assert::IsTrue(launches == 0 && outcomes.empty());
 
         facts.pop_back();
-        Assert::IsFalse(prep::prepare_machine_requirements(planned, actions, handoff, install));
+        const auto incomplete = prep::prepare_machine_requirements(planned, actions, handoff, install);
+        Assert::IsTrue(incomplete.value_if() && !*incomplete.value_if());
         Assert::IsTrue(launches == 1 && probes == 2);
         Assert::IsTrue(outcomes == std::vector{RestartRequired});
     }
@@ -103,7 +122,8 @@ TEST_CLASS(ManagedProvisioningTests)
         write(package, "package");
         ManagedFixture installer(payload, worker.target, "success");
         auto &recipe = installer.policy.recipes.at(installer.action.recipe);
-        recipe.layout_sha256 = prep::detail::machine_layout_identity(worker.source);
+        recipe.layout_sha256 =
+            dh::legacy::value_or_throw(prep::detail::machine_layout_identity(worker.source));
         installer.action.install = recipe;
         const auto preview = [&] {
             return prep::preview_machine_install(managed_scope.component, installer.action.required,

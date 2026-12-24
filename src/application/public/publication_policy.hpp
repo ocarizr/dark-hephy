@@ -90,7 +90,8 @@ class OperatorProfile
         }
 
         return dh::legacy::value_or_throw(
-                   parse_host_profile(provisioning::read_machine_install_profile(from_utf8(profile_path))))
+                   parse_host_profile(dh::legacy::value_or_throw(
+                       provisioning::read_machine_install_profile(from_utf8(profile_path)))))
             .machine_install;
     }
 

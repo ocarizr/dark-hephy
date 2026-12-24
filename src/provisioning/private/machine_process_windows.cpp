@@ -1,6 +1,7 @@
 #include "machine_security_windows.hpp"
+#include <algorithm>
 #include <platform_contracts/effects.hpp>
-#include <platform_contracts/legacy/paths.hpp>
+#include <platform_contracts/paths.hpp>
 #include <platform_contracts/process.hpp>
 #include <shlobj.h>
 
@@ -19,84 +20,117 @@ constexpr unsigned poll_ms = 50;
 constexpr unsigned process_failure = 1;
 constexpr size_t max_diagnostics = 8192;
 
-std::wstring windows_folder(int folder)
+Result<std::wstring> windows_folder(int folder)
 {
     wchar_t path[MAX_PATH]{};
     const auto status = SHGetFolderPathW(nullptr, folder, nullptr, SHGFP_TYPE_DEFAULT, path);
     if (FAILED(status) || !fs::path(path).is_absolute())
     {
-        win_error("Cannot resolve a Windows folder for the managed installer", static_cast<DWORD>(status));
+        return Result<std::wstring>::failure(win_error(
+            "Cannot resolve a Windows folder for the managed installer", static_cast<DWORD>(status)));
     }
 
-    return path;
+    return Result<std::wstring>::success(path);
 }
 
-std::wstring installer_environment(const fs::path &scratch)
+Result<std::wstring> installer_environment(const fs::path &scratch)
 {
     wchar_t windows[MAX_PATH]{};
     const auto length = GetSystemWindowsDirectoryW(windows, MAX_PATH);
     if (!length || length >= MAX_PATH)
     {
-        win_error("Cannot locate Windows for the managed installer");
+        return Result<std::wstring>::failure(win_error("Cannot locate Windows for the managed installer"));
     }
 
-    // Setup uses machine and per-user state, including from its 32-bit helpers.
-    // Resolve these paths through Windows without forwarding the caller's environment.
-    const auto data = windows_folder(CSIDL_COMMON_APPDATA);
-    const auto common = windows_folder(CSIDL_PROGRAM_FILES_COMMON);
-    const auto programs = windows_folder(CSIDL_PROGRAM_FILES);
+    // Resolve machine and per-user state without forwarding the caller's environment.
+    constexpr std::pair<const wchar_t *, int> folders[]{
+        {L"ALLUSERSPROFILE=", CSIDL_COMMON_APPDATA},
+        {L"APPDATA=", CSIDL_APPDATA},
+        {L"CommonProgramFiles=", CSIDL_PROGRAM_FILES_COMMON},
+        {L"CommonProgramFiles(x86)=", CSIDL_PROGRAM_FILES_COMMONX86},
+        {L"CommonProgramW6432=", CSIDL_PROGRAM_FILES_COMMON},
+        {L"LOCALAPPDATA=", CSIDL_LOCAL_APPDATA},
+        {L"ProgramData=", CSIDL_COMMON_APPDATA},
+        {L"ProgramFiles=", CSIDL_PROGRAM_FILES},
+        {L"ProgramFiles(x86)=", CSIDL_PROGRAM_FILESX86},
+        {L"ProgramW6432=", CSIDL_PROGRAM_FILES},
+        {L"USERPROFILE=", CSIDL_PROFILE},
+    };
+    std::vector<std::wstring> entries;
+    for (const auto &[name, folder] : folders)
+    {
+        auto path_result = windows_folder(folder);
+        if (auto *error = path_result.error_if())
+        {
+            return Result<std::wstring>::failure(std::move(*error));
+        }
+
+        const auto &path = *path_result.value_if();
+
+        entries.push_back(name + path);
+    }
+
     const std::wstring root(windows, length);
-    const auto system_drive = fs::path(root).root_name().wstring();
+    const auto system_drive = fs::path(root).root_name().native();
+    for (auto entry : {L"ComSpec=" + root + L"\\System32\\cmd.exe", L"PATH=" + root + L"\\System32;" + root,
+                       L"SystemDrive=" + system_drive, L"SystemRoot=" + root, L"TEMP=" + scratch.native(),
+                       L"TMP=" + scratch.native(), L"WINDIR=" + root})
+    {
+        entries.push_back(std::move(entry));
+    }
+
+    std::ranges::sort(entries, [](const auto &left, const auto &right) {
+        return CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_LESS_THAN;
+    });
     std::wstring result;
-    for (const auto &entry :
-         {L"ALLUSERSPROFILE=" + data, L"APPDATA=" + windows_folder(CSIDL_APPDATA),
-          L"CommonProgramFiles=" + common,
-          L"CommonProgramFiles(x86)=" + windows_folder(CSIDL_PROGRAM_FILES_COMMONX86),
-          L"CommonProgramW6432=" + common, L"ComSpec=" + root + L"\\System32\\cmd.exe",
-          L"LOCALAPPDATA=" + windows_folder(CSIDL_LOCAL_APPDATA), L"PATH=" + root + L"\\System32;" + root,
-          L"ProgramData=" + data, L"ProgramFiles=" + programs,
-          L"ProgramFiles(x86)=" + windows_folder(CSIDL_PROGRAM_FILESX86), L"ProgramW6432=" + programs,
-          L"SystemDrive=" + system_drive, L"SystemRoot=" + root, L"TEMP=" + scratch.wstring(),
-          L"TMP=" + scratch.wstring(), L"USERPROFILE=" + windows_folder(CSIDL_PROFILE), L"WINDIR=" + root})
+    for (const auto &entry : entries)
     {
         result += entry;
         result += L'\0';
     }
 
-    return result;
+    return Result<std::wstring>::success(std::move(result));
 }
 
 class ProcessAttributes
 {
   public:
-    ProcessAttributes()
+    Result<void> initialize()
     {
         SIZE_T size{};
         InitializeProcThreadAttributeList(nullptr, attribute_count, 0, &size);
         if (!size)
         {
-            win_error("Cannot size managed installer process attributes");
+            return Result<void>::failure(win_error("Cannot size managed installer process attributes"));
         }
 
         buffer.resize(size);
-        list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(buffer.data());
-        if (!InitializeProcThreadAttributeList(list, attribute_count, 0, &size))
+        auto candidate = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(buffer.data());
+        if (!InitializeProcThreadAttributeList(candidate, attribute_count, 0, &size))
         {
-            win_error("Cannot initialize managed installer process attributes");
+            return Result<void>::failure(win_error("Cannot initialize managed installer process attributes"));
         }
+
+        list = candidate;
+        return Result<void>::success();
     }
 
     ~ProcessAttributes()
     {
-        DeleteProcThreadAttributeList(list);
+        if (list)
+        {
+            DeleteProcThreadAttributeList(list);
+        }
     }
 
-    void set(DWORD_PTR attribute, void *value, SIZE_T size) const
+    Result<void> set(DWORD_PTR attribute, void *value, SIZE_T size) const
     {
         if (!UpdateProcThreadAttribute(list, 0, attribute, value, size, nullptr, nullptr))
         {
-            win_error("Cannot set managed installer process attributes");
+            return Result<void>::failure(win_error("Cannot set managed installer process attributes"));
         }
+
+        return Result<void>::success();
     }
 
     LPPROC_THREAD_ATTRIBUTE_LIST list{};
@@ -106,18 +140,18 @@ class ProcessAttributes
     std::vector<std::byte> buffer;
 };
 
-DWORD active_processes(HANDLE job)
+Result<DWORD> active_processes(HANDLE job)
 {
     JOBOBJECT_BASIC_ACCOUNTING_INFORMATION active{};
     if (!QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &active, sizeof active, nullptr))
     {
-        win_error("Cannot query the managed installer process tree");
+        return Result<DWORD>::failure(win_error("Cannot query the managed installer process tree"));
     }
 
-    return active.ActiveProcesses;
+    return Result<DWORD>::success(active.ActiveProcesses);
 }
 
-void capture(HANDLE pipe, std::string &diagnostics, bool &truncated)
+Result<void> capture(HANDLE pipe, std::string &diagnostics, bool &truncated)
 {
     // Bound both storage and work per poll, even if a child writes continuously.
     constexpr unsigned reads_per_poll = 4;
@@ -129,22 +163,22 @@ void capture(HANDLE pipe, std::string &diagnostics, bool &truncated)
         {
             if (GetLastError() == ERROR_BROKEN_PIPE)
             {
-                return;
+                return Result<void>::success();
             }
 
-            win_error("Cannot read managed installer diagnostics");
+            return Result<void>::failure(win_error("Cannot read managed installer diagnostics"));
         }
 
         if (!available)
         {
-            return;
+            return Result<void>::success();
         }
 
         DWORD count{};
         if (!ReadFile(pipe, buffer.data(), (std::min)(available, static_cast<DWORD>(buffer.size())), &count,
                       nullptr))
         {
-            win_error("Cannot capture managed installer diagnostics");
+            return Result<void>::failure(win_error("Cannot capture managed installer diagnostics"));
         }
 
         const auto kept = (std::min)(static_cast<size_t>(count), max_diagnostics - diagnostics.size());
@@ -155,34 +189,50 @@ void capture(HANDLE pipe, std::string &diagnostics, bool &truncated)
             diagnostics += character >= ' ' && character <= '~' ? character : character == '\n' ? '\n' : '.';
         }
     }
+
+    return Result<void>::success();
 }
 
-void stop_tree(HANDLE job)
+Result<void> stop_tree(HANDLE job)
 {
     if (!TerminateJobObject(job, process_failure))
     {
-        win_error("Cannot terminate the managed installer process tree");
+        return Result<void>::failure(win_error("Cannot terminate the managed installer process tree"));
     }
 
     const auto deadline = platform::MonotonicClock::now() + stop_timeout;
-    while (active_processes(job))
+    for (;;)
     {
+        auto active_result = active_processes(job);
+        if (auto *error = active_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        const auto &active = *active_result.value_if();
+
+        if (!active)
+        {
+            return Result<void>::success();
+        }
+
         if (platform::MonotonicClock::now() >= deadline)
         {
-            throw Error(Failure::Unavailable,
-                        "Timed out waiting for the stopped installer tree. Inspect the worker");
+            return Result<void>::failure(
+                {ErrorCode::Unavailable,
+                 "Timed out waiting for the stopped installer tree. Inspect the worker"});
         }
 
         Sleep(poll_ms);
     }
 }
 
-void read_install_completion(HANDLE process, MachineInstallResult &result)
+Result<void> read_install_completion(HANDLE process, MachineInstallResult &result)
 {
     DWORD exit{};
     if (!GetExitCodeProcess(process, &exit))
     {
-        win_error("Cannot read the managed installer exit code");
+        return Result<void>::failure(win_error("Cannot read the managed installer exit code"));
     }
 
     result.exit_code = exit;
@@ -194,6 +244,8 @@ void read_install_completion(HANDLE process, MachineInstallResult &result)
     {
         result.reason = "Installer failed. Inspect the worker for partial changes and correct the failure";
     }
+
+    return Result<void>::success();
 }
 
 void finish_install_exit(HANDLE process, MachineInstallResult &result)
@@ -216,56 +268,78 @@ void finish_install_exit(HANDLE process, MachineInstallResult &result)
     }
 }
 
+Result<void> monitor_installer(HANDLE process, HANDLE job, HANDLE reader, const Cancellation &stop,
+                               MachineInstallResult &result, bool &truncated)
+{
+    const auto deadline = platform::MonotonicClock::now() + machine_timeout;
+    for (;;)
+    {
+        auto captured_result = capture(reader, result.diagnostics, truncated);
+        if (auto *error = captured_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        auto active_result = active_processes(job);
+        if (auto *error = active_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        const auto &active = *active_result.value_if();
+
+        if (!active)
+        {
+            auto remaining_result = capture(reader, result.diagnostics, truncated);
+            if (auto *error = remaining_result.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+
+            return read_install_completion(process, result);
+        }
+
+        auto status = detail::check_cancellation(stop);
+        const auto *error = status.error_if();
+        if (error && error->code != ErrorCode::Cancelled)
+        {
+            return status;
+        }
+
+        if (error || platform::MonotonicClock::now() >= deadline)
+        {
+            result.outcome = error ? MachineInstallOutcome::Cancelled : MachineInstallOutcome::Failed;
+            result.reason = error ? "Managed installation cancelled. Inspect the worker for partial changes"
+                                  : "Managed installation timed out. Inspect the worker for partial changes";
+            if (auto stopped = stop_tree(job); !stopped)
+            {
+                result.outcome = MachineInstallOutcome::Interrupted;
+                result.reason += ". " + stopped.error_if()->message;
+            }
+
+            return Result<void>::success();
+        }
+
+        Sleep(poll_ms);
+    }
+}
+
 MachineInstallResult collect_managed_install(HANDLE process, HANDLE job, HANDLE reader,
                                              const Cancellation &stop)
 {
-    const auto deadline = platform::MonotonicClock::now() + machine_timeout;
     MachineInstallResult result{MachineInstallOutcome::Failed};
     bool truncated = false;
-    try
+    if (auto monitored = monitor_installer(process, job, reader, stop, result, truncated); !monitored)
     {
-        for (;;)
-        {
-            capture(reader, result.diagnostics, truncated);
-            if (!active_processes(job))
-            {
-                capture(reader, result.diagnostics, truncated);
-                read_install_completion(process, result);
-                break;
-            }
-
-            const bool cancelled = stop && stop();
-            if (cancelled || platform::MonotonicClock::now() >= deadline)
-            {
-                stop_tree(job);
-                result.outcome = cancelled ? MachineInstallOutcome::Cancelled : MachineInstallOutcome::Failed;
-                result.reason =
-                    cancelled ? "Managed installation cancelled. Inspect the worker for partial changes"
-                              : "Managed installation timed out. Inspect the worker for partial changes";
-                break;
-            }
-
-            Sleep(poll_ms);
-        }
-    }
-    catch (const std::exception &error)
-    {
-        result.outcome = MachineInstallOutcome::Failed;
-        result.reason = std::string(error.what()) + ". Inspect the worker for partial changes";
-        try
-        {
-            stop_tree(job);
-        }
-        catch (const std::exception &stopping_error)
+        result.reason = monitored.error_if()->message + ". Inspect the worker for partial changes";
+        if (auto stopped = stop_tree(job); !stopped)
         {
             result.outcome = MachineInstallOutcome::Interrupted;
-            result.reason += ". ";
-            result.reason += stopping_error.what();
+            result.reason += ". " + stopped.error_if()->message;
         }
     }
 
     finish_install_exit(process, result);
-
     if (truncated)
     {
         result.diagnostics += "\n[installer output truncated]";
@@ -274,93 +348,169 @@ MachineInstallResult collect_managed_install(HANDLE process, HANDLE job, HANDLE 
     return result;
 }
 
-} // namespace
-
-MachineInstallResult detail::run_machine_installer(const MachineInstallRecipe &recipe,
-                                                   const fs::path &scratch, const Cancellation &stop,
-                                                   const std::function<void()> &before_launch)
+Result<std::wstring> managed_command(const MachineInstallRecipe &recipe)
 {
-    check_cancellation(stop);
-    const Handle job(CreateJobObjectW(nullptr, nullptr));
-    if (!job)
+    auto command = platform::quote_windows_argument(recipe.payload.file.native());
+    for (const auto &arg : recipe.arguments)
     {
-        win_error("Cannot create the managed installer job");
+        if (arg.find('\0') != std::string::npos)
+        {
+            return Result<std::wstring>::failure(
+                {ErrorCode::InvalidInput, "Managed installer arguments cannot contain NUL"});
+        }
+
+        auto path_result = platform::path_from_utf8(arg);
+        if (auto *error = path_result.error_if())
+        {
+            return Result<std::wstring>::failure(std::move(*error));
+        }
+
+        const auto &path = *path_result.value_if();
+
+        command += L' ' + platform::quote_windows_argument(path.native());
     }
 
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    if (!SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof limits))
-    {
-        win_error("Cannot configure the managed installer job");
-    }
+    return Result<std::wstring>::success(std::move(command));
+}
 
-    SECURITY_ATTRIBUTES inheritable{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
-    HANDLE pipe_read{}, pipe_write{};
-    if (!CreatePipe(&pipe_read, &pipe_write, &inheritable, 0))
-    {
-        win_error("Cannot open managed installer diagnostic streams");
-    }
-
-    const Handle reader(pipe_read);
-    Handle writer(pipe_write);
-    if (!SetHandleInformation(reader.get(), HANDLE_FLAG_INHERIT, 0))
-    {
-        win_error("Cannot protect the diagnostic reader");
-    }
-
-    const auto stdin_handle =
-        file_handle(CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &inheritable,
-                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr),
-                    "Cannot open noninteractive installer input");
-    auto job_handle = job.get();
-    std::array handles{stdin_handle.get(), writer.get()};
-    ProcessAttributes attributes;
-    attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, &job_handle, sizeof job_handle);
-    attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles.data(), sizeof handles);
-
+Result<MachineInstallResult> launch_managed(const MachineInstallRecipe &recipe, const fs::path &scratch,
+                                            const Cancellation &stop,
+                                            const std::function<Result<void>()> &before_launch,
+                                            const ProcessAttributes &attributes, HANDLE stdin_handle,
+                                            HANDLE job, HANDLE reader, Handle &writer)
+{
     STARTUPINFOEXW startup{};
     startup.StartupInfo.cb = sizeof startup;
     startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    startup.StartupInfo.hStdInput = stdin_handle.get();
+    startup.StartupInfo.hStdInput = stdin_handle;
     startup.StartupInfo.hStdOutput = writer.get();
     startup.StartupInfo.hStdError = writer.get();
     startup.lpAttributeList = attributes.list;
     PROCESS_INFORMATION created{};
     const auto &file = recipe.payload.file;
-    auto command = platform::quote_windows_argument(file.wstring());
-    for (const auto &arg : recipe.arguments)
+    auto command_result = managed_command(recipe);
+    if (auto *error = command_result.error_if())
     {
-        if (arg.find('\0') != std::string::npos)
-        {
-            throw Error(Failure::Denied, "Managed installer arguments cannot contain NUL");
-        }
-
-        command += L' ' + platform::quote_windows_argument(from_utf8(arg).wstring());
+        return Result<MachineInstallResult>::failure(std::move(*error));
     }
 
-    auto environment = installer_environment(scratch);
-    check_cancellation(stop);
+    auto environment_result = installer_environment(scratch);
+    if (auto *error = environment_result.error_if())
+    {
+        return Result<MachineInstallResult>::failure(std::move(*error));
+    }
+
+    auto still_active_result = detail::check_cancellation(stop);
+    if (auto *error = still_active_result.error_if())
+    {
+        return Result<MachineInstallResult>::failure(std::move(*error));
+    }
+
+    auto &command = *command_result.value_if();
+    auto &environment = *environment_result.value_if();
     constexpr DWORD flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW;
     const auto directory = file.parent_path();
     if (before_launch)
     {
-        before_launch();
+        auto journal_result = before_launch();
+        if (auto *error = journal_result.error_if())
+        {
+            return Result<MachineInstallResult>::failure(std::move(*error));
+        }
     }
 
     if (!CreateProcessW(file.c_str(), command.data(), nullptr, nullptr, TRUE, flags, environment.data(),
                         directory.c_str(), &startup.StartupInfo, &created))
     {
         const auto error = GetLastError();
-        return {MachineInstallOutcome::Failed,
-                {},
-                "Cannot launch the approved executable under the worker identity (Windows error " +
-                    std::to_string(error) + ")"};
+        return Result<MachineInstallResult>::success(MachineInstallResult{
+            MachineInstallOutcome::Failed,
+            {},
+            "Cannot launch the approved executable under the worker identity (Windows error " +
+                std::to_string(error) + ")"});
     }
 
     const Handle process(created.hProcess);
-    CloseHandle(created.hThread);
+    const Handle thread(created.hThread);
 
     writer.reset();
-    return collect_managed_install(process.get(), job.get(), reader.get(), stop);
+    return Result<MachineInstallResult>::success(collect_managed_install(process.get(), job, reader, stop));
+}
+
+} // namespace
+
+Result<MachineInstallResult> detail::run_machine_installer(const MachineInstallRecipe &recipe,
+                                                           const fs::path &scratch, const Cancellation &stop,
+                                                           const std::function<Result<void>()> &before_launch)
+{
+    auto active_result = check_cancellation(stop);
+    if (auto *error = active_result.error_if())
+    {
+        return Result<MachineInstallResult>::failure(std::move(*error));
+    }
+
+    const Handle job(CreateJobObjectW(nullptr, nullptr));
+    if (!job)
+    {
+        return Result<MachineInstallResult>::failure(win_error("Cannot create the managed installer job"));
+    }
+
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof limits))
+    {
+        return Result<MachineInstallResult>::failure(win_error("Cannot configure the managed installer job"));
+    }
+
+    SECURITY_ATTRIBUTES inheritable{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+    HANDLE pipe_read{}, pipe_write{};
+    if (!CreatePipe(&pipe_read, &pipe_write, &inheritable, 0))
+    {
+        return Result<MachineInstallResult>::failure(
+            win_error("Cannot open managed installer diagnostic streams"));
+    }
+
+    const Handle reader(pipe_read);
+    Handle writer(pipe_write);
+    if (!SetHandleInformation(reader.get(), HANDLE_FLAG_INHERIT, 0))
+    {
+        return Result<MachineInstallResult>::failure(win_error("Cannot protect the diagnostic reader"));
+    }
+
+    auto stdin_handle_result =
+        file_handle(CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &inheritable,
+                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr),
+                    "Cannot open noninteractive installer input");
+    if (auto *error = stdin_handle_result.error_if())
+    {
+        return Result<MachineInstallResult>::failure(std::move(*error));
+    }
+
+    const auto &stdin_handle = *stdin_handle_result.value_if();
+
+    auto job_handle = job.get();
+    std::array handles{stdin_handle.get(), writer.get()};
+    ProcessAttributes attributes;
+    auto initialized_result = attributes.initialize();
+    if (auto *error = initialized_result.error_if())
+    {
+        return Result<MachineInstallResult>::failure(std::move(*error));
+    }
+
+    auto job_list_result = attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, &job_handle, sizeof job_handle);
+    if (auto *error = job_list_result.error_if())
+    {
+        return Result<MachineInstallResult>::failure(std::move(*error));
+    }
+
+    auto handles_list_result =
+        attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles.data(), sizeof handles);
+    if (auto *error = handles_list_result.error_if())
+    {
+        return Result<MachineInstallResult>::failure(std::move(*error));
+    }
+
+    return launch_managed(recipe, scratch, stop, before_launch, attributes, stdin_handle.get(), job.get(),
+                          reader.get(), writer);
 }
 } // namespace dh::provisioning
