@@ -2,7 +2,6 @@
 #include <artifacts/publication_compatibility.hpp>
 #include <platform_contracts/effects.hpp>
 #include <platform_contracts/paths.hpp>
-#include <result/throwing_boundary.hpp>
 
 namespace dh::provisioning::detail
 {
@@ -93,40 +92,14 @@ Result<void> check_cancellation(const Cancellation &stop)
 Result<artifacts::FileEvidence> verified_file(const fs::path &source, const Cancellation &stop,
                                               const fs::path &destination)
 {
-    bool cancelled = false;
-    const auto checkpoint = [&] {
-        auto status = check_cancellation(stop);
-        cancelled = !status;
-        // CPP-11 Artifacts owns this legacy callback. It must stop synchronous I/O immediately.
-        dh::legacy::value_or_throw(std::move(status));
-    };
-    try
-    {
-        return Result<artifacts::FileEvidence>::success(
-            destination.empty() ? artifacts::measure(source, checkpoint)
-                                : artifacts::copy_verified_file(source, destination, checkpoint));
-    }
-    catch (const std::runtime_error &error)
-    {
-        return Result<artifacts::FileEvidence>::failure(
-            {cancelled ? ErrorCode::Cancelled : ErrorCode::Unavailable, error.what()});
-    }
-    catch (const std::invalid_argument &error)
-    {
-        return Result<artifacts::FileEvidence>::failure({ErrorCode::Unavailable, error.what()});
-    }
+    const auto checkpoint = [&] { return check_cancellation(stop); };
+    return destination.empty() ? artifacts::measure(source, checkpoint)
+                               : artifacts::copy_verified_file(source, destination, checkpoint);
 }
 
 Result<std::string> inventory_digest(std::string_view tree)
 {
-    try
-    {
-        return Result<std::string>::success(artifacts::sha256(tree));
-    }
-    catch (const std::runtime_error &error)
-    {
-        return Result<std::string>::failure({ErrorCode::Unavailable, error.what()});
-    }
+    return artifacts::sha256(tree);
 }
 
 Result<void> validate_payload_component(const fs::path &component)
@@ -137,17 +110,13 @@ Result<void> validate_payload_component(const fs::path &component)
         return Result<void>::failure(std::move(*error));
     }
 
-    const auto &name = *name_result.value_if();
+    auto valid = artifacts::validate_path_component(*name_result.value_if());
+    if (auto *error = valid.error_if())
+    {
+        return Result<void>::failure({ErrorCode::Unavailable, std::move(error->message)});
+    }
 
-    try
-    {
-        artifacts::validate_path_component(name);
-        return Result<void>::success();
-    }
-    catch (const std::invalid_argument &error)
-    {
-        return Result<void>::failure({ErrorCode::Unavailable, error.what()});
-    }
+    return valid;
 }
 
 Result<std::string> staged_source_identity(const fs::path &source, const Cancellation &stop)

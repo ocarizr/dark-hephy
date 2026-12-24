@@ -65,7 +65,8 @@ inline Handle own_handle(HANDLE handle)
 class DirectoryPins
 {
   public:
-    static auto open(const fs::path &root, void (*validate_component)(std::string_view), bool create = true);
+    static auto open(const fs::path &root, Result<void> (*validate_component)(std::string_view),
+                     bool create = true);
 
     Result<void> pin(const fs::path &directory)
     {
@@ -100,7 +101,7 @@ class DirectoryPins
 };
 
 inline Result<void> validate_directory_component(const fs::path &component,
-                                                 void (*validate)(std::string_view))
+                                                 Result<void> (*validate)(std::string_view))
 {
     if (!validate)
     {
@@ -114,17 +115,7 @@ inline Result<void> validate_directory_component(const fs::path &component,
         return Result<void>::failure(std::move(*error));
     }
 
-    // CPP-11 Artifacts still supplies a throwing path-component validator.
-    try
-    {
-        validate(*name.value_if());
-    }
-    catch (const std::invalid_argument &error)
-    {
-        return Result<void>::failure({ErrorCode::InvalidInput, error.what()});
-    }
-
-    return Result<void>::success();
+    return validate(*name.value_if());
 }
 
 inline Result<void> ensure_directory(const fs::path &path)
@@ -148,7 +139,7 @@ inline Result<void> ensure_directory(const fs::path &path)
     return Result<void>::success();
 }
 
-inline auto DirectoryPins::open(const fs::path &root, void (*validate_component)(std::string_view),
+inline auto DirectoryPins::open(const fs::path &root, Result<void> (*validate_component)(std::string_view),
                                 bool create)
 {
     DirectoryPins pins;
@@ -377,7 +368,7 @@ inline Result<void> require_exclusion(const fs::path &path)
     return Result<void>::success();
 }
 
-inline Result<void> wait_for_lock(const File &file, const std::function<void()> &checkpoint)
+inline Result<void> wait_for_lock(const File &file, const std::function<dh::Result<void>()> &checkpoint)
 {
     const auto deadline = platform::MonotonicClock::now() + lock_timeout;
     for (;;)
@@ -398,7 +389,11 @@ inline Result<void> wait_for_lock(const File &file, const std::function<void()> 
             // CPP-11 storage providers still supply throwing checkpoints.
             try
             {
-                checkpoint();
+                auto allowed = checkpoint();
+                if (!allowed)
+                {
+                    return allowed;
+                }
             }
             catch (const std::runtime_error &error)
             {
@@ -416,7 +411,7 @@ inline Result<void> wait_for_lock(const File &file, const std::function<void()> 
     }
 }
 
-inline Result<File> lock_store(const fs::path &path, const std::function<void()> &checkpoint)
+inline Result<File> lock_store(const fs::path &path, const std::function<dh::Result<void>()> &checkpoint)
 {
     auto file =
         File::open(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_ALWAYS);

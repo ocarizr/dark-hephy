@@ -15,11 +15,12 @@ class DirectoryProvider final : public PublicationProvider
     }
 
   private:
-    PublicationLocation commit(const PublicationRequest &request, const VerifiedProduct &product,
-                               const std::function<void()> &checkpoint) override;
+    Result<PublicationLocation> commit(const PublicationRequest &request, const VerifiedProduct &product,
+                                       const std::function<dh::Result<void>()> &checkpoint) override;
 
-    PublicationLocation commit_archive(const PublicationRequest &request, const VerifiedProduct &product,
-                                       const std::function<void()> &checkpoint);
+    Result<PublicationLocation> commit_archive(const PublicationRequest &request,
+                                               const VerifiedProduct &product,
+                                               const std::function<dh::Result<void>()> &checkpoint);
     std::filesystem::path destination;
     const ZipExport *archive;
 };

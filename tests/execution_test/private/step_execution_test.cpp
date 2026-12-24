@@ -15,9 +15,10 @@ class OfflineOperation final : public engine::LowerPort, public engine::CollectP
     engine::Product substituted;
     engine::EvidenceKind expected = engine::EvidenceKind::StrictPackage;
 
-    engine::LoweredOperation lower(const engine::LowerRequest &) const override
+    dh::Result<engine::LoweredOperation> lower(const engine::LowerRequest &) const override
     {
-        return {engine::Status::Ready, {engine::Action::PackageSelected}, {}, {}, expected};
+        return dh::Result<engine::LoweredOperation>::success(engine::LoweredOperation{
+            engine::Status::Ready, {engine::Action::PackageSelected}, {}, {}, expected});
     }
 
     engine::Collection collect(engine::EvidenceKind kind,
@@ -98,8 +99,8 @@ TEST_CLASS(ExecutionTests)
             const auto output = std::filesystem::path("run") / std::to_string(step.index());
             step.run_engine({}, {}, output, port, port, [](const auto &request, const auto &) {
                 Assert::IsTrue(request.bound.operation == Operation::Package);
-                return engine::CompletedOperation{0,
-                                                  engine::PackageEvidence{request.output / "package", true}};
+                return dh::Result<engine::CompletedOperation>::success(
+                    engine::CompletedOperation{0, engine::PackageEvidence{request.output / "package", true}});
             });
             return 0;
         };
@@ -121,14 +122,15 @@ TEST_CLASS(ExecutionTests)
         const auto selected = package_plan();
         OfflineOperation port;
         port.expected = engine::EvidenceKind::Package;
-        const auto result = execute(
-            selected, {.engine = [&](Step &step) {
-                const auto output = std::filesystem::path("run") / std::to_string(step.index());
-                step.run_engine({}, {}, output, port, port, [](const auto &request, const auto &) {
-                    return engine::CompletedOperation{0, engine::PackageEvidence{request.output, false}};
-                });
-                return 0;
-            }});
+        const auto result =
+            execute(selected, {.engine = [&](Step &step) {
+                        const auto output = std::filesystem::path("run") / std::to_string(step.index());
+                        step.run_engine({}, {}, output, port, port, [](const auto &request, const auto &) {
+                            return dh::Result<engine::CompletedOperation>::success(engine::CompletedOperation{
+                                0, engine::PackageEvidence{request.output, false}});
+                        });
+                        return 0;
+                    }});
         Assert::IsTrue(result.status == Status::Succeeded);
         Assert::AreEqual(size_t{2}, result.steps.size());
     }
@@ -148,7 +150,8 @@ TEST_CLASS(ExecutionTests)
             execute(selected, {.engine = [&](Step &step) {
                         Assert::IsTrue(step.index() == 1);
                         step.run_engine({}, {}, "run/1", port, port, [&](const auto &, const auto &) {
-                            return engine::CompletedOperation{0, port.substituted};
+                            return dh::Result<engine::CompletedOperation>::success(
+                                engine::CompletedOperation{0, port.substituted});
                         });
                         return 0;
                     }});
@@ -169,7 +172,8 @@ TEST_CLASS(ExecutionTests)
                                const auto output =
                                    std::filesystem::path("run") / std::to_string(step.index());
                                step.run_engine({}, {}, output, port, port, [&](const auto &, const auto &) {
-                                   return engine::CompletedOperation{0, completed};
+                                   return dh::Result<engine::CompletedOperation>::success(
+                                       engine::CompletedOperation{0, completed});
                                });
                                return 0;
                            }});
@@ -198,7 +202,8 @@ TEST_CLASS(ExecutionTests)
                 [&](Step &step) {
                     step.run_engine({}, {}, "run/1", port, port, [&](const auto &, const auto &) {
                         cancelled = cancel_on_run;
-                        return engine::CompletedOperation{47, {}, "child diagnostic"};
+                        return dh::Result<engine::CompletedOperation>::success(
+                            engine::CompletedOperation{47, {}, "child diagnostic"});
                     });
                     return 0;
                 },

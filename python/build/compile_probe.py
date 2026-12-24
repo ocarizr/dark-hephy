@@ -44,10 +44,11 @@ public:
     explicit OperationPorts(int &destroyed) : destroyed(destroyed) {}
     ~OperationPorts() override { ++destroyed; }
 
-    engine::LoweredOperation lower(const engine::LowerRequest &) const override
+    Result<engine::LoweredOperation> lower(const engine::LowerRequest &) const override
     {
-        return {engine::Status::Ready, {engine::Action::PackageSelected}, {}, {},
-                engine::EvidenceKind::StrictPackage};
+        return Result<engine::LoweredOperation>::success(engine::LoweredOperation{
+            engine::Status::Ready, {engine::Action::PackageSelected}, {}, {},
+            engine::EvidenceKind::StrictPackage});
     }
 
     engine::Collection collect(engine::EvidenceKind kind,
@@ -81,7 +82,8 @@ bool dispatch(const ResolvedPlan &plan)
                 throw std::logic_error("unexpected work");
             }
 
-            return engine::CompletedOperation{0, engine::PackageEvidence{"run/package", true}};
+            return Result<engine::CompletedOperation>::success(
+                engine::CompletedOperation{0, engine::PackageEvidence{"run/package", true}});
         });
         return 0;
     }});

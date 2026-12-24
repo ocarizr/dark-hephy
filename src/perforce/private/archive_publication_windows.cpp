@@ -159,7 +159,8 @@ Result<std::optional<ArchiveEvidence>> committed(const Client &client, const std
 }
 
 Result<artifacts::FileEvidence> read_archive(const Client &client, const std::string &path, Head head,
-                                             const fs::path &scratch, const std::function<void()> &checkpoint)
+                                             const fs::path &scratch,
+                                             const std::function<dh::Result<void>()> &checkpoint)
 {
     const auto copy = scratch / "readback.zip";
     auto destination_result = generic(copy);
@@ -184,8 +185,8 @@ Result<artifacts::FileEvidence> read_archive(const Client &client, const std::st
         return Result<artifacts::FileEvidence>::failure(std::move(*error));
     }
 
-    auto file = inspect_artifact([&] { return artifacts::measure(copy, checkpoint); },
-                                 "Cannot verify Perforce archive readback");
+    auto file = redact_artifact_failure(artifacts::measure(copy, checkpoint),
+                                        "Cannot verify Perforce archive readback");
     std::error_code cleanup;
     fs::remove(copy, cleanup);
     if (!cleanup)
@@ -290,7 +291,7 @@ Result<void> verify_legacy_migration(const Client &client, Head head, const arti
 Result<std::optional<std::string>> verify_prior_archive(const Client &client, const std::string &path,
                                                         Head head, const artifacts::ArchiveVersion &version,
                                                         const fs::path &scratch,
-                                                        const std::function<void()> &checkpoint)
+                                                        const std::function<dh::Result<void>()> &checkpoint)
 {
     auto prior_result = committed(client, path, head);
     if (auto *error = prior_result.error_if())
@@ -342,7 +343,8 @@ Result<std::optional<std::string>> verify_prior_archive(const Client &client, co
 
 static Result<std::string> submit_archive(const Client &client, const std::string &path,
                                           const std::optional<Head> &head, const PendingArchive &pending,
-                                          const fs::path &scratch, const std::function<void()> &checkpoint)
+                                          const fs::path &scratch,
+                                          const std::function<dh::Result<void>()> &checkpoint)
 {
     auto current_result = archive_head(client, path);
     if (auto *error = current_result.error_if())
@@ -412,7 +414,8 @@ static Result<std::string> submit_archive(const Client &client, const std::strin
 }
 
 static Result<void> prepare_scratch(const artifacts::ZipExport &archive, const fs::path &local,
-                                    const fs::path &scratch, const std::function<void()> &checkpoint)
+                                    const fs::path &scratch,
+                                    const std::function<dh::Result<void>()> &checkpoint)
 {
     constexpr auto mismatch = "Perforce ZIP, mapped file or isolated scratch does not match the grant";
     if (archive.path.filename() != local.filename())
@@ -420,8 +423,7 @@ static Result<void> prepare_scratch(const artifacts::ZipExport &archive, const f
         return Result<void>::failure(evidence_error(mismatch));
     }
 
-    auto file_result =
-        inspect_artifact([&] { return artifacts::measure(archive.path, checkpoint); }, mismatch);
+    auto file_result = redact_artifact_failure(artifacts::measure(archive.path, checkpoint), mismatch);
     if (auto *error = file_result.error_if())
     {
         return Result<void>::failure(std::move(*error));
@@ -441,7 +443,7 @@ static Result<void> prepare_scratch(const artifacts::ZipExport &archive, const f
 
 Result<std::string> publish_archive(std::string_view depot_path, const artifacts::ZipExport &archive,
                                     const artifacts::ArchiveVersion &version, const fs::path &scratch,
-                                    const std::function<void()> &checkpoint)
+                                    const std::function<dh::Result<void>()> &checkpoint)
 {
     auto grant_result = validate_archive_publication_grant(depot_path, scratch);
     if (auto *error = grant_result.error_if())

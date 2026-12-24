@@ -1,241 +1,136 @@
 #include "manifest_encoding.hpp"
-#include "publication_stage.hpp"
 #include "zip_io.hpp"
-#include <algorithm>
-#include <array>
-#include <artifacts/publication_compatibility.hpp>
-#include <chrono>
-#include <limits>
-#include <optional>
-#include <platform_contracts/effects.hpp>
-#include <platform_contracts/legacy/paths.hpp>
+#include "zip_records.hpp"
+#include <artifacts/verified_archive.hpp>
+#include <platform_contracts/paths.hpp>
 #include <platform_contracts/windows_files.hpp>
-#include <result/throwing_boundary.hpp>
-#include <set>
-#include <span>
-#include <stdexcept>
-#include <system_error>
-#include <thread>
-#include <vector>
 
 namespace fs = std::filesystem;
 
 namespace dh::artifacts
 {
 using namespace platform::windows_files;
-using platform::generic_path_utf8;
+using platform::generic_path_to_utf8;
 using platform::inspect_path;
 using platform::PathKind;
 
+class ZipExportAccess
+{
+  public:
+    static ZipExport verified(fs::path path, FileEvidence archive, ContentIdentity content,
+                              std::optional<ContentQualification> policy,
+                              std::array<std::uint32_t, 3> identity)
+    {
+        return {std::move(path), std::move(archive), std::move(content), std::move(policy), identity};
+    }
+};
+
 namespace
 {
-void read_exact(const File &file, const fs::path &path, std::span<unsigned char> bytes)
-{
-    if (dh::legacy::value_or_throw(read_zip_bytes(file, path, bytes)) != bytes.size())
-    {
-        throw std::runtime_error("Truncated ZIP data or staged input: " + generic_path_utf8(path));
-    }
-}
-
-void require_eof(const File &file, const fs::path &path)
-{
-    std::array<unsigned char, 1> extra{};
-    if (dh::legacy::value_or_throw(read_zip_bytes(file, path, extra)) != 0)
-    {
-        throw std::runtime_error("Unexpected trailing ZIP data or staged input: " + generic_path_utf8(path));
-    }
-}
-
-void check_zip_name_lengths(const FileInventory &inventory)
+Result<void> check_zip_name_lengths(const FileInventory &inventory)
 {
     for (const auto &[name, evidence] : inventory)
     {
         if (name.size() > zip16_limit)
         {
-            throw std::invalid_argument("Artifact path exceeds the ZIP filename limit: " + name);
+            return Result<void>::failure(
+                {ErrorCode::InvalidInput, "Artifact path exceeds the ZIP filename limit: " + name});
         }
     }
+
+    return Result<void>::success();
 }
 
-void check_zip_stage(const fs::path &root, const FileInventory &inventory, DirectoryPins *pins,
-                     const std::function<void()> &checkpoint)
+Result<void> check_zip_stage(const fs::path &root, const FileInventory &inventory, DirectoryPins *pins,
+                             const std::function<Result<void>()> &checkpoint)
 {
     size_t observed = 0;
-    for (const auto &entry : fs::recursive_directory_iterator(root))
+    std::error_code status;
+    const fs::recursive_directory_iterator end;
+    for (fs::recursive_directory_iterator entry(root, status); entry != end && !status;
+         entry.increment(status))
     {
         if (checkpoint)
         {
-            checkpoint();
+            auto ready = checkpoint();
+            if (!ready)
+            {
+                return ready;
+            }
         }
 
-        if (dh::legacy::value_or_throw(inspect_path(entry.path())) == PathKind::Directory)
+        auto kind = inspect_path(entry->path());
+        if (auto *error = kind.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        if (*kind.value_if() == PathKind::Directory)
         {
             if (pins)
             {
-                dh::legacy::value_or_throw(pins->pin(entry.path()));
+                auto pinned = pins->pin(entry->path());
+                if (!pinned)
+                {
+                    return pinned;
+                }
             }
 
             continue;
         }
 
-        const auto name = generic_path_utf8(entry.path().lexically_relative(root));
-        if (!inventory.contains(name))
+        auto name = generic_path_to_utf8(entry->path().lexically_relative(root));
+        if (auto *error = name.error_if())
         {
-            throw std::runtime_error("Unexpected staged artifact file: " + name);
+            return Result<void>::failure(std::move(*error));
+        }
+
+        if (!inventory.contains(*name.value_if()))
+        {
+            return Result<void>::failure(
+                {ErrorCode::DependencyFailure, "Unexpected staged artifact file: " + *name.value_if()});
         }
 
         ++observed;
     }
 
+    if (status)
+    {
+        return Result<void>::failure(path_error(ErrorCode::IoFailure, status.message(), root));
+    }
+
     if (observed != inventory.size())
     {
-        throw std::runtime_error("Missing staged artifact files");
+        return Result<void>::failure({ErrorCode::NotFound, "Missing staged artifact files"});
     }
+
+    return Result<void>::success();
 }
 
-class OpenZipInput : public ZipInput
-{
-  public:
-    OpenZipInput(const File &file, fs::path path) : file(file), path(std::move(path))
-    {
-    }
-
-    void read(std::span<unsigned char> bytes) override
-    {
-        read_exact(file, path, bytes);
-    }
-
-    void require_end() override
-    {
-        require_eof(file, path);
-    }
-
-    std::string label() const override
-    {
-        return generic_path_utf8(path);
-    }
-
-  private:
-    const File &file;
-    fs::path path;
-};
-
-class StagedZipInput final : public ZipInput
-{
-  public:
-    explicit StagedZipInput(const fs::path &path)
-        : file(dh::legacy::value_or_throw(File::open(path, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING))),
-          input(file, path)
-    {
-    }
-
-    void read(std::span<unsigned char> bytes) override
-    {
-        input.read(bytes);
-    }
-
-    void require_end() override
-    {
-        input.require_end();
-    }
-
-    std::string label() const override
-    {
-        return input.label();
-    }
-
-  private:
-    File file;
-    OpenZipInput input;
-};
-
-class OpenZipOutput final : public ZipOutput
-{
-  public:
-    OpenZipOutput(const File &file, const fs::path &path) : file(file), path(path)
-    {
-    }
-
-    std::uint64_t position() override
-    {
-        return dh::legacy::value_or_throw(file_position(file, path));
-    }
-
-    void seek(std::uint64_t offset) override
-    {
-        dh::legacy::value_or_throw(file_position(file, path, offset));
-    }
-
-    void write(std::span<const unsigned char> bytes) override
-    {
-        dh::legacy::value_or_throw(
-            write_bytes(file, bytes.data(), static_cast<std::uint32_t>(bytes.size()), path));
-    }
-
-    void flush() override
-    {
-        dh::legacy::value_or_throw(flush_file(file, path));
-    }
-
-  private:
-    const File &file;
-    const fs::path &path;
-};
-
-class NativeZipSources final : public ZipSources
-{
-  public:
-    explicit NativeZipSources(fs::path stage = {}) : stage(std::move(stage))
-    {
-    }
-
-    std::unique_ptr<FileHash> open_hash() const override
-    {
-        return open_file_hash();
-    }
-
-    std::unique_ptr<ZipInput> open(std::string_view name) const override
-    {
-        return std::make_unique<StagedZipInput>(stage / from_utf8(name));
-    }
-
-  private:
-    fs::path stage;
-};
-
-FileEvidence read_zip(const File &input, const fs::path &path, const FileInventory &inventory,
-                      const std::function<void()> &checkpoint)
-{
-    OpenZipInput source(input, path);
-    return verify_archive_bytes(source, NativeZipSources{}, inventory, checkpoint);
-}
-
-fs::path zip_temporary_path(const fs::path &directory)
+Result<fs::path> zip_temporary_path(const fs::path &directory)
 {
     std::array<unsigned char, 16> token{};
     if (BCryptGenRandom(nullptr, token.data(), static_cast<ULONG>(token.size()),
                         BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
     {
-        throw std::runtime_error("Cannot reserve a private ZIP filename");
+        return Result<fs::path>::failure(
+            {ErrorCode::DependencyFailure, "Cannot reserve a private ZIP filename"});
     }
 
-    std::string name = ".archive-";
+    std::wstring name = L".archive-";
     for (const auto byte : token)
     {
         name += lower_hex[byte >> 4];
         name += lower_hex[byte & 15];
     }
 
-    return directory / (name + ".tmp");
+    return Result<fs::path>::success(directory / (name + L".tmp"));
 }
 
 class PrivateZip
 {
   public:
-    explicit PrivateZip(const fs::path &directory)
-        : path(zip_temporary_path(directory)),
-          file(dh::legacy::value_or_throw(
-              File::open(path, GENERIC_WRITE | DELETE, FILE_SHARE_READ, CREATE_NEW)))
+    PrivateZip(const File &file, const fs::path &path) : file(file), path(path)
     {
     }
 
@@ -247,122 +142,405 @@ class PrivateZip
         }
     }
 
-    void commit(const fs::path &destination)
+    Result<void> commit(const fs::path &destination)
     {
-        dh::legacy::value_or_throw(rename_open_file_exclusive(file, destination));
+        auto renamed = rename_open_file_exclusive(file, destination);
+        if (renamed)
+        {
+            committed = true;
+        }
 
-        committed = true;
+        return renamed;
     }
 
-    const fs::path path;
-    const File file;
+    const File &file;
+    const fs::path &path;
 
   private:
     bool committed = false;
 };
+
+Result<void> check_zip_filename(const fs::path &path)
+{
+    auto name = generic_path_to_utf8(path.filename());
+    if (auto *error = name.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    return validate_path_component(*name.value_if());
+}
+
 } // namespace
 
-void verify_archive_stage(const VerifiedProduct &product, const std::function<void()> &checkpoint)
+Result<void> verify_archive_stage(const VerifiedProduct &product,
+                                  const std::function<Result<void>()> &checkpoint)
 {
-    verify_artifact_tree(fs::absolute(product.stage()), {}, product.manifest().files, checkpoint);
+    auto stage = platform::absolute_publication_path(product.stage());
+    if (auto *error = stage.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    return verify_artifact_tree(*stage.value_if(), {}, product.manifest().files, checkpoint);
 }
 
-FileEvidence verify_zip(const fs::path &path, const FileInventory &inventory,
-                        const std::function<void()> &checkpoint)
+Result<FileEvidence> verify_zip(const fs::path &path, const FileInventory &inventory,
+                                const std::function<Result<void>()> &checkpoint)
 {
-    validate_inventory(inventory);
-    check_zip_name_lengths(inventory);
-    const auto absolute = fs::absolute(path).make_preferred();
-    validate_path_component(generic_path_utf8(absolute.filename()));
-    const auto pins = dh::legacy::value_or_throw(
-        DirectoryPins::open(absolute.parent_path(), validate_path_component, false));
-    const auto file =
-        dh::legacy::value_or_throw(File::open(absolute, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING));
-    return read_zip(file, absolute, inventory, checkpoint);
+    auto valid = validate_inventory(inventory);
+    if (auto *error = valid.error_if())
+    {
+        return Result<FileEvidence>::failure(std::move(*error));
+    }
+
+    auto lengths = check_zip_name_lengths(inventory);
+    if (auto *error = lengths.error_if())
+    {
+        return Result<FileEvidence>::failure(std::move(*error));
+    }
+
+    auto absolute = platform::absolute_publication_path(path);
+    if (auto *error = absolute.error_if())
+    {
+        return Result<FileEvidence>::failure(std::move(*error));
+    }
+
+    auto filename = check_zip_filename(*absolute.value_if());
+    if (auto *error = filename.error_if())
+    {
+        return Result<FileEvidence>::failure(std::move(*error));
+    }
+
+    auto pins = DirectoryPins::open(absolute.value_if()->parent_path(), validate_path_component, false);
+    if (auto *error = pins.error_if())
+    {
+        return Result<FileEvidence>::failure(std::move(*error));
+    }
+
+    auto file = File::open(*absolute.value_if(), GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING);
+    if (auto *error = file.error_if())
+    {
+        return Result<FileEvidence>::failure(std::move(*error));
+    }
+
+    return read_zip(*file.value_if(), *absolute.value_if(), inventory, checkpoint);
 }
 
-ZipExport verify_zip_export(const fs::path &path, const Manifest &manifest, const FileEvidence &expected,
-                            const std::function<void()> &checkpoint)
+Result<ZipExport> verify_zip_export(const fs::path &path, const Manifest &manifest,
+                                    const FileEvidence &expected,
+                                    const std::function<Result<void>()> &checkpoint)
 {
     if (!std::holds_alternative<EditorBundle>(manifest.product) &&
         !std::holds_alternative<ToolBundle>(manifest.product))
     {
-        throw std::invalid_argument("UGS ZIP resume requires an Editor or tool bundle");
+        return Result<ZipExport>::failure(
+            {ErrorCode::InvalidInput, "UGS ZIP resume requires an Editor or tool bundle"});
     }
 
-    const auto identity = content_identity(manifest);
-    check_zip_name_lengths(manifest.files);
-    const auto absolute = fs::absolute(path).make_preferred();
-    validate_path_component(generic_path_utf8(absolute.filename()));
-    const auto pins = dh::legacy::value_or_throw(
-        DirectoryPins::open(absolute.parent_path(), validate_path_component, false));
-    const auto file =
-        dh::legacy::value_or_throw(File::open(absolute, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING));
-    if (read_zip(file, absolute, manifest.files, checkpoint) != expected)
+    auto identity = content_identity(manifest);
+    if (auto *error = identity.error_if())
     {
-        throw std::runtime_error("Retained ZIP differs from the pinned producer receipt");
+        return Result<ZipExport>::failure(std::move(*error));
     }
 
-    return ZipExport(absolute, expected, identity, std::nullopt,
-                     dh::legacy::value_or_throw(file_identity(file, absolute)));
+    auto lengths = check_zip_name_lengths(manifest.files);
+    if (auto *error = lengths.error_if())
+    {
+        return Result<ZipExport>::failure(std::move(*error));
+    }
+
+    auto absolute = platform::absolute_publication_path(path);
+    if (auto *error = absolute.error_if())
+    {
+        return Result<ZipExport>::failure(std::move(*error));
+    }
+
+    auto filename = check_zip_filename(*absolute.value_if());
+    if (auto *error = filename.error_if())
+    {
+        return Result<ZipExport>::failure(std::move(*error));
+    }
+
+    auto pins = DirectoryPins::open(absolute.value_if()->parent_path(), validate_path_component, false);
+    if (auto *error = pins.error_if())
+    {
+        return Result<ZipExport>::failure(std::move(*error));
+    }
+
+    auto file = File::open(*absolute.value_if(), GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING);
+    if (auto *error = file.error_if())
+    {
+        return Result<ZipExport>::failure(std::move(*error));
+    }
+
+    auto retained = read_zip(*file.value_if(), *absolute.value_if(), manifest.files, checkpoint);
+    if (auto *error = retained.error_if())
+    {
+        return Result<ZipExport>::failure(std::move(*error));
+    }
+
+    if (*retained.value_if() != expected)
+    {
+        return Result<ZipExport>::failure(
+            {ErrorCode::DependencyFailure, "Retained ZIP differs from the pinned producer receipt"});
+    }
+
+    auto file_id = file_identity(*file.value_if(), *absolute.value_if());
+    if (auto *error = file_id.error_if())
+    {
+        return Result<ZipExport>::failure(std::move(*error));
+    }
+
+    return Result<ZipExport>::success(ZipExportAccess::verified(std::move(*absolute.value_if()), expected,
+                                                                std::move(*identity.value_if()), std::nullopt,
+                                                                *file_id.value_if()));
 }
 
-ZipExport export_zip(const VerifiedProduct &product, const fs::path &directory,
-                     const std::function<void()> &checkpoint)
+namespace
+{
+struct PinnedZipPaths
+{
+    fs::path stage;
+    fs::path output;
+    fs::path output_path;
+    DirectoryPins source;
+};
+
+Result<std::string> export_filename(const VerifiedProduct &product,
+                                    const std::function<Result<void>()> &checkpoint)
 {
     const auto &manifest = product.manifest();
-    validate_manifest(manifest);
-    product.verify_content_report(checkpoint);
+    auto valid = validate_manifest(manifest);
+    if (auto *error = valid.error_if())
+    {
+        return Result<std::string>::failure(std::move(*error));
+    }
+
+    auto report = product.verify_content_report(checkpoint);
+    if (auto *error = report.error_if())
+    {
+        return Result<std::string>::failure(std::move(*error));
+    }
+
     const auto &inventory = manifest.files;
-    check_zip_name_lengths(inventory);
-    const auto name =
-        zip_filename(manifest.logical_name ? *manifest.logical_name
-                                           : default_logical_name(manifest.product, manifest.origin));
-    const auto stage_path = fs::absolute(product.stage()).make_preferred();
-    const auto output_path = fs::absolute(directory).make_preferred();
-    check_artifact_directories(stage_path, true);
-    check_artifact_directories(output_path, false);
-    auto source_pins =
-        dh::legacy::value_or_throw(DirectoryPins::open(stage_path, validate_path_component, false));
-    const auto stage = fs::canonical(stage_path);
-    const auto output = fs::weakly_canonical(output_path);
+    auto lengths = check_zip_name_lengths(inventory);
+    if (auto *error = lengths.error_if())
+    {
+        return Result<std::string>::failure(std::move(*error));
+    }
+
+    auto stem = manifest.logical_name ? Result<std::string>::success(*manifest.logical_name)
+                                      : default_logical_name(manifest.product, manifest.origin);
+    if (auto *error = stem.error_if())
+    {
+        return Result<std::string>::failure(std::move(*error));
+    }
+
+    return zip_filename(*stem.value_if());
+}
+
+Result<PinnedZipPaths> pin_export_source(const fs::path &source, const fs::path &directory)
+{
+    auto stage_absolute = platform::absolute_publication_path(source);
+    if (auto *error = stage_absolute.error_if())
+    {
+        return Result<PinnedZipPaths>::failure(std::move(*error));
+    }
+
+    auto output_absolute = platform::absolute_publication_path(directory);
+    if (auto *error = output_absolute.error_if())
+    {
+        return Result<PinnedZipPaths>::failure(std::move(*error));
+    }
+
+    const auto &stage_path = *stage_absolute.value_if();
+    const auto &output_path = *output_absolute.value_if();
+    auto stage_checked = check_artifact_directories(stage_path, true);
+    if (auto *error = stage_checked.error_if())
+    {
+        return Result<PinnedZipPaths>::failure(std::move(*error));
+    }
+
+    auto output_checked = check_artifact_directories(output_path, false);
+    if (auto *error = output_checked.error_if())
+    {
+        return Result<PinnedZipPaths>::failure(std::move(*error));
+    }
+
+    auto source_pins = DirectoryPins::open(stage_path, validate_path_component, false);
+    if (auto *error = source_pins.error_if())
+    {
+        return Result<PinnedZipPaths>::failure(std::move(*error));
+    }
+
+    std::error_code status;
+    const auto stage = fs::canonical(stage_path, status);
+    if (status)
+    {
+        return Result<PinnedZipPaths>::failure(
+            path_error(ErrorCode::IoFailure, status.message(), stage_path));
+    }
+
+    const auto output = fs::weakly_canonical(output_path, status);
+    if (status)
+    {
+        return Result<PinnedZipPaths>::failure(
+            path_error(ErrorCode::IoFailure, status.message(), output_path));
+    }
+
     if (contains_path(stage, output) || contains_path(output, stage))
     {
-        throw std::invalid_argument("ZIP export directory overlaps the verified artifact stage");
+        return Result<PinnedZipPaths>::failure(
+            {ErrorCode::InvalidInput, "ZIP export directory overlaps the verified artifact stage"});
     }
 
-    check_zip_stage(stage, inventory, &source_pins, checkpoint);
-    const auto output_pins =
-        dh::legacy::value_or_throw(DirectoryPins::open(output_path, validate_path_component));
-    if (fs::canonical(output_path) != output)
+    return Result<PinnedZipPaths>::success(
+        PinnedZipPaths{stage, output, output_path, std::move(*source_pins.value_if())});
+}
+
+Result<fs::path> pin_export_destination(PinnedZipPaths &paths, DirectoryPins &destination_pins,
+                                        const FileInventory &inventory, std::string_view filename,
+                                        const std::function<Result<void>()> &checkpoint)
+{
+    const auto &stage = paths.stage;
+    const auto &output = paths.output;
+    auto verified = check_zip_stage(stage, inventory, &paths.source, checkpoint);
+    if (auto *error = verified.error_if())
     {
-        throw std::invalid_argument("ZIP export directory changed during preparation");
+        return Result<fs::path>::failure(std::move(*error));
     }
 
-    const auto destination = output / from_utf8(name);
-    if (dh::legacy::value_or_throw(inspect_path(destination)) != PathKind::Missing)
+    auto output_pins = DirectoryPins::open(paths.output_path, validate_path_component);
+    if (auto *error = output_pins.error_if())
     {
-        throw std::runtime_error("ZIP export already exists: " + generic_path_utf8(destination));
+        return Result<fs::path>::failure(std::move(*error));
     }
 
-    const auto content = identify_content(manifest);
+    std::error_code status;
+    const auto pinned_output = fs::canonical(paths.output_path, status);
+    if (status)
+    {
+        return Result<fs::path>::failure(
+            path_error(ErrorCode::IoFailure, status.message(), paths.output_path));
+    }
+
+    if (pinned_output != output)
+    {
+        return Result<fs::path>::failure(
+            {ErrorCode::InvalidInput, "ZIP export directory changed during preparation"});
+    }
+
+    auto decoded = platform::path_from_utf8(filename);
+    if (auto *error = decoded.error_if())
+    {
+        return Result<fs::path>::failure(std::move(*error));
+    }
+
+    const auto destination = output / *decoded.value_if();
+    auto kind = inspect_path(destination);
+    if (auto *error = kind.error_if())
+    {
+        return Result<fs::path>::failure(std::move(*error));
+    }
+
+    if (*kind.value_if() != PathKind::Missing)
+    {
+        return Result<fs::path>::failure(
+            path_error(ErrorCode::IoFailure, "ZIP export already exists", destination));
+    }
+
+    destination_pins = std::move(*output_pins.value_if());
+    return Result<fs::path>::success(destination);
+}
+
+Result<ZipExport> commit_zip(const Manifest &manifest, const fs::path &stage, const fs::path &destination,
+                             const std::function<Result<void>()> &checkpoint)
+{
+    const auto &inventory = manifest.files;
+    auto content = identify_content(manifest);
+    if (auto *error = content.error_if())
+    {
+        return Result<ZipExport>::failure(std::move(*error));
+    }
+
     // Keep the incomplete file beside the export directory, on the same pinned volume.
-    PrivateZip archive(output.parent_path());
-    OpenZipOutput target(archive.file, archive.path);
-    generate_zip(target, NativeZipSources(stage), inventory, checkpoint);
-    const auto reopened = dh::legacy::value_or_throw(File::open(
-        archive.path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, OPEN_EXISTING));
-    const auto evidence = read_zip(reopened, archive.path, inventory, checkpoint);
-    check_zip_stage(stage, inventory, nullptr, checkpoint);
+    auto temporary = zip_temporary_path(destination.parent_path().parent_path());
+    if (auto *error = temporary.error_if())
+    {
+        return Result<ZipExport>::failure(std::move(*error));
+    }
+
+    auto opened = File::open(*temporary.value_if(), GENERIC_WRITE | DELETE, FILE_SHARE_READ, CREATE_NEW);
+    if (auto *error = opened.error_if())
+    {
+        return Result<ZipExport>::failure(std::move(*error));
+    }
+
+    PrivateZip archive(*opened.value_if(), *temporary.value_if());
+    auto evidence = write_zip(archive.file, archive.path, stage, inventory, checkpoint);
+    if (auto *error = evidence.error_if())
+    {
+        return Result<ZipExport>::failure(std::move(*error));
+    }
+
+    auto unchanged = check_zip_stage(stage, inventory, nullptr, checkpoint);
+    if (auto *error = unchanged.error_if())
+    {
+        return Result<ZipExport>::failure(std::move(*error));
+    }
+
     if (checkpoint)
     {
-        checkpoint();
+        auto ready = checkpoint();
+        if (auto *error = ready.error_if())
+        {
+            return Result<ZipExport>::failure(std::move(*error));
+        }
     }
 
-    ZipExport result{destination, evidence, content,
-                     manifest.strict_game ? manifest.strict_game->content_policy : std::nullopt,
-                     dh::legacy::value_or_throw(file_identity(archive.file, archive.path))};
-    archive.commit(destination);
+    auto file_id = file_identity(archive.file, archive.path);
+    if (auto *error = file_id.error_if())
+    {
+        return Result<ZipExport>::failure(std::move(*error));
+    }
+
+    auto result = Result<ZipExport>::success(ZipExportAccess::verified(
+        destination, std::move(*evidence.value_if()), std::move(*content.value_if()),
+        manifest.strict_game ? manifest.strict_game->content_policy : std::nullopt, *file_id.value_if()));
+    auto committed = archive.commit(destination);
+    if (auto *error = committed.error_if())
+    {
+        return Result<ZipExport>::failure(std::move(*error));
+    }
+
     return result;
+}
+} // namespace
+
+Result<ZipExport> export_zip(const VerifiedProduct &product, const fs::path &directory,
+                             const std::function<Result<void>()> &checkpoint)
+{
+    auto filename = export_filename(product, checkpoint);
+    if (auto *error = filename.error_if())
+    {
+        return Result<ZipExport>::failure(std::move(*error));
+    }
+
+    auto source = pin_export_source(product.stage(), directory);
+    if (auto *error = source.error_if())
+    {
+        return Result<ZipExport>::failure(std::move(*error));
+    }
+
+    DirectoryPins output_pins;
+    auto destination = pin_export_destination(*source.value_if(), output_pins, product.manifest().files,
+                                              *filename.value_if(), checkpoint);
+    if (auto *error = destination.error_if())
+    {
+        return Result<ZipExport>::failure(std::move(*error));
+    }
+
+    return commit_zip(product.manifest(), source.value_if()->stage, *destination.value_if(), checkpoint);
 }
 } // namespace dh::artifacts

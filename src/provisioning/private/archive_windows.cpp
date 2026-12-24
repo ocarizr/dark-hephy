@@ -165,14 +165,10 @@ Result<void> register_prefix(Entries &entries, const fs::path &path, bool needs_
 
 Result<fs::path> archive_component(std::string_view component)
 {
-    // CPP-11 Artifacts owns the path component validator.
-    try
+    auto valid = artifacts::validate_path_component(component);
+    if (auto *error = valid.error_if())
     {
-        artifacts::validate_path_component(component);
-    }
-    catch (const std::invalid_argument &error)
-    {
-        return Result<fs::path>::failure(invalid_archive(error.what()));
+        return Result<fs::path>::failure(invalid_archive(error->message));
     }
 
     if (component.find('~') != component.npos)

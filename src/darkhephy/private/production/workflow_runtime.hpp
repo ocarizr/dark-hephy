@@ -43,6 +43,7 @@ std::string source_operation_blocker(const UnrealEngineLifecycle &, std::span<co
 EngineAdapter workflow_adapter(const WorkflowOptions &, const Definition &, HostTarget);
 void revalidate_capabilities(const ResolvedPlan &, const EngineAdapter &);
 
+Result<void> check_stop();
 void stop_if_cancelled();
 FindPreparation preparation_preview(OperatorProfile &);
 void require_machine_recovery_clear();

@@ -54,7 +54,7 @@ Result<ImportManifest> load_import(const Client &client)
         return Result<ImportManifest>::failure(evidence_error(mismatch));
     }
 
-    auto hash_result = inspect_artifact([&] { return artifacts::sha256(bytes); }, mismatch);
+    auto hash_result = redact_artifact_failure(artifacts::sha256(bytes), mismatch);
     if (auto *error = hash_result.error_if())
     {
         return Result<ImportManifest>::failure(std::move(*error));
@@ -153,11 +153,17 @@ Result<bool> within_root(const fs::path &root, const fs::path &path)
         return Result<bool>::failure(workspace_error());
     }
 
-    return Result<bool>::success(artifacts::contains_physical_path(root, canonical));
+    auto contains = artifacts::contains_physical_path(root, canonical);
+    if (!contains)
+    {
+        return Result<bool>::failure(workspace_error());
+    }
+
+    return contains;
 }
 
 static Result<artifacts::FileEvidence> import_bytes(const fs::path &local, const fs::path &target,
-                                                    const std::function<void()> &checkpoint)
+                                                    const std::function<dh::Result<void>()> &checkpoint)
 {
     if (!target.empty())
     {
@@ -175,13 +181,13 @@ static Result<artifacts::FileEvidence> import_bytes(const fs::path &local, const
         }
     }
 
-    return inspect_artifact([&] { return artifacts::measure(target.empty() ? local : target, checkpoint); },
-                            "Cannot read verified Perforce Engine files");
+    return redact_artifact_failure(artifacts::measure(target.empty() ? local : target, checkpoint),
+                                   "Cannot read verified Perforce Engine files");
 }
 
 static Result<void> verify_import_row(const ImportRow &row, std::string_view previous, const fs::path &root,
                                       const Scope &engine, const Revisions &have, const fs::path &work,
-                                      const std::function<void()> &checkpoint)
+                                      const std::function<dh::Result<void>()> &checkpoint)
 {
     constexpr auto mismatch =
         "Perforce engine import file inventory, revision or local content differs from attested evidence";
@@ -236,7 +242,7 @@ static Result<void> verify_import_row(const ImportRow &row, std::string_view pre
 Result<void> check_import(const ImportManifest &manifest, const Client &client, const fs::path &root,
                           const Scope &engine, const Revisions &have, std::int64_t change,
                           GitRevisionView expected_engine, const fs::path &work,
-                          const std::function<void()> &checkpoint)
+                          const std::function<dh::Result<void>()> &checkpoint)
 {
     std::istringstream lines(manifest.bytes);
     auto multi_change_result = read_import_header(lines, expected_engine, client.port, engine.depot, change);

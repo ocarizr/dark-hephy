@@ -60,16 +60,15 @@ Result<bool> perforce_selected(const std::filesystem::path &path, bool git_detec
 Result<EditorSource> inspect_ugs_source(const std::filesystem::path &project,
                                         const std::filesystem::path &root, GitRevisionView expected_engine);
 
-Result<UgsApplicationSource> materialize_ugs_application(const std::filesystem::path &root,
-                                                         GitRevisionView expected_engine,
-                                                         const std::filesystem::path &work = {},
-                                                         const std::function<void()> &checkpoint = {});
+Result<UgsApplicationSource> materialize_ugs_application(
+    const std::filesystem::path &root, GitRevisionView expected_engine,
+    const std::filesystem::path &work = {}, const std::function<dh::Result<void>()> &checkpoint = {});
 Result<void> validate_archive_publication_grant(std::string_view depot_path,
                                                 const std::filesystem::path &output);
 Result<std::string> publish_archive(std::string_view depot_path, const artifacts::ZipExport &archive,
                                     const artifacts::ArchiveVersion &version,
                                     const std::filesystem::path &scratch,
-                                    const std::function<void()> &checkpoint = {});
+                                    const std::function<dh::Result<void>()> &checkpoint = {});
 Snapshot inspect_perforce_project(const std::filesystem::path &project);
 Result<std::optional<EngineImport>> inspect_perforce_engine(const std::filesystem::path &root,
                                                             GitRevisionView expected_engine);

@@ -17,12 +17,13 @@ struct ManagedFixture
     ManagedFixture(const fs::path &file, const fs::path &output, std::string mode) : destination(output)
     {
         constexpr auto recipe = "controlled-fixture";
-        policy.recipes.emplace(
-            recipe, prep::MachineInstallRecipe{managed_scope,
-                                               version,
-                                               {file, dh::artifacts::measure(file).sha256},
-                                               {"--managed-fixture", dh::path_utf8(destination),
-                                                std::move(mode), "spaces \"quote\" & %literal% \\"}});
+        policy.recipes.emplace(recipe,
+                               prep::MachineInstallRecipe{
+                                   managed_scope,
+                                   version,
+                                   {file, dh::legacy::value_or_throw(dh::artifacts::measure(file)).sha256},
+                                   {"--managed-fixture", dh::path_utf8(destination), std::move(mode),
+                                    "spaces \"quote\" & %literal% \\"}});
         policy.grants.emplace(recipe, managed_scope);
         auto preview = prep::preview_machine_install(managed_scope.component,
                                                      env::VersionConstraint::exact(version), policy);

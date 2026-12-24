@@ -1,7 +1,5 @@
 #include "adapter_internals.hpp"
 #include <algorithm>
-#include <result/throwing_boundary.hpp>
-#include <stdexcept>
 #include <unreal/environment.hpp>
 #include <unreal/targets.hpp>
 
@@ -195,19 +193,35 @@ Recipe default_recipe(const QualifiedBuild &build, ToolScope scope)
     return result;
 }
 
-Recipe source_recipe(std::span<const Capability> capabilities, bool builds_source_editor)
+struct SourceVersions
 {
-    // This recipe covers the serviced 14.50 line used by BLD-03D and UE-02.
-    // Epic bans compiler builds through 14.50.35722, including in the qualified family directory.
-    constexpr Version minimum_compiler{14, 50, 35723};
-    constexpr Version maximum_compiler{14, 50, 99999};
-    constexpr Version minimum_sdk{10, 0, 22621, 0};
-    constexpr Version maximum_sdk{10, 9, 99999, 0};
+    VersionConstraint dotnet;
+    VersionConstraint compiler;
+    VersionConstraint sdk;
+};
+
+Result<SourceVersions> source_versions()
+{
+    // UE rejects compiler builds through 14.50.35722, including in the qualified family directory.
+    auto compiler = VersionConstraint::between({14, 50, 35723}, {14, 50, 99999});
+    auto sdk = VersionConstraint::between({10, 0, 22621, 0}, {10, 9, 99999, 0});
+    auto dotnet = VersionConstraint::between({10, 0, 0}, {10, 0, 99999});
+    for (auto *interval : {&compiler, &sdk, &dotnet})
+    {
+        if (auto *error = interval->error_if())
+        {
+            return Result<SourceVersions>::failure(std::move(*error));
+        }
+    }
+
+    return Result<SourceVersions>::success(
+        SourceVersions{*dotnet.value_if(), *compiler.value_if(), *sdk.value_if()});
+}
+
+Recipe source_recipe(std::span<const Capability> capabilities, bool builds_source_editor,
+                     const SourceVersions &versions)
+{
     constexpr Version minimum_netfx{4, 6, 0};
-    constexpr Version minimum_dotnet{10, 0, 0};
-    constexpr Version maximum_dotnet{10, 0, 99999};
-    const auto dotnet10 =
-        dh::legacy::value_or_throw(VersionConstraint::between(minimum_dotnet, maximum_dotnet));
     const auto scope = tool_scope(capabilities);
     const bool builds = builds_source_editor || scope == ToolScope::Build || scope == ToolScope::Package;
     const bool packages = scope == ToolScope::Package;
@@ -217,17 +231,14 @@ Recipe source_recipe(std::span<const Capability> capabilities, bool builds_sourc
     Recipe result{{std::string(environment::engine_default_recipe)}, {}, {}, {}, {}};
     if (builds)
     {
-        result.requirements.insert(
-            result.requirements.end(),
-            {{{RequirementKind::tool, msvc},
-              dh::legacy::value_or_throw(VersionConstraint::between(minimum_compiler, maximum_compiler))},
-             {{RequirementKind::sdk, windows_sdk},
-              dh::legacy::value_or_throw(VersionConstraint::between(minimum_sdk, maximum_sdk))},
-             {{RequirementKind::tool, unreal_dotnet}, dotnet10},
-             {{RequirementKind::runtime, unreal_dotnet_runtime}, dotnet10},
-             {{RequirementKind::tool, unreal_win64_platform}, {}},
-             {{RequirementKind::tool, unreal_source_dependencies}, {}},
-             {{RequirementKind::tool, unreal_build_tool}, {}}});
+        result.requirements.insert(result.requirements.end(),
+                                   {{{RequirementKind::tool, msvc}, versions.compiler},
+                                    {{RequirementKind::sdk, windows_sdk}, versions.sdk},
+                                    {{RequirementKind::tool, unreal_dotnet}, versions.dotnet},
+                                    {{RequirementKind::runtime, unreal_dotnet_runtime}, versions.dotnet},
+                                    {{RequirementKind::tool, unreal_win64_platform}, {}},
+                                    {{RequirementKind::tool, unreal_source_dependencies}, {}},
+                                    {{RequirementKind::tool, unreal_build_tool}, {}}});
     }
 
     if (packages || builds_source_editor || has(Capability::EditorBuild))
@@ -252,7 +263,7 @@ Recipe source_recipe(std::span<const Capability> capabilities, bool builds_sourc
     if (packages)
     {
         result.requirements.insert(result.requirements.end(),
-                                   {{{RequirementKind::runtime, unreal_dotnet_desktop}, dotnet10},
+                                   {{{RequirementKind::runtime, unreal_dotnet_desktop}, versions.dotnet},
                                     {{RequirementKind::tool, unreal_automation_scripts}, {}},
                                     {{RequirementKind::tool, unreal_pak}, {}},
                                     {{RequirementKind::tool, unreal_bootstrap_packaged_game}, {}}});
@@ -284,35 +295,35 @@ std::string unreal_detail::source_package_label()
            std::string(ue590_source.source_revision.hex);
 }
 
-UnrealBuildIdentity qualified_unreal_identity(QualifiedUnrealBuild build)
+Result<UnrealBuildIdentity> qualified_unreal_identity(QualifiedUnrealBuild build)
 {
     if (build == QualifiedUnrealBuild::ue59_source)
     {
-        return ue590_source;
+        return Result<UnrealBuildIdentity>::success(ue590_source);
     }
 
     const auto found = std::ranges::find(qualified_builds, build, &QualifiedBuild::build);
     if (found == std::end(qualified_builds))
     {
-        throw std::logic_error("Unknown qualified Unreal build");
+        return Result<UnrealBuildIdentity>::failure(
+            {ErrorCode::InvalidState, "Unknown qualified Unreal build"});
     }
 
-    return found->identity;
+    return Result<UnrealBuildIdentity>::success(found->identity);
 }
 
-UnrealEnvironmentResolution resolve_unreal_environment(const UnrealBuildIdentity &build,
-                                                       UnrealEnvironmentPlatform host,
-                                                       UnrealEnvironmentPlatform target,
-                                                       std::span<const Capability> capabilities,
-                                                       std::span<const environment::Recipe> custom,
-                                                       std::string_view selected, bool builds_source_editor)
+Result<UnrealEnvironmentResolution> resolve_unreal_environment(
+    const UnrealBuildIdentity &build, UnrealEnvironmentPlatform host, UnrealEnvironmentPlatform target,
+    std::span<const Capability> capabilities, std::span<const environment::Recipe> custom,
+    std::string_view selected, bool builds_source_editor)
 {
     if (host != win64 || target != win64)
     {
-        throw std::invalid_argument("Unreal engine.default has no recipe for host " +
-                                    std::string(platform_name(host)) + " and target " +
-                                    std::string(platform_name(target)) +
-                                    ". Select a Windows x64 host and Win64 target.");
+        return Result<UnrealEnvironmentResolution>::failure(
+            {ErrorCode::InvalidInput, "Unreal engine.default has no recipe for host " +
+                                          std::string(platform_name(host)) + " and target " +
+                                          std::string(platform_name(target)) +
+                                          ". Select a Windows x64 host and Win64 target."});
     }
 
     std::vector<Recipe> catalog(custom.begin(), custom.end());
@@ -321,28 +332,38 @@ UnrealEnvironmentResolution resolve_unreal_environment(const UnrealBuildIdentity
     {
         if (build != ue590_source)
         {
-            throw std::invalid_argument("Unreal engine.default has no source recipe for " + describe(build) +
-                                        "." + source_recipe_guidance());
+            return Result<UnrealEnvironmentResolution>::failure(
+                {ErrorCode::InvalidInput, "Unreal engine.default has no source recipe for " +
+                                              describe(build) + "." + source_recipe_guidance()});
         }
 
-        catalog.push_back(source_recipe(capabilities, builds_source_editor));
-        return {source_recipe_version, environment::resolve(catalog, std::span(&root, 1)),
-                UnrealDotnetScope::Sdk, source};
+        auto versions = source_versions();
+        if (auto *error = versions.error_if())
+        {
+            return Result<UnrealEnvironmentResolution>::failure(std::move(*error));
+        }
+
+        catalog.push_back(source_recipe(capabilities, builds_source_editor, *versions.value_if()));
+        return Result<UnrealEnvironmentResolution>::success(UnrealEnvironmentResolution{
+            source_recipe_version, environment::resolve(catalog, std::span(&root, 1)), UnrealDotnetScope::Sdk,
+            source});
     }
 
     const auto qualified = std::ranges::find(qualified_builds, build, &QualifiedBuild::identity);
     if (qualified == std::end(qualified_builds))
     {
-        throw std::invalid_argument(
-            "Unreal engine.default has no qualified recipe for " + describe(build) +
-            ". Select an exact Epic Launcher build from docs/unreal-package-qualification.md.");
+        return Result<UnrealEnvironmentResolution>::failure(
+            {ErrorCode::InvalidInput,
+             "Unreal engine.default has no qualified recipe for " + describe(build) +
+                 ". Select an exact Epic Launcher build from docs/unreal-package-qualification.md."});
     }
 
     const auto scope = tool_scope(capabilities);
     catalog.push_back(default_recipe(*qualified, scope));
     const auto dotnet = scope == ToolScope::Build || scope == ToolScope::Package ? UnrealDotnetScope::Sdk
                                                                                  : UnrealDotnetScope::Host;
-    return {launcher_recipe_version, environment::resolve(catalog, std::span(&root, 1)), dotnet, launcher};
+    return Result<UnrealEnvironmentResolution>::success(UnrealEnvironmentResolution{
+        launcher_recipe_version, environment::resolve(catalog, std::span(&root, 1)), dotnet, launcher});
 }
 
 bool matches_unreal_source_recipe(const UnrealEngineLifecycle &engine)
@@ -380,15 +401,16 @@ std::optional<environment::MachineComponent> unreal_source_machine_component(
     return {};
 }
 
-UnrealEnvironmentResolution resolve_unreal_environment(const std::filesystem::path &root,
-                                                       const UnrealEnvironmentRequest &request,
-                                                       std::span<const environment::Recipe> custom,
-                                                       const UnrealEngineLifecycle *lifecycle)
+Result<UnrealEnvironmentResolution> resolve_unreal_environment(const std::filesystem::path &root,
+                                                               const UnrealEnvironmentRequest &request,
+                                                               std::span<const environment::Recipe> custom,
+                                                               const UnrealEngineLifecycle *lifecycle)
 {
     const auto host = current_unreal_environment_platform();
     if (host != win64)
     {
-        throw std::runtime_error("Unreal engine.default requires a Windows x64 host and Win64 target");
+        return Result<UnrealEnvironmentResolution>::failure(
+            {ErrorCode::Unavailable, "Unreal engine.default requires a Windows x64 host and Win64 target"});
     }
 
     auto target = UnrealEnvironmentPlatform::Unknown;
@@ -409,8 +431,9 @@ UnrealEnvironmentResolution resolve_unreal_environment(const std::filesystem::pa
     {
         if (!lifecycle->source_version || !lifecycle->changelist)
         {
-            throw std::invalid_argument("Unreal source version could not be established." +
-                                        source_recipe_guidance());
+            return Result<UnrealEnvironmentResolution>::failure(
+                {ErrorCode::InvalidInput,
+                 "Unreal source version could not be established." + source_recipe_guidance()});
         }
 
         const UnrealBuildIdentity identity{source,
@@ -425,7 +448,13 @@ UnrealEnvironmentResolution resolve_unreal_environment(const std::filesystem::pa
                                           request.recipe, request.builds_source_editor);
     }
 
-    return resolve_unreal_environment(identify_unreal_environment(root), host, target, request.capabilities,
-                                      custom, request.recipe);
+    auto identity = identify_unreal_environment(root);
+    if (auto *error = identity.error_if())
+    {
+        return Result<UnrealEnvironmentResolution>::failure(std::move(*error));
+    }
+
+    return resolve_unreal_environment(*identity.value_if(), host, target, request.capabilities, custom,
+                                      request.recipe);
 }
 } // namespace dh

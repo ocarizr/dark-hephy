@@ -32,7 +32,9 @@ fs::path fixture_binary(const fs::path &filename = "provisioning_fixture.exe");
 
 inline prep::Grants pinned_installer(const fs::path &path)
 {
-    return {{sdk, {version, prep::UnattendedInstaller{path, dh::artifacts::measure(path).sha256}}}};
+    return {{sdk,
+             {version, prep::UnattendedInstaller{
+                           path, dh::legacy::value_or_throw(dh::artifacts::measure(path)).sha256}}}};
 }
 
 template <typename T> void fails_with(prep::Failure expected, const dh::Result<T> &result)

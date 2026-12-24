@@ -40,8 +40,9 @@ struct BuildReport
     std::string error{};
 };
 
-BuildEvidence collect_build_evidence(const fs::path &manifest, const ResolvedBuild &build, HostTarget host,
-                                     const fs::path &project, const fs::path &engine);
-void write_build_report(const fs::path &output, const UnrealTools &tools, const fs::path &project,
-                        const ResolvedBuild &build, const BuildReport &report);
+Result<BuildEvidence> collect_build_evidence(const fs::path &manifest, const ResolvedBuild &build,
+                                             HostTarget host, const fs::path &project,
+                                             const fs::path &engine);
+Result<void> write_build_report(const fs::path &output, const UnrealTools &tools, const fs::path &project,
+                                const ResolvedBuild &build, const BuildReport &report);
 } // namespace dh::unreal_detail

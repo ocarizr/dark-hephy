@@ -20,10 +20,7 @@ class ZipExport
     }
 
   private:
-    friend ZipExport export_zip(const VerifiedProduct &, const std::filesystem::path &,
-                                const std::function<void()> &);
-    friend ZipExport verify_zip_export(const std::filesystem::path &, const Manifest &, const FileEvidence &,
-                                       const std::function<void()> &);
+    friend class ZipExportAccess;
 
     ZipExport(std::filesystem::path path, FileEvidence archive, ContentIdentity content,
               std::optional<ContentQualification> content_policy, std::array<std::uint32_t, 3> file_identity)
@@ -36,14 +33,16 @@ class ZipExport
 };
 
 // Verifies the stored ZIP dialect produced by export_zip against an independent inventory.
-FileEvidence verify_zip(const std::filesystem::path &path, const FileInventory &inventory,
-                        const std::function<void()> &checkpoint = {});
-ZipExport export_zip(const VerifiedProduct &product, const std::filesystem::path &directory,
-                     const std::function<void()> &checkpoint = {});
-ZipExport export_tool_zip(Manifest manifest, const std::filesystem::path &stage,
-                          const std::filesystem::path &directory, const std::function<void()> &checkpoint);
-ZipExport verify_zip_export(const std::filesystem::path &path, const Manifest &manifest,
-                            const FileEvidence &expected, const std::function<void()> &checkpoint = {});
+Result<FileEvidence> verify_zip(const std::filesystem::path &path, const FileInventory &inventory,
+                                const std::function<dh::Result<void>()> &checkpoint = {});
+Result<ZipExport> export_zip(const VerifiedProduct &product, const std::filesystem::path &directory,
+                             const std::function<dh::Result<void>()> &checkpoint = {});
+Result<ZipExport> export_tool_zip(Manifest manifest, const std::filesystem::path &stage,
+                                  const std::filesystem::path &directory,
+                                  const std::function<dh::Result<void>()> &checkpoint);
+Result<ZipExport> verify_zip_export(const std::filesystem::path &path, const Manifest &manifest,
+                                    const FileEvidence &expected,
+                                    const std::function<dh::Result<void>()> &checkpoint = {});
 
 struct VerifiedEditorArchive
 {
@@ -66,21 +65,21 @@ struct ArchiveVersion
     bool operator==(const ArchiveVersion &) const = default;
 };
 
-Origin editor_origin(const std::filesystem::path &relative, build::Identity identity,
-                     const EditorSourceEvidence &source, std::optional<std::string> revision,
-                     std::optional<std::int64_t> change, std::optional<std::int64_t> code,
-                     std::int64_t stream);
+Result<Origin> editor_origin(const std::filesystem::path &relative, build::Identity identity,
+                             const EditorSourceEvidence &source, std::optional<std::string> revision,
+                             std::optional<std::int64_t> change, std::optional<std::int64_t> code,
+                             std::int64_t stream);
 
-ArchiveVersion editor_archive_version(const Manifest &manifest, const ZipExport &archive);
+Result<ArchiveVersion> editor_archive_version(const Manifest &manifest, const ZipExport &archive);
 
-ArchiveVersion editor_archive_version(const VerifiedEditorArchive &archive,
-                                      const std::function<void()> &checkpoint = {});
-EditorArchiveDecision archive_update(const ArchiveVersion &candidate,
-                                     const std::optional<ArchiveVersion> &previous);
+Result<ArchiveVersion> editor_archive_version(const VerifiedEditorArchive &archive,
+                                              const std::function<dh::Result<void>()> &checkpoint = {});
+Result<EditorArchiveDecision> archive_update(const ArchiveVersion &candidate,
+                                             const std::optional<ArchiveVersion> &previous);
 
-EditorArchiveDecision editor_archive_update(const VerifiedEditorArchive &candidate,
-                                            const std::optional<VerifiedEditorArchive> &previous,
-                                            const std::function<void()> &checkpoint = {});
+Result<EditorArchiveDecision> editor_archive_update(const VerifiedEditorArchive &candidate,
+                                                    const std::optional<VerifiedEditorArchive> &previous,
+                                                    const std::function<dh::Result<void>()> &checkpoint = {});
 
-std::string editor_bundle_receipt(const VerifiedProduct &product, const ZipExport &archive);
+Result<std::string> editor_bundle_receipt(const VerifiedProduct &product, const ZipExport &archive);
 } // namespace dh::artifacts

@@ -77,8 +77,15 @@ Result<void> validate_archive_publication_grant(std::string_view path, const fs:
         return Result<void>::failure(std::move(*error));
     }
 
-    if (*workspace.value_if() || artifacts::contains_physical_path(*physical.value_if(), resolved) ||
-        artifacts::contains_physical_path(resolved, *physical.value_if()))
+    auto inside = artifacts::contains_physical_path(*physical.value_if(), resolved);
+    auto contains = artifacts::contains_physical_path(resolved, *physical.value_if());
+    if (!inside || !contains)
+    {
+        return Result<void>::failure(
+            {ErrorCode::IoFailure, "Cannot compare the Perforce archive source and client"});
+    }
+
+    if (*workspace.value_if() || *inside.value_if() || *contains.value_if())
     {
         return Result<void>::failure(
             {ErrorCode::InvalidInput,

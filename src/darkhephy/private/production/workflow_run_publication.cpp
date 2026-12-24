@@ -4,6 +4,7 @@
 #include <application/secret_access.hpp>
 #include <fstream>
 #include <platform_contracts/effects.hpp>
+#include <result/throwing_boundary.hpp>
 #include <unreal/environment.hpp>
 #include <unreal/package_evidence.hpp>
 
@@ -101,8 +102,8 @@ void WorkflowRun::publish_http(const PublishEffect &effect, [[maybe_unused]] con
             const auto root = from_utf8(grant.receipt_root);
             const auto base = o.file.parent_path();
             if (!platform::fixed_local_path(root) || !fs::is_directory(root) ||
-                artifacts::contains_physical_path(base, root) ||
-                artifacts::contains_physical_path(root, base))
+                dh::legacy::value_or_throw(artifacts::contains_physical_path(base, root)) ||
+                dh::legacy::value_or_throw(artifacts::contains_physical_path(root, base)))
             {
                 throw std::invalid_argument("HTTP publication requires an existing operator receiptRoot");
             }
@@ -120,7 +121,7 @@ void WorkflowRun::publish_http(const PublishEffect &effect, [[maybe_unused]] con
 
                 PrivateCredentialResponse response;
                 private_credential(invocation, effect.credential->provider, "--http", response, process);
-                use(std::wstring_view(response.value.data()));
+                return use(std::wstring_view(response.value.data()));
             };
         }
     }
@@ -129,8 +130,8 @@ void WorkflowRun::publish_http(const PublishEffect &effect, [[maybe_unused]] con
                                       http_metadata(http.body, verified.manifest(), unreal_package_naming),
                                       grant.idempotency},
                                      archive, std::move(bearer));
-    const auto receipt = artifacts::publish_verified(*provider, effect.request, verified, stop_if_cancelled,
-                                                     stop_if_cancelled);
+    const auto receipt = dh::legacy::value_or_throw(
+        artifacts::publish_verified(*provider, effect.request, verified, check_stop, check_stop));
     o.report.path({application::RunPathKind::OperationOutput,
                    from_utf8(receipt.location.reference).make_preferred(), Operation::Publish});
 }
@@ -158,10 +159,10 @@ int WorkflowRun::perform_publish(execution::Step &current_step)
         throw std::logic_error("Publish did not receive a verified package product");
     }
 
-    verified->verify_content_report(stop_if_cancelled);
+    dh::legacy::value_or_throw(verified->verify_content_report(check_stop));
     const auto *archive = prepare_publication_archive(
         effect, *verified, out / (step_directory_prefix + std::to_string(effect.package_step)),
-        publication_exports, stop_if_cancelled);
+        publication_exports, check_stop);
     if (destinations.is_http(effect.request.store))
     {
         publish_http(effect, current, index, *verified, *archive);
@@ -170,8 +171,8 @@ int WorkflowRun::perform_publish(execution::Step &current_step)
 
     const auto publish = [&](const fs::path &destination) {
         auto provider = o.providers.directory(destination, archive);
-        return artifacts::publish_verified(*provider, effect.request, *verified, stop_if_cancelled,
-                                           stop_if_cancelled);
+        return dh::legacy::value_or_throw(
+            artifacts::publish_verified(*provider, effect.request, *verified, check_stop, check_stop));
     };
     const auto receipt = [&] {
         if (!effect.credential)
@@ -195,18 +196,20 @@ int WorkflowRun::perform_publish(execution::Step &current_step)
         const auto git = fs::weakly_canonical(checkout / ".git");
         const auto worker_state = fs::weakly_canonical(checkout / state_directory);
         const auto logon = logon_smb(current, o.file, plan.workflow(), index, *effect.credential, process);
-        const auto destination = artifacts::resolve_destination(o.file.parent_path(), root, store.path.value);
-        if (artifacts::contains_physical_path(destination, resolved_out) ||
-            artifacts::contains_physical_path(resolved_out, destination) ||
-            artifacts::contains_physical_path(destination, project) ||
-            (platform::fixed_local_path(git) && artifacts::contains_physical_path(git, destination)) ||
+        const auto destination = dh::legacy::value_or_throw(
+            artifacts::resolve_destination(o.file.parent_path(), root, store.path.value));
+        if (dh::legacy::value_or_throw(artifacts::contains_physical_path(destination, resolved_out)) ||
+            dh::legacy::value_or_throw(artifacts::contains_physical_path(resolved_out, destination)) ||
+            dh::legacy::value_or_throw(artifacts::contains_physical_path(destination, project)) ||
+            (platform::fixed_local_path(git) &&
+             dh::legacy::value_or_throw(artifacts::contains_physical_path(git, destination))) ||
             (platform::fixed_local_path(worker_state) &&
-             artifacts::contains_physical_path(worker_state, destination)))
+             dh::legacy::value_or_throw(artifacts::contains_physical_path(worker_state, destination))))
         {
             throw std::invalid_argument("SMB destination aliases the run output, project or reserved state");
         }
 
-        dh::validate_unreal_package_output(project, destination);
+        dh::legacy::value_or_throw(dh::validate_unreal_package_output(project, destination));
         return publish(destination);
     }();
     report_directory_publication(step.operation, effect, receipt.location, archive, publication_exports,

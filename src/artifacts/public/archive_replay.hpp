@@ -12,20 +12,21 @@ struct ArchiveDropReceipt
     std::string prefix;
 
     std::string serialize(std::string_view predecessor) const;
-    std::optional<std::string> predecessor(std::string_view receipt, std::string_view label) const;
+    Result<std::optional<std::string>> predecessor(std::string_view receipt, std::string_view label) const;
 };
 
 struct ArchiveReplayReadback
 {
-    std::function<std::string(size_t)> receipt;
-    std::function<void(const std::function<void(const std::filesystem::path &)> &)> visit_entries;
-    std::function<std::string(size_t)> manifest;
-    std::function<FileEvidence()> archive;
+    std::function<Result<std::string>(size_t)> receipt;
+    std::function<Result<void>(const std::function<Result<void>(const std::filesystem::path &)> &)>
+        visit_entries;
+    std::function<Result<std::string>(size_t)> manifest;
+    std::function<Result<FileEvidence>()> archive;
 };
 
-std::optional<std::string> verify_archive_replay(const ArchiveDropReceipt &receipt,
-                                                 const FileEvidence &expected,
-                                                 const ArchiveReplayReadback &readback,
-                                                 const std::filesystem::path &archive_name,
-                                                 const std::filesystem::path &directory);
+Result<std::optional<std::string>> verify_archive_replay(const ArchiveDropReceipt &receipt,
+                                                         const FileEvidence &expected,
+                                                         const ArchiveReplayReadback &readback,
+                                                         const std::filesystem::path &archive_name,
+                                                         const std::filesystem::path &directory);
 } // namespace dh::artifacts

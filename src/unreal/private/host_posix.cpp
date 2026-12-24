@@ -11,16 +11,18 @@ EngineAdapter unreal_package_adapter(const std::filesystem::path &, HostTarget, 
     return unreal_adapter;
 }
 
-engine::CompletedOperation unreal_detail::package_selected(
+Result<engine::CompletedOperation> unreal_detail::package_selected(
     const UnrealTools &, HostTarget, const ResolvedBuild &, const ResolvedPackageOptions &,
     const std::filesystem::path &, const std::filesystem::path &, std::optional<artifacts::VerifiedProduct> *,
     const UnrealProcessContext &)
 {
-    throw std::invalid_argument("Unreal selected packaging requires a qualified installation and mode");
+    return Result<engine::CompletedOperation>::failure(
+        {ErrorCode::InvalidInput, "Unreal selected packaging requires a qualified installation and mode"});
 }
 
-void validate_unreal_package_output(const std::filesystem::path &, const std::filesystem::path &)
+Result<void> validate_unreal_package_output(const std::filesystem::path &, const std::filesystem::path &)
 {
+    return Result<void>::success();
 }
 
 UnrealEnvironmentPlatform current_unreal_environment_platform()
@@ -29,9 +31,10 @@ UnrealEnvironmentPlatform current_unreal_environment_platform()
                                                       : UnrealEnvironmentPlatform::Linux;
 }
 
-UnrealBuildIdentity identify_unreal_environment(const std::filesystem::path &)
+Result<UnrealBuildIdentity> identify_unreal_environment(const std::filesystem::path &)
 {
-    throw std::runtime_error("Unreal engine.default requires a Windows x64 host and Win64 target");
+    return Result<UnrealBuildIdentity>::failure(
+        {ErrorCode::Unavailable, "Unreal engine.default requires a Windows x64 host and Win64 target"});
 }
 
 environment::Observation observe_unreal_requirement(const std::filesystem::path &,

@@ -1,11 +1,12 @@
+#include "manifest_encoding.hpp"
 #include <algorithm>
 #include <array>
+#include <artifacts/contracts/file_readback.hpp>
 #include <artifacts/models/products.hpp>
 #include <filesystem>
 #include <limits>
 #include <models/json.hpp>
 #include <models/utf8.hpp>
-#include <result/throwing_boundary.hpp>
 #include <stdexcept>
 #include <type_traits>
 
@@ -47,14 +48,20 @@ bool reserved_device(std::string_view component)
 
 } // namespace
 
-void validate_path_component(std::string_view name)
+bool is_digest(std::string_view text)
+{
+    return text.size() == sha256_text_length && text.find_first_not_of(lower_hex) == std::string_view::npos;
+}
+
+Result<void> validate_path_component(std::string_view name)
 {
     if (name.empty() || name == "." || name == ".." || name.ends_with('.') || name.ends_with(' ') ||
         name.find_first_of("<>:\"/\\|?*") != std::string_view::npos ||
         std::ranges::any_of(name, [](unsigned char c) { return c < 32 || c == 127; }) ||
         reserved_device(name))
     {
-        throw std::invalid_argument("Unsafe artifact path component: " + std::string(name));
+        return Result<void>::failure(
+            {ErrorCode::InvalidInput, "Unsafe artifact path component: " + std::string(name)});
     }
 
     // The native wide-path conversion takes an int byte count and requires valid UTF-8.
@@ -62,25 +69,24 @@ void validate_path_component(std::string_view name)
     {
         if (name.size() > static_cast<size_t>(std::numeric_limits<int>::max()) || invalid_utf8(name))
         {
-            throw std::invalid_argument("Invalid UTF-8 artifact path");
+            return Result<void>::failure({ErrorCode::InvalidInput, "Invalid UTF-8 artifact path"});
         }
     }
+
+    return Result<void>::success();
 }
 
-void validate_logical_name(std::string_view name)
+Result<void> validate_logical_name(std::string_view name)
 {
-    try
+    if (!validate_path_component(name))
     {
-        validate_path_component(name);
-    }
-    catch (const std::invalid_argument &)
-    {
-        throw std::invalid_argument("Unsafe artifact name: expected a single portable filename stem");
+        return Result<void>::failure(
+            {ErrorCode::InvalidInput, "Unsafe artifact name: expected a single portable filename stem"});
     }
 
     if (invalid_utf8(name))
     {
-        throw std::invalid_argument("Invalid UTF-8 in artifact name");
+        return Result<void>::failure({ErrorCode::InvalidInput, "Invalid UTF-8 in artifact name"});
     }
 
     // UTF-8 encodes C1 control characters as C2 80 through C2 9F.
@@ -89,32 +95,60 @@ void validate_logical_name(std::string_view name)
         const auto next = static_cast<unsigned char>(name[byte + 1]);
         if (next >= 0x80 && next <= 0x9f)
         {
-            throw std::invalid_argument("Control character in artifact name");
+            return Result<void>::failure({ErrorCode::InvalidInput, "Control character in artifact name"});
         }
     }
 
     if (name.find("${") != name.npos)
     {
-        throw std::invalid_argument("Unresolved interpolation in artifact name");
+        return Result<void>::failure({ErrorCode::InvalidInput, "Unresolved interpolation in artifact name"});
     }
+
+    return Result<void>::success();
 }
 
-std::string zip_filename(std::string_view stem)
+Result<std::string> zip_filename(std::string_view stem)
 {
-    validate_logical_name(stem);
-    return std::string(stem) + ".zip";
+    auto valid = validate_logical_name(stem);
+    if (auto *error = valid.error_if())
+    {
+        return Result<std::string>::failure(std::move(*error));
+    }
+
+    return Result<std::string>::success(std::string(stem) + ".zip");
 }
 
-std::string identity_json(const build::Identity &identity)
+Result<std::string> identity_json(const build::Identity &identity)
 {
-    auto result =
-        "{\"engine\":" + json_string(identity.engine) +
-        ",\"role\":" + json_string(dh::legacy::value_or_throw(build::role_name(identity.role))) +
-        ",\"configuration\":" +
-        json_string(dh::legacy::value_or_throw(build::configuration_name(identity.configuration))) +
-        ",\"platform\":" + json_string(dh::legacy::value_or_throw(build::platform_name(identity.platform))) +
-        ",\"architecture\":" +
-        json_string(dh::legacy::value_or_throw(build::architecture_name(identity.architecture)));
+    auto role = build::role_name(identity.role);
+    if (auto *error = role.error_if())
+    {
+        return Result<std::string>::failure(std::move(*error));
+    }
+
+    auto configuration = build::configuration_name(identity.configuration);
+    if (auto *error = configuration.error_if())
+    {
+        return Result<std::string>::failure(std::move(*error));
+    }
+
+    auto platform = build::platform_name(identity.platform);
+    if (auto *error = platform.error_if())
+    {
+        return Result<std::string>::failure(std::move(*error));
+    }
+
+    auto architecture = build::architecture_name(identity.architecture);
+    if (auto *error = architecture.error_if())
+    {
+        return Result<std::string>::failure(std::move(*error));
+    }
+
+    auto result = "{\"engine\":" + json_string(identity.engine) +
+                  ",\"role\":" + json_string(*role.value_if()) +
+                  ",\"configuration\":" + json_string(*configuration.value_if()) +
+                  ",\"platform\":" + json_string(*platform.value_if()) +
+                  ",\"architecture\":" + json_string(*architecture.value_if());
     if (identity.target)
     {
         result += ",\"target\":" + json_string(*identity.target);
@@ -125,7 +159,7 @@ std::string identity_json(const build::Identity &identity)
         result += ",\"engine_build\":" + json_string(*identity.engine_build);
     }
 
-    return result + '}';
+    return Result<std::string>::success(result + '}');
 }
 
 std::string content_qualification_json(const ContentQualification &qualification)

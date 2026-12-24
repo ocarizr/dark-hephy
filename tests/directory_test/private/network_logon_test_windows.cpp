@@ -48,7 +48,8 @@ TEST_CLASS(DirectoryLogonTests)
         auto manifest = fixture.product.manifest;
         manifest.logical_name = request.logical_name;
         const auto product = artifact::testing::ProductFixture::verified(manifest, fixture.stage);
-        const auto exported = artifact::export_zip(product, fixture.root / "exports");
+        const auto exported =
+            dh::legacy::value_or_throw(artifact::export_zip(product, fixture.root / "exports"));
         const auto network_logon =
             dh::production::logon_smb(profile, definition, "drop", 2, *effect.credential, {});
         HANDLE thread_token = nullptr;
@@ -68,16 +69,18 @@ TEST_CLASS(DirectoryLogonTests)
         Assert::IsTrue(process_queried);
         Assert::IsTrue(thread_stats.AuthenticationId.LowPart != process_stats.AuthenticationId.LowPart ||
                        thread_stats.AuthenticationId.HighPart != process_stats.AuthenticationId.HighPart);
-        const auto destination = artifact::resolve_destination(definition.parent_path(), root,
-                                                               file.stores.at(request.store).path.value);
+        const auto destination = dh::legacy::value_or_throw(artifact::resolve_destination(
+            definition.parent_path(), root, file.stores.at(request.store).path.value));
         Assert::IsTrue(artifact::contains_path(authorized.directories.at(request.store), destination));
         artifact::DirectoryProvider provider(destination, &exported);
-        const auto receipt = artifact::publish_verified(provider, request, product);
+        const auto receipt =
+            dh::legacy::value_or_throw(artifact::publish_verified(provider, request, product));
         const auto archive_path = drop_directory(receipt) / exported.path.filename();
-        Assert::IsTrue(artifact::measure(archive_path) == exported.archive);
+        Assert::IsTrue(dh::legacy::value_or_throw(artifact::measure(archive_path)) == exported.archive);
         Assert::IsTrue(fs::exists(destination / "latest.json"));
-        Assert::IsTrue(artifact::publish_verified(provider, request, product).location.key ==
-                       receipt.location.key);
+        Assert::IsTrue(
+            dh::legacy::value_or_throw(artifact::publish_verified(provider, request, product)).location.key ==
+            receipt.location.key);
     }
 };
 } // namespace tests

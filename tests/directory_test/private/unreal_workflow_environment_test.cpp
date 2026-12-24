@@ -43,8 +43,8 @@ TEST_CLASS(UnrealWorkflowEnvironmentTests)
         Assert::IsTrue(selected.recipe == "inherited");
         Assert::IsTrue(selected.capabilities ==
                        std::vector{Capability::AssetValidation, Capability::AutomationTests});
-        const auto result = dh::resolve_unreal_environment(
-            ue58, win64, win64, selected.capabilities, dh::environment_recipes(definition), selected.recipe);
+        const auto result = dh::legacy::value_or_throw(dh::resolve_unreal_environment(
+            ue58, win64, win64, selected.capabilities, dh::environment_recipes(definition), selected.recipe));
         const auto &requirements = std::get<ResolvedEnvironment>(result.requirements);
         Assert::AreEqual(size_t{5}, requirements.size());
         Assert::IsTrue(requirements.contains(editor) && requirements.contains(automation_tool) &&
@@ -79,26 +79,27 @@ pipeline qa {
 )"));
         const auto custom = dh::environment_recipes(definition);
         constexpr Capability package[]{Capability::Packaging};
-        const auto compatible = dh::resolve_unreal_environment(
-            ue58, win64, win64, package, custom, definition.pipelines.at("qa").selected_environment());
+        const auto compatible = dh::legacy::value_or_throw(dh::resolve_unreal_environment(
+            ue58, win64, win64, package, custom, definition.pipelines.at("qa").selected_environment()));
         const auto &requirements = std::get<ResolvedEnvironment>(compatible.requirements);
         const RequirementId python{RequirementKind::tool, "python"};
         Assert::IsTrue(requirements.contains(compiler) && requirements.contains(python));
         Assert::AreEqual(size_t{2}, requirements.at(sdk).sources.size());
 
-        const auto incompatible =
-            dh::resolve_unreal_environment(ue58, win64, win64, package, custom, "incompatible");
+        const auto incompatible = dh::legacy::value_or_throw(
+            dh::resolve_unreal_environment(ue58, win64, win64, package, custom, "incompatible"));
         const auto &conflict = std::get<dh::environment::VersionConflict>(incompatible.requirements);
         Assert::IsTrue(conflict.id == sdk);
         Assert::IsTrue(conflict.first.recipe == RecipeId{"engine.default"});
         Assert::IsTrue(conflict.second.recipe == RecipeId{"incompatible"});
 
         constexpr Capability validate[]{Capability::AssetValidation};
-        const auto validation =
-            dh::resolve_unreal_environment(ue58, win64, win64, validate, custom, "incompatible");
+        const auto validation = dh::legacy::value_or_throw(
+            dh::resolve_unreal_environment(ue58, win64, win64, validate, custom, "incompatible"));
         Assert::IsTrue(std::get<ResolvedEnvironment>(validation.requirements).contains(editor));
 
-        const auto isolated = dh::resolve_unreal_environment(ue58, win64, win64, package, custom, "isolated");
+        const auto isolated = dh::legacy::value_or_throw(
+            dh::resolve_unreal_environment(ue58, win64, win64, package, custom, "isolated"));
         Assert::AreEqual(size_t{1}, std::get<ResolvedEnvironment>(isolated.requirements).size());
     }
 };

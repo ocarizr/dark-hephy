@@ -11,8 +11,8 @@ void record_perforce_publication(const Providers &providers, const ArchiveBindin
                                  const artifacts::ArchiveVersion &version, const fs::path &output,
                                  const application::RunReports &reports)
 {
-    const auto receipt = ugs::publish_archive(effect.destination, archive, version, output, stop_if_cancelled,
-                                              providers.publish_ugs_archive);
+    const auto receipt = dh::legacy::value_or_throw(ugs::publish_archive(
+        effect.destination, archive, version, output, check_stop, providers.publish_ugs_archive));
     reports.path({application::RunPathKind::PublicationReceipt, receipt});
 }
 
@@ -29,7 +29,8 @@ application::Outcome run_ugs_application(const WorkflowOptions &o, const Resolve
 
     const auto engine = require_engine_root(o);
     const auto output = fs::weakly_canonical(fs::absolute(o.out));
-    if (artifacts::contains_physical_path(fs::canonical(engine), output) || fs::exists(output))
+    if (dh::legacy::value_or_throw(artifacts::contains_physical_path(fs::canonical(engine), output)) ||
+        fs::exists(output))
     {
         throw std::invalid_argument(
             "UGS application output must be fresh and outside the Perforce source root");
@@ -58,11 +59,11 @@ application::Outcome run_ugs_application(const WorkflowOptions &o, const Resolve
 
     const auto channel = *steps.front().ugs_update;
     const auto step_output = output / (step_directory_prefix + std::to_string(1));
-    const auto [archive, version] =
-        resume_receipt ? ugs::resume_application(engine, channel, step_output, from_utf8(*resume_receipt),
-                                                 *resume_pin, stop_if_cancelled, o.providers.ugs_application)
-                       : ugs::build_application(engine, channel, step_output, stop_if_cancelled,
-                                                o.providers.ugs_application);
+    const auto [archive, version] = dh::legacy::value_or_throw(
+        resume_receipt
+            ? ugs::resume_application(engine, channel, step_output, from_utf8(*resume_receipt), *resume_pin,
+                                      check_stop, o.providers.ugs_application)
+            : ugs::build_application(engine, channel, step_output, check_stop, o.providers.ugs_application));
     o.report.path({application::RunPathKind::UgsArchive, archive.path, Operation::UgsUpdate});
     if (steps.size() == 2)
     {

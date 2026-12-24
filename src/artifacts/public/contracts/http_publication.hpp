@@ -3,10 +3,11 @@
 #include <artifacts/models/publication_options.hpp>
 #include <filesystem>
 #include <functional>
+#include <result/result.hpp>
 
 namespace dh::artifacts
 {
-using PublicationBearer = std::function<void(const std::function<void(std::wstring_view)> &)>;
+using PublicationBearer = std::function<Result<void>(const std::function<Result<void>(std::wstring_view)> &)>;
 
 struct HttpPublication
 {

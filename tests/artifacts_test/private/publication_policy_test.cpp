@@ -19,25 +19,32 @@ struct RecordedDrop
     bool interrupted = false;
     size_t archive_reads = 0;
 
-    std::optional<std::string> verify()
+    dh::Result<std::optional<std::string>> verify()
     {
         const artifact::ArchiveReplayReadback readback{
-            [&](size_t) { return receipt; },
+            [&](size_t) { return dh::Result<std::string>::success(receipt); },
             [&](const auto &visit) {
                 for (const auto &entry : entries)
                 {
-                    visit(fs::path("drop") / entry);
+                    auto visited = visit(fs::path("drop") / entry);
+                    if (!visited)
+                    {
+                        return visited;
+                    }
                 }
+
+                return dh::Result<void>::success();
             },
-            [&](size_t) { return manifest; },
+            [&](size_t) { return dh::Result<std::string>::success(manifest); },
             [&] {
                 ++archive_reads;
                 if (interrupted || entries.size() < 3)
                 {
-                    throw std::runtime_error("Interrupted readback");
+                    return dh::Result<artifact::FileEvidence>::failure(
+                        {dh::ErrorCode::IoFailure, "Interrupted readback"});
                 }
 
-                return archive;
+                return dh::Result<artifact::FileEvidence>::success(archive);
             },
         };
         return artifact::verify_archive_replay(expected, expected_archive, readback, "payload.zip", "drop");
@@ -53,8 +60,8 @@ TEST_CLASS(ArtifactPublicationPolicyTests)
         RecordedDrop store;
         const std::string predecessor(64, 'a');
         store.receipt = store.expected.serialize(dh::json_string(predecessor));
-        Assert::IsTrue(store.verify() == predecessor);
-        Assert::IsTrue(store.verify() == predecessor);
+        Assert::IsTrue(dh::legacy::value_or_throw(store.verify()) == predecessor);
+        Assert::IsTrue(dh::legacy::value_or_throw(store.verify()) == predecessor);
         Assert::AreEqual(size_t{2}, store.archive_reads);
     }
 
@@ -62,16 +69,16 @@ TEST_CLASS(ArtifactPublicationPolicyTests)
     {
         RecordedDrop store;
         store.receipt = store.expected.serialize("false");
-        Assert::ExpectException<std::runtime_error>([&] { store.verify(); });
+        Assert::IsFalse(store.verify().has_value());
 
         store.receipt = store.expected.serialize("null");
         store.manifest = "{}\n";
-        Assert::ExpectException<std::runtime_error>([&] { store.verify(); });
+        Assert::IsFalse(store.verify().has_value());
         Assert::AreEqual(size_t{0}, store.archive_reads);
 
         store.manifest = store.expected.manifest;
         store.archive.sha256 = "different";
-        Assert::ExpectException<std::runtime_error>([&] { store.verify(); });
+        Assert::IsFalse(store.verify().has_value());
         Assert::AreEqual(size_t{1}, store.archive_reads);
     }
 
@@ -79,17 +86,20 @@ TEST_CLASS(ArtifactPublicationPolicyTests)
     {
         RecordedDrop store;
         store.entries.push_back("extra");
-        Assert::ExpectException<std::runtime_error>([&] { store.verify(); });
+        Assert::IsFalse(store.verify().has_value());
         store.entries.pop_back();
         store.entries.pop_back();
-        Assert::ExpectException<std::runtime_error>([&] { store.verify(); });
+        Assert::IsFalse(store.verify().has_value());
         Assert::AreEqual(size_t{1}, store.archive_reads);
 
         store.entries.push_back("payload.zip");
         store.interrupted = true;
-        Assert::ExpectException<std::runtime_error>([&] { store.verify(); });
+        const auto failed = store.verify();
+        Assert::IsTrue(failed.error_if() != nullptr);
+        Assert::IsTrue(failed.error_if()->code == dh::ErrorCode::IoFailure);
+        Assert::IsTrue(failed.error_if()->message == "Interrupted readback");
         store.interrupted = false;
-        Assert::IsFalse(store.verify().has_value());
+        Assert::IsFalse(dh::legacy::value_or_throw(store.verify()).has_value());
     }
 };
 } // namespace tests

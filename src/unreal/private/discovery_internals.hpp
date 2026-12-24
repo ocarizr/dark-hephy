@@ -28,7 +28,7 @@ struct NativePlatform
     std::string_view ubt_registration;
 };
 
-NativePlatform native_platform(HostTarget host);
+Result<NativePlatform> native_platform(HostTarget host);
 
 struct NativeTarget
 {
@@ -42,7 +42,7 @@ struct ProjectEvidence
     UnrealProjectKind kind = UnrealProjectKind::Unknown;
     std::vector<NativeTarget> native_targets;
     std::vector<std::string> unresolved_rules;
-    std::vector<std::filesystem::path> module_rules;
+    std::vector<std::string> module_rules;
     std::string blocker;
 };
 
@@ -53,8 +53,11 @@ UnrealEngineLifecycle inspect_engine_lifecycle(const std::filesystem::path &root
                                                const NativePlatform &platform,
                                                const source_control::EngineImport *verified_import,
                                                source_control::InspectEngine inspect_source);
+Result<std::vector<unreal_target_metadata::InstalledVariant>> observe_installed_variants(
+    const std::filesystem::path &root, const NativePlatform &platform);
+std::string diagnostic_path(const std::filesystem::path &path);
 using StockTargets = std::map<std::pair<build::BuildRole, build::BuildConfiguration>, UnrealDiscoveredTarget>;
-std::filesystem::path relative_evidence_path(std::string_view value);
+Result<std::filesystem::path> relative_evidence_path(std::string_view value);
 StockTargets inspect_stock(const std::filesystem::path &root, const NativePlatform &platform,
                            std::string_view changelist);
 } // namespace dh::unreal_discovery

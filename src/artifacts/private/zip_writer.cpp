@@ -2,8 +2,90 @@
 
 namespace dh::artifacts
 {
-void generate_zip(ZipOutput &output, const ZipSources &sources, const FileInventory &inventory,
-                  const std::function<void()> &checkpoint)
+namespace
+{
+Result<void> write_entry(ZipOutput &output, const ZipSources &sources, const FileEvidence &evidence,
+                         ZipEntry &entry, std::span<unsigned char> buffer,
+                         const std::function<Result<void>()> &checkpoint)
+{
+    auto input = sources.open(entry.name);
+    if (auto *error = input.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    auto header = output.write_record(entry_record(entry, false));
+    if (!header)
+    {
+        return header;
+    }
+
+    auto hash = sources.open_hash();
+    if (auto *error = hash.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    EntryDigest digest(std::move(*hash.value_if()));
+    auto transferred = transfer_entry(buffer, entry.bytes, checkpoint, [&](auto chunk) {
+        auto read = (*input.value_if())->read(chunk);
+        if (!read)
+        {
+            return read;
+        }
+
+        auto hashed = digest.add(chunk);
+        if (!hashed)
+        {
+            return hashed;
+        }
+
+        return output.write(chunk);
+    });
+    if (!transferred)
+    {
+        return transferred;
+    }
+
+    auto complete = (*input.value_if())->require_end();
+    if (!complete)
+    {
+        return complete;
+    }
+
+    auto crc_value = digest.verify(evidence, entry.name);
+    if (auto *error = crc_value.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    entry.crc = *crc_value.value_if();
+    auto end = output.position();
+    if (auto *error = end.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    auto sought = output.seek(entry.offset + local_crc_offset);
+    if (!sought)
+    {
+        return sought;
+    }
+
+    ZipRecord crc;
+    crc.dword(entry.crc);
+    auto written = output.write_record(crc);
+    if (!written)
+    {
+        return written;
+    }
+
+    return output.seek(*end.value_if());
+}
+} // namespace
+
+Result<void> generate_zip(ZipOutput &output, const ZipSources &sources, const FileInventory &inventory,
+                          const std::function<Result<void>()> &checkpoint)
 {
     std::vector<ZipEntry> entries;
     entries.reserve(inventory.size());
@@ -12,41 +94,66 @@ void generate_zip(ZipOutput &output, const ZipSources &sources, const FileInvent
     {
         if (checkpoint)
         {
-            checkpoint();
+            auto ready = checkpoint();
+            if (!ready)
+            {
+                return ready;
+            }
         }
 
-        const auto input = sources.open(name);
-        ZipEntry entry{name, evidence.bytes, output.position()};
-        output.write_record(entry_record(entry, false));
-        EntryDigest digest(sources);
-        transfer_entry(buffer, entry.bytes, checkpoint, [&](auto chunk) {
-            input->read(chunk);
-            digest.add(chunk);
-            output.write(chunk);
-        });
-        input->require_end();
-        entry.crc = digest.verify(evidence, name);
-        const auto end = output.position();
-        output.seek(entry.offset + local_crc_offset);
-        ZipRecord crc;
-        crc.dword(entry.crc);
-        output.write_record(crc);
-        output.seek(end);
+        auto offset = output.position();
+        if (auto *error = offset.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        ZipEntry entry{name, evidence.bytes, *offset.value_if()};
+        auto written = write_entry(output, sources, evidence, entry, buffer, checkpoint);
+        if (!written)
+        {
+            return written;
+        }
+
         entries.push_back(entry);
     }
 
-    const auto central_start = output.position();
+    auto central_start = output.position();
+    if (auto *error = central_start.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
     for (const auto &entry : entries)
     {
         if (checkpoint)
         {
-            checkpoint();
+            auto ready = checkpoint();
+            if (!ready)
+            {
+                return ready;
+            }
         }
 
-        output.write_record(entry_record(entry, true));
+        auto written = output.write_record(entry_record(entry, true));
+        if (!written)
+        {
+            return written;
+        }
     }
 
-    output.write_record(end_records(entries.size(), central_start, output.position()));
-    output.flush();
+    auto end = output.position();
+    if (auto *error = end.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    auto terminated =
+        output.write_record(end_records(entries.size(), *central_start.value_if(), *end.value_if()));
+    if (!terminated)
+    {
+        return terminated;
+    }
+
+    return output.flush();
 }
 } // namespace dh::artifacts

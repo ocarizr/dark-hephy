@@ -139,7 +139,7 @@ void print_package_options(std::ostream &out, const dh::ResolvedPackageOptions &
     if (options.archive)
     {
         const auto path = std::string(artifacts::zip_export_directory) + "/" +
-                          artifacts::zip_filename(options.name.value());
+                          rendered_name(artifacts::zip_filename(options.name.value()));
         out << separator << "\"archive\":{\"format\":\"zip\",\"path\":" << dh::json_string(path) << '}';
     }
 

@@ -65,6 +65,8 @@ read preserves the primary failure if cleanup also fails.
 | UGS application source, publication, and other workflow effects | CPP-11 UGS and Unreal still consume throwing callback ports. Composition adapts the checked Perforce results there. CPP-11 Directory/SMB and HTTP retain their existing effect adapters. |
 | Protected profile parsing, managed setup probes and work callbacks, CLI rendering | CPP-12 Application and composition own these callback implementations. Provisioning checks native results before invoking the callbacks and translates legacy failures at the callback boundary. |
 
+The [CPP-11 migration](cpp-11-artifact-adapter-results.md) records the retirement of the artifact and UGS/Unreal bridges above and the composition seams that remain for CPP-12.
+
 ## Initial draft verification
 
 - The Platform Services red build reported MSVC C2039 when the new tests called

@@ -79,7 +79,14 @@ Result<bool> in_workspace(const fs::path &path)
             {ErrorCode::IoFailure, "Cannot inspect the path for Perforce source selection"});
     }
 
-    return Result<bool>::success(artifacts::contains_physical_path(canonical, resolved));
+    auto contains = artifacts::contains_physical_path(canonical, resolved);
+    if (!contains)
+    {
+        return Result<bool>::failure(
+            {ErrorCode::IoFailure, "Cannot inspect the path for Perforce source selection"});
+    }
+
+    return contains;
 }
 
 } // namespace detail

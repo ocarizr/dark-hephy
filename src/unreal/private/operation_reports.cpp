@@ -1,11 +1,11 @@
 #include "adapter_internals.hpp"
+#include <fstream>
 #include <ostream>
-#include <result/throwing_boundary.hpp>
-#include <stdexcept>
+#include <platform_contracts/paths.hpp>
 
 namespace dh::unreal_detail
 {
-std::string build_graph_attribute(std::string_view value)
+Result<std::string> build_graph_attribute(std::string_view value)
 {
     std::string result;
     for (const char letter : value)
@@ -24,24 +24,46 @@ std::string build_graph_attribute(std::string_view value)
         default:
             if (letter == '$' || letter == ';' || static_cast<unsigned char>(letter) < 32)
             {
-                throw std::invalid_argument("Path or branch cannot be represented in the UGS build graph");
+                return Result<std::string>::failure(
+                    {ErrorCode::InvalidInput, "Path or branch cannot be represented in the UGS build graph"});
             }
 
             result += letter;
         }
     }
 
-    return result;
+    return Result<std::string>::success(std::move(result));
 }
 
-void write_git_workspace(std::ostream &stream, const std::optional<source_control::GitWorkspace> &workspace)
+Result<void> write_evidence(const std::filesystem::path &path, std::string_view content)
+{
+    std::ofstream stream(path, std::ios::binary);
+    stream << content;
+    stream.close();
+    if (!stream)
+    {
+        auto name = platform::path_to_utf8(path);
+        return Result<void>::failure({ErrorCode::IoFailure, name ? "Could not write " + *name.value_if()
+                                                                 : "Could not write Unreal evidence"});
+    }
+
+    return Result<void>::success();
+}
+
+Result<void> write_git_workspace(std::ostream &stream,
+                                 const std::optional<source_control::GitWorkspace> &workspace)
 {
     using artifacts::json_string;
     if (workspace)
     {
+        auto cleanliness = source_control::cleanliness_name(workspace->cleanliness);
+        if (auto *error = cleanliness.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
         stream << ",\"project_source\":{\"provider\":\"git\",\"cleanliness\":"
-               << json_string(
-                      dh::legacy::value_or_throw(source_control::cleanliness_name(workspace->cleanliness)));
+               << json_string(*cleanliness.value_if());
         if (workspace->revision)
         {
             stream << ",\"revision\":" << json_string(*workspace->revision);
@@ -49,5 +71,7 @@ void write_git_workspace(std::ostream &stream, const std::optional<source_contro
 
         stream << '}';
     }
+
+    return Result<void>::success();
 }
 } // namespace dh::unreal_detail

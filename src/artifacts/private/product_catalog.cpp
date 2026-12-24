@@ -1,28 +1,45 @@
 #include <algorithm>
 #include <artifacts/models/products.hpp>
-#include <platform_contracts/legacy/paths.hpp>
-#include <result/throwing_boundary.hpp>
-#include <stdexcept>
+#include <platform_contracts/paths.hpp>
 
 namespace dh::artifacts
 {
-std::string project_stem(std::string_view project)
+Result<std::string> project_stem(std::string_view project)
 {
-    return path_utf8(from_utf8(project).stem());
+    auto path = platform::path_from_utf8(project);
+    if (auto *error = path.error_if())
+    {
+        return Result<std::string>::failure(std::move(*error));
+    }
+
+    return platform::path_to_utf8(path.value_if()->stem());
 }
 
-std::string default_logical_name(const ProductDescriptor &product, const Origin &origin)
+Result<std::string> default_logical_name(const ProductDescriptor &product, const Origin &origin)
 {
     if (!origin.project || !origin.build)
     {
-        throw std::invalid_argument("Default artifact name requires a project and resolved build");
+        return Result<std::string>::failure(
+            {ErrorCode::InvalidInput, "Default artifact name requires a project and resolved build"});
     }
 
     const auto &identity = *origin.build;
-    auto base = identity.target ? *identity.target : project_stem(*origin.project);
-    const auto suffix = std::holds_alternative<EditorBundle>(product)
-                            ? dh::legacy::value_or_throw(build::role_label(build::BuildRole::Editor))
-                            : dh::legacy::value_or_throw(build::role_label(identity.role));
+    auto stem =
+        identity.target ? Result<std::string>::success(*identity.target) : project_stem(*origin.project);
+    if (auto *error = stem.error_if())
+    {
+        return Result<std::string>::failure(std::move(*error));
+    }
+
+    auto base = std::move(*stem.value_if());
+    auto label = build::role_label(std::holds_alternative<EditorBundle>(product) ? build::BuildRole::Editor
+                                                                                 : identity.role);
+    if (auto *error = label.error_if())
+    {
+        return Result<std::string>::failure(std::move(*error));
+    }
+
+    const auto suffix = *label.value_if();
     if (!identity.target && identity.role != build::BuildRole::Game)
     {
         const auto fold = [](char c) { return c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c; };
@@ -34,9 +51,19 @@ std::string default_logical_name(const ProductDescriptor &product, const Origin 
         }
     }
 
-    return base + "-" +
-           std::string(dh::legacy::value_or_throw(build::native_platform_name(identity.platform))) + "-" +
-           std::string(dh::legacy::value_or_throw(build::configuration_label(identity.configuration)));
-}
+    auto platform = build::native_platform_name(identity.platform);
+    if (auto *error = platform.error_if())
+    {
+        return Result<std::string>::failure(std::move(*error));
+    }
 
+    auto configuration = build::configuration_label(identity.configuration);
+    if (auto *error = configuration.error_if())
+    {
+        return Result<std::string>::failure(std::move(*error));
+    }
+
+    return Result<std::string>::success(base + "-" + std::string(*platform.value_if()) + "-" +
+                                        std::string(*configuration.value_if()));
+}
 } // namespace dh::artifacts

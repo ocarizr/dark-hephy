@@ -187,7 +187,7 @@ engine::ProbeResult SyntheticEngine::probe(const engine::ProbeRequest &request) 
     return result;
 }
 
-engine::LoweredOperation SyntheticEngine::lower(const engine::LowerRequest &request) const
+Result<engine::LoweredOperation> SyntheticEngine::lower(const engine::LowerRequest &request) const
 {
     const auto spelling = operation_name(request.bound.operation);
     if (const auto *error = spelling.error_if())
@@ -200,18 +200,20 @@ engine::LoweredOperation SyntheticEngine::lower(const engine::LowerRequest &requ
     const auto contract = recipe(request.bound.operation);
     if (!contract || selected_package(request.bound.package))
     {
-        return {Status::Unsupported,
-                {},
-                {},
-                {},
-                EvidenceKind::StrictPackage,
-                "Synthetic engine does not support selected or strict packages"};
+        return Result<engine::LoweredOperation>::success(
+            engine::LoweredOperation{Status::Unsupported,
+                                     {},
+                                     {},
+                                     {},
+                                     EvidenceKind::StrictPackage,
+                                     "Synthetic engine does not support selected or strict packages"});
     }
 
     const auto eligibility = request.probe.eligibility(contract->capability);
     if (eligibility != Status::Ready)
     {
-        return {eligibility, {}, {}, {}, contract->evidence, "Synthetic capability is unavailable"};
+        return Result<engine::LoweredOperation>::success(engine::LoweredOperation{
+            eligibility, {}, {}, {}, contract->evidence, "Synthetic capability is unavailable"});
     }
 
     std::vector<std::string> args{std::string(operation), argument(request.project),
@@ -221,7 +223,8 @@ engine::LoweredOperation SyntheticEngine::lower(const engine::LowerRequest &requ
         const auto *variant = find_variant(request);
         if (!variant || !variant->target)
         {
-            return {Status::Unsupported, {}, {}, {}, contract->evidence, "Unqualified synthetic target"};
+            return Result<engine::LoweredOperation>::success(engine::LoweredOperation{
+                Status::Unsupported, {}, {}, {}, contract->evidence, "Unqualified synthetic target"});
         }
 
         const auto &bound = *request.bound.build;
@@ -235,11 +238,12 @@ engine::LoweredOperation SyntheticEngine::lower(const engine::LowerRequest &requ
         args.emplace_back(*configuration.value_if());
     }
 
-    return {Status::Ready,
-            {engine::Invocation{request.probe.identity.installation / "toolchain", std::move(args)}},
-            {engine::Effect::RunTool, engine::Effect::WriteOutput},
-            {request.output},
-            contract->evidence};
+    return Result<engine::LoweredOperation>::success(engine::LoweredOperation{
+        Status::Ready,
+        {engine::Invocation{request.probe.identity.installation / "toolchain", std::move(args)}},
+        {engine::Effect::RunTool, engine::Effect::WriteOutput},
+        {request.output},
+        contract->evidence});
 }
 
 engine::Collection SyntheticEngine::collect(EvidenceKind kind,

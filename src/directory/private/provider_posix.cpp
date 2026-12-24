@@ -1,16 +1,12 @@
 #include <directory/provider.hpp>
-#include <stdexcept>
 
 namespace dh::artifacts
 {
-PublicationLocation DirectoryProvider::commit(const PublicationRequest &request,
-                                              const VerifiedProduct &product,
-                                              const std::function<void()> &checkpoint)
+Result<PublicationLocation> DirectoryProvider::commit(const PublicationRequest &, const VerifiedProduct &,
+                                                      const std::function<Result<void>()> &)
 {
     (void)destination;
-    (void)request;
-    (void)product;
-    (void)checkpoint;
-    throw std::runtime_error("Verified directory publication is unavailable on this host");
+    return Result<PublicationLocation>::failure(
+        {ErrorCode::Unavailable, "Verified directory publication is unavailable on this host"});
 }
 } // namespace dh::artifacts

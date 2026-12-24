@@ -1,25 +1,12 @@
 #include "manifest_encoding.hpp"
-#include <result/throwing_boundary.hpp>
 #include <set>
-#include <stdexcept>
 
 namespace dh::artifacts
 {
 namespace
 {
-void validate_source(const Origin &origin)
+bool inconsistent_source(const Origin &origin)
 {
-    if (origin.project == std::string{} || origin.engine_revision == std::string{} ||
-        origin.source_revision == std::string{})
-    {
-        throw std::invalid_argument("Artifact origin contains empty metadata");
-    }
-
-    if (origin.source_provider)
-    {
-        source_provider_name(*origin.source_provider);
-    }
-
     const bool bad_perforce = origin.source_provider == SourceProvider::Perforce &&
                               (!origin.source_changelist || *origin.source_changelist <= 0 ||
                                origin.source_revision != std::to_string(*origin.source_changelist));
@@ -28,13 +15,36 @@ void validate_source(const Origin &origin)
     const bool bad_code_change =
         origin.source_code_changelist && (!origin.source_changelist || *origin.source_code_changelist <= 0 ||
                                           *origin.source_code_changelist > *origin.source_changelist);
-    if (bad_perforce || unexpected_change || bad_code_change)
-    {
-        throw std::invalid_argument("Artifact origin contains inconsistent source provenance");
-    }
+    return bad_perforce || unexpected_change || bad_code_change;
 }
 
-void validate_engine_import(const Origin &origin)
+Result<void> validate_source(const Origin &origin)
+{
+    if (origin.project == std::string{} || origin.engine_revision == std::string{} ||
+        origin.source_revision == std::string{})
+    {
+        return Result<void>::failure({ErrorCode::InvalidInput, "Artifact origin contains empty metadata"});
+    }
+
+    if (origin.source_provider)
+    {
+        auto provider = source_provider_name(*origin.source_provider);
+        if (auto *error = provider.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+    }
+
+    if (inconsistent_source(origin))
+    {
+        return Result<void>::failure(
+            {ErrorCode::InvalidInput, "Artifact origin contains inconsistent source provenance"});
+    }
+
+    return Result<void>::success();
+}
+
+Result<void> validate_engine_import(const Origin &origin)
 {
     const bool bad_import = origin.engine_import_changelist &&
                             (*origin.engine_import_changelist <= 0 || !origin.engine_revision ||
@@ -45,8 +55,11 @@ void validate_engine_import(const Origin &origin)
         (origin.engine_import_sha256 || origin.engine_build_changelist) && !origin.engine_import_changelist;
     if (bad_import || bad_engine_build || unexpected_import_proof)
     {
-        throw std::invalid_argument("Artifact origin contains inconsistent source provenance");
+        return Result<void>::failure(
+            {ErrorCode::InvalidInput, "Artifact origin contains inconsistent source provenance"});
     }
+
+    return Result<void>::success();
 }
 
 bool has_ugs_channel(const Origin &origin)
@@ -62,19 +75,20 @@ bool has_complete_ugs_channel(const ProductDescriptor &product, const Origin &or
            origin.editor_stream_sha256 && origin.editor_inputs_sha256;
 }
 
-void validate_ugs_provenance(const ProductDescriptor &product, const Origin &origin)
+Result<void> validate_ugs_provenance(const ProductDescriptor &product, const Origin &origin)
 {
     if (!has_ugs_channel(origin))
     {
-        return;
+        return Result<void>::success();
     }
 
     const auto fail = [] {
-        throw std::invalid_argument("Artifact origin contains inconsistent UGS version provenance");
+        return Result<void>::failure(
+            {ErrorCode::InvalidInput, "Artifact origin contains inconsistent UGS version provenance"});
     };
     if (!has_complete_ugs_channel(product, origin))
     {
-        fail();
+        return fail();
     }
 
     if (!is_digest(*origin.editor_stream_sha256) || !is_digest(*origin.editor_inputs_sha256) ||
@@ -83,11 +97,13 @@ void validate_ugs_provenance(const ProductDescriptor &product, const Origin &ori
         *origin.source_changelist > *origin.stream_changelist ||
         origin.engine_build_changelist != origin.editor_code_changelist)
     {
-        fail();
+        return fail();
     }
+
+    return Result<void>::success();
 }
 
-void validate_build(const Manifest &manifest)
+Result<void> validate_build(const Manifest &manifest)
 {
     const auto &origin = manifest.origin;
     if (origin.build)
@@ -102,16 +118,32 @@ void validate_build(const Manifest &manifest)
             (identity.target && !build::valid_target_name(*identity.target)) ||
             identity.engine_build == std::string{})
         {
-            throw std::invalid_argument("Invalid artifact build identity");
+            return Result<void>::failure({ErrorCode::InvalidInput, "Invalid artifact build identity"});
         }
 
-        dh::legacy::value_or_throw(build::configuration_name(identity.configuration));
-        dh::legacy::value_or_throw(build::platform_name(identity.platform));
-        dh::legacy::value_or_throw(build::architecture_name(identity.architecture));
+        auto configuration = build::configuration_name(identity.configuration);
+        if (auto *error = configuration.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        auto platform = build::platform_name(identity.platform);
+        if (auto *error = platform.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        auto architecture = build::architecture_name(identity.architecture);
+        if (auto *error = architecture.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
     }
+
+    return Result<void>::success();
 }
 
-void validate_qualification(const Manifest &manifest)
+Result<void> validate_qualification(const Manifest &manifest)
 {
     if (manifest.strict_game)
     {
@@ -126,26 +158,62 @@ void validate_qualification(const Manifest &manifest)
              (!is_digest(qualification.content_policy->report_sha256) ||
               qualification.content_policy->explained_unexpected > qualification.content_policy->warnings)))
         {
-            throw std::invalid_argument("Invalid strict game package qualification");
+            return Result<void>::failure(
+                {ErrorCode::InvalidInput, "Invalid strict game package qualification"});
         }
     }
+
+    return Result<void>::success();
 }
 } // namespace
 
-void validate_manifest(const Manifest &manifest)
+Result<void> validate_manifest(const Manifest &manifest)
 {
     if (manifest.logical_name)
     {
-        validate_logical_name(*manifest.logical_name);
+        auto name = validate_logical_name(*manifest.logical_name);
+        if (auto *error = name.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
     }
 
-    product_name(manifest.product);
-    validate_inventory(manifest.files);
+    auto product = product_name(manifest.product);
+    if (auto *error = product.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
 
-    validate_source(manifest.origin);
-    validate_engine_import(manifest.origin);
-    validate_ugs_provenance(manifest.product, manifest.origin);
-    validate_build(manifest);
-    validate_qualification(manifest);
+    auto inventory = validate_inventory(manifest.files);
+    if (auto *error = inventory.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    auto source = validate_source(manifest.origin);
+    if (auto *error = source.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    auto engine = validate_engine_import(manifest.origin);
+    if (auto *error = engine.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    auto ugs = validate_ugs_provenance(manifest.product, manifest.origin);
+    if (auto *error = ugs.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    auto bound = validate_build(manifest);
+    if (auto *error = bound.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    return validate_qualification(manifest);
 }
 } // namespace dh::artifacts

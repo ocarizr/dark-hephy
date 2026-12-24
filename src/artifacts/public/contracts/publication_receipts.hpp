@@ -15,9 +15,9 @@ struct RawDropReceipt
     std::string text;
 };
 
-RawDropReceipt raw_drop_receipt(std::string_view store, const Manifest &manifest, bool legacy);
-ArchiveDropReceipt archive_drop_receipt(const PublicationRequest &request, const Manifest &manifest,
-                                        const ZipExport &archive, std::string_view name);
+Result<RawDropReceipt> raw_drop_receipt(std::string_view store, const Manifest &manifest, bool legacy);
+Result<ArchiveDropReceipt> archive_drop_receipt(const PublicationRequest &request, const Manifest &manifest,
+                                                const ZipExport &archive, std::string_view name);
 
 struct HttpPublicationReceipt
 {
@@ -26,10 +26,12 @@ struct HttpPublicationReceipt
     std::string text;
 };
 
-HttpPublicationReceipt http_publication_receipt(const PublicationRequest &request, const Manifest &manifest,
-                                                const ZipExport &archive, const HttpOptions &options,
-                                                std::string_view metadata);
+Result<HttpPublicationReceipt> http_publication_receipt(const PublicationRequest &request,
+                                                        const Manifest &manifest, const ZipExport &archive,
+                                                        const HttpOptions &options,
+                                                        std::string_view metadata);
 
-void require_receipt_match(std::string_view actual, std::string_view expected, std::string_view failure);
+Result<void> require_receipt_match(std::string_view actual, std::string_view expected,
+                                   std::string_view failure);
 
 } // namespace dh::artifacts

@@ -89,8 +89,8 @@ struct ContentQualification
 
 std::string content_qualification_json(const ContentQualification &qualification);
 inline constexpr std::string_view zip_export_directory = "exports";
-std::string zip_filename(std::string_view stem);
-std::string identity_json(const build::Identity &identity);
+Result<std::string> zip_filename(std::string_view stem);
+Result<std::string> identity_json(const build::Identity &identity);
 
 struct GamePackage
 {
@@ -116,8 +116,8 @@ enum class SourceProvider
     Perforce,
 };
 
-std::string_view source_provider_name(SourceProvider provider);
-std::string_view product_name(const ProductDescriptor &product);
+Result<std::string_view> source_provider_name(SourceProvider provider);
+Result<std::string_view> product_name(const ProductDescriptor &product);
 
 struct Origin
 {
@@ -137,8 +137,8 @@ struct Origin
     std::optional<std::string> editor_inputs_sha256{};
 };
 
-std::string default_logical_name(const ProductDescriptor &product, const Origin &origin);
-void validate_logical_name(std::string_view name);
+Result<std::string> default_logical_name(const ProductDescriptor &product, const Origin &origin);
+Result<void> validate_logical_name(std::string_view name);
 
 struct PublicationRequest
 {
@@ -150,5 +150,5 @@ struct PublicationRequest
     bool operator==(const PublicationRequest &) const = default;
 };
 
-std::string project_stem(std::string_view project);
+Result<std::string> project_stem(std::string_view project);
 } // namespace dh::artifacts

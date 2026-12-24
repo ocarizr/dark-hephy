@@ -60,7 +60,7 @@ TEST_CLASS(WorkflowTests)
             Assert::IsTrue(spec == BuildSpecification{BuildOperation::Build, BuildRole::Game,
                                                       BuildConfiguration::Development,
                                                       TargetPlatform::Windows});
-            return "CustomGame";
+            return dh::Result<std::string>::success("CustomGame");
         };
         const auto inspect = [](const auto &) { return dh::EnvironmentInspection{}; };
         const auto plan = expect_value(dh::plan(file, "build", adapters, dh::HostTarget::Windows,
@@ -143,7 +143,7 @@ store qa { provider = directory path = $output })"};
         {
             const auto file = expect_value(dh::parse(std::string(example) + std::string(resources)));
             const auto qualify = [](const BuildSpecification &spec, const dh::ResolvedPackageOptions &) {
-                return spec.target.value_or("HarborEditor");
+                return dh::Result<std::string>::success(spec.target.value_or("HarborEditor"));
             };
             const auto plan = expect_value(dh::plan(file, "qa_drop", std::span(&harbor_adapter, 1),
                                                     dh::HostTarget::Windows, {.qualify_build = qualify}));
@@ -263,7 +263,8 @@ pipeline qa { package { role = editor } publish { to = @missing } }
         std::vector<BuildSpecification> qualified;
         const auto qualify = [&](const BuildSpecification &spec, const dh::ResolvedPackageOptions &) {
             qualified.push_back(spec);
-            return spec.role == BuildRole::Client ? "ClientTarget" : "ServerTarget";
+            return dh::Result<std::string>::success(spec.role == BuildRole::Client ? "ClientTarget"
+                                                                                   : "ServerTarget");
         };
         const auto inspect = [&](const dh::WorkflowEnvironment &workflow) {
             Assert::IsTrue(workflow.setup);

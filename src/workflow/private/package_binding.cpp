@@ -21,27 +21,19 @@ template <typename Text> Result<std::optional<std::string>> context_label(Result
 
 Result<std::optional<std::string>> read_project_stem(std::string_view project)
 {
-    try
+    auto stem = artifacts::project_stem(project);
+    if (auto *error = stem.error_if())
     {
-        return Result<std::optional<std::string>>::success(artifacts::project_stem(project));
+        return Result<std::optional<std::string>>::failure(std::move(*error));
     }
-    catch (const std::filesystem::filesystem_error &error)
-    {
-        return Result<std::optional<std::string>>::failure({ErrorCode::InvalidState, error.what()});
-    }
+
+    return Result<std::optional<std::string>>::success(std::move(*stem.value_if()));
 }
 
 Result<std::string> read_default_name(const build::Identity &identity, std::string_view project)
 {
-    try
-    {
-        return Result<std::string>::success(artifacts::default_logical_name(
-            artifacts::GamePackage{identity.role}, {.project = std::string(project), .build = identity}));
-    }
-    catch (const std::filesystem::filesystem_error &error)
-    {
-        return Result<std::string>::failure({ErrorCode::IoFailure, error.what()});
-    }
+    return artifacts::default_logical_name(artifacts::GamePackage{identity.role},
+                                           {.project = std::string(project), .build = identity});
 }
 } // namespace
 
@@ -49,16 +41,7 @@ namespace workflow_detail
 {
 Result<void> check_logical_name(std::string_view name)
 {
-    try
-    {
-        artifacts::validate_logical_name(name);
-    }
-    catch (const std::invalid_argument &error)
-    {
-        return Result<void>::failure({ErrorCode::InvalidInput, error.what()});
-    }
-
-    return Result<void>::success();
+    return artifacts::validate_logical_name(name);
 }
 } // namespace workflow_detail
 
@@ -242,9 +225,18 @@ Result<void> resolve_package_name(const Step &step, const EngineResource &engine
     package.project_snapshot = std::move(evidence.project_snapshot);
     if (!step.package.name)
     {
-        if (!build.specification.target && rules.use_project_name && rules.use_project_name(build))
+        if (!build.specification.target && rules.use_project_name)
         {
-            identity.target.reset();
+            auto project_name = rules.use_project_name(build);
+            if (auto *error = project_name.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+
+            if (*project_name.value_if())
+            {
+                identity.target.reset();
+            }
         }
 
         auto named = read_default_name(identity, engine.project);

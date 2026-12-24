@@ -34,5 +34,5 @@ Result<artifacts::EditorArchiveDecision> archive_decision(const artifacts::Archi
 Result<PendingArchive> prepare_submit(const Client &client, const std::string &path, const fs::path &local,
                                       const artifacts::ZipExport &archive, const std::optional<Head> &head,
                                       const ArchiveEvidence &candidate, const fs::path &scratch,
-                                      const std::function<void()> &checkpoint);
+                                      const std::function<dh::Result<void>()> &checkpoint);
 } // namespace dh::source_control::detail

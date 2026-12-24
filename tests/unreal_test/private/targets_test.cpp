@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <map>
+#include <result/throwing_boundary.hpp>
 #include <unreal/environment.hpp>
 #include <unreal/targets.hpp>
 
@@ -122,10 +123,12 @@ TEST_CLASS(UnrealTargetTests)
         fixture.write("Project/Plugins/Nested/Plugin.uproject", "{}");
         fixture.write("Project/Intermediate/Generated.uproject", "{}");
         fixture.write(".hidden/Hidden.uproject", "{}");
-        Assert::IsTrue(dh::discover_unreal_project(fixture.root) == fixture.root / project);
+        const auto found = dh::discover_unreal_project(fixture.root);
+        Assert::IsTrue(found && *found.value_if() == fixture.root / project);
 
         fixture.write("Second/Second.uproject", "{}");
-        Assert::ExpectException<std::invalid_argument>([&] { dh::discover_unreal_project(fixture.root); });
+        const auto multiple = dh::discover_unreal_project(fixture.root);
+        Assert::IsTrue(multiple.error_if() && multiple.error_if()->code == dh::ErrorCode::InvalidInput);
     }
 
     TEST_METHOD(SourceNetFxRequirementFollowsEditorAndPackagingCapabilities)
@@ -138,7 +141,8 @@ TEST_CLASS(UnrealTargetTests)
         const auto resolve = [&](dh::Capability capability) {
             const std::array capabilities{capability};
             using enum dh::UnrealEnvironmentPlatform;
-            return dh::resolve_unreal_environment(source, Win64, Win64, capabilities);
+            return dh::legacy::value_or_throw(
+                dh::resolve_unreal_environment(source, Win64, Win64, capabilities));
         };
         for (const auto capability : {dh::Capability::EditorBuild, dh::Capability::Packaging})
         {
@@ -538,8 +542,9 @@ public class Harbor : ModuleRules
             const auto install = fs::path(root) / folder / folder;
             Assert::IsTrue(fs::is_regular_file(install / "Engine/Build/Build.version"),
                            (L"Blocked: missing Launcher installation at " + install.wstring()).c_str());
-            const auto qualified = dh::qualified_unreal_identity(build);
-            Assert::IsTrue(dh::identify_unreal_environment(install) == qualified, install.c_str());
+            const auto qualified = dh::legacy::value_or_throw(dh::qualified_unreal_identity(build));
+            const auto identified = dh::identify_unreal_environment(install);
+            Assert::IsTrue(identified && *identified.value_if() == qualified, install.c_str());
             const auto native_targets = dh::discover_unreal_targets(install, native.root / project, windows);
             const auto content_targets =
                 dh::discover_unreal_targets(install, content.root / project, windows);

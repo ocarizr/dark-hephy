@@ -115,6 +115,8 @@ on a routine result path alone. Any dependency catch proposed for retention need
 exact call and exception type, a reason a checked interface is unsuitable, a typed translation,
 and a test of the external failure and resulting diagnostic.
 
+[CPP-11 reconciliation and handoff](cpp-11-artifact-adapter-results.md) records the current adapter inventory and the retained UTF-16 dependency translation.
+
 ## CPP-13 checks and migration evidence
 
 - Check explicit internal `throw`, wrappers that rethrow or store exception pointers, and broad,

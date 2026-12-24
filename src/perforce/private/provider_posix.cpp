@@ -22,7 +22,7 @@ Result<EditorSource> inspect_ugs_source(const std::filesystem::path &, const std
 
 Result<UgsApplicationSource> materialize_ugs_application(const std::filesystem::path &, GitRevisionView,
                                                          const std::filesystem::path &,
-                                                         const std::function<void()> &)
+                                                         const std::function<dh::Result<void>()> &)
 {
     return Result<UgsApplicationSource>::failure(
         {ErrorCode::Unavailable, "UGS application updates require Windows x64"});
@@ -30,7 +30,7 @@ Result<UgsApplicationSource> materialize_ugs_application(const std::filesystem::
 
 Result<std::string> publish_archive(std::string_view, const artifacts::ZipExport &,
                                     const artifacts::ArchiveVersion &, const std::filesystem::path &,
-                                    const std::function<void()> &)
+                                    const std::function<dh::Result<void>()> &)
 {
     return Result<std::string>::failure(
         {ErrorCode::Unavailable, "Perforce publication requires Windows x64"});

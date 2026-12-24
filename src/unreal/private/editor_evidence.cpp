@@ -5,7 +5,7 @@
 #include <limits>
 #include <models/json_fields.hpp>
 #include <models/utf8.hpp>
-#include <result/throwing_boundary.hpp>
+#include <platform_contracts/files.hpp>
 #include <set>
 #include <stdexcept>
 
@@ -19,7 +19,7 @@ using namespace std::string_view_literals;
 
 constexpr auto utf8_bom = "\xef\xbb\xbf"sv;
 
-std::ifstream open_evidence(const fs::path &path, const char *diagnostic)
+Result<std::ifstream> open_evidence(const fs::path &path, const char *diagnostic)
 {
     std::error_code error;
     if (fs::is_regular_file(path, error))
@@ -27,14 +27,14 @@ std::ifstream open_evidence(const fs::path &path, const char *diagnostic)
         std::ifstream input(path, std::ios::binary);
         if (input)
         {
-            return input;
+            return Result<std::ifstream>::success(std::move(input));
         }
     }
 
-    throw std::runtime_error(diagnostic);
+    return Result<std::ifstream>::failure({ErrorCode::IoFailure, diagnostic});
 }
 
-unsigned count_field(const json::Fields &fields, std::string_view name)
+Result<unsigned> count_field(const json::Fields &fields, std::string_view name)
 {
     const auto field = fields.find(name);
     if (field != fields.end())
@@ -45,11 +45,12 @@ unsigned count_field(const json::Fields &fields, std::string_view name)
         if (error == std::errc{} && end == text.data() + text.size() &&
             value <= static_cast<unsigned>(std::numeric_limits<std::int32_t>::max()))
         {
-            return value;
+            return Result<unsigned>::success(value);
         }
     }
 
-    throw std::runtime_error("Invalid Automation report count: " + std::string(name));
+    return Result<unsigned>::failure(
+        {ErrorCode::InvalidInput, "Invalid Automation report count: " + std::string(name)});
 }
 
 std::string_view log_message(std::string_view line)
@@ -79,7 +80,7 @@ std::string_view log_message(std::string_view line)
     return line;
 }
 
-void verify_log(std::istream &log, size_t selected)
+Result<void> verify_log(std::istream &log, size_t selected)
 {
     constexpr auto prefix = "LogAutomationCommandLine: Display: Running "sv;
     constexpr auto suffix = " Automation Tests"sv;
@@ -99,7 +100,8 @@ void verify_log(std::istream &log, size_t selected)
         if (error != std::errc{} || std::string_view(end, text.data() + text.size()) != suffix ||
             count != selected)
         {
-            throw std::runtime_error("Automation log selection count disagrees with index.json");
+            return Result<void>::failure(
+                {ErrorCode::InvalidState, "Automation log selection count disagrees with index.json"});
         }
 
         matched = true;
@@ -107,36 +109,61 @@ void verify_log(std::istream &log, size_t selected)
 
     if (!matched || log.bad())
     {
-        throw std::runtime_error("No readable Automation test selection in automation.log");
+        return Result<void>::failure(
+            {ErrorCode::IoFailure, "No readable Automation test selection in automation.log"});
     }
+
+    return Result<void>::success();
 }
 
-bool passed_with_warnings(const json::Fields &test)
+Result<bool> passed_with_warnings(const json::Fields &test)
 {
-    if (count_field(test, "errors") != 0)
+    auto errors = count_field(test, "errors");
+    if (auto *error = errors.error_if())
     {
-        throw std::runtime_error("Automation report contains test errors");
+        return Result<bool>::failure(std::move(*error));
     }
 
-    return count_field(test, "warnings") > 0;
+    if (*errors.value_if() != 0)
+    {
+        return Result<bool>::failure({ErrorCode::InvalidState, "Automation report contains test errors"});
+    }
+
+    auto warnings = count_field(test, "warnings");
+    if (auto *error = warnings.error_if())
+    {
+        return Result<bool>::failure(std::move(*error));
+    }
+
+    return Result<bool>::success(*warnings.value_if() > 0);
 }
 
-size_t verify_tests(const std::vector<json::Fields> &tests, const json::Fields &summary)
+Result<size_t> verify_tests(const std::vector<json::Fields> &tests, const json::Fields &summary)
 {
     size_t passed = 0;
     size_t warned = 0;
     std::set<std::string_view> paths;
     for (const auto &test : tests)
     {
-        const auto path = dh::legacy::metadata_or_throw(
-            json::require_string_field(test, "fullTestPath", "Invalid Automation field: "));
-        if (!paths.insert(path).second)
+        auto path = json::require_string_field(test, "fullTestPath", "Invalid Automation field: ");
+        if (auto *error = path.error_if())
         {
-            throw std::runtime_error("Duplicate test path in Automation report");
+            return Result<size_t>::failure(std::move(*error));
+        }
+
+        if (!paths.insert(*path.value_if()).second)
+        {
+            return Result<size_t>::failure(
+                {ErrorCode::InvalidState, "Duplicate test path in Automation report"});
         }
 
         const auto state = json::string_field(test, "state");
-        const auto warnings = passed_with_warnings(test);
+        auto warnings = passed_with_warnings(test);
+        if (auto *error = warnings.error_if())
+        {
+            return Result<size_t>::failure(std::move(*error));
+        }
+
         if (state == "Skipped")
         {
             continue;
@@ -144,28 +171,48 @@ size_t verify_tests(const std::vector<json::Fields> &tests, const json::Fields &
 
         if (state != "Success")
         {
-            throw std::runtime_error("Automation report contains a failed, incomplete or unknown test state");
+            return Result<size_t>::failure(
+                {ErrorCode::InvalidState,
+                 "Automation report contains a failed, incomplete or unknown test state"});
         }
 
         ++passed;
-        warned += static_cast<size_t>(warnings);
+        warned += static_cast<size_t>(*warnings.value_if());
     }
 
-    if (passed - warned != count_field(summary, "succeeded") ||
-        warned != count_field(summary, "succeededWithWarnings"))
+    auto succeeded = count_field(summary, "succeeded");
+    if (auto *error = succeeded.error_if())
     {
-        throw std::runtime_error("Automation report totals disagree with the recorded test results");
+        return Result<size_t>::failure(std::move(*error));
+    }
+
+    constexpr auto totals = "Automation report totals disagree with the recorded test results";
+    if (passed - warned != *succeeded.value_if())
+    {
+        return Result<size_t>::failure({ErrorCode::InvalidState, totals});
+    }
+
+    auto with_warnings = count_field(summary, "succeededWithWarnings");
+    if (auto *error = with_warnings.error_if())
+    {
+        return Result<size_t>::failure(std::move(*error));
+    }
+
+    if (warned != *with_warnings.value_if())
+    {
+        return Result<size_t>::failure({ErrorCode::InvalidState, totals});
     }
 
     if (passed == 0)
     {
-        throw std::runtime_error("Automation report contains no executed tests");
+        return Result<size_t>::failure(
+            {ErrorCode::InvalidState, "Automation report contains no executed tests"});
     }
 
-    return passed;
+    return Result<size_t>::success(passed);
 }
 
-unsigned report_count(std::string_view text, std::istream &log)
+Result<unsigned> report_count(std::string_view text, std::istream &log)
 {
     if (text.starts_with(utf8_bom))
     {
@@ -174,26 +221,57 @@ unsigned report_count(std::string_view text, std::istream &log)
 
     if (invalid_utf8(text))
     {
-        throw std::runtime_error("Automation index.json is not UTF-8");
+        return Result<unsigned>::failure({ErrorCode::InvalidInput, "Automation index.json is not UTF-8"});
     }
 
-    const auto summary = dh::legacy::metadata_or_throw(json::json_fields(text));
-    if (count_field(summary, "failed") != 0 || count_field(summary, "notRun") != 0 ||
-        count_field(summary, "inProcess") != 0)
+    auto parsed = json::json_fields(text);
+    if (auto *error = parsed.error_if())
     {
-        throw std::runtime_error("Automation report includes failed or incomplete tests");
+        return Result<unsigned>::failure(std::move(*error));
+    }
+
+    const auto &summary = *parsed.value_if();
+    for (const auto name : {"failed", "notRun", "inProcess"})
+    {
+        auto count = count_field(summary, name);
+        if (auto *error = count.error_if())
+        {
+            return Result<unsigned>::failure(std::move(*error));
+        }
+
+        if (*count.value_if() != 0)
+        {
+            return Result<unsigned>::failure(
+                {ErrorCode::InvalidState, "Automation report includes failed or incomplete tests"});
+        }
     }
 
     const auto entries = summary.find("tests");
     if (entries == summary.end())
     {
-        throw std::runtime_error("Automation report is missing its tests array");
+        return Result<unsigned>::failure(
+            {ErrorCode::InvalidInput, "Automation report is missing its tests array"});
     }
 
-    const auto tests = dh::legacy::metadata_or_throw(json::json_objects(entries->second));
-    const auto passed = verify_tests(tests, summary);
-    verify_log(log, tests.size());
-    return static_cast<unsigned>(passed);
+    auto tests = json::json_objects(entries->second);
+    if (auto *error = tests.error_if())
+    {
+        return Result<unsigned>::failure(std::move(*error));
+    }
+
+    auto passed = verify_tests(*tests.value_if(), summary);
+    if (auto *error = passed.error_if())
+    {
+        return Result<unsigned>::failure(std::move(*error));
+    }
+
+    auto verified = verify_log(log, tests.value_if()->size());
+    if (auto *error = verified.error_if())
+    {
+        return Result<unsigned>::failure(std::move(*error));
+    }
+
+    return Result<unsigned>::success(static_cast<unsigned>(*passed.value_if()));
 }
 } // namespace
 
@@ -206,17 +284,34 @@ engine::CompletedOperation read_smoke_evidence(int exit_code, const fs::path &ou
 
     const auto report = output / "index.json";
     const auto log = output / "automation.log";
-    try
+    const auto invalid = [&](const Error &error) -> engine::CompletedOperation {
+        return {exit_code, {}, "Invalid Unreal Smoke evidence: " + error.message};
+    };
+    std::error_code status;
+    constexpr auto missing = "Missing or unreadable Automation index.json";
+    if (!fs::is_regular_file(report, status))
     {
-        auto input = open_evidence(report, "Missing or unreadable Automation index.json");
-        const std::string text(std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{});
-        auto log_input = open_evidence(log, "Missing or unreadable automation.log");
-        const auto count = report_count(text, log_input);
-        return {exit_code, engine::SmokeEvidence{report, log, count, engine::SmokeOutcome::Passed}};
+        return invalid({ErrorCode::IoFailure, missing});
     }
-    catch (const std::runtime_error &failure)
+
+    auto text = platform::read_file(report, missing);
+    if (auto *error = text.error_if())
     {
-        return {exit_code, {}, "Invalid Unreal Smoke evidence: " + std::string(failure.what())};
+        return invalid(*error);
     }
+
+    auto log_input = open_evidence(log, "Missing or unreadable automation.log");
+    if (auto *error = log_input.error_if())
+    {
+        return invalid(*error);
+    }
+
+    auto count = report_count(*text.value_if(), *log_input.value_if());
+    if (auto *error = count.error_if())
+    {
+        return invalid(*error);
+    }
+
+    return {exit_code, engine::SmokeEvidence{report, log, *count.value_if(), engine::SmokeOutcome::Passed}};
 }
 } // namespace dh::unreal_detail

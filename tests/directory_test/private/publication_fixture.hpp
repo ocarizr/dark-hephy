@@ -1,13 +1,14 @@
 #pragma once
 
 #include <directory/provider.hpp>
+#include <result/throwing_boundary.hpp>
 #include <test_support/artifacts_test/archive_fixture.hpp>
 
 namespace tests
 {
 inline artifact::Receipt publish_directory(const fs::path &destination, std::string store,
                                            const Fixture::StagedFixture &fixture,
-                                           const std::function<void()> &checkpoint = {})
+                                           const std::function<dh::Result<void>()> &checkpoint = {})
 {
     artifact::DirectoryProvider provider(destination);
     const artifact::PublicationRequest request{std::move(store), fixture.manifest.product,
@@ -15,7 +16,7 @@ inline artifact::Receipt publish_directory(const fs::path &destination, std::str
                                                fixture.manifest.logical_name};
     const auto product = artifact::testing::ProductFixture::verified(fixture.manifest, fixture.stage,
                                                                      fixture.legacy_schema1, fixture.report);
-    return artifact::publish_verified(provider, request, product, checkpoint);
+    return dh::legacy::value_or_throw(artifact::publish_verified(provider, request, product, checkpoint));
 }
 
 inline fs::path drop_directory(const artifact::Receipt &receipt)

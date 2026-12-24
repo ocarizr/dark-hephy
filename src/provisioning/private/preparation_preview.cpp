@@ -117,19 +117,13 @@ Result<fs::path> detail::resolve_preparation_path(const fs::path &root, const fs
         return Result<fs::path>::failure(std::move(*error));
     }
 
-    // CPP-11 Artifacts owns destination validation.
-    try
+    auto resolved = artifacts::resolve_destination(root, root, *generic.value_if());
+    if (auto *error = resolved.error_if())
     {
-        return Result<fs::path>::success(artifacts::resolve_destination(root, root, *generic.value_if()));
+        return Result<fs::path>::failure({ErrorCode::Unavailable, std::move(error->message)});
     }
-    catch (const std::invalid_argument &error)
-    {
-        return Result<fs::path>::failure({ErrorCode::Unavailable, error.what()});
-    }
-    catch (const std::runtime_error &error)
-    {
-        return Result<fs::path>::failure({ErrorCode::Unavailable, error.what()});
-    }
+
+    return resolved;
 }
 
 Result<fs::path> detail::payload_file(const fs::path &file)
@@ -140,14 +134,10 @@ Result<fs::path> detail::payload_file(const fs::path &file)
         return Result<fs::path>::failure(std::move(*error));
     }
 
-    // CPP-11 Artifacts owns the component validator.
-    try
+    auto valid = artifacts::validate_path_component(*name.value_if());
+    if (auto *error = valid.error_if())
     {
-        artifacts::validate_path_component(*name.value_if());
-    }
-    catch (const std::invalid_argument &error)
-    {
-        return Result<fs::path>::failure({ErrorCode::Unavailable, error.what()});
+        return Result<fs::path>::failure({ErrorCode::Unavailable, std::move(error->message)});
     }
 
     const auto root = file.parent_path();

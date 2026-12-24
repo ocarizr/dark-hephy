@@ -5,16 +5,7 @@ namespace dh::source_control::detail
 Result<artifacts::EditorArchiveDecision> archive_decision(const artifacts::ArchiveVersion &candidate,
                                                           const artifacts::ArchiveVersion &previous)
 {
-    // CPP-11 Artifacts owns validation of the candidate and successor version.
-    try
-    {
-        return Result<artifacts::EditorArchiveDecision>::success(
-            artifacts::archive_update(candidate, previous));
-    }
-    catch (const std::invalid_argument &error)
-    {
-        return Result<artifacts::EditorArchiveDecision>::failure({ErrorCode::InvalidInput, error.what()});
-    }
+    return artifacts::archive_update(candidate, previous);
 }
 
 std::string_view description_line(std::string_view text)
@@ -136,7 +127,7 @@ Result<std::string> open_pending(const Client &client, const std::string &desc, 
 Result<void> stage_pending(const Client &client, const std::string &path, const fs::path &local,
                            const artifacts::ZipExport &archive, const std::optional<Head> &head,
                            const ArchiveEvidence &candidate, const fs::path &scratch,
-                           const std::function<void()> &checkpoint)
+                           const std::function<dh::Result<void>()> &checkpoint)
 {
     std::error_code status;
     if (fs::exists(local, status))
@@ -153,9 +144,8 @@ Result<void> stage_pending(const Client &client, const std::string &path, const 
         return Result<void>::failure({ErrorCode::IoFailure, "Cannot stage the mapped Perforce upload"});
     }
 
-    auto file_result =
-        inspect_artifact([&] { return artifacts::copy_verified_file(archive.path, local, checkpoint); },
-                         "Cannot copy the verified Perforce archive");
+    auto file_result = redact_artifact_failure(artifacts::copy_verified_file(archive.path, local, checkpoint),
+                                               "Cannot copy the verified Perforce archive");
     if (auto *error = file_result.error_if())
     {
         return Result<void>::failure(std::move(*error));
@@ -236,7 +226,7 @@ Result<std::string> verify_pending_file(const Rows &open, const std::string &pat
 Result<Rows> pending_files(const Client &client, const std::string &path, const fs::path &local,
                            const artifacts::ZipExport &archive, const std::optional<Head> &head,
                            const ArchiveEvidence &candidate, const fs::path &scratch,
-                           const std::function<void()> &checkpoint)
+                           const std::function<dh::Result<void>()> &checkpoint)
 {
     auto open = client.read({"opened"}, {"depotFile", "action", "change", "rev"}, true);
     if (!open || !open.value_if()->empty())
@@ -264,7 +254,7 @@ static bool matches_pending(const Row &row, const Client &client, const ArchiveE
 Result<PendingArchive> prepare_submit(const Client &client, const std::string &path, const fs::path &local,
                                       const artifacts::ZipExport &archive, const std::optional<Head> &head,
                                       const ArchiveEvidence &candidate, const fs::path &scratch,
-                                      const std::function<void()> &checkpoint)
+                                      const std::function<dh::Result<void>()> &checkpoint)
 {
     auto open_result = pending_files(client, path, local, archive, head, candidate, scratch, checkpoint);
     if (auto *error = open_result.error_if())
@@ -314,7 +304,7 @@ Result<PendingArchive> prepare_submit(const Client &client, const std::string &p
         return Result<PendingArchive>::failure(evidence_error(mismatch));
     }
 
-    auto file_result = inspect_artifact([&] { return artifacts::measure(local, checkpoint); }, mismatch);
+    auto file_result = redact_artifact_failure(artifacts::measure(local, checkpoint), mismatch);
     if (auto *error = file_result.error_if())
     {
         return Result<PendingArchive>::failure(std::move(*error));

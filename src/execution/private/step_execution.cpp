@@ -157,7 +157,7 @@ EngineResult perform_engine(const engine::LowerRequest &request, const engine::L
                             const engine::CollectPort &collect, const RunWork &run,
                             const Cancellation &cancelled)
 {
-    const auto lowered = lower.lower(request);
+    const auto lowered = dh::legacy::value_or_throw(lower.lower(request));
     if (lowered.status != engine::Status::Ready)
     {
         return {lowered.status, lowered.expected, 0, {}, lowered.diagnostic};
@@ -176,7 +176,7 @@ EngineResult perform_engine(const engine::LowerRequest &request, const engine::L
             break;
         }
 
-        completed = run(request, work);
+        completed = dh::legacy::value_or_throw(run(request, work));
         if (completed.exit_code != 0)
         {
             break;

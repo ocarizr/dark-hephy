@@ -180,8 +180,8 @@ Result<std::string> ugs_build_input_digest(const Revisions &have)
         }
     }
 
-    return inspect_artifact([&] { return artifacts::sha256(inputs); },
-                            "Cannot verify the Perforce stream for a UGS editor bundle");
+    return redact_artifact_failure(artifacts::sha256(inputs),
+                                   "Cannot verify the Perforce stream for a UGS editor bundle");
 }
 
 Result<EditorSource> qualify_editor_source(const Client &client, const fs::path &root, const Scope &stream,

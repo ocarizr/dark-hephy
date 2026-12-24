@@ -5,9 +5,32 @@
 #include <set>
 #include <string_view>
 #include <unreal/targets.hpp>
+#include <vector>
 
 namespace dh::unreal_target_metadata
 {
+inline std::string_view trim(std::string_view text)
+{
+    constexpr std::string_view whitespace = " \t\r\n";
+    const auto begin = text.find_first_not_of(whitespace);
+    if (begin == text.npos)
+    {
+        return {};
+    }
+
+    return text.substr(begin, text.find_last_not_of(whitespace) - begin + 1);
+}
+
+inline std::string_view unquoted(std::string_view text)
+{
+    if (text.size() >= 2 && text.front() == '"' && text.back() == '"')
+    {
+        return text.substr(1, text.size() - 2);
+    }
+
+    return text;
+}
+
 struct TargetRules
 {
     std::optional<build::BuildRole> role;
@@ -33,11 +56,10 @@ struct InstalledVariant
     std::string required_file;
 };
 
-std::string read(const std::filesystem::path &path);
 std::optional<build::BuildRole> role(std::string_view name);
 std::optional<build::BuildConfiguration> configuration(std::string_view name);
-std::optional<TargetRules> target_rules(std::string_view text, std::string_view target);
-std::vector<InstalledVariant> installed_variants(std::string_view ini, std::string_view platform);
+Result<TargetRules> target_rules(std::string_view text, std::string_view target);
+Result<std::vector<InstalledVariant>> installed_variants(std::string_view ini, std::string_view platform);
 bool has_installed_override(std::string_view ini);
 
 using json::Fields;

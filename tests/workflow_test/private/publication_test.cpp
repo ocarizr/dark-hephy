@@ -23,8 +23,9 @@ pipeline pak { package { scenes = [@harbor] container = pak } }
 pipeline io { package { scenes = [@harbor] strict = true container = iostore archive = zip } }
 pipeline inherited { package { scenes = [@harbor] container = project_default } }
 )"));
-        const dh::PlanningOptions options{
-            .qualify_build = [](const auto &, const auto &) { return "Harbor"; }};
+        const dh::PlanningOptions options{.qualify_build = [](const auto &, const auto &) {
+            return dh::Result<std::string>::success("Harbor");
+        }};
         const auto legacy =
             expect_value(dh::plan(definition, "legacy", adapters, dh::HostTarget::Windows, options));
         const auto pak =
@@ -72,8 +73,9 @@ content_policy prototype {
 content_policy production { editor_content = block }
 )"));
         expect_value(dh::validate_bindings(definition, dh::HostTarget::Windows));
-        const dh::PlanningOptions options{
-            .qualify_build = [](const auto &, const auto &) { return "Harbor"; }};
+        const dh::PlanningOptions options{.qualify_build = [](const auto &, const auto &) {
+            return dh::Result<std::string>::success("Harbor");
+        }};
         const auto qa = expect_value(dh::plan(definition, "qa", adapters, dh::HostTarget::Windows, options));
         const auto production =
             expect_value(dh::plan(definition, "production", adapters, dh::HostTarget::Windows, options));
@@ -175,12 +177,13 @@ pipeline qa {
         constexpr dh::Capability capabilities[]{dh::Capability::Packaging};
         const dh::EngineAdapter descriptor{
             "studio", capabilities, {"Studio", [](const dh::ResolvedBuild &build) {
-                                         return build.target == "StockGame";
+                                         return dh::Result<bool>::success(build.target == "StockGame");
                                      }}};
         const auto planned_step = [&](std::size_t index) {
             const dh::SourceSnapshot snapshot{dh::SourceSnapshotState::Verified, 81, 56, "verified fixture"};
             const dh::PlanningOptions observations{
-                .qualify_build = [](const auto &, const auto &) { return "StockGame"; },
+                .qualify_build = [](const auto &,
+                                    const auto &) { return dh::Result<std::string>::success("StockGame"); },
                 .inspect_package_naming =
                     [snapshot](const auto &, auto) {
                         return dh::PackageNamingEvidence{
@@ -261,7 +264,7 @@ pipeline drops {
 }
 )"));
         const dh::PlanningOptions options{.qualify_build = [](const auto &specification, const auto &) {
-            return specification.target.value();
+            return dh::Result<std::string>::success(specification.target.value());
         }};
         const auto plan =
             expect_value(dh::plan(definition, "drops", adapters, dh::HostTarget::Windows, options));
@@ -332,7 +335,7 @@ engine unreal { project = "Game.uproject" }
             }
             store qa { provider = "directory" path = "qa" })"));
         const auto qualify = [](const BuildSpecification &, const dh::ResolvedPackageOptions &) {
-            return "Harbor";
+            return dh::Result<std::string>::success("Harbor");
         };
         const auto inspect = [](const dh::WorkflowEnvironment &) { return dh::EnvironmentInspection{}; };
         const auto planned = expect_value(dh::plan(file, "qa", adapters, dh::HostTarget::Windows,

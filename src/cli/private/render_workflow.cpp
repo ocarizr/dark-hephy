@@ -116,7 +116,7 @@ static void print_text_plan(std::ostream &out, const dh::ResolvedPlan &plan,
         if (const auto &bundle = step.editor_bundle)
         {
             out << " ugs build step " << bundle->build_step << " -> "
-                << artifacts::zip_filename(bundle->name);
+                << rendered_name(artifacts::zip_filename(bundle->name));
             if (bundle->source)
             {
                 out << " (code CL " << bundle->source->code_change() << ')';
@@ -138,7 +138,7 @@ static void print_text_plan(std::ostream &out, const dh::ResolvedPlan &plan,
         if (step.package.archive)
         {
             out << " -> " << artifacts::zip_export_directory << '/'
-                << artifacts::zip_filename(step.package.name.value());
+                << rendered_name(artifacts::zip_filename(step.package.name.value()));
         }
 
         print_package_publication(out, plan, step, destinations);
@@ -186,7 +186,7 @@ static void print_step_publication(std::ostream &out, const ResolvedStep &step,
         }
 
         out << ",\"package_step\":" << effect.package_step
-            << ",\"identity\":" << artifacts::identity_json(effect.request.planned_build);
+            << ",\"identity\":" << rendered_name(artifacts::identity_json(effect.request.planned_build));
         if (effect.request.logical_name)
         {
             out << ",\"name\":" << dh::json_string(*effect.request.logical_name);
@@ -201,7 +201,7 @@ static void print_ugs_step(std::ostream &out, const ResolvedStep &step)
     if (const auto &bundle = step.editor_bundle)
     {
         out << ",\"editor_bundle\":{\"format\":\"ugs\",\"build_step\":" << bundle->build_step
-            << ",\"filename\":" << dh::json_string(artifacts::zip_filename(bundle->name));
+            << ",\"filename\":" << dh::json_string(rendered_name(artifacts::zip_filename(bundle->name)));
         if (bundle->source)
         {
             out << ",\"stream_changelist\":" << bundle->source->stream_change()

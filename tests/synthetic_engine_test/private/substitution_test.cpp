@@ -117,7 +117,7 @@ struct Fixture
                          const auto variant =
                              std::ranges::find(observed.variants, spec, &engine::BuildVariant::specification);
                          Assert::IsTrue(variant != observed.variants.end() && variant->target.has_value());
-                         return *variant->target;
+                         return Result<std::string>::success(*variant->target);
                      }},
                 {}};
     }
@@ -139,8 +139,10 @@ struct Fixture
                                [&](auto &step) {
                                    const auto &engine = step.run_engine(
                                        observed, project, output / ("step-" + std::to_string(step.index())),
-                                       adapter, adapter,
-                                       [&](const auto &, const auto &work) { return adapter.perform(work); });
+                                       adapter, adapter, [&](const auto &, const auto &work) {
+                                           return dh::Result<dh::engine::CompletedOperation>::success(
+                                               adapter.perform(work));
+                                       });
                                    return engine.native_exit_code;
                                }});
                 if (result.failure)

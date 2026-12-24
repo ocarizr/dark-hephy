@@ -50,7 +50,8 @@ struct Result
 
 struct Effects;
 using Cancellation = std::function<bool()>;
-using RunWork = std::function<engine::CompletedOperation(const engine::LowerRequest &, const engine::Work &)>;
+using RunWork =
+    std::function<dh::Result<engine::CompletedOperation>(const engine::LowerRequest &, const engine::Work &)>;
 
 class Step
 {

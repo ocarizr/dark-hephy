@@ -67,9 +67,9 @@ enum class QualifiedUnrealBuild
     ue59_source,
 };
 
-UnrealBuildIdentity qualified_unreal_identity(QualifiedUnrealBuild build);
+Result<UnrealBuildIdentity> qualified_unreal_identity(QualifiedUnrealBuild build);
 UnrealEnvironmentPlatform current_unreal_environment_platform();
-UnrealBuildIdentity identify_unreal_environment(const std::filesystem::path &root);
+Result<UnrealBuildIdentity> identify_unreal_environment(const std::filesystem::path &root);
 
 struct UnrealEngineLifecycle;
 
@@ -98,7 +98,7 @@ struct UnrealEnvironmentResolution
 
 // Resolves engine.default or a custom recipe for the selected capabilities. The caller supplies the
 // installation identity, host and target. Unsupported identities and platforms throw std::invalid_argument.
-UnrealEnvironmentResolution resolve_unreal_environment(
+Result<UnrealEnvironmentResolution> resolve_unreal_environment(
     const UnrealBuildIdentity &build, UnrealEnvironmentPlatform host, UnrealEnvironmentPlatform target,
     std::span<const Capability> capabilities, std::span<const environment::Recipe> custom = {},
     std::string_view selected = environment::engine_default_recipe, bool builds_source_editor = false);
@@ -111,10 +111,9 @@ struct UnrealEnvironmentRequest
     bool builds_source_editor = false;
 };
 
-UnrealEnvironmentResolution resolve_unreal_environment(const std::filesystem::path &root,
-                                                       const UnrealEnvironmentRequest &request,
-                                                       std::span<const environment::Recipe> catalog,
-                                                       const UnrealEngineLifecycle *lifecycle = nullptr);
+Result<UnrealEnvironmentResolution> resolve_unreal_environment(
+    const std::filesystem::path &root, const UnrealEnvironmentRequest &request,
+    std::span<const environment::Recipe> catalog, const UnrealEngineLifecycle *lifecycle = nullptr);
 
 enum class UnrealSourceProbeScope
 {
