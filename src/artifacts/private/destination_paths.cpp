@@ -62,9 +62,9 @@ Result<bool> compare_path_identity(const fs::path &left, const fs::path &right)
         return Result<bool>::success(equivalent);
     }
 
-    // libc++ can report this error whenever it cannot resolve either operand.
+    // libc++ reports ENOTSUP when it cannot resolve either operand.
     // Probe both paths to distinguish absence from filesystem errors.
-    if (status == std::errc::operation_not_supported)
+    if (status == std::errc::not_supported)
     {
         auto left_resolves = path_resolves(left);
         if (!left_resolves)

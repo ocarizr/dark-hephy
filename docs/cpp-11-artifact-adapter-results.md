@@ -127,18 +127,20 @@ AddressSanitizer passed on the hosted rerun.
 ### macOS artifact path identity
 
 The hosted macOS build passed, then 21 CLI cases failed during artifact
-path authorization. libc++ can report `operation_not_supported` when it
-cannot resolve an operand of `filesystem::equivalent`. The check now probes
-both operands to confirm absence, continues comparing ancestors for aliases,
-and preserves permission and unsupported-filesystem errors.
-[macOS CLI check](https://github.com/ocarizr/dark-hephy/actions/runs/51564069990/job/159366141249)
+path authorization. The first follow-up used `std::errc::operation_not_supported`
+and the same cases still failed. libc++ uses `std::errc::not_supported`
+(ENOTSUP) when `filesystem::equivalent` cannot resolve an operand. Darwin can
+distinguish ENOTSUP from EOPNOTSUPP. The corrected fallback uses the libc++
+error, probes both operands to confirm absence, and continues comparing
+ancestors for aliases.
+[macOS CLI rerun](https://github.com/ocarizr/dark-hephy/actions/runs/51568695813/job/159381727130)
 
-A local Clang probe injected the libc++ error into the production comparison.
-Five of six cases failed before the correction. All six passed afterward,
-including an alias above a missing leaf, permission errors on either operand,
-and an unsupported comparison between existing paths. On Windows, the
-analyzed v145 Release build finished with zero warnings or errors. ENG-05
-recorded 275 passes and 11 opt-in skips. The affected characterization and CLI
-modules recorded 206 passes and seven skips. The local evidence is under
-ignored `out/cpp11/pr111-path`. Native macOS verification is part of the
-hosted check.
+The local Clang probe now injects ENOTSUP and requires its value to differ
+from EOPNOTSUPP. Six of seven cases failed before the correction and all seven
+passed afterward. The cases cover missing operands, an alias above a missing
+leaf, permission errors on either operand, and unsupported comparisons.
+On Windows, the analyzed v145 Release build finished with zero warnings or
+errors. ENG-05 recorded 275 passes and 11 opt-in skips. The affected
+characterization and CLI modules recorded 206 passes and seven skips. Local
+evidence is under ignored `out/cpp11/pr111-path-enotsup`. Native macOS
+verification is part of the hosted check.
