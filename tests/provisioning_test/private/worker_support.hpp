@@ -1,5 +1,5 @@
 #pragma once
-#include <result/throwing_boundary.hpp>
+#include <test_support/result_test/assertions.hpp>
 
 #include "setup_internals.hpp"
 #include <CppUnitTest.h>
@@ -34,7 +34,7 @@ inline prep::Grants pinned_installer(const fs::path &path)
 {
     return {{sdk,
              {version, prep::UnattendedInstaller{
-                           path, dh::legacy::value_or_throw(dh::artifacts::measure(path)).sha256}}}};
+                           path, dh::testing::expect_value(dh::artifacts::measure(path)).sha256}}}};
 }
 
 template <typename T> void fails_with(prep::Failure expected, const dh::Result<T> &result)
@@ -76,7 +76,7 @@ struct Worker
 
     prep::Grants staged() const
     {
-        const auto payload = dh::legacy::value_or_throw(dh::dependency_installation(source, sdk));
+        const auto payload = dh::testing::expect_value(dh::dependency_installation(source, sdk));
         write(payload / "include" / "fixture.h", "#define FIXTURE 1\n");
         write(payload / "version.txt", "3.2\n");
         return {{sdk, {version, prep::StagedDirectory{source}}}};

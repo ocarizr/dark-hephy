@@ -23,12 +23,12 @@ engine unreal { project = "Game.uproject" }
             const auto preview = expect_value(dh::plan(file, name, adapters, dh::HostTarget::Windows));
             Assert::IsTrue(preview.environment().status == dh::EnvironmentPlanStatus::Uninspected);
             size_t started = 0;
-            Assert::ExpectException<std::invalid_argument>([&] {
-                dh::execute_plan(preview, [&](const dh::ResolvedStep &, size_t) {
-                    ++started;
-                    return 0;
-                });
-            });
+            expect_failure(dh::execute_plan(preview,
+                                            [&](const dh::ResolvedStep &, size_t) {
+                                                ++started;
+                                                return 0;
+                                            }),
+                           "The workflow environment is not ready for execution");
             Assert::AreEqual(size_t{0}, started);
         }
 
@@ -49,20 +49,21 @@ pipeline setup_studio { environment = "studio" setup }
         const auto required = dh::environment::VersionConstraint::exact(version);
         const auto inspect = [&](const dh::WorkflowEnvironment &selected) {
             Assert::IsTrue(selected.recipe == "studio");
-            return dh::EnvironmentInspection{
+            return dh::Result<std::optional<dh::EnvironmentInspection>>::success(dh::EnvironmentInspection{
                 {{{sdk, "missing"}, dh::environment::inspect(required, {missing, {}, "Missing"}), false},
                  {{tool, "installed"},
                   dh::environment::inspect(required, {present, version, "Installed"}),
                   false}},
-                {}};
+                {}});
         };
 
         size_t preparation_requests = 0;
-        const auto prepare = [&](const dh::DependencyInspection &dependency) -> dh::provisioning::Preview {
+        const auto prepare =
+            [&](const dh::DependencyInspection &dependency) -> dh::Result<dh::provisioning::Preview> {
             Assert::IsTrue(dependency.id.name == "missing");
             ++preparation_requests;
-            return dh::provisioning::Action{
-                dependency.id, version, "stage", "active", dh::provisioning::Provider::StagedDirectory, {}};
+            return dh::Result<dh::provisioning::Preview>::success(dh::provisioning::Action{
+                dependency.id, version, "stage", "active", dh::provisioning::Provider::StagedDirectory, {}});
         };
 
         const auto blocked = expect_value(dh::plan(file, "check_studio", adapters, dh::HostTarget::Windows,
@@ -115,28 +116,28 @@ pipeline qa {
                               DependencyScope::Machine});
                      }
 
-                     return evidence;
+                     return Result<std::optional<EnvironmentInspection>>::success(std::move(evidence));
                  },
              .find_machine_installation =
                  [](MachineComponent selected, const environment::VersionConstraint &) {
                      if (selected == MachineComponent::NetFxSdk)
                      {
-                         return MachineInstallAction{
+                         return Result<MachineInstallPreview>::success(MachineInstallAction{
                              "developer-pack",
                              {{managed_install_revision, MachinePlatform::Win64, selected},
                               netfx_developer_pack_version,
                               {"developer-pack.exe", {}},
                               {"/install", "/quiet", "/norestart"}},
-                             {}};
+                             {}});
                      }
 
-                     return MachineInstallAction{
-                         std::string(component_name(selected)),
-                         {{managed_install_revision, MachinePlatform::Win64, selected},
-                          {14, 51},
-                          {"pinned.exe", {}},
-                          {"/quiet"}},
-                         {}};
+                     return Result<MachineInstallPreview>::success(
+                         MachineInstallAction{std::string(component_name(selected)),
+                                              {{managed_install_revision, MachinePlatform::Win64, selected},
+                                               {14, 51},
+                                               {"pinned.exe", {}},
+                                               {"/quiet"}},
+                                              {}});
                  }}));
         Assert::IsTrue(resolved.environment().status == EnvironmentPlanStatus::Preparable);
         const auto &installs = resolved.environment().machine_installs;
@@ -146,15 +147,17 @@ pipeline qa {
         Assert::IsTrue(resolved.steps().back().publish.has_value());
         bool started = false;
         bool verified = false;
-        Assert::ExpectException<std::invalid_argument>([&] {
-            dh::execute_plan(
-                resolved,
-                [&](const ResolvedStep &, size_t) {
-                    started = true;
-                    return 0;
-                },
-                [&](const EnvironmentPlan &) { verified = true; });
-        });
+        expect_failure(dh::execute_plan(
+                           resolved,
+                           [&](const ResolvedStep &, size_t) {
+                               started = true;
+                               return 0;
+                           },
+                           [&](const EnvironmentPlan &) {
+                               verified = true;
+                               return Result<void>::success();
+                           }),
+                       "Complete managed machine setup in a separate worker invocation");
         Assert::IsFalse(started);
         Assert::IsFalse(verified);
     }
@@ -167,8 +170,10 @@ environment studio {}
 pipeline qa { environment = "studio" setup validate package }
 )"));
         const auto resolved = expect_value(dh::plan(
-            file, "qa", adapters, dh::HostTarget::Windows,
-            {.inspect = [](const dh::WorkflowEnvironment &) { return dh::EnvironmentInspection{}; }}));
+            file, "qa", adapters, dh::HostTarget::Windows, {.inspect = [](const dh::WorkflowEnvironment &) {
+                return dh::Result<std::optional<dh::EnvironmentInspection>>::success(
+                    dh::EnvironmentInspection{});
+            }}));
         bool verified = false;
         std::vector<size_t> started;
         const auto perform = [&](const dh::ResolvedStep &, size_t step) {
@@ -176,15 +181,19 @@ pipeline qa { environment = "studio" setup validate package }
             started.push_back(step);
             return 0;
         };
-        Assert::ExpectException<std::runtime_error>([&] {
-            dh::execute_plan(resolved, perform,
-                             [](const dh::EnvironmentPlan &) { throw std::runtime_error("Run cancelled"); });
-        });
+        expect_failure(dh::execute_plan(resolved, perform,
+                                        [](const dh::EnvironmentPlan &) {
+                                            return dh::Result<void>::failure(
+                                                {dh::ErrorCode::Cancelled, "Run cancelled"});
+                                        }),
+                       dh::ErrorCode::Cancelled, "Run cancelled");
         Assert::IsTrue(started.empty());
-        Assert::AreEqual(0, dh::execute_plan(resolved, perform, [&](const dh::EnvironmentPlan &environment) {
-                             Assert::IsTrue(environment.recipe == "studio");
-                             verified = true;
-                         }));
+        Assert::AreEqual(
+            0, expect_value(dh::execute_plan(resolved, perform, [&](const dh::EnvironmentPlan &environment) {
+                Assert::IsTrue(environment.recipe == "studio");
+                verified = true;
+                return dh::Result<void>::success();
+            })));
         Assert::IsTrue(started == std::vector<size_t>{2, 3});
     }
 };

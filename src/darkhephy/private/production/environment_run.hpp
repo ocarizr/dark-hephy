@@ -14,12 +14,10 @@ struct EnvironmentRunReport
     EnvironmentInspection verification;
 };
 
-Result<provisioning::Grants> read_preparation_grants(
-    const std::function<std::optional<HostProfile>()> &read_profile);
-void prepare_workflow_dependencies(std::span<const provisioning::Action>, const OperatorProfile &,
-                                   EnvironmentRunReport &);
-void write_environment_report(const std::filesystem::path &, const EnvironmentPlan &,
-                              const EnvironmentRunReport &, std::string_view failure = {});
-void activate_environment(const EnvironmentPlan &, const EnvironmentInspection &, platform::ProcessContext &,
-                          bool checkout_pending = false);
+Result<void> prepare_workflow_dependencies(std::span<const provisioning::Action>, const OperatorProfile &,
+                                           EnvironmentRunReport &);
+Result<void> write_environment_report(const std::filesystem::path &, const EnvironmentPlan &,
+                                      const EnvironmentRunReport &, std::string_view failure = {});
+Result<void> activate_environment(const EnvironmentPlan &, const EnvironmentInspection &,
+                                  platform::ProcessContext &, bool checkout_pending = false);
 } // namespace dh::production

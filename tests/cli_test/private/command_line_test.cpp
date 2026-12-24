@@ -1,6 +1,7 @@
 #include <CppUnitTest.h>
 #include <cli/command_line.hpp>
 #include <sstream>
+#include <test_support/result_test/assertions.hpp>
 
 namespace dh::cli::tests
 {
@@ -16,7 +17,7 @@ TEST_CLASS(CommandLine)
             Assert::IsTrue(request.file.is_absolute());
             Assert::IsTrue(request.file.filename() == std::filesystem::path(u8"\u8239.dh"));
             Assert::AreEqual(std::string("one=two"), request.inputs.at("profile"));
-            return application::CheckReport{};
+            return Result<application::CheckReport>::success();
         };
         std::ostringstream out;
         std::ostringstream error;
@@ -42,11 +43,12 @@ TEST_CLASS(CommandLine)
         application::Commands app;
         app.init = [](const application::InitRequest &request) {
             Assert::IsTrue(request.project == "Game.uproject");
-            return std::filesystem::path("Build.dh");
+            return Result<std::filesystem::path>::success("Build.dh");
         };
-        app.ugs_config = [](const application::UgsConfigRequest &request) -> std::optional<std::string> {
+        app.ugs_config =
+            [](const application::UgsConfigRequest &request) -> Result<std::optional<std::string>> {
             Assert::IsTrue(request.depot_project == "//Depot/Game.uproject" && request.modern);
-            return "[Archives]\r\n";
+            return Result<std::optional<std::string>>::success("[Archives]\r\n");
         };
         std::ostringstream out;
         std::ostringstream error;
@@ -86,14 +88,17 @@ TEST_CLASS(CommandLine)
     TEST_METHOD(DoctorAndPlanUseTypedApplicationErrors)
     {
         application::Commands app;
-        app.doctor = [](const application::WorkflowCommand &request) -> application::DoctorPresentation {
+        app.doctor =
+            [](const application::WorkflowCommand &request) -> Result<application::DoctorPresentation> {
             Assert::IsTrue(request.workflow.workflow.empty());
             Assert::IsTrue(request.engine == "UE");
-            throw std::runtime_error("engine unavailable");
+            return Result<application::DoctorPresentation>::failure(
+                {ErrorCode::Unavailable, "engine unavailable"});
         };
-        app.plan = [](const application::WorkflowCommand &request) -> application::WorkflowPresentation {
+        app.plan =
+            [](const application::WorkflowCommand &request) -> Result<application::WorkflowPresentation> {
             Assert::IsTrue(request.workflow.workflow == "qa" && request.detailed_environment);
-            throw std::invalid_argument("bad plan");
+            return Result<application::WorkflowPresentation>::failure({ErrorCode::InvalidInput, "bad plan"});
         };
         std::ostringstream out;
         std::ostringstream error;
@@ -108,15 +113,35 @@ TEST_CLASS(CommandLine)
         Assert::IsTrue(out.str().empty());
     }
 
+    TEST_METHOD(RunRendersMachineRecoveryEvidenceWithItsExitCode)
+    {
+        application::Commands app;
+        app.run = [](const application::RunCommand &request) {
+            dh::testing::expect_value(request.report.machine_recovery(
+                {provisioning::MachineInstallOutcome::RestartRequired, 3010, "Restart the worker"}));
+            return Result<application::Outcome>::success(application::Outcome::RestartRequired);
+        };
+        std::ostringstream out;
+        std::ostringstream error;
+        const std::string args[]{"darkhephy", "run", "qa"};
+        Assert::AreEqual(4, command_line(args, app, out, error));
+        Assert::AreEqual(
+            std::string(
+                "{\"action\":\"managed_machine_recovery\",\"scope\":\"machine\","
+                "\"outcome\":\"restart_required\",\"exit_code\":3010,\"reason\":\"Restart the worker\"}\n"),
+            out.str());
+        Assert::IsTrue(error.str().empty());
+    }
+
     TEST_METHOD(RunMapsTypedOutcome)
     {
         application::Commands app;
         app.run = [](const application::RunCommand &request) {
             Assert::IsTrue(request.setup_only);
             Assert::IsTrue(request.workflow.workflow == "qa");
-            request.report.notice(application::RunNotice::EnvironmentBlocked);
-            request.report.verify_retained_bundle(Operation::Build);
-            return application::Outcome::RestartRequired;
+            dh::testing::expect_value(request.report.notice(application::RunNotice::EnvironmentBlocked));
+            dh::testing::expect_value(request.report.verify_retained_bundle(Operation::Build));
+            return Result<application::Outcome>::success(application::Outcome::RestartRequired);
         };
         std::ostringstream out;
         std::ostringstream error;

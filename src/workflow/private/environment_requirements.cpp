@@ -294,10 +294,15 @@ Result<void> evaluate_missing(PlannedDependency &entry, EnvironmentPlan &result,
     }
     else if (entry.dependency.machine_component && options.find_machine_installation)
     {
+        auto preview = options.find_machine_installation(*entry.dependency.machine_component,
+                                                         entry.dependency.inspection.required);
+        if (auto *error = preview.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
         auto apply_preparation_2_result =
-            apply_preparation(entry, result.machine_installs,
-                              options.find_machine_installation(*entry.dependency.machine_component,
-                                                                entry.dependency.inspection.required),
+            apply_preparation(entry, result.machine_installs, std::move(*preview.value_if()),
                               "The operator grant and verified payload cover this requirement");
         if (auto *error = apply_preparation_2_result.error_if())
         {
@@ -321,8 +326,14 @@ Result<void> evaluate_missing(PlannedDependency &entry, EnvironmentPlan &result,
     }
     else if (options.find_preparation)
     {
+        auto preview = options.find_preparation(entry.dependency);
+        if (auto *error = preview.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
         auto apply_preparation_result =
-            apply_preparation(entry, result.actions, options.find_preparation(entry.dependency),
+            apply_preparation(entry, result.actions, std::move(*preview.value_if()),
                               "The operator authorized preparation of this exact dependency");
         if (auto *error = apply_preparation_result.error_if())
         {

@@ -2,8 +2,8 @@
 #include <artifacts/publication_compatibility.hpp>
 #include <environment/dependency_inspection.hpp>
 #include <fstream>
+#include <iostream>
 #include <platform_contracts/legacy/paths.hpp>
-#include <result/throwing_boundary.hpp>
 
 namespace
 {
@@ -39,6 +39,21 @@ dhp::MachineInstallResult launch_fixture(const dhp::MachineInstallAction &action
     return std::move(*result.value_if());
 }
 
+dhp::MachineInstallPolicy fixture_policy(const fs::path &payload, const std::string &digest,
+                                         const fs::path &target, const std::string &recipe,
+                                         const wchar_t *mode)
+{
+    const dhp::MachineInstallScope scope{dhp::managed_install_revision, dhp::MachinePlatform::Win64,
+                                         fixture_component};
+    return dhp::MachineInstallPolicy{{{recipe,
+                                       {scope,
+                                        fixture_version,
+                                        {payload, digest},
+                                        {"--managed-fixture", dh::path_utf8(target),
+                                         dh::path_utf8(fs::path(mode)), "spaces \"quote\" & %literal% \\"}}}},
+                                     {{recipe, scope}}};
+}
+
 int managed_worker(const fs::path &root, const fs::path &payload, const wchar_t *worker, const wchar_t *mode)
 {
     constexpr int installed = 10;
@@ -52,16 +67,14 @@ int managed_worker(const fs::path &root, const fs::path &payload, const wchar_t 
     const auto target = root / "worker dependencies";
     const auto required = env::VersionConstraint::exact(fixture_version);
     const auto recipe = dh::path_utf8(fs::path(worker));
-    const dhp::MachineInstallScope scope{dhp::managed_install_revision, dhp::MachinePlatform::Win64,
-                                         fixture_component};
-    const dhp::MachineInstallPolicy policy{
-        {{recipe,
-          {scope,
-           fixture_version,
-           {payload, dh::legacy::value_or_throw(dh::artifacts::measure(payload)).sha256},
-           {"--managed-fixture", dh::path_utf8(target), dh::path_utf8(fs::path(mode)),
-            "spaces \"quote\" & %literal% \\"}}}},
-        {{recipe, scope}}};
+    const auto measured = dh::artifacts::measure(payload);
+    if (const auto *error = measured.error_if())
+    {
+        std::cerr << error->message << '\n';
+        return failed;
+    }
+
+    const auto policy = fixture_policy(payload, measured.value_if()->sha256, target, recipe, mode);
     const auto action = std::get<dhp::MachineInstallAction>(
         dhp::preview_machine_install(fixture_component, required, policy));
     int waits = 0;
@@ -85,7 +98,7 @@ int managed_worker(const fs::path &root, const fs::path &payload, const wchar_t 
                         current.grants.clear();
                     }
 
-                    return current;
+                    return dh::Result<dhp::MachineInstallPolicy>::success(std::move(current));
                 },
                 stop);
             if (!approved)
@@ -96,8 +109,13 @@ int managed_worker(const fs::path &root, const fs::path &payload, const wchar_t 
             const auto result = dhp::detail::execute_machine_install(
                 action,
                 [&](auto) {
-                    return env::inspect(required, dh::legacy::value_or_throw(dh::observe_custom_installation(
-                                                      target, env::RequirementKind::sdk)));
+                    auto observed = dh::observe_custom_installation(target, env::RequirementKind::sdk);
+                    if (auto *error = observed.error_if())
+                    {
+                        return dh::Result<env::Inspection>::failure(std::move(*error));
+                    }
+
+                    return dh::Result<env::Inspection>::success(env::inspect(required, *observed.value_if()));
                 },
                 [&] { return launch_fixture(action, target, root / "launches", recipe, stop); }, stop);
             using enum dhp::MachineInstallOutcome;
@@ -125,7 +143,7 @@ int managed_worker(const fs::path &root, const fs::path &payload, const wchar_t 
 
         if (error->code != dh::ErrorCode::InvalidInput)
         {
-            dh::legacy::throw_result_error(*error);
+            std::cerr << error->message << '\n';
         }
     }
 
@@ -151,14 +169,25 @@ int wmain(int argc, wchar_t **argv)
     constexpr dh::environment::Version version{3, 2};
     const fs::path root(argv[2]);
     const fs::path payload(argv[3]);
+    const auto measured = dh::artifacts::measure(payload);
+    if (const auto *error = measured.error_if())
+    {
+        std::cerr << error->message << '\n';
+        return 3;
+    }
+
     const dhp::Grants grants{
-        {sdk,
-         {version, dhp::UnattendedInstaller{
-                       payload, dh::legacy::value_or_throw(dh::artifacts::measure(payload)).sha256}}}};
+        {sdk, {version, dhp::UnattendedInstaller{payload, measured.value_if()->sha256}}}};
     const auto action = dhp::preview(sdk, dh::environment::VersionConstraint::exact(version), root, grants);
     if (const auto *prepared = std::get_if<dhp::Action>(&action))
     {
-        dh::legacy::value_or_throw(dhp::prepare(*prepared, root, grants));
+        const auto result = dhp::prepare(*prepared, root, grants);
+        if (const auto *error = result.error_if())
+        {
+            std::cerr << error->message << '\n';
+            return 3;
+        }
+
         return 0;
     }
 

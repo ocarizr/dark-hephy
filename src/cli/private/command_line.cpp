@@ -1,7 +1,9 @@
 #include "render.hpp"
+#include "render_names.hpp"
 #include <algorithm>
 #include <array>
 #include <cli/command_line.hpp>
+#include <iomanip>
 #include <models/version.hpp>
 #include <ostream>
 #include <set>
@@ -207,7 +209,7 @@ void print_help(std::ostream &out)
     out << '\n';
 }
 
-std::string workflow_name(WorkflowArgument workflow, std::span<const std::string> argv, size_t &i)
+Result<std::string> workflow_name(WorkflowArgument workflow, std::span<const std::string> argv, size_t &i)
 {
     const auto argc = argv.size();
     const bool has_optional_name =
@@ -216,17 +218,29 @@ std::string workflow_name(WorkflowArgument workflow, std::span<const std::string
     {
         if (i == argc || argv[i] == json_option.spelling || std::string_view(argv[i]).empty())
         {
-            throw std::invalid_argument("Expected workflow name");
+            return Result<std::string>::failure({ErrorCode::InvalidInput, "Expected workflow name"});
         }
 
-        return argv[i++];
+        return Result<std::string>::success(argv[i++]);
     }
 
-    return {};
+    return Result<std::string>::success();
 }
 
-void read_option(Options &o, const CommandSpec &spec, std::span<const std::string> argv, size_t &i,
-                 std::set<Option> &seen)
+Result<fs::path> argument_path(std::string_view text)
+{
+    try
+    {
+        return Result<fs::path>::success(std::u8string(text.begin(), text.end()));
+    }
+    catch (const fs::filesystem_error &error)
+    {
+        return Result<fs::path>::failure({ErrorCode::IoFailure, error.what()});
+    }
+}
+
+Result<void> read_option(Options &o, const CommandSpec &spec, std::span<const std::string> argv, size_t &i,
+                         std::set<Option> &seen)
 {
     const auto argc = argv.size();
     std::string_view key = argv[i++];
@@ -236,12 +250,13 @@ void read_option(Options &o, const CommandSpec &spec, std::span<const std::strin
     if ((!flag && (i == argc || argv[i] == json_option.spelling)) ||
         (known && option->option != Option::Input && !seen.insert(option->option).second))
     {
-        throw std::invalid_argument("Missing value or repeated option: " + std::string(key));
+        return Result<void>::failure(
+            {ErrorCode::InvalidInput, "Missing value or repeated option: " + std::string(key)});
     }
 
     if (!known || !accepts(spec, option->option))
     {
-        throw std::invalid_argument("Unsupported option: " + std::string(key));
+        return Result<void>::failure({ErrorCode::InvalidInput, "Unsupported option: " + std::string(key)});
     }
 
     if (flag)
@@ -250,7 +265,7 @@ void read_option(Options &o, const CommandSpec &spec, std::span<const std::strin
     }
     else if (option->option == Option::Input)
     {
-        application::add_input(o.definition, argv[i++]);
+        return application::add_input(o.definition, argv[i++]);
     }
     else if (option->text)
     {
@@ -258,12 +273,19 @@ void read_option(Options &o, const CommandSpec &spec, std::span<const std::strin
     }
     else
     {
-        o.*(option->destination) = fs::path(std::u8string(argv[i].begin(), argv[i].end()));
-        ++i;
+        auto path = argument_path(argv[i++]);
+        if (auto *error = path.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        o.*(option->destination) = std::move(*path.value_if());
     }
+
+    return Result<void>::success();
 }
 
-Options options(std::span<const std::string> argv)
+Result<Options> options(std::span<const std::string> argv)
 {
     const auto argc = argv.size();
     const auto command = std::ranges::find(command_specs, argc > 1 ? argv[1] : "", &CommandSpec::spelling);
@@ -277,92 +299,227 @@ Options options(std::span<const std::string> argv)
     o.command = spec.command;
     if (is_standalone(o.command))
     {
-        return o;
+        return Result<Options>::success(std::move(o));
     }
 
     size_t i = 2;
-    o.name = workflow_name(spec.workflow, argv, i);
+    auto name = workflow_name(spec.workflow, argv, i);
+    if (auto *error = name.error_if())
+    {
+        return Result<Options>::failure(std::move(*error));
+    }
+
+    o.name = std::move(*name.value_if());
 
     std::set<Option> seen;
     while (i < argc)
     {
-        read_option(o, spec, argv, i, seen);
+        auto read = read_option(o, spec, argv, i, seen);
+        if (auto *error = read.error_if())
+        {
+            return Result<Options>::failure(std::move(*error));
+        }
     }
 
     if (o.command == Command::Doctor && o.name.empty() && o.json)
     {
-        throw std::invalid_argument("Expected workflow name for doctor --json");
+        return Result<Options>::failure(
+            {ErrorCode::InvalidInput, "Expected workflow name for doctor --json"});
     }
 
-    o.file = fs::absolute(o.file);
-    return o;
-}
-
-void print_check(std::ostream &out, const application::CheckReport &report)
-{
-    out << "Definition valid\n";
-    for (const auto &item : report.content_policies)
+    std::error_code status;
+    auto absolute = fs::absolute(o.file, status);
+    if (status)
     {
-        out << item.workflow << " package step " << item.step << ": ";
-        if (item.policy)
-        {
-            print_content_policy(out, *item.policy, item.has_scenes, false);
-        }
-        else
-        {
-            out << "content_policy requires a runtime input";
-        }
-
-        out << '\n';
+        return Result<Options>::failure(
+            {ErrorCode::IoFailure, fs::filesystem_error("absolute", o.file, status).what()});
     }
+
+    o.file = std::move(absolute);
+    return Result<Options>::success(std::move(o));
 }
 
-int exit_code(Outcome outcome)
+Result<int> exit_code(Outcome outcome)
 {
     switch (outcome)
     {
     case Outcome::Complete:
-        return 0;
+        return Result<int>::success(0);
     case Outcome::Blocked:
-        return 3;
+        return Result<int>::success(3);
     case Outcome::RestartRequired:
-        return 4;
+        return Result<int>::success(4);
     case Outcome::Failed:
-        return 1;
+        return Result<int>::success(1);
     }
 
-    throw std::logic_error("Unknown application outcome");
+    return Result<int>::failure({ErrorCode::InvalidState, "Unknown application outcome"});
 }
 
-int render_doctor(std::ostream &out, const DoctorPresentation &doctor, bool json)
+Result<int> render_doctor(std::ostream &out, const DoctorPresentation &doctor, bool json)
 {
     if (const auto *project = std::get_if<ProjectPresentation>(&doctor))
     {
-        out << "Project " << project->report.project << '\n';
-        print_engine_lifecycle(out, project->engine, false);
+        auto path = native_display_path(project->report.project);
+        if (auto *error = path.error_if())
+        {
+            return Result<int>::failure(std::move(*error));
+        }
+
+        out << "Project " << std::quoted(*path.value_if()) << '\n';
+        auto engine = print_engine_lifecycle(out, project->engine, false);
+        if (auto *error = engine.error_if())
+        {
+            return Result<int>::failure(std::move(*error));
+        }
+
         if (project->report.source)
         {
-            print_project_source(out, *project->report.source, false);
+            auto source = print_project_source(out, *project->report.source, false);
+            if (auto *error = source.error_if())
+            {
+                return Result<int>::failure(std::move(*error));
+            }
         }
 
         if (project->report.git_workspace)
         {
-            print_project_source(out, *project->report.git_workspace, false);
+            auto workspace = print_project_source(out, *project->report.git_workspace, false);
+            if (auto *error = workspace.error_if())
+            {
+                return Result<int>::failure(std::move(*error));
+            }
         }
 
         return exit_code(project->report.outcome);
     }
 
-    const auto &workflow = std::get<WorkflowPresentation>(doctor);
-    doctor_workflow(
+    const auto *presented = std::get_if<WorkflowPresentation>(&doctor);
+    if (!presented)
+    {
+        return Result<int>::failure({ErrorCode::InvalidState, "Missing doctor presentation"});
+    }
+
+    const auto &workflow = *presented;
+    auto rendered = doctor_workflow(
         out, workflow.report.plan, workflow.publication, json, workflow.engine ? &*workflow.engine : nullptr,
         workflow.report.source ? &*workflow.report.source : nullptr, workflow.managed_install_authority,
         workflow.report.git_workspace ? &*workflow.report.git_workspace : nullptr);
+    if (auto *error = rendered.error_if())
+    {
+        return Result<int>::failure(std::move(*error));
+    }
+
     return exit_code(workflow.report.outcome);
 }
 
-int dispatch(const Options &o, const Commands &app, std::ostream &out, std::ostream &error,
-             void (*binary_output)())
+Result<int> dispatch_init(const Options &o, const Commands &app, std::ostream &out)
+{
+    auto created = app.init({o.file, o.project});
+    if (auto *error = created.error_if())
+    {
+        return Result<int>::failure(std::move(*error));
+    }
+
+    auto path = native_display_path(*created.value_if());
+    if (auto *error = path.error_if())
+    {
+        return Result<int>::failure(std::move(*error));
+    }
+
+    out << std::quoted(*path.value_if()) << '\n';
+    return Result<int>::success(0);
+}
+
+Result<int> dispatch_check(const DefinitionRequest &definition, const Commands &app, std::ostream &out)
+{
+    auto checked = app.check(definition);
+    if (auto *error = checked.error_if())
+    {
+        return Result<int>::failure(std::move(*error));
+    }
+
+    auto rendered = print_check(out, *checked.value_if());
+    if (auto *error = rendered.error_if())
+    {
+        return Result<int>::failure(std::move(*error));
+    }
+
+    return Result<int>::success(0);
+}
+
+Result<int> dispatch_doctor(const WorkflowCommand &workflow, const Commands &app, std::ostream &out)
+{
+    auto report = app.doctor(workflow);
+    if (auto *error = report.error_if())
+    {
+        return Result<int>::failure(std::move(*error));
+    }
+
+    return render_doctor(out, *report.value_if(), workflow.detailed_environment);
+}
+
+Result<int> dispatch_plan(const WorkflowCommand &workflow, const Commands &app, std::ostream &out)
+{
+    auto planned = app.plan(workflow);
+    if (auto *error = planned.error_if())
+    {
+        return Result<int>::failure(std::move(*error));
+    }
+
+    const auto &report = *planned.value_if();
+    auto rendered =
+        print_plan(out, report.report.plan, report.publication, workflow.detailed_environment,
+                   report.engine ? &*report.engine : nullptr,
+                   report.report.source ? &*report.report.source : nullptr, report.managed_install_authority,
+                   report.report.git_workspace ? &*report.report.git_workspace : nullptr);
+    if (auto *error = rendered.error_if())
+    {
+        return Result<int>::failure(std::move(*error));
+    }
+
+    return exit_code(report.report.outcome);
+}
+
+Result<int> dispatch_run(const RunCommand &command, const Commands &app)
+{
+    auto outcome = app.run(command);
+    if (auto *error = outcome.error_if())
+    {
+        return Result<int>::failure(std::move(*error));
+    }
+
+    return exit_code(*outcome.value_if());
+}
+
+Result<int> dispatch_ugs_config(const UgsConfigRequest &request, const Commands &app, std::ostream &out,
+                                Result<void> (*binary_output)())
+{
+    auto configured = app.ugs_config(request);
+    if (auto *error = configured.error_if())
+    {
+        return Result<int>::failure(std::move(*error));
+    }
+
+    if (const auto &content = *configured.value_if())
+    {
+        if (binary_output)
+        {
+            auto binary = binary_output();
+            if (auto *error = binary.error_if())
+            {
+                return Result<int>::failure(std::move(*error));
+            }
+        }
+
+        out << *content;
+    }
+
+    return Result<int>::success(0);
+}
+
+Result<int> dispatch(const Options &o, const Commands &app, std::ostream &out, std::ostream &diagnostics,
+                     Result<void> (*binary_output)())
 {
     const DefinitionRequest definition{o.file, o.definition.inputs};
     const WorkflowCommand workflow{{definition, o.name}, o.engine, o.json};
@@ -370,80 +527,58 @@ int dispatch(const Options &o, const Commands &app, std::ostream &out, std::ostr
     {
     case Command::Version:
         out << executable_name << ' ' << DARKHEPHY_VERSION << '\n';
-        return 0;
+        return Result<int>::success(0);
     case Command::Help:
         print_help(out);
-        return 0;
+        return Result<int>::success(0);
     case Command::Init:
-        out << app.init({o.file, o.project}) << '\n';
-        return 0;
+        return dispatch_init(o, app, out);
     case Command::Check:
-        print_check(out, app.check(definition));
-        return 0;
+        return dispatch_check(definition, app, out);
     case Command::Doctor:
-        return render_doctor(out, app.doctor(workflow), o.json);
-    case Command::Plan: {
-        const auto report = app.plan(workflow);
-        print_plan(out, report.report.plan, report.publication, o.json,
-                   report.engine ? &*report.engine : nullptr,
-                   report.report.source ? &*report.report.source : nullptr, report.managed_install_authority,
-                   report.report.git_workspace ? &*report.report.git_workspace : nullptr);
-        return exit_code(report.report.outcome);
-    }
+        return dispatch_doctor(workflow, app, out);
+    case Command::Plan:
+        return dispatch_plan(workflow, app, out);
     case Command::Run:
-        return exit_code(
-            app.run({workflow.workflow, o.engine, o.out, o.managed_setup_only, run_reports(out, error)}));
+        return dispatch_run(
+            {workflow.workflow, o.engine, o.out, o.managed_setup_only, run_reports(out, diagnostics)}, app);
     case Command::UgsConfig:
-        if (const auto result =
-                app.ugs_config({o.config, o.out, o.depot_project, o.editor_archive, o.modern}))
-        {
-            if (binary_output)
-            {
-                binary_output();
-            }
-
-            out << *result;
-        }
-
-        return 0;
+        return dispatch_ugs_config({o.config, o.out, o.depot_project, o.editor_archive, o.modern}, app, out,
+                                   binary_output);
     default:
-        throw std::invalid_argument("Unknown command. Run " + std::string(executable_name) + " " +
-                                    std::string(help_command.spelling));
+        return Result<int>::failure({ErrorCode::InvalidInput, "Unknown command. Run " +
+                                                                  std::string(executable_name) + " " +
+                                                                  std::string(help_command.spelling)});
     }
+}
+
+int diagnostic(std::ostream &out, const Error &error)
+{
+    out << error.message << '\n';
+    return error.code == ErrorCode::InvalidInput ? 2 : 3;
 }
 } // namespace
 
 int command_line(std::span<const std::string> args, const application::Commands &app, std::ostream &out,
-                 std::ostream &error, void (*binary_output)())
+                 std::ostream &diagnostics, Result<void> (*binary_output)())
 {
-    try
+    const auto selected = options(args);
+    if (const auto *failure = selected.error_if())
     {
-        return dispatch(options(args), app, out, error, binary_output);
+        return diagnostic(diagnostics, *failure);
     }
-    catch (const application::MachineRecoveryBlocked &blocked)
+
+    const auto result = dispatch(*selected.value_if(), app, out, diagnostics, binary_output);
+    if (const auto *failure = result.error_if())
     {
-        out << "{\"action\":\"managed_machine_recovery\",\"scope\":\"machine\"";
-        print_machine_result(out, blocked.result);
-        switch (blocked.result.outcome)
-        {
-        case provisioning::MachineInstallOutcome::Installed:
-        case provisioning::MachineInstallOutcome::Reused:
-            return exit_code(Outcome::Complete);
-        case provisioning::MachineInstallOutcome::RestartRequired:
-            return exit_code(Outcome::RestartRequired);
-        default:
-            return exit_code(Outcome::Blocked);
-        }
+        return diagnostic(diagnostics, *failure);
     }
-    catch (const std::invalid_argument &invalid)
+
+    if (!out || !diagnostics)
     {
-        error << invalid.what() << '\n';
-        return 2;
+        return diagnostic(diagnostics, {ErrorCode::IoFailure, "Cannot write command output"});
     }
-    catch (const std::exception &failure)
-    {
-        error << failure.what() << '\n';
-        return 3;
-    }
+
+    return *result.value_if();
 }
 } // namespace dh::cli

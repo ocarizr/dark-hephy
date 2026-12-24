@@ -119,6 +119,8 @@ and a test of the external failure and resulting diagnostic.
 
 ## CPP-13 checks and migration evidence
 
+[CPP-12 reconciles the final Phase F.3 call paths and dependency boundaries](cpp-12-command-execution-results.md).
+
 - Check explicit internal `throw`, wrappers that rethrow or store exception pointers, and broad,
   empty or suppressing catches in production. Exercise negatives for a repository-owned throw
   inside an allowlisted boundary, an unjustified catch-all, a rethrow and hidden propagation in

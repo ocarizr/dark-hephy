@@ -1,12 +1,12 @@
 #pragma once
 
+#include <CppUnitTest.h>
 #include <artifacts/publication_compatibility.hpp>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <platform_contracts/legacy/paths.hpp>
-#include <result/throwing_boundary.hpp>
 #include <stdexcept>
 
 namespace fs = std::filesystem;
@@ -76,9 +76,14 @@ struct Fixture
         fs::create_directories(stage / "game");
         const auto file = stage / "game/artifact.pak";
         write(file, "abc");
-        product = {
-            test_manifest({{"game/artifact.pak", dh::legacy::value_or_throw(artifact::measure(file))}}),
-            stage};
+        auto measured = artifact::measure(file);
+        if (const auto *error = measured.error_if())
+        {
+            const std::wstring message(error->message.begin(), error->message.end());
+            Microsoft::VisualStudio::CppUnitTestFramework::Assert::Fail(message.c_str());
+        }
+
+        product = {test_manifest({{"game/artifact.pak", std::move(*measured.value_if())}}), stage};
     }
 
     ~Fixture()

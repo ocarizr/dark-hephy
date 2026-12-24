@@ -1,6 +1,5 @@
 #include "production/workflow_observations.hpp"
 #include <algorithm>
-#include <result/throwing_boundary.hpp>
 #include <unreal/environment.hpp>
 
 namespace dh::production
@@ -9,6 +8,16 @@ using application::WorkflowUse;
 
 namespace
 {
+Result<std::optional<EnvironmentInspection>> environment_observation(Result<EnvironmentInspection> inspected)
+{
+    if (auto *error = inspected.error_if())
+    {
+        return Result<std::optional<EnvironmentInspection>>::failure(std::move(*error));
+    }
+
+    return Result<std::optional<EnvironmentInspection>>::success(std::move(*inspected.value_if()));
+}
+
 struct UnrealWorkflowObservations
 {
     const WorkflowOptions &o;
@@ -16,6 +25,7 @@ struct UnrealWorkflowObservations
     WorkflowUse use;
     HostTarget host;
     ObservedEngine &observed_engine;
+    fs::path project;
     UnrealProjectSource project_source;
 
     decltype(file.pipelines)::const_iterator pipeline = file.pipelines.find(o.name);
@@ -28,179 +38,363 @@ struct UnrealWorkflowObservations
                                   pipeline->second.steps.front().operation == Operation::Setup;
     std::string_view recipe = pipeline == file.pipelines.end() ? environment::engine_default_recipe
                                                                : pipeline->second.selected_environment();
-    bool inspect_source_recipe = supports_unreal_source_setup(host) && !engine_root(o).empty();
     std::optional<source_control::EditorSource> editor_source{};
     QualifyBuildTarget discovery{};
 
-    const UnrealEngineLifecycle *source_recipe_engine()
+    Result<void> ensure_lifecycle()
     {
-        if (!inspect_source_recipe ||
-            !environment::uses_engine_environment(application::workflow_environment_recipes(file), recipe))
-        {
-            return nullptr;
-        }
-
         if (!observed_engine.lifecycle)
         {
+            auto root = require_engine_root(o);
+            if (auto *error = root.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+
             observed_engine.lifecycle =
-                inspect_unreal_engine(require_engine_root(o), host, o.providers.engine_source);
+                inspect_unreal_engine(*root.value_if(), host, o.providers.engine_source);
         }
 
-        return observed_engine.lifecycle->distribution == UnrealBuildDistribution::SourceBuilt
-                   ? &*observed_engine.lifecycle
-                   : nullptr;
+        return Result<void>::success();
     }
 
-    const source_control::EditorSource &verified_editor_source()
+    Result<const UnrealEngineLifecycle *> source_recipe_engine()
+    {
+        if (!supports_unreal_source_setup(host))
+        {
+            return Result<const UnrealEngineLifecycle *>::success(nullptr);
+        }
+
+        auto root = engine_root(o);
+        if (auto *error = root.error_if())
+        {
+            return Result<const UnrealEngineLifecycle *>::failure(std::move(*error));
+        }
+
+        if (root.value_if()->empty() ||
+            !environment::uses_engine_environment(application::workflow_environment_recipes(file), recipe))
+        {
+            return Result<const UnrealEngineLifecycle *>::success(nullptr);
+        }
+
+        auto observed = ensure_lifecycle();
+        if (auto *error = observed.error_if())
+        {
+            return Result<const UnrealEngineLifecycle *>::failure(std::move(*error));
+        }
+
+        return Result<const UnrealEngineLifecycle *>::success(observed_engine.lifecycle->distribution ==
+                                                                      UnrealBuildDistribution::SourceBuilt
+                                                                  ? &*observed_engine.lifecycle
+                                                                  : nullptr);
+    }
+
+    Result<const source_control::EditorSource *> verified_editor_source()
     {
         if (!editor_source)
         {
-            editor_source = dh::legacy::value_or_throw(o.providers.editor_distribution.inspect(
-                unreal_project(o, file.engine), require_engine_root(o)));
+            auto root = require_engine_root(o);
+            if (auto *error = root.error_if())
+            {
+                return Result<const source_control::EditorSource *>::failure(std::move(*error));
+            }
+
+            auto inspected = o.providers.editor_distribution.inspect(project, *root.value_if());
+            if (auto *error = inspected.error_if())
+            {
+                return Result<const source_control::EditorSource *>::failure(std::move(*error));
+            }
+
+            editor_source = std::move(*inspected.value_if());
         }
 
-        return *editor_source;
+        return Result<const source_control::EditorSource *>::success(&*editor_source);
+    }
+
+    Result<bool> permits_unbuilt_source()
+    {
+        if (source_setup_requested || ugs_requested)
+        {
+            return Result<bool>::success(true);
+        }
+
+        if (use == WorkflowUse::Run)
+        {
+            return Result<bool>::success(false);
+        }
+
+        auto source = source_recipe_engine();
+        if (auto *error = source.error_if())
+        {
+            return Result<bool>::failure(std::move(*error));
+        }
+
+        return Result<bool>::success(*source.value_if() != nullptr);
+    }
+
+    Result<UnrealTargetDiscovery> targets(HostTarget target)
+    {
+        auto root = require_engine_root(o);
+        if (auto *error = root.error_if())
+        {
+            return Result<UnrealTargetDiscovery>::failure(std::move(*error));
+        }
+
+        auto unbuilt = permits_unbuilt_source();
+        if (auto *error = unbuilt.error_if())
+        {
+            return Result<UnrealTargetDiscovery>::failure(std::move(*error));
+        }
+
+        return Result<UnrealTargetDiscovery>::success(discover_unreal_targets(
+            *root.value_if(), project, target, *unbuilt.value_if(), nullptr, o.providers.engine_source));
     }
 
     Result<std::string> qualify(const build::BuildSpecification &spec, const ResolvedPackageOptions &package)
     {
         if (!discovery)
         {
-            discovery = unreal_build_target_resolver(
-                require_engine_root(o), unreal_project(o, file.engine), host,
-                source_setup_requested || ugs_requested ||
-                    (use != WorkflowUse::Run && source_recipe_engine() != nullptr),
-                ugs_requested ? &observed_engine.lifecycle : nullptr,
-                ugs_requested ? std::optional{verified_editor_source().engine} : std::nullopt,
-                o.providers.engine_source);
+            auto root = require_engine_root(o);
+            if (auto *error = root.error_if())
+            {
+                return Result<std::string>::failure(std::move(*error));
+            }
+
+            auto unbuilt = permits_unbuilt_source();
+            if (auto *error = unbuilt.error_if())
+            {
+                return Result<std::string>::failure(std::move(*error));
+            }
+
+            std::optional<source_control::EngineImport> source;
+            if (ugs_requested)
+            {
+                auto verified = verified_editor_source();
+                if (auto *error = verified.error_if())
+                {
+                    return Result<std::string>::failure(std::move(*error));
+                }
+
+                source = (*verified.value_if())->engine;
+            }
+
+            discovery = unreal_build_target_resolver(*root.value_if(), project, host, *unbuilt.value_if(),
+                                                     ugs_requested ? &observed_engine.lifecycle : nullptr,
+                                                     source, o.providers.engine_source);
         }
 
         return discovery(spec, package);
     }
 
-    void require_unambiguous_legacy_target(const WorkflowEnvironment &selected)
+    Result<void> require_unambiguous_legacy_target(const WorkflowEnvironment &selected)
     {
         const auto legacy_package = std::ranges::find_if(selected.steps, [](const auto &step) {
             return step.operation == Operation::Package && step.build && !step.build->target;
         });
-        if (legacy_package != selected.steps.end() && !engine_root(o).empty())
+        if (legacy_package == selected.steps.end())
         {
-            const auto metadata =
-                discover_unreal_targets(require_engine_root(o), unreal_project(o, file.engine), selected.host,
-                                        source_setup_requested || ugs_requested ||
-                                            (use != WorkflowUse::Run && source_recipe_engine() != nullptr),
-                                        nullptr, o.providers.engine_source);
-            const auto decision = metadata.qualify(legacy_package->build->specification);
+            return Result<void>::success();
+        }
+
+        auto root = engine_root(o);
+        if (auto *error = root.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        if (!root.value_if()->empty())
+        {
+            auto metadata = targets(selected.host);
+            if (auto *error = metadata.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+
+            const auto decision = metadata.value_if()->qualify(legacy_package->build->specification);
             if (decision.eligibility == UnrealTargetEligibility::Ambiguous)
             {
-                throw std::invalid_argument("Unreal target ambiguous: " + decision.diagnostic);
+                return Result<void>::failure(
+                    {ErrorCode::InvalidInput, "Unreal target ambiguous: " + decision.diagnostic});
             }
         }
+
+        return Result<void>::success();
     }
 
-    std::optional<EnvironmentInspection> inspect_engine_environment(const WorkflowEnvironment &selected,
-                                                                    bool legacy)
+    Result<EnvironmentInspection> inspect_source_setup(const WorkflowEnvironment &selected,
+                                                       const UnrealEngineLifecycle *source)
     {
-        const auto *source = source_recipe_engine();
+        auto preparation = inspect_unreal_source_setup(*observed_engine.lifecycle, host,
+                                                       unreal_step_operations(selected.steps));
+        auto inspected =
+            inspect_workflow_environment(o, file, selected, true, !source, source, preparation.actions);
+        if (auto *error = inspected.error_if())
+        {
+            return Result<EnvironmentInspection>::failure(std::move(*error));
+        }
+
+        auto &evidence = *inspected.value_if();
+        if (source)
+        {
+            evidence.checkout_blocker = std::move(preparation.blocker);
+        }
+        else
+        {
+            evidence.unresolved_recipe = std::move(preparation.blocker);
+        }
+
+        evidence.engine_setup = std::move(preparation.actions);
+        return inspected;
+    }
+
+    Result<std::optional<EnvironmentInspection>> inspect_engine_environment(
+        const WorkflowEnvironment &selected, bool legacy)
+    {
+        auto recipe_engine = source_recipe_engine();
+        if (auto *error = recipe_engine.error_if())
+        {
+            return Result<std::optional<EnvironmentInspection>>::failure(std::move(*error));
+        }
+
+        const auto *source = *recipe_engine.value_if();
         const bool legacy_source_run =
             use == WorkflowUse::Run && legacy && source && !matches_unreal_source_recipe(*source);
         if (source && !source_setup_requested && !legacy_source_run)
         {
-            return inspect_workflow_environment(o, file, selected, true, false, source);
+            return environment_observation(
+                inspect_workflow_environment(o, file, selected, true, false, source));
         }
 
-        if (!observed_engine.lifecycle)
+        auto inspected = ensure_lifecycle();
+        if (auto *error = inspected.error_if())
         {
-            observed_engine.lifecycle =
-                inspect_unreal_engine(require_engine_root(o), host, o.providers.engine_source);
+            return Result<std::optional<EnvironmentInspection>>::failure(std::move(*error));
         }
 
+        return inspect_checkout_environment(selected, source);
+    }
+
+    Result<std::optional<EnvironmentInspection>> inspect_checkout_environment(
+        const WorkflowEnvironment &selected, const UnrealEngineLifecycle *source)
+    {
         if (use != WorkflowUse::Run && !o.engine.empty() &&
             !observed_engine.lifecycle->metadata_blocker.empty())
         {
-            return EnvironmentInspection{.requirements = {},
-                                         .unresolved_recipe = observed_engine.lifecycle->metadata_blocker};
+            return Result<std::optional<EnvironmentInspection>>::success(EnvironmentInspection{
+                .requirements = {}, .unresolved_recipe = observed_engine.lifecycle->metadata_blocker});
         }
 
         if (source_setup_requested &&
             observed_engine.lifecycle->distribution == UnrealBuildDistribution::SourceBuilt)
         {
-            auto preparation = inspect_unreal_source_setup(*observed_engine.lifecycle, host,
-                                                           unreal_step_operations(selected.steps));
-            auto evidence =
-                inspect_workflow_environment(o, file, selected, true, !source, source, preparation.actions);
-            if (source)
-            {
-                evidence.checkout_blocker = std::move(preparation.blocker);
-            }
-            else
-            {
-                evidence.unresolved_recipe = std::move(preparation.blocker);
-            }
-
-            evidence.engine_setup = std::move(preparation.actions);
-            return evidence;
+            return environment_observation(inspect_source_setup(selected, source));
         }
 
-        const auto blocker = source_operation_blocker(*observed_engine.lifecycle, selected.steps);
-        if (!blocker.empty())
+        auto blocker = source_operation_blocker(*observed_engine.lifecycle, selected.steps);
+        if (auto *error = blocker.error_if())
         {
-            return EnvironmentInspection{.requirements = {}, .unresolved_recipe = blocker};
+            return Result<std::optional<EnvironmentInspection>>::failure(std::move(*error));
         }
 
-        return std::nullopt;
+        if (!blocker.value_if()->empty())
+        {
+            return Result<std::optional<EnvironmentInspection>>::success(EnvironmentInspection{
+                .requirements = {}, .unresolved_recipe = std::move(*blocker.value_if())});
+        }
+
+        return Result<std::optional<EnvironmentInspection>>::success();
     }
 
-    std::optional<EnvironmentInspection> inspect(const WorkflowEnvironment &selected)
+    Result<std::optional<EnvironmentInspection>> inspect(const WorkflowEnvironment &selected)
     {
-        require_unambiguous_legacy_target(selected);
+        auto unambiguous = require_unambiguous_legacy_target(selected);
+        if (auto *error = unambiguous.error_if())
+        {
+            return Result<std::optional<EnvironmentInspection>>::failure(std::move(*error));
+        }
+
         const bool qualified_build = application::has_qualified_build(selected.steps);
         const bool legacy =
             !qualified_build && !selected.setup && selected.recipe == environment::engine_default_recipe;
-        if (!engine_root(o).empty() && !selected.capabilities.empty())
+        auto root = engine_root(o);
+        if (auto *error = root.error_if())
         {
-            if (auto evidence = inspect_engine_environment(selected, legacy))
+            return Result<std::optional<EnvironmentInspection>>::failure(std::move(*error));
+        }
+
+        if (!root.value_if()->empty() && !selected.capabilities.empty())
+        {
+            auto evidence = inspect_engine_environment(selected, legacy);
+            if (!evidence || *evidence.value_if())
             {
                 return evidence;
             }
         }
 
+        return inspect_worker_environment(selected, qualified_build, legacy, root.value_if()->empty());
+    }
+
+    Result<std::optional<EnvironmentInspection>> inspect_worker_environment(
+        const WorkflowEnvironment &selected, bool qualified_build, bool legacy, bool engine_unspecified)
+    {
         if (use == WorkflowUse::Doctor)
         {
-            return inspect_workflow_environment(
-                o, file, selected,
-                o.detailed_environment || qualified_build ||
-                    (observed_engine.lifecycle &&
-                     observed_engine.lifecycle->distribution == UnrealBuildDistribution::SourceBuilt));
+            const bool detailed = o.detailed_environment || qualified_build ||
+                                  (observed_engine.lifecycle && observed_engine.lifecycle->distribution ==
+                                                                    UnrealBuildDistribution::SourceBuilt);
+            return environment_observation(inspect_workflow_environment(o, file, selected, detailed));
         }
 
-        if (legacy && (use == WorkflowUse::Run || engine_root(o).empty()))
+        if (legacy && (use == WorkflowUse::Run || engine_unspecified))
         {
-            return std::nullopt;
+            return Result<std::optional<EnvironmentInspection>>::success();
         }
 
         auto evidence = inspect_workflow_environment(o, file, selected, true);
-        if (legacy && !evidence.unresolved_recipe.empty())
+        if (auto *error = evidence.error_if())
         {
-            return std::nullopt;
+            return Result<std::optional<EnvironmentInspection>>::failure(std::move(*error));
         }
 
-        return evidence;
+        if (legacy && !evidence.value_if()->unresolved_recipe.empty())
+        {
+            return Result<std::optional<EnvironmentInspection>>::success();
+        }
+
+        return Result<std::optional<EnvironmentInspection>>::success(std::move(*evidence.value_if()));
     }
 
-    PackageNamingEvidence package_naming(const ResolvedBuild &build,
-                                         std::span<const ContextInterpolation> parts)
+    Result<PackageNamingEvidence> package_naming(const ResolvedBuild &build,
+                                                 std::span<const ContextInterpolation> parts)
     {
         const auto needs = [&](BuildContextVariable key) {
             return std::ranges::find(parts, key, &ContextInterpolation::key) != parts.end();
         };
         auto evidence = package_source_naming(project_source, needs(BuildContextVariable::Revision));
-        if (needs(BuildContextVariable::EngineVersion) && !engine_root(o).empty())
+        const bool needs_engine = needs(BuildContextVariable::EngineVersion);
+        const bool needs_target = needs(BuildContextVariable::Target) && !build.target;
+        if (!needs_engine && !needs_target)
         {
-            if (!observed_engine.lifecycle)
+            return Result<PackageNamingEvidence>::success(std::move(evidence));
+        }
+
+        auto root = engine_root(o);
+        if (auto *error = root.error_if())
+        {
+            return Result<PackageNamingEvidence>::failure(std::move(*error));
+        }
+
+        if (root.value_if()->empty())
+        {
+            return Result<PackageNamingEvidence>::success(std::move(evidence));
+        }
+
+        if (needs_engine)
+        {
+            auto observed = ensure_lifecycle();
+            if (auto *error = observed.error_if())
             {
-                observed_engine.lifecycle =
-                    inspect_unreal_engine(require_engine_root(o), host, o.providers.engine_source);
+                return Result<PackageNamingEvidence>::failure(std::move(*error));
             }
 
             if (observed_engine.lifecycle->version)
@@ -209,62 +403,102 @@ struct UnrealWorkflowObservations
             }
         }
 
-        if (needs(BuildContextVariable::Target) && !build.target && !engine_root(o).empty())
+        if (needs_target)
         {
-            const auto targets =
-                discover_unreal_targets(require_engine_root(o), unreal_project(o, file.engine), host,
-                                        source_setup_requested || ugs_requested ||
-                                            (use != WorkflowUse::Run && source_recipe_engine() != nullptr),
-                                        nullptr, o.providers.engine_source);
-            const auto selected = targets.qualify(build.specification);
+            auto metadata = targets(host);
+            if (auto *error = metadata.error_if())
+            {
+                return Result<PackageNamingEvidence>::failure(std::move(*error));
+            }
+
+            const auto selected = metadata.value_if()->qualify(build.specification);
             if (selected.target)
             {
                 evidence.target = selected.target->name;
             }
         }
 
-        return evidence;
+        return Result<PackageNamingEvidence>::success(std::move(evidence));
     }
 };
-} // namespace
 
-application::WorkflowPlanning observe_unreal_workflow(const WorkflowOptions &o, const Definition &file,
-                                                      WorkflowUse use, ObservedEngine &engine,
-                                                      OperatorProfile &operator_profile)
+Result<provisioning::MachineInstallPreview> preview_machine(OperatorProfile &profile,
+                                                            provisioning::MachineComponent component,
+                                                            const environment::VersionConstraint &required)
 {
-    const auto host = current_host_target();
-    auto adapter = workflow_adapter(o, file, host);
-    auto observed = std::make_shared<UnrealWorkflowObservations>(UnrealWorkflowObservations{
-        o,
-        file,
-        use,
-        host,
-        engine,
-        dh::legacy::value_or_throw(o.providers.project_source(
-            {unreal_project(o, file.engine), source_control::ProjectInspection::Workspace})),
-    });
-    const auto source = observed->project_source.perforce;
+    auto loaded = profile.get();
+    if (auto *error = loaded.error_if())
+    {
+        return Result<provisioning::MachineInstallPreview>::failure(std::move(*error));
+    }
 
+    const auto *settings = *loaded.value_if();
+    const provisioning::MachineInstallPolicy no_policy;
+    return Result<provisioning::MachineInstallPreview>::success(provisioning::preview_machine_install(
+        component, required, settings ? settings->machine_install : no_policy));
+}
+
+PlanningOptions workflow_options(const std::shared_ptr<UnrealWorkflowObservations> &observed,
+                                 OperatorProfile &profile)
+{
     PlanningOptions options{
         .inspect = [observed](const auto &selected) { return observed->inspect(selected); },
         .qualify_build = [observed](const auto &spec,
                                     const auto &package) { return observed->qualify(spec, package); },
         .find_machine_installation =
-            [&operator_profile](auto component, const auto &required) {
-                const provisioning::MachineInstallPolicy no_policy;
-                const auto *profile = operator_profile.get();
-                return provisioning::preview_machine_install(component, required,
-                                                             profile ? profile->machine_install : no_policy);
+            [&profile](auto component, const auto &required) {
+                return preview_machine(profile, component, required);
             },
         .inspect_package_naming = [observed](const auto &build,
                                              auto parts) { return observed->package_naming(build, parts); },
         .inspect_editor_source =
-            [observed] { return editor_source_stamp(observed->verified_editor_source()); }};
-    if (use != WorkflowUse::Doctor)
+            [observed] {
+                auto source = observed->verified_editor_source();
+                if (auto *error = source.error_if())
+                {
+                    return Result<EditorSourceStamp>::failure(std::move(*error));
+                }
+
+                return Result<EditorSourceStamp>::success(editor_source_stamp(**source.value_if()));
+            }};
+    if (observed->use != WorkflowUse::Doctor)
     {
-        options.find_preparation = preparation_preview(operator_profile);
+        options.find_preparation = preparation_preview(profile);
     }
 
-    return {std::move(adapter), std::move(options), source, observed->project_source.workspace};
+    return options;
+}
+} // namespace
+
+Result<application::WorkflowPlanning> observe_unreal_workflow(const WorkflowOptions &o,
+                                                              const Definition &file, WorkflowUse use,
+                                                              ObservedEngine &engine,
+                                                              OperatorProfile &operator_profile)
+{
+    const auto host = current_host_target();
+    auto adapter = workflow_adapter(o, file, host);
+    if (auto *error = adapter.error_if())
+    {
+        return Result<application::WorkflowPlanning>::failure(std::move(*error));
+    }
+
+    auto project = unreal_project(o, file.engine);
+    if (auto *error = project.error_if())
+    {
+        return Result<application::WorkflowPlanning>::failure(std::move(*error));
+    }
+
+    auto source =
+        o.providers.project_source({*project.value_if(), source_control::ProjectInspection::Workspace});
+    if (auto *error = source.error_if())
+    {
+        return Result<application::WorkflowPlanning>::failure(std::move(*error));
+    }
+
+    auto observed = std::make_shared<UnrealWorkflowObservations>(UnrealWorkflowObservations{
+        o, file, use, host, engine, std::move(*project.value_if()), std::move(*source.value_if())});
+    return Result<application::WorkflowPlanning>::success(application::WorkflowPlanning{
+        std::move(*adapter.value_if()), workflow_options(observed, operator_profile),
+        observed->project_source.perforce, observed->project_source.workspace});
 }
 } // namespace dh::production

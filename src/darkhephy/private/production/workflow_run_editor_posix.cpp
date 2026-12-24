@@ -6,27 +6,29 @@ void wire_ugs_engine(ugs::EditorPorts &, ugs::ApplicationPorts &)
 {
 }
 
-int WorkflowRun::publish_editor_archive(const ArchiveBinding &, size_t)
+Result<int> WorkflowRun::publish_editor_archive(const ArchiveBinding &, size_t)
 {
-    throw std::logic_error("Perforce archive publication requires Windows");
+    return Result<int>::failure({ErrorCode::InvalidState, "Perforce archive publication requires Windows"});
 }
 
-int WorkflowRun::perform_editor(execution::Step &)
+Result<int> WorkflowRun::perform_editor(execution::Step &)
 {
-    throw std::logic_error("UGS Editor bundles require Windows x64");
+    return Result<int>::failure({ErrorCode::InvalidState, "UGS Editor bundles require Windows x64"});
 }
 
-std::optional<int> WorkflowRun::perform_editor_build(execution::Step &)
+Result<std::optional<int>> WorkflowRun::perform_editor_build(execution::Step &)
 {
-    return std::nullopt;
+    return Result<std::optional<int>>::success();
 }
 
-void WorkflowRun::prepare_editor_resume()
+Result<void> WorkflowRun::prepare_editor_resume()
 {
+    return Result<void>::success();
 }
 
-application::Outcome run_ugs_application(const WorkflowOptions &, const ResolvedPlan &)
+Result<application::Outcome> run_ugs_application(const WorkflowOptions &, const ResolvedPlan &)
 {
-    throw std::runtime_error("UGS application updates require Windows x64");
+    return Result<application::Outcome>::failure(
+        {ErrorCode::Unavailable, "UGS application updates require Windows x64"});
 }
 } // namespace dh::production

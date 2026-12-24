@@ -1,5 +1,5 @@
 #include <CppUnitTest.h>
-#include <result/throwing_boundary.hpp>
+#include <test_support/result_test/assertions.hpp>
 #include <ugs/config.hpp>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -15,13 +15,13 @@ TEST_CLASS(UgsConfig)
         constexpr auto project = "//Depot/Main/Game/Game.uproject";
         constexpr auto archive = "//Depot/Binaries/Editor.zip";
         constexpr auto before = "\xef\xbb\xbf[Options]\r\nVersionToLastCodeChange=true\r\n";
-        const auto proposed = dh::legacy::value_or_throw(
+        const auto proposed = dh::testing::expect_value(
             configure_ugs_archive(before, project, archive, UgsArchiveSyntax::Modern));
         Assert::IsTrue(proposed.starts_with(before));
         Assert::IsTrue(proposed.find("+Archives=(Name=\"Editor\", Type=\"Editor\", "
                                      "DepotPath=\"//Depot/Binaries/Editor.zip\")") != std::string::npos);
         Assert::AreEqual(proposed,
-                         dh::legacy::value_or_throw(configure_ugs_archive(proposed, project, archive)));
+                         dh::testing::expect_value(configure_ugs_archive(proposed, project, archive)));
         const auto conflict = configure_ugs_archive(proposed, project, "//Depot/Binaries/Other.zip");
         Assert::IsTrue(conflict.error_if() != nullptr);
         Assert::IsTrue(conflict.error_if()->code == dh::ErrorCode::InvalidInput);
@@ -35,7 +35,7 @@ TEST_CLASS(UgsConfig)
         constexpr auto legacy = "[//Depot/Main/Game/Game.uproject]\n"
                                 "ZippedBinariesPath=//Depot/Binaries/Editor.zip\n";
         Assert::AreEqual(std::string(legacy),
-                         dh::legacy::value_or_throw(configure_ugs_archive(legacy, project, archive)));
+                         dh::testing::expect_value(configure_ugs_archive(legacy, project, archive)));
         const auto duplicate = configure_ugs_archive(
             std::string(legacy) + "+Archives=(Name=Editor, DepotPath=//Depot/Binaries/Editor.zip)\n", project,
             archive);

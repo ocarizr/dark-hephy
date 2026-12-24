@@ -49,26 +49,33 @@ Result<std::optional<VariableValue>> external_input(const Definition &file, Valu
 
 using EnvironmentValues = std::map<std::string, std::optional<std::string>, std::less<>>;
 
-const std::string *environment_value(const Inputs &inputs, EnvironmentValues &environment_values,
-                                     const std::string &source)
+Result<const std::string *> environment_value(const Inputs &inputs, EnvironmentValues &environment_values,
+                                              const std::string &source)
 {
     auto [cached, inserted] = environment_values.try_emplace(source);
     if (inserted)
     {
-        cached->second = inputs.environment(source);
+        auto observed = inputs.environment(source);
+        if (auto *error = observed.error_if())
+        {
+            return Result<const std::string *>::failure(std::move(*error));
+        }
+
+        cached->second = std::move(*observed.value_if());
     }
 
-    return cached->second ? &*cached->second : nullptr;
+    return Result<const std::string *>::success(cached->second ? &*cached->second : nullptr);
 }
 
-const std::string *implicit_input(const Inputs &inputs, const Variable &variable, EnvironmentValues &cache)
+Result<const std::string *> implicit_input(const Inputs &inputs, const Variable &variable,
+                                           EnvironmentValues &cache)
 {
     if (variable.environment_source && inputs.environment && !inputs.structural)
     {
         return environment_value(inputs, cache, variable.environment_source->value);
     }
 
-    return nullptr;
+    return Result<const std::string *>::success(nullptr);
 }
 
 Result<void> apply_input(Definition &file, const Inputs &inputs, const std::string &name, Variable &variable,
@@ -80,7 +87,13 @@ Result<void> apply_input(Definition &file, const Inputs &inputs, const std::stri
     const std::string *value = supplied ? &explicit_value->second : nullptr;
     if (!supplied)
     {
-        value = implicit_input(inputs, variable, environment_values);
+        auto observed = implicit_input(inputs, variable, environment_values);
+        if (auto *error = observed.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        value = *observed.value_if();
     }
 
     if (value)

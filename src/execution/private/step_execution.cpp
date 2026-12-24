@@ -1,21 +1,23 @@
 #include <execution/step_execution.hpp>
-#include <result/throwing_boundary.hpp>
-#include <stdexcept>
 #include <workflow/planning.hpp>
 
 namespace dh::execution
 {
 namespace
 {
-bool requires_verification(const ResolvedPlan &plan,
-                           const std::function<void(const EnvironmentPlan &)> &verify)
+dh::Result<bool> requires_verification(const ResolvedPlan &plan,
+                                       const std::function<dh::Result<void>(const EnvironmentPlan &)> &verify)
 {
     for (const auto &step : plan.steps())
     {
         if (step.package.content_policy)
         {
-            dh::legacy::value_or_throw(
-                require_content_policy_scenes(*step.package.content_policy, !step.package.scenes.empty()));
+            auto permitted =
+                require_content_policy_scenes(*step.package.content_policy, !step.package.scenes.empty());
+            if (auto *error = permitted.error_if())
+            {
+                return dh::Result<bool>::failure(std::move(*error));
+            }
         }
     }
 
@@ -25,7 +27,8 @@ bool requires_verification(const ResolvedPlan &plan,
     const bool setup = !plan.steps().empty() && plan.steps().front().operation == Operation::Setup;
     if (!environment.machine_installs.empty())
     {
-        throw std::invalid_argument("Complete managed machine setup in a separate worker invocation");
+        return dh::Result<bool>::failure(
+            {ErrorCode::InvalidInput, "Complete managed machine setup in a separate worker invocation"});
     }
 
     if (setup || qualified || environment.recipe_version ||
@@ -34,13 +37,14 @@ bool requires_verification(const ResolvedPlan &plan,
         if (!verify || (environment.status != EnvironmentPlanStatus::Ready &&
                         environment.status != EnvironmentPlanStatus::Preparable))
         {
-            throw std::invalid_argument("The workflow environment is not ready for execution");
+            return dh::Result<bool>::failure(
+                {ErrorCode::InvalidInput, "The workflow environment is not ready for execution"});
         }
 
-        return true;
+        return dh::Result<bool>::success(true);
     }
 
-    return false;
+    return dh::Result<bool>::success(false);
 }
 
 bool is_cancelled(const Cancellation &cancelled)
@@ -83,14 +87,17 @@ size_t producer_of(const ResolvedStep &step)
     return step.editor_bundle ? step.editor_bundle->build_step : 0;
 }
 
-void verify_producer(const ResolvedStep &step, const Result &result)
+dh::Result<void> verify_producer(const ResolvedStep &step, const Result &result)
 {
     const auto producer = producer_of(step);
     if (producer &&
         (producer >= result.steps.size() || result.steps[producer - 1].status != Status::Succeeded))
     {
-        throw std::logic_error("The plan did not complete the bound producer step");
+        return dh::Result<void>::failure(
+            {ErrorCode::InvalidState, "The plan did not complete the bound producer step"});
     }
+
+    return dh::Result<void>::success();
 }
 
 bool evidence_under(const std::filesystem::path &path, const std::filesystem::path &output)
@@ -153,19 +160,27 @@ EngineResult collect_result(const engine::CollectPort &collect, engine::Evidence
     return {engine::Status::Ready, expected, 0, std::move(collected.product), std::move(diagnostic)};
 }
 
-EngineResult perform_engine(const engine::LowerRequest &request, const engine::LowerPort &lower,
-                            const engine::CollectPort &collect, const RunWork &run,
-                            const Cancellation &cancelled)
+dh::Result<EngineResult> perform_engine(const engine::LowerRequest &request, const engine::LowerPort &lower,
+                                        const engine::CollectPort &collect, const RunWork &run,
+                                        const Cancellation &cancelled)
 {
-    const auto lowered = dh::legacy::value_or_throw(lower.lower(request));
+    auto lowering = lower.lower(request);
+    if (auto *error = lowering.error_if())
+    {
+        return dh::Result<EngineResult>::failure(std::move(*error));
+    }
+
+    const auto &lowered = *lowering.value_if();
     if (lowered.status != engine::Status::Ready)
     {
-        return {lowered.status, lowered.expected, 0, {}, lowered.diagnostic};
+        return dh::Result<EngineResult>::success(
+            EngineResult{lowered.status, lowered.expected, 0, {}, lowered.diagnostic});
     }
 
     if (lowered.work.empty())
     {
-        return {engine::Status::Blocked, lowered.expected, 0, {}, "Engine produced no executable work"};
+        return dh::Result<EngineResult>::success(EngineResult{
+            engine::Status::Blocked, lowered.expected, 0, {}, "Engine produced no executable work"});
     }
 
     engine::CompletedOperation completed{0};
@@ -176,7 +191,19 @@ EngineResult perform_engine(const engine::LowerRequest &request, const engine::L
             break;
         }
 
-        completed = dh::legacy::value_or_throw(run(request, work));
+        if (!run)
+        {
+            return dh::Result<EngineResult>::failure(
+                {ErrorCode::InvalidState, std::bad_function_call{}.what()});
+        }
+
+        auto ran = run(request, work);
+        if (auto *error = ran.error_if())
+        {
+            return dh::Result<EngineResult>::failure(std::move(*error));
+        }
+
+        completed = std::move(*ran.value_if());
         if (completed.exit_code != 0)
         {
             break;
@@ -185,36 +212,67 @@ EngineResult perform_engine(const engine::LowerRequest &request, const engine::L
 
     if (is_cancelled(cancelled))
     {
-        return {engine::Status::ExecutionFailed,
-                lowered.expected,
-                completed.exit_code,
-                {},
-                std::move(completed.diagnostic)};
+        return dh::Result<EngineResult>::success(EngineResult{engine::Status::ExecutionFailed,
+                                                              lowered.expected,
+                                                              completed.exit_code,
+                                                              {},
+                                                              std::move(completed.diagnostic)});
     }
 
-    return collect_result(collect, lowered.expected, completed, request.output);
+    return dh::Result<EngineResult>::success(
+        collect_result(collect, lowered.expected, completed, request.output));
 }
 
-int perform_step(Step &step, const Effects &effects, const Result &result)
+dh::Result<int> perform_step(Step &step, const Effects &effects, const Result &result)
 {
-    verify_producer(step.resolved(), result);
+    auto producer = verify_producer(step.resolved(), result);
+    if (auto *error = producer.error_if())
+    {
+        return dh::Result<int>::failure(std::move(*error));
+    }
+
     if (effects.before_step)
     {
-        effects.before_step();
+        auto ready = effects.before_step();
+        if (auto *error = ready.error_if())
+        {
+            return dh::Result<int>::failure(std::move(*error));
+        }
     }
 
     if (is_cancelled(effects.cancelled))
     {
-        return 0;
+        return dh::Result<int>::success(0);
     }
 
     const auto &perform = effect_for(step.resolved(), effects);
     if (!perform)
     {
-        throw std::logic_error("The plan has no effect for the selected step");
+        return dh::Result<int>::failure(
+            {ErrorCode::InvalidState, "The plan has no effect for the selected step"});
     }
 
     return perform(step);
+}
+
+void record_failure(Result &result, Error error, const Cancellation &cancelled)
+{
+    result.status =
+        error.code == ErrorCode::Cancelled || is_cancelled(cancelled) ? Status::Cancelled : Status::Failed;
+    result.exit_code = 1;
+    result.failure.emplace(std::move(error));
+}
+
+dh::Result<void> verify_environment(const ResolvedPlan &plan, const Effects &effects)
+{
+    auto required = requires_verification(plan, effects.verify_environment);
+    if (auto *error = required.error_if())
+    {
+        return dh::Result<void>::failure(std::move(*error));
+    }
+
+    return *required.value_if() ? effects.verify_environment(plan.environment())
+                                : dh::Result<void>::success();
 }
 } // namespace
 
@@ -233,21 +291,30 @@ const ResolvedStep &Step::resolved() const
     return step;
 }
 
-const EngineResult &Step::run_engine(const engine::ProbeResult &observed,
-                                     const std::filesystem::path &project,
-                                     const std::filesystem::path &output, const engine::LowerPort &lower,
-                                     const engine::CollectPort &collect, const RunWork &run)
+dh::Result<std::reference_wrapper<const EngineResult>> Step::run_engine(const engine::ProbeResult &observed,
+                                                                        const std::filesystem::path &project,
+                                                                        const std::filesystem::path &output,
+                                                                        const engine::LowerPort &lower,
+                                                                        const engine::CollectPort &collect,
+                                                                        const RunWork &run)
 {
     if (result.engine)
     {
-        throw std::logic_error("The engine operation already ran for this step");
+        return dh::Result<std::reference_wrapper<const EngineResult>>::failure(
+            {ErrorCode::InvalidState, "The engine operation already ran for this step"});
     }
 
     const auto bound = step.engine_operation();
     const engine::LowerRequest request{observed, bound, host, project, output};
     auto outcome = perform_engine(request, lower, collect, run, cancelled);
-    outcome.output = output;
-    return result.engine.emplace(std::move(outcome));
+    if (auto *error = outcome.error_if())
+    {
+        return dh::Result<std::reference_wrapper<const EngineResult>>::failure(std::move(*error));
+    }
+
+    outcome.value_if()->output = output;
+    return dh::Result<std::reference_wrapper<const EngineResult>>::success(
+        std::cref(result.engine.emplace(std::move(*outcome.value_if()))));
 }
 
 Result execute(const ResolvedPlan &plan, const Effects &effects)
@@ -259,9 +326,11 @@ Result execute(const ResolvedPlan &plan, const Effects &effects)
         return result;
     }
 
-    if (requires_verification(plan, effects.verify_environment))
+    auto verified = verify_environment(plan, effects);
+    if (auto *error = verified.error_if())
     {
-        effects.verify_environment(plan.environment());
+        record_failure(result, std::move(*error), effects.cancelled);
+        return result;
     }
 
     for (const auto &resolved : plan.steps())
@@ -278,18 +347,15 @@ Result execute(const ResolvedPlan &plan, const Effects &effects)
         }
 
         Step step(resolved, plan.host(), effects.cancelled, record);
-        try
+        auto attempted = perform_step(step, effects, result);
+        if (auto *error = attempted.error_if())
         {
-            result.exit_code = perform_step(step, effects, result);
-        }
-        catch (...)
-        {
-            record.status = is_cancelled(effects.cancelled) ? Status::Cancelled : Status::Failed;
-            result.status = record.status;
-            result.exit_code = 1;
-            result.failure = std::current_exception();
+            record_failure(result, std::move(*error), effects.cancelled);
+            record.status = result.status;
             return result;
         }
+
+        result.exit_code = *attempted.value_if();
 
         if (is_cancelled(effects.cancelled))
         {

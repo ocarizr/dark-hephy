@@ -253,6 +253,7 @@
     <NativeHeader Include="../src/darkhephy/private/production/environment_run.hpp" Owner="darkhephy" />
     <NativeHeader Include="../src/application/public/publication_planning.hpp" Owner="application" Public="true" />
     <NativeHeader Include="../src/application/public/publication_policy.hpp" Owner="application" Public="true" />
+    <NativeHeader Include="../src/application/public/publication_metadata.hpp" Owner="application" Public="true" />
     <NativeHeader Include="../src/darkhephy/private/production/publication_run.hpp" Owner="darkhephy" />
     <NativeHeader Include="../src/application/public/secret_access.hpp" Owner="application" Public="true" />
     <NativeHeader Include="../src/darkhephy/private/production/workflow_runtime.hpp" Owner="darkhephy" />
@@ -455,7 +456,6 @@
     <NativeHeader Include="../src/environment/public/contracts/observation.hpp" Owner="environment" Public="true" />
     <NativeHeader Include="../src/artifacts/public/contracts/package_options.hpp" Owner="artifacts" Public="true" />
     <NativeHeader Include="../src/result/public/result.hpp" Owner="result" Public="true" />
-    <NativeHeader Include="../src/result/public/throwing_boundary.hpp" Owner="result" Public="true" />
     <NativeHeader Include="../src/engine_contracts/public/binding.hpp" Owner="engine_contracts" Public="true" />
     <NativeHeader Include="../src/engine_contracts/public/adapter.hpp" Owner="engine_contracts" Public="true" />
     <NativeHeader Include="../src/unreal/public/editor_bundle.hpp" Owner="unreal" Public="true" />

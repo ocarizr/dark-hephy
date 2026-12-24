@@ -76,16 +76,22 @@ bool dispatch(const ResolvedPlan &plan)
     const engine::CollectPort &collector = *ports;
     std::unique_ptr<engine::LowerPort> lower = std::move(ports);
     const auto result = execution::execute(plan, {.engine = [&](execution::Step &step) {
-        step.run_engine({}, {}, "run", *lower, collector, [](const auto &, const auto &work) {
-            if (std::get<engine::Action>(work) != engine::Action::PackageSelected)
+        auto ran = step.run_engine({}, {}, "run", *lower, collector, [](const auto &, const auto &work) {
+            const auto *action = std::get_if<engine::Action>(&work);
+            if (!action || *action != engine::Action::PackageSelected)
             {
-                throw std::logic_error("unexpected work");
+                return Result<engine::CompletedOperation>::failure({ErrorCode::InvalidState, "unexpected work"});
             }
 
             return Result<engine::CompletedOperation>::success(
                 engine::CompletedOperation{0, engine::PackageEvidence{"run/package", true}});
         });
-        return 0;
+        if (auto *error = ran.error_if())
+        {
+            return Result<int>::failure(std::move(*error));
+        }
+
+        return Result<int>::success(0);
     }});
     lower.reset();
     collect.reset();
@@ -98,40 +104,32 @@ bool dispatch(const ResolvedPlan &plan)
     return record && std::get<engine::PackageEvidence>(record->evidence).inventory_verified;
 }
 
-bool unwind(const ResolvedPlan &plan)
+bool checked_failure(const ResolvedPlan &plan)
 {
-    int destroyed = 0;
-    const auto failed = execution::execute(plan, {.engine = [&](execution::Step &) -> int {
-        const Unwind local{destroyed};
-        throw std::invalid_argument("authorization changed");
+    const auto failed = execution::execute(plan, {.engine = [](execution::Step &) {
+        return Result<int>::failure({ErrorCode::InvalidInput, "authorization changed"});
     }});
-    if (failed.status != execution::Status::Failed || destroyed != 1 || !failed.failure)
-    {
-        return false;
-    }
+    return failed.status == execution::Status::Failed && failed.failure &&
+           failed.failure->code == ErrorCode::InvalidInput && failed.failure->message == "authorization changed";
+}
 
-    try
-    {
-        std::rethrow_exception(failed.failure);
-    }
-    catch (const std::invalid_argument &error)
-    {
-        return std::string_view(error.what()) == "authorization changed";
-    }
-
-    return false;
+void throwing_dependency(int &destroyed)
+{
+    const Unwind local{destroyed};
+    static_cast<void>(std::filesystem::file_size("missing-metadata"));
 }
 
 template <class Exception>
 bool catches_system_filesystem_error()
 {
+    int destroyed = 0;
     try
     {
-        static_cast<void>(std::filesystem::file_size("missing-metadata"));
+        throwing_dependency(destroyed);
     }
     catch (const Exception &)
     {
-        return true;
+        return destroyed == 1;
     }
 
     return false;
@@ -157,7 +155,7 @@ int main()
     auto typed = definition;
     typed.edition = DefinitionEdition::Format2;
     const PlanningOptions options{.inspect_package_naming = [&](const auto &, auto) {
-        return PackageNamingEvidence{.project_snapshot = snapshot};
+        return Result<PackageNamingEvidence>::success(PackageNamingEvidence{.project_snapshot = snapshot});
     }};
     const auto with_snapshot = plan(typed, "qa", adapters, HostTarget::Windows, options);
     const auto *planned = selected.value_if();
@@ -174,7 +172,7 @@ int main()
         return 2;
     }
 
-    return dispatch(*planned) && unwind(*planned) ? 0 : 3;
+    return dispatch(*planned) && checked_failure(*planned) ? 0 : 3;
 }
 """
 

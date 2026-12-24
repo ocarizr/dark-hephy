@@ -1,50 +1,7 @@
 #include "planning_context.hpp"
-#include <stdexcept>
 
 namespace dh::workflow_detail
 {
-Result<EditorBundleSelection> read_selection(const PlanningPolicy &policy, const Definition &file,
-                                             PlanningPolicy::Steps steps, size_t index, HostTarget host)
-{
-    try
-    {
-        return Result<EditorBundleSelection>::success(policy.select_editor_bundle(file, steps, index, host));
-    }
-    catch (const std::invalid_argument &error)
-    {
-        return Result<EditorBundleSelection>::failure({ErrorCode::InvalidInput, error.what()});
-    }
-}
-
-Result<ArchiveBinding> bind_selected_archive(const PlanningPolicy &policy, const Definition &file,
-                                             PlanningPolicy::Steps steps, size_t index, HostTarget host,
-                                             const std::string &store)
-{
-    try
-    {
-        return Result<ArchiveBinding>::success(policy.bind_archive(file, steps, index, host, store));
-    }
-    catch (const std::invalid_argument &error)
-    {
-        return Result<ArchiveBinding>::failure({ErrorCode::InvalidInput, error.what()});
-    }
-}
-
-Result<void> validate_selected_archive(const PlanningPolicy &policy, const Definition &file,
-                                       PlanningPolicy::Steps steps, size_t index, HostTarget host)
-{
-    try
-    {
-        policy.validate_independent_archive(file, steps, index, host);
-    }
-    catch (const std::invalid_argument &error)
-    {
-        return Result<void>::failure({ErrorCode::InvalidInput, error.what()});
-    }
-
-    return Result<void>::success();
-}
-
 Result<void> attach_build_target(ResolvedBuild &build, std::string target)
 {
     if (build.specification.target && build.specification.target != target)
@@ -62,7 +19,7 @@ Result<EditorBundleSelection> select_editor_bundle(const PlanStepContext &contex
 {
     const auto &step = context.steps[context.index];
     auto read_selection_result =
-        read_selection(context.policy, context.file, context.steps, context.index, context.host);
+        context.policy.select_editor_bundle(context.file, context.steps, context.index, context.host);
     if (auto *error = read_selection_result.error_if())
     {
         return Result<EditorBundleSelection>::failure(std::move(*error));

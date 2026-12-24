@@ -21,7 +21,23 @@ PRIVATE_ACCESS = {
 TEST_ACCESS = {
     "test_support/result_test/assertions.hpp": (
         "tests/result_test/support/assertions.hpp",
-        {"result_test", "build_test", "language_test", "syntax_test", "workflow_test"},
+        {
+            "application_test",
+            "artifacts_test",
+            "build_test",
+            "cli_test",
+            "directory_test",
+            "execution_test",
+            "http_test",
+            "language_test",
+            "provisioning_test",
+            "result_test",
+            "syntax_test",
+            "synthetic_engine_test",
+            "ugs_test",
+            "unreal_test",
+            "workflow_test",
+        },
     ),
     FIXTURE: (
         "tests/artifacts_test/support/archive_fixture.hpp",

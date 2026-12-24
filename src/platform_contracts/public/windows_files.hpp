@@ -386,18 +386,10 @@ inline Result<void> wait_for_lock(const File &file, const std::function<dh::Resu
 
         if (checkpoint)
         {
-            // CPP-11 storage providers still supply throwing checkpoints.
-            try
+            auto allowed = checkpoint();
+            if (!allowed)
             {
-                auto allowed = checkpoint();
-                if (!allowed)
-                {
-                    return allowed;
-                }
-            }
-            catch (const std::runtime_error &error)
-            {
-                return Result<void>::failure({ErrorCode::DependencyFailure, error.what()});
+                return allowed;
             }
         }
 

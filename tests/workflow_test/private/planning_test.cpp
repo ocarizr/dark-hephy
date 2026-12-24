@@ -62,20 +62,25 @@ TEST_CLASS(WorkflowTests)
                                                       TargetPlatform::Windows});
             return dh::Result<std::string>::success("CustomGame");
         };
-        const auto inspect = [](const auto &) { return dh::EnvironmentInspection{}; };
+        const auto inspect = [](const auto &) {
+            return dh::Result<std::optional<dh::EnvironmentInspection>>::success(dh::EnvironmentInspection{});
+        };
         const auto plan = expect_value(dh::plan(file, "build", adapters, dh::HostTarget::Windows,
                                                 {.inspect = inspect, .qualify_build = qualify}));
         Assert::AreEqual(size_t{1}, plan.steps().size());
         Assert::IsTrue(plan.steps().front().build->target == "CustomGame");
         bool verified = false;
-        const auto status = dh::execute_plan(
+        const auto status = expect_value(dh::execute_plan(
             plan,
             [&](const auto &step, size_t index) {
                 Assert::IsTrue(verified && step.operation == dh::Operation::Build);
                 Assert::AreEqual(size_t{1}, index);
                 return 19;
             },
-            [&](const auto &) { verified = true; });
+            [&](const auto &) {
+                verified = true;
+                return dh::Result<void>::success();
+            }));
         Assert::AreEqual(19, status);
 
         file.pipelines.emplace("build", dh::Pipeline{{{dh::Operation::Validate}}});
@@ -218,9 +223,9 @@ engine unreal { project = "Game.uproject" scenes = { harbor = "/Game/Maps/Harbor
                pipeline qa { setup validate package { role = "server" } })"));
         bool inspected = false;
         const auto inspect =
-            [&](const dh::WorkflowEnvironment &) -> std::optional<dh::EnvironmentInspection> {
+            [&](const dh::WorkflowEnvironment &) -> dh::Result<std::optional<dh::EnvironmentInspection>> {
             inspected = true;
-            return std::nullopt;
+            return dh::Result<std::optional<dh::EnvironmentInspection>>::success();
         };
         expect_failure(dh::plan(file, "qa", adapters, dh::current_host_target(), {.inspect = inspect}));
         Assert::IsFalse(inspected);
@@ -235,9 +240,9 @@ pipeline qa { package { role = editor } publish { to = @missing } }
         const auto file = expect_value(dh::parse(source));
         bool inspected = false;
         const auto inspect =
-            [&](const dh::WorkflowEnvironment &) -> std::optional<dh::EnvironmentInspection> {
+            [&](const dh::WorkflowEnvironment &) -> dh::Result<std::optional<dh::EnvironmentInspection>> {
             inspected = true;
-            return std::nullopt;
+            return dh::Result<std::optional<dh::EnvironmentInspection>>::success();
         };
         const auto result = dh::plan(file, "qa", adapters, dh::HostTarget::Windows, {.inspect = inspect});
         const auto *error = result.error_if();
@@ -276,7 +281,7 @@ pipeline qa { package { role = editor } publish { to = @missing } }
             Assert::IsTrue(workflow.steps[3].build->specification.role == BuildRole::Game);
             Assert::IsTrue(workflow.steps[3].build->specification.configuration ==
                            BuildConfiguration::Development);
-            return dh::EnvironmentInspection{};
+            return dh::Result<std::optional<dh::EnvironmentInspection>>::success(dh::EnvironmentInspection{});
         };
         const auto plan = expect_value(dh::plan(file, "qa", adapters, dh::HostTarget::MacOS,
                                                 {.inspect = inspect, .qualify_build = qualify}));
@@ -284,14 +289,17 @@ pipeline qa { package { role = editor } publish { to = @missing } }
         Assert::IsTrue(plan.steps()[2].build->target == "ServerTarget");
         bool verified = false;
         std::vector<size_t> executed;
-        Assert::AreEqual(19, dh::execute_plan(
+        Assert::AreEqual(19, expect_value(dh::execute_plan(
                                  plan,
                                  [&](const auto &step, size_t index) {
                                      Assert::IsTrue(verified);
                                      executed.push_back(index);
                                      return step.operation == dh::Operation::Package ? 19 : 0;
                                  },
-                                 [&](const auto &) { verified = true; }));
+                                 [&](const auto &) {
+                                     verified = true;
+                                     return dh::Result<void>::success();
+                                 })));
         Assert::IsTrue(executed == std::vector<size_t>{2, 3});
     }
 
@@ -316,11 +324,12 @@ pipeline qa { package { role = editor } publish { to = @missing } }
         Assert::IsTrue(unreal.steps() == expected);
         Assert::IsTrue(studio.steps() == unreal.steps());
         std::vector<dh::ResolvedStep> executed;
-        const auto status = dh::execute_plan(studio, [&](const dh::ResolvedStep &step, size_t index) {
-            Assert::AreEqual(executed.size() + 1, index);
-            executed.push_back(step);
-            return 0;
-        });
+        const auto status =
+            expect_value(dh::execute_plan(studio, [&](const dh::ResolvedStep &step, size_t index) {
+                Assert::AreEqual(executed.size() + 1, index);
+                executed.push_back(step);
+                return 0;
+            }));
         Assert::AreEqual(0, status);
         Assert::IsTrue(executed == studio.steps());
     }
@@ -335,10 +344,10 @@ pipeline qa { package { role = editor } publish { to = @missing } }
         const auto result = dh::plan(file, "qa", adapters, dh::HostTarget::Windows);
         if (const auto *resolved = result.value_if())
         {
-            dh::execute_plan(*resolved, [&](const dh::ResolvedStep &, size_t) {
+            expect_value(dh::execute_plan(*resolved, [&](const dh::ResolvedStep &, size_t) {
                 ++started;
                 return 0;
-            });
+            }));
         }
 
         expect_failure(result,

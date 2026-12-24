@@ -30,12 +30,26 @@ inline void expect_value(Result<void> result)
     }
 }
 
-template <typename T> void expect_failure(const Result<T> &result, std::string_view diagnostic = {})
+template <typename T>
+void expect_failure(const Result<T> &result, ErrorCode code, std::string_view diagnostic = {})
 {
     using Microsoft::VisualStudio::CppUnitTestFramework::Assert;
     const auto *error = result.error_if();
     Assert::IsNotNull(error);
-    Assert::IsTrue(error->code == ErrorCode::InvalidInput);
+    Assert::IsTrue(error->code == code);
     Assert::IsTrue(error->message.find(diagnostic) != std::string::npos);
+}
+
+template <typename T> void expect_failure(const Result<T> &result, std::string_view diagnostic = {})
+{
+    expect_failure(result, ErrorCode::InvalidInput, diagnostic);
+}
+
+template <typename T> void expect_operation_failure(const Result<T> &result)
+{
+    using Microsoft::VisualStudio::CppUnitTestFramework::Assert;
+    const auto *error = result.error_if();
+    Assert::IsNotNull(error);
+    Assert::IsTrue(error->code != ErrorCode::InvalidInput && error->code != ErrorCode::InvalidState);
 }
 } // namespace dh::testing

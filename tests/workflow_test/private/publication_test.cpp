@@ -111,29 +111,29 @@ pipeline deliver {
         expect_value(dh::require_content_policy_execution_supported(definition, "inspect"));
         const auto plan = expect_value(dh::plan(definition, "inspect", adapters, dh::HostTarget::Windows));
         size_t executed = 0;
-        Assert::AreEqual(0, dh::execute_plan(plan, [&](const auto &, size_t) {
+        Assert::AreEqual(0, expect_value(dh::execute_plan(plan, [&](const auto &, size_t) {
                              ++executed;
                              return 0;
-                         }));
+                         })));
         Assert::IsTrue(executed == 1);
         expect_value(dh::require_content_policy_execution_supported(definition, "guarded"));
         const auto guarded_plan =
             expect_value(dh::plan(definition, "guarded", adapters, dh::HostTarget::Windows));
         Assert::IsTrue(guarded_plan.steps().front().package.content_policy->policy.unlisted_maps ==
                        dh::content::Severity::Block);
-        Assert::AreEqual(0, dh::execute_plan(guarded_plan, [&](const auto &, size_t) {
+        Assert::AreEqual(0, expect_value(dh::execute_plan(guarded_plan, [&](const auto &, size_t) {
                              ++executed;
                              return 0;
-                         }));
+                         })));
         expect_failure(dh::require_content_policy_execution_supported(definition, "ordinary"));
         expect_value(dh::require_content_policy_execution_supported(definition, "export_zip"));
         const auto deliver = expect_value(dh::plan(definition, "deliver", adapters, dh::HostTarget::Windows));
         Assert::AreEqual(size_t{2}, deliver.steps().back().publish->package_step);
         std::vector<size_t> attempts;
-        Assert::AreEqual(1, dh::execute_plan(deliver, [&](const auto &, size_t step) {
+        Assert::AreEqual(1, expect_value(dh::execute_plan(deliver, [&](const auto &, size_t step) {
                              attempts.push_back(step);
                              return step == 2 ? 1 : 0;
-                         }));
+                         })));
         Assert::IsTrue(attempts == std::vector<size_t>{1, 2});
     }
 
@@ -186,8 +186,8 @@ pipeline qa {
                                     const auto &) { return dh::Result<std::string>::success("StockGame"); },
                 .inspect_package_naming =
                     [snapshot](const auto &, auto) {
-                        return dh::PackageNamingEvidence{
-                            .source_revision = "81", .source_changelist = 81, .project_snapshot = snapshot};
+                        return dh::Result<dh::PackageNamingEvidence>::success(dh::PackageNamingEvidence{
+                            .source_revision = "81", .source_changelist = 81, .project_snapshot = snapshot});
                     }};
             const auto plan = expect_value(
                 dh::plan(file, "qa", std::span(&descriptor, 1), dh::HostTarget::Windows, observations));
@@ -245,7 +245,7 @@ pipeline qa { package { name = "build-${changelist}" } }
         bool inspected = false;
         const dh::PlanningOptions observations{.inspect = [&](const auto &) {
             inspected = true;
-            return dh::EnvironmentInspection{};
+            return dh::Result<std::optional<dh::EnvironmentInspection>>::success(dh::EnvironmentInspection{});
         }};
         expect_failure(
             dh::plan(file, "qa", std::span(&descriptor, 1), dh::HostTarget::Windows, observations));
@@ -286,7 +286,8 @@ pipeline drops {
 }
 )"));
         const dh::PlanningOptions options{.inspect_package_naming = [](const auto &, auto) {
-            return dh::PackageNamingEvidence{.source_changelist = 314};
+            return dh::Result<dh::PackageNamingEvidence>::success(
+                dh::PackageNamingEvidence{.source_changelist = 314});
         }};
         const auto plan =
             expect_value(dh::plan(definition, "drops", adapters, dh::HostTarget::Windows, options));
@@ -337,7 +338,9 @@ engine unreal { project = "Game.uproject" }
         const auto qualify = [](const BuildSpecification &, const dh::ResolvedPackageOptions &) {
             return dh::Result<std::string>::success("Harbor");
         };
-        const auto inspect = [](const dh::WorkflowEnvironment &) { return dh::EnvironmentInspection{}; };
+        const auto inspect = [](const dh::WorkflowEnvironment &) {
+            return dh::Result<std::optional<dh::EnvironmentInspection>>::success(dh::EnvironmentInspection{});
+        };
         const auto planned = expect_value(dh::plan(file, "qa", adapters, dh::HostTarget::Windows,
                                                    {.inspect = inspect, .qualify_build = qualify}));
         const auto &steps = planned.steps();
@@ -370,7 +373,8 @@ engine unreal { project = "Game.uproject" }
 
             return index == 5 ? 7 : 0;
         };
-        Assert::AreEqual(7, dh::execute_plan(planned, perform, [](const auto &) {}));
+        Assert::AreEqual(7, expect_value(dh::execute_plan(
+                                planned, perform, [](const auto &) { return dh::Result<void>::success(); })));
         Assert::IsTrue(publishes == std::vector<size_t>{1, 3});
     }
 
@@ -408,7 +412,7 @@ engine studio { project = "A" scenes = { harbor = "level:1" night = "level:2" } 
         Assert::IsTrue(a.steps().at(2).package == dh::ResolvedPackageOptions{});
 
         std::vector<std::string> received;
-        const auto status = dh::execute_plan(b, [&](const dh::ResolvedStep &step, size_t index) {
+        const auto status = expect_value(dh::execute_plan(b, [&](const dh::ResolvedStep &step, size_t index) {
             Assert::IsTrue(step == b.steps().at(index - 1));
             for (const auto &scene : step.package.scenes)
             {
@@ -421,7 +425,7 @@ engine studio { project = "A" scenes = { harbor = "level:1" night = "level:2" } 
             }
 
             return 0;
-        });
+        }));
         Assert::AreEqual(0, status);
         Assert::IsTrue(received == std::vector<std::string>{"world:b", "world:a", "world:a", "world:a"});
     }

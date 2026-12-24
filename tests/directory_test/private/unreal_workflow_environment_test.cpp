@@ -1,6 +1,6 @@
 #include <CppUnitTest.h>
 #include <language/definition_binding.hpp>
-#include <result/throwing_boundary.hpp>
+#include <test_support/result_test/assertions.hpp>
 #include <unreal/adapter.hpp>
 #include <unreal/environment.hpp>
 #include <workflow/planning.hpp>
@@ -31,19 +31,19 @@ TEST_CLASS(UnrealWorkflowEnvironmentTests)
   public:
     TEST_METHOD(WorkflowInspectionComposesOnlySelectedCapabilitiesAndInheritedRequirements)
     {
-        const auto definition = dh::legacy::value_or_throw(dh::parse(
+        const auto definition = dh::testing::expect_value(dh::parse(
             "format 1\nengine unreal { project = \"Game.uproject\" }\n"
             "environment studio { extends = \"engine.default\" sdk studio_sdk { version = \"2\" } }\n"
             "environment inherited { extends = \"studio\" tool compiler { version = \"3\" } }\n"
             "pipeline inspect { environment = \"inherited\" setup validate test validate }\n"
             "pipeline elsewhere { package }\n"));
-        const auto plan = dh::legacy::value_or_throw(
+        const auto plan = dh::testing::expect_value(
             dh::plan(definition, "inspect", std::span(&dh::unreal_adapter, 1), dh::HostTarget::Windows));
         const auto selected = plan.environment_selection();
         Assert::IsTrue(selected.recipe == "inherited");
         Assert::IsTrue(selected.capabilities ==
                        std::vector{Capability::AssetValidation, Capability::AutomationTests});
-        const auto result = dh::legacy::value_or_throw(dh::resolve_unreal_environment(
+        const auto result = dh::testing::expect_value(dh::resolve_unreal_environment(
             ue58, win64, win64, selected.capabilities, dh::environment_recipes(definition), selected.recipe));
         const auto &requirements = std::get<ResolvedEnvironment>(result.requirements);
         Assert::AreEqual(size_t{5}, requirements.size());
@@ -55,7 +55,7 @@ TEST_CLASS(UnrealWorkflowEnvironmentTests)
 
     TEST_METHOD(ComposesParsedCustomEnvironmentsAndReportsConflictsWithProvenance)
     {
-        const auto definition = dh::legacy::value_or_throw(dh::parse(R"(format 1
+        const auto definition = dh::testing::expect_value(dh::parse(R"(format 1
 engine unreal { project = "Game.uproject" }
 environment studio {
     extends = "engine.default"
@@ -79,14 +79,14 @@ pipeline qa {
 )"));
         const auto custom = dh::environment_recipes(definition);
         constexpr Capability package[]{Capability::Packaging};
-        const auto compatible = dh::legacy::value_or_throw(dh::resolve_unreal_environment(
+        const auto compatible = dh::testing::expect_value(dh::resolve_unreal_environment(
             ue58, win64, win64, package, custom, definition.pipelines.at("qa").selected_environment()));
         const auto &requirements = std::get<ResolvedEnvironment>(compatible.requirements);
         const RequirementId python{RequirementKind::tool, "python"};
         Assert::IsTrue(requirements.contains(compiler) && requirements.contains(python));
         Assert::AreEqual(size_t{2}, requirements.at(sdk).sources.size());
 
-        const auto incompatible = dh::legacy::value_or_throw(
+        const auto incompatible = dh::testing::expect_value(
             dh::resolve_unreal_environment(ue58, win64, win64, package, custom, "incompatible"));
         const auto &conflict = std::get<dh::environment::VersionConflict>(incompatible.requirements);
         Assert::IsTrue(conflict.id == sdk);
@@ -94,11 +94,11 @@ pipeline qa {
         Assert::IsTrue(conflict.second.recipe == RecipeId{"incompatible"});
 
         constexpr Capability validate[]{Capability::AssetValidation};
-        const auto validation = dh::legacy::value_or_throw(
+        const auto validation = dh::testing::expect_value(
             dh::resolve_unreal_environment(ue58, win64, win64, validate, custom, "incompatible"));
         Assert::IsTrue(std::get<ResolvedEnvironment>(validation.requirements).contains(editor));
 
-        const auto isolated = dh::legacy::value_or_throw(
+        const auto isolated = dh::testing::expect_value(
             dh::resolve_unreal_environment(ue58, win64, win64, package, custom, "isolated"));
         Assert::AreEqual(size_t{1}, std::get<ResolvedEnvironment>(isolated.requirements).size());
     }

@@ -3,7 +3,7 @@
 #include <environment/dependency_inspection.hpp>
 #include <platform_contracts/effects.hpp>
 #include <platform_contracts/files.hpp>
-#include <result/throwing_boundary.hpp>
+#include <platform_contracts/paths.hpp>
 #include <unreal/environment.hpp>
 
 namespace dh::production
@@ -12,58 +12,52 @@ namespace
 {
 constexpr auto engine_root_environment = "DARKHEPHY_ENGINE_ROOT";
 
-// CPP-11 Unreal and CPP-12 composition still expose throwing readiness callbacks.
-template <typename T, typename Work> dh::Result<T> inspect_unreal_dependency(Work work)
-{
-    try
-    {
-        return dh::Result<T>::success(work());
-    }
-    catch (const std::invalid_argument &error)
-    {
-        return dh::Result<T>::failure({ErrorCode::InvalidInput, error.what()});
-    }
-    catch (const std::logic_error &error)
-    {
-        return dh::Result<T>::failure({ErrorCode::InvalidState, error.what()});
-    }
-    catch (const std::runtime_error &error)
-    {
-        return dh::Result<T>::failure({ErrorCode::DependencyFailure, error.what()});
-    }
-}
 } // namespace
 
-fs::path engine_root(const WorkflowOptions &o)
+Result<fs::path> engine_root(const WorkflowOptions &o)
 {
     if (!o.engine.empty())
     {
-        return o.engine;
+        return Result<fs::path>::success(o.engine);
     }
 
-    if (const auto path = dh::legacy::value_or_throw(platform::environment_value(engine_root_environment)))
+    auto configured = platform::environment_value(engine_root_environment);
+    if (auto *error = configured.error_if())
     {
-        return dh::from_utf8(*path);
+        return Result<fs::path>::failure(std::move(*error));
     }
 
-    return {};
+    const auto &path = *configured.value_if();
+    return path ? platform::path_from_utf8(*path) : Result<fs::path>::success();
 }
 
-fs::path require_engine_root(const WorkflowOptions &o)
+Result<fs::path> require_engine_root(const WorkflowOptions &o)
 {
-    const auto engine = engine_root(o);
-    if (engine.empty())
+    auto engine = engine_root(o);
+    if (auto *error = engine.error_if())
     {
-        throw std::runtime_error("Set " + std::string(engine_root_environment) + " or pass " +
-                                 "--engine UE_ROOT");
+        return Result<fs::path>::failure(std::move(*error));
     }
 
-    return fs::absolute(engine);
+    if (engine.value_if()->empty())
+    {
+        return Result<fs::path>::failure(
+            {ErrorCode::Unavailable,
+             "Set " + std::string(engine_root_environment) + " or pass --engine UE_ROOT"});
+    }
+
+    return resolve_workflow_path(*engine.value_if(), fs::absolute, "absolute");
 }
 
-fs::path unreal_project(const WorkflowOptions &o, const EngineResource &resource)
+Result<fs::path> unreal_project(const WorkflowOptions &o, const EngineResource &resource)
 {
-    return o.file.parent_path() / dh::from_utf8(resource.project);
+    auto project = platform::path_from_utf8(resource.project);
+    if (auto *error = project.error_if())
+    {
+        return Result<fs::path>::failure(std::move(*error));
+    }
+
+    return Result<fs::path>::success(o.file.parent_path() / *project.value_if());
 }
 
 const ResolvedEditorBundle *ugs_build(std::span<const ResolvedStep> steps, size_t ordinal)
@@ -109,11 +103,12 @@ std::vector<Operation> unreal_step_operations(std::span<const ResolvedStep> step
     return selected_operations;
 }
 
-std::string source_operation_blocker(const UnrealEngineLifecycle &engine, std::span<const ResolvedStep> steps)
+Result<std::string> source_operation_blocker(const UnrealEngineLifecycle &engine,
+                                             std::span<const ResolvedStep> steps)
 {
     if (engine.distribution != UnrealBuildDistribution::SourceBuilt)
     {
-        return {};
+        return Result<std::string>::success();
     }
 
     std::string result;
@@ -133,8 +128,13 @@ std::string source_operation_blocker(const UnrealEngineLifecycle &engine, std::s
                 result += ". ";
             }
 
-            result += std::string(dh::legacy::value_or_throw(operation_name(operation))) +
-                      " requires source engine tools. " + *blocker;
+            auto name = operation_name(operation);
+            if (auto *error = name.error_if())
+            {
+                return Result<std::string>::failure(std::move(*error));
+            }
+
+            result += std::string(*name.value_if()) + " requires source engine tools. " + *blocker;
         }
     }
 
@@ -143,30 +143,38 @@ std::string source_operation_blocker(const UnrealEngineLifecycle &engine, std::s
         result += ". A pipeline beginning with setup can prepare source tools";
     }
 
-    return result;
+    return Result<std::string>::success(std::move(result));
 }
 
-InstalledUnreal locate_unreal(const WorkflowOptions &o, const dh::EngineResource &resource,
-                              dh::HostTarget host, std::span<const dh::ResolvedStep> steps = {})
+namespace
 {
-    auto project = unreal_project(o, resource);
-    if (project.extension() != dh::unreal_project_extension || !fs::is_regular_file(project))
+Result<InstalledUnreal> locate_unreal_tools(const WorkflowOptions &o, HostTarget host,
+                                            std::span<const ResolvedStep> steps, fs::path project)
+{
+    auto engine_root = require_engine_root(o);
+    if (auto *error = engine_root.error_if())
     {
-        throw std::runtime_error("Missing Unreal project: " + project.string());
+        return Result<InstalledUnreal>::failure(std::move(*error));
     }
 
-    const auto root = require_engine_root(o);
+    const auto &root = *engine_root.value_if();
     const auto engine = inspect_unreal_engine(root, host, o.providers.engine_source);
     if (engine.distribution == UnrealBuildDistribution::SourceBuilt)
     {
-        const auto blocker = source_operation_blocker(engine, steps);
-        if (!blocker.empty())
+        auto blocker = source_operation_blocker(engine, steps);
+        if (auto *error = blocker.error_if())
         {
-            throw std::runtime_error(blocker);
+            return Result<InstalledUnreal>::failure(std::move(*error));
+        }
+
+        if (!blocker.value_if()->empty())
+        {
+            return Result<InstalledUnreal>::failure({ErrorCode::Unavailable, std::move(*blocker.value_if())});
         }
 
         const auto dotnet = engine.dotnet_hosts.size() == 1 ? engine.dotnet_hosts.front() : fs::path{};
-        return {std::move(project), {engine.editor_command, dotnet, engine.automation_tool, root}};
+        return Result<InstalledUnreal>::success(InstalledUnreal{
+            std::move(project), {engine.editor_command, dotnet, engine.automation_tool, root}});
     }
 
     const bool program_only = !steps.empty() && std::ranges::all_of(steps, [](const auto &step) {
@@ -175,7 +183,48 @@ InstalledUnreal locate_unreal(const WorkflowOptions &o, const dh::EngineResource
                 step.build->specification.role == dh::build::BuildRole::Program);
     });
     auto tools = program_only ? dh::locate_program_tools(root, host) : dh::locate(root, host);
-    return {std::move(project), dh::legacy::value_or_throw(std::move(tools))};
+    if (auto *error = tools.error_if())
+    {
+        return Result<InstalledUnreal>::failure(std::move(*error));
+    }
+
+    return Result<InstalledUnreal>::success(
+        InstalledUnreal{std::move(project), std::move(*tools.value_if())});
+}
+} // namespace
+
+Result<InstalledUnreal> locate_unreal(const WorkflowOptions &o, const dh::EngineResource &resource,
+                                      dh::HostTarget host, std::span<const dh::ResolvedStep> steps = {})
+{
+    auto project_path = unreal_project(o, resource);
+    if (auto *error = project_path.error_if())
+    {
+        return Result<InstalledUnreal>::failure(std::move(*error));
+    }
+
+    auto &project = *project_path.value_if();
+    if (project.extension() == dh::unreal_project_extension)
+    {
+        auto regular = filesystem_test(project, fs::is_regular_file);
+        if (auto *error = regular.error_if())
+        {
+            return Result<InstalledUnreal>::failure(std::move(*error));
+        }
+
+        if (*regular.value_if())
+        {
+            return locate_unreal_tools(o, host, steps, std::move(project));
+        }
+    }
+
+    auto display = platform::path_to_utf8(project);
+    if (auto *error = display.error_if())
+    {
+        return Result<InstalledUnreal>::failure(std::move(*error));
+    }
+
+    return Result<InstalledUnreal>::failure(
+        {ErrorCode::NotFound, "Missing Unreal project: " + *display.value_if()});
 }
 
 namespace
@@ -186,11 +235,15 @@ Result<UnrealEnvironmentResolution> resolve_selected_recipe(
 {
     const auto build_step =
         std::ranges::find_if(selected.steps, [](const auto &step) { return step.build.has_value(); });
-    const auto platform =
-        build_step == selected.steps.end()
-            ? dh::legacy::value_or_throw(build::resolve(build::BuildOperation::Build, {}, selected.host))
-                  .platform
-            : build_step->build->specification.platform;
+    auto specification = build_step == selected.steps.end()
+                             ? build::resolve(build::BuildOperation::Build, {}, selected.host)
+                             : Result<build::BuildSpecification>::success(build_step->build->specification);
+    if (auto *error = specification.error_if())
+    {
+        return Result<UnrealEnvironmentResolution>::failure(std::move(*error));
+    }
+
+    const auto platform = specification.value_if()->platform;
     const auto builds_checkout_editor = std::ranges::any_of(checkout_actions, [](const auto &action) {
         return action.name == unreal_requirements::unreal_editor;
     });
@@ -212,28 +265,38 @@ Result<UnrealEnvironmentResolution> resolve_selected_recipe(
 }
 } // namespace
 
-EnvironmentInspection inspect_workflow_environment(const WorkflowOptions &o, const Definition &file,
-                                                   const WorkflowEnvironment &selected, bool preview,
-                                                   bool source_setup,
-                                                   const UnrealEngineLifecycle *source_engine,
-                                                   std::span<const EngineSetupAction> checkout_actions)
+Result<EnvironmentInspection> inspect_workflow_environment(
+    const WorkflowOptions &o, const Definition &file, const WorkflowEnvironment &selected, bool preview,
+    bool source_setup, const UnrealEngineLifecycle *source_engine,
+    std::span<const EngineSetupAction> checkout_actions)
 {
     auto dotnet_scope = UnrealDotnetScope::Host;
     fs::path engine;
     environment::ResolveEngineRecipe resolve_engine;
     if (!source_setup && !selected.capabilities.empty())
     {
-        resolve_engine = [&](std::span<const environment::Recipe> catalog) {
-            return inspect_unreal_dependency<environment::EngineRecipe>([&] {
-                engine = require_engine_root(o);
-                auto resolved = dh::legacy::value_or_throw(
-                    resolve_selected_recipe(engine, selected, catalog, source_engine, checkout_actions));
-                dotnet_scope = resolved.dotnet_scope;
-                return environment::EngineRecipe{std::move(resolved.requirements),
-                                                 resolved.distribution == UnrealDistribution::Source
-                                                     ? std::optional(resolved.recipe_version)
-                                                     : std::nullopt};
-            });
+        resolve_engine =
+            [&](std::span<const environment::Recipe> catalog) -> Result<environment::EngineRecipe> {
+            auto root = require_engine_root(o);
+            if (auto *error = root.error_if())
+            {
+                return Result<environment::EngineRecipe>::failure(std::move(*error));
+            }
+
+            engine = std::move(*root.value_if());
+            auto selected_recipe =
+                resolve_selected_recipe(engine, selected, catalog, source_engine, checkout_actions);
+            if (auto *error = selected_recipe.error_if())
+            {
+                return Result<environment::EngineRecipe>::failure(std::move(*error));
+            }
+
+            auto &resolved = *selected_recipe.value_if();
+            dotnet_scope = resolved.dotnet_scope;
+            return Result<environment::EngineRecipe>::success(environment::EngineRecipe{
+                std::move(resolved.requirements), resolved.distribution == UnrealDistribution::Source
+                                                      ? std::optional(resolved.recipe_version)
+                                                      : std::nullopt});
         };
     }
 
@@ -244,10 +307,15 @@ EnvironmentInspection inspect_workflow_environment(const WorkflowOptions &o, con
             return step.required_capabilities.empty() || step.editor_bundle ||
                    ugs_build(selected.steps, static_cast<size_t>(&step - selected.steps.data()) + 1);
         });
+    auto authority =
+        o.managed_setup_only ? provisioning::has_machine_install_authority() : Result<bool>::success(false);
+    if (auto *error = authority.error_if())
+    {
+        return Result<EnvironmentInspection>::failure(std::move(*error));
+    }
+
     const auto source_probe_scope =
-        o.managed_setup_only && dh::legacy::value_or_throw(provisioning::has_machine_install_authority())
-            ? UnrealSourceProbeScope::MachineHandoff
-            : UnrealSourceProbeScope::Worker;
+        *authority.value_if() ? UnrealSourceProbeScope::MachineHandoff : UnrealSourceProbeScope::Worker;
     const auto observe_unreal = [&](const environment::RequirementId &id,
                                     const environment::VersionConstraint &versions)
         -> std::optional<environment::EngineRequirementObservation> {
@@ -270,34 +338,60 @@ EnvironmentInspection inspect_workflow_environment(const WorkflowOptions &o, con
     };
     const auto observe = [&](const environment::RequirementId &id,
                              const environment::VersionConstraint &versions) {
-        return inspect_unreal_dependency<std::optional<environment::EngineRequirementObservation>>(
-            [&] { return observe_unreal(id, versions); });
+        return Result<std::optional<environment::EngineRequirementObservation>>::success(
+            observe_unreal(id, versions));
     };
-    auto evidence = dh::legacy::value_or_throw(environment::inspect_readiness(
-        application::workflow_environment_recipes(file), selected.recipe,
-        dh::legacy::value_or_throw(worker_dependency_root()), preview, resolve_engine, observe));
-    return {
-        std::move(evidence.requirements), std::move(evidence.unresolved_recipe), {}, evidence.recipe_version};
+    auto worker = worker_dependency_root();
+    if (auto *error = worker.error_if())
+    {
+        return Result<EnvironmentInspection>::failure(std::move(*error));
+    }
+
+    auto readiness =
+        environment::inspect_readiness(application::workflow_environment_recipes(file), selected.recipe,
+                                       *worker.value_if(), preview, resolve_engine, observe);
+    if (auto *error = readiness.error_if())
+    {
+        return Result<EnvironmentInspection>::failure(std::move(*error));
+    }
+
+    auto &evidence = *readiness.value_if();
+    return Result<EnvironmentInspection>::success(EnvironmentInspection{std::move(evidence.requirements),
+                                                                        std::move(evidence.unresolved_recipe),
+                                                                        {},
+                                                                        evidence.recipe_version});
 }
 
-EngineAdapter workflow_adapter(const WorkflowOptions &o, const Definition &file, HostTarget target)
+Result<EngineAdapter> workflow_adapter(const WorkflowOptions &o, const Definition &file, HostTarget target)
 {
     const auto pipeline = file.pipelines.find(o.name);
     if (file.engine.provider == unreal_provider && pipeline != file.pipelines.end() &&
         std::ranges::any_of(pipeline->second.steps,
                             [](const auto &step) { return step.package.scenes.has_value(); }))
     {
-        const auto root = engine_root(o);
-        if (!root.empty())
+        auto root = engine_root(o);
+        if (auto *error = root.error_if())
         {
-            return o.providers.unreal({}).probe({fs::absolute(root), target, true}).adapter;
+            return Result<EngineAdapter>::failure(std::move(*error));
+        }
+
+        if (!root.value_if()->empty())
+        {
+            auto absolute = resolve_workflow_path(*root.value_if(), fs::absolute, "absolute");
+            if (auto *error = absolute.error_if())
+            {
+                return Result<EngineAdapter>::failure(std::move(*error));
+            }
+
+            return Result<EngineAdapter>::success(
+                o.providers.unreal({}).probe({*absolute.value_if(), target, true}).adapter);
         }
     }
 
-    return o.providers.unreal({}).describe();
+    return Result<EngineAdapter>::success(o.providers.unreal({}).describe());
 }
 
-void revalidate_capabilities(const ResolvedPlan &plan, const EngineAdapter &adapter)
+Result<void> revalidate_capabilities(const ResolvedPlan &plan, const EngineAdapter &adapter)
 {
     for (const auto &step : plan.steps())
     {
@@ -305,11 +399,19 @@ void revalidate_capabilities(const ResolvedPlan &plan, const EngineAdapter &adap
         {
             if (std::ranges::find(adapter.capabilities, capability) == adapter.capabilities.end())
             {
-                throw std::runtime_error(
-                    "Engine capability is no longer available: " +
-                    std::string(dh::legacy::value_or_throw(capability_name(capability))));
+                auto name = capability_name(capability);
+                if (auto *error = name.error_if())
+                {
+                    return Result<void>::failure(std::move(*error));
+                }
+
+                return Result<void>::failure(
+                    {ErrorCode::Unavailable,
+                     "Engine capability is no longer available: " + std::string(*name.value_if())});
             }
         }
     }
+
+    return Result<void>::success();
 }
 } // namespace dh::production

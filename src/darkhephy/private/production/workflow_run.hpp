@@ -10,31 +10,48 @@ class WorkflowRun
   public:
     WorkflowRun(const WorkflowOptions &, const Definition &, const ResolvedPlan &, const Destinations &,
                 const OperatorProfile &, const UnrealEngineLifecycle *);
-    application::Outcome execute();
+    Result<application::Outcome> execute();
 
   private:
-    void locate_engine();
-    void select_output();
-    bool overlaps_worker_files(const fs::path &) const;
-    void validate_directory_store(const fs::path &store, const fs::path &project) const;
-    void validate_publications();
-    void validate_publication(const ResolvedStep &, size_t ordinal);
-    void validate_directory_publication(const PublishEffect &, size_t ordinal) const;
-    EnvironmentInspection inspect_source() const;
-    void prepare_output();
-    void qualify_step(const ResolvedStep &);
-    void before_step() const;
-    int perform_secret(execution::Step &);
-    int publish_editor_archive(const ArchiveBinding &, size_t index);
-    int perform_editor(execution::Step &);
-    std::optional<int> perform_editor_build(execution::Step &);
-    void prepare_editor_resume();
-    void publish_http(const PublishEffect &, const OperatorProfile &, size_t index,
-                      const artifacts::VerifiedProduct &, const artifacts::ZipExport &);
-    int perform_publish(execution::Step &);
-    int perform_engine(execution::Step &);
-    void verify(const EnvironmentPlan &);
-    void prepare_source(const EnvironmentPlan &, EnvironmentRunReport &);
+    Result<void> locate_engine();
+    Result<void> select_output();
+    Result<bool> overlaps_worker_files(const fs::path &) const;
+    Result<void> validate_directory_store(const fs::path &store, const fs::path &project) const;
+    Result<void> validate_publications();
+    Result<void> validate_publication(const ResolvedStep &, size_t ordinal);
+    Result<void> validate_directory_publication(const PublishEffect &, size_t ordinal) const;
+    Result<EnvironmentInspection> inspect_source() const;
+    Result<void> prepare_output();
+    Result<void> qualify_step(const ResolvedStep &);
+    Result<void> before_step() const;
+    Result<int> perform_secret(execution::Step &);
+    Result<int> publish_editor_archive(const ArchiveBinding &, size_t index);
+    Result<int> perform_editor(execution::Step &);
+    Result<std::optional<int>> perform_editor_build(execution::Step &);
+    Result<void> prepare_editor_resume();
+    Result<void> publish_http(const PublishEffect &, const OperatorProfile &, size_t index,
+                              const artifacts::VerifiedProduct &, const artifacts::ZipExport &);
+    Result<int> perform_publish(execution::Step &);
+    Result<int> perform_engine(execution::Step &);
+    Result<void> verify(const EnvironmentPlan &);
+    Result<void> prepare_source(const EnvironmentPlan &, EnvironmentRunReport &);
+
+    Result<void> verify_worker_environment(const EnvironmentPlan &, EnvironmentRunReport &);
+    Result<void> refresh_engine();
+    Result<void> verify_engine_step_source(const ResolvedStep &);
+    Result<void> retain_product(const ResolvedStep &, size_t, const fs::path &,
+                                std::optional<artifacts::VerifiedProduct>);
+    Result<artifacts::Receipt> publish_smb(
+        const PublishEffect &, const StoreResource &, OperatorProfile &, size_t,
+        const std::function<Result<artifacts::Receipt>(const fs::path &)> &);
+    Result<void> prepare_engine_step(const ResolvedStep &);
+    Result<void> verify_perforce_output() const;
+    Result<artifacts::Receipt> publish_directory(const PublishEffect &, const StoreResource &,
+                                                 OperatorProfile &, size_t,
+                                                 const artifacts::VerifiedProduct &,
+                                                 const artifacts::ZipExport *);
+    Result<void> validate_smb_destination(const fs::path &destination, const fs::path &project,
+                                          const fs::path &git, const fs::path &worker_state) const;
 
     const WorkflowOptions &o;
     const Definition &file;

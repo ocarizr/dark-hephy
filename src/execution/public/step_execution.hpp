@@ -1,8 +1,8 @@
 #pragma once
 
 #include <engine_contracts/adapter.hpp>
-#include <exception>
 #include <functional>
+#include <result/result.hpp>
 
 namespace dh
 {
@@ -45,7 +45,7 @@ struct Result
     Status status = Status::Succeeded;
     int exit_code = 0;
     std::vector<StepResult> steps{};
-    std::exception_ptr failure{};
+    std::optional<Error> failure{};
 };
 
 struct Effects;
@@ -59,9 +59,12 @@ class Step
     size_t index() const;
     const ResolvedStep &resolved() const;
 
-    const EngineResult &run_engine(const engine::ProbeResult &observed, const std::filesystem::path &project,
-                                   const std::filesystem::path &output, const engine::LowerPort &lower,
-                                   const engine::CollectPort &collect, const RunWork &run);
+    dh::Result<std::reference_wrapper<const EngineResult>> run_engine(const engine::ProbeResult &observed,
+                                                                      const std::filesystem::path &project,
+                                                                      const std::filesystem::path &output,
+                                                                      const engine::LowerPort &lower,
+                                                                      const engine::CollectPort &collect,
+                                                                      const RunWork &run);
 
   private:
     friend Result execute(const ResolvedPlan &, const Effects &);
@@ -73,12 +76,12 @@ class Step
     StepResult &result;
 };
 
-using StepEffect = std::function<int(Step &)>;
+using StepEffect = std::function<dh::Result<int>(Step &)>;
 
 struct Effects
 {
-    std::function<void(const EnvironmentPlan &)> verify_environment{};
-    std::function<void()> before_step{};
+    std::function<dh::Result<void>(const EnvironmentPlan &)> verify_environment{};
+    std::function<dh::Result<void>()> before_step{};
     StepEffect secret{};
     StepEffect editor{};
     StepEffect publish{};

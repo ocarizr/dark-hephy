@@ -30,30 +30,10 @@ MachineInstallResult failed(dh::Error error)
     return {error.code == ErrorCode::Cancelled ? Cancelled : Failed, {}, std::move(error.message)};
 }
 
-// CPP-12 composition supplies source inspection, profile parsing, and reporting callbacks.
-template <typename Callback>
-Result<std::invoke_result_t<Callback>> invoke_machine_boundary(Callback &&callback)
-{
-    using Value = std::invoke_result_t<Callback>;
-    try
-    {
-        return Result<Value>::success(std::forward<Callback>(callback)());
-    }
-    catch (const std::runtime_error &error)
-    {
-        return Result<Value>::failure({ErrorCode::Unavailable, error.what()});
-    }
-    catch (const std::logic_error &error)
-    {
-        return Result<Value>::failure({ErrorCode::InvalidState, error.what()});
-    }
-}
-
 Result<environment::Inspection> inspect_component(const MachineInstallAction &action,
                                                   const MachineProbe &probe, bool exact)
 {
-    auto current = invoke_machine_boundary(
-        [&] { return probe(exact ? std::optional{action.install.version} : std::nullopt); });
+    auto current = probe(exact ? std::optional{action.install.version} : std::nullopt);
     if (const auto *inspection = current.value_if(); inspection && inspection->required != action.required)
     {
         return Result<environment::Inspection>::failure(
@@ -249,7 +229,7 @@ Result<std::optional<MachineInstallResult>> verify_locked_phase(const detail::Ma
                              const MachineProbe &probe, bool already_launched) {
         return run_locked_install(action, policy, probe, already_launched, journal, scope, has_record, stop);
     };
-    auto verified_result = invoke_machine_boundary([&] { return work(install); });
+    auto verified_result = work(install);
     if (auto *error = verified_result.error_if())
     {
         return Result<std::optional<MachineInstallResult>>::failure(std::move(*error));
@@ -384,7 +364,7 @@ Result<void> detail::verify_machine_install_inputs(const MachineInstallAction &a
         }
     }
 
-    auto current_result = invoke_machine_boundary(policy);
+    auto current_result = policy();
     if (auto *error = current_result.error_if())
     {
         return Result<void>::failure(std::move(*error));

@@ -255,8 +255,9 @@ let actual = $target
 engine unreal { project = "Game.uproject" }
 pipeline sample { build { configuration = $flavor target = $actual } }
 )";
-        const auto read = [](std::string_view name) -> std::optional<std::string> {
-            return name == "BUILD_FLAVOR" ? std::optional<std::string>{"shipping"} : std::nullopt;
+        const auto read = [](std::string_view name) -> dh::Result<std::optional<std::string>> {
+            return name == "BUILD_FLAVOR" ? dh::Result<std::optional<std::string>>::success("shipping")
+                                          : dh::Result<std::optional<std::string>>::success();
         };
         const auto file =
             expect_value(parse(source, {}, {.explicit_values = {{"target", "Harbor"}}, .environment = read}));
@@ -340,10 +341,10 @@ let tag = "${first}${second}"
 engine unreal { project = "\\${tag}/\${literal}/${number}/${flag}_${role}_${config}_${platform}" }
 )dh";
         size_t reads = 0;
-        const auto environment = [&](std::string_view name) -> std::optional<std::string> {
+        const auto environment = [&](std::string_view name) -> dh::Result<std::optional<std::string>> {
             Assert::IsTrue(name == "TAG");
             ++reads;
-            return "${unknown}$(literal)";
+            return dh::Result<std::optional<std::string>>::success("${unknown}$(literal)");
         };
         const auto file = expect_value(
             dh::parse(source, {}, {.explicit_values = {{"second", "${other}"}}, .environment = environment}));

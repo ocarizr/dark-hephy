@@ -3,8 +3,8 @@
 #include <application/workflow_use_cases.hpp>
 #include <cstdint>
 #include <provisioning/preparation.hpp>
+#include <result/result.hpp>
 #include <set>
-#include <stdexcept>
 
 namespace dh::application
 {
@@ -88,16 +88,17 @@ struct ArchiveExportReport
 
 struct RunReports
 {
-    std::function<void(const EnvironmentPlan &)> environment;
-    std::function<void(const SourceSnapshot &)> source;
-    std::function<void(const provisioning::MachineInstallAction &,
-                       const provisioning::MachineInstallResult &)>
+    std::function<Result<void>(const EnvironmentPlan &)> environment;
+    std::function<Result<void>(const SourceSnapshot &)> source;
+    std::function<Result<void>(const provisioning::MachineInstallAction &,
+                               const provisioning::MachineInstallResult &)>
         machine_install;
-    std::function<void(RunNotice)> notice;
-    std::function<void(const RunPath &)> path;
-    std::function<void(Operation)> failed;
-    std::function<void(Operation)> verify_retained_bundle;
-    std::function<void(const ArchiveExportReport &)> archive;
+    std::function<Result<void>(RunNotice)> notice;
+    std::function<Result<void>(const RunPath &)> path;
+    std::function<Result<void>(Operation)> failed;
+    std::function<Result<void>(Operation)> verify_retained_bundle;
+    std::function<Result<void>(const ArchiveExportReport &)> archive;
+    std::function<Result<void>(const provisioning::MachineInstallResult &)> machine_recovery;
 };
 
 struct RunCommand
@@ -125,27 +126,17 @@ struct ProjectPresentation
 
 using DoctorPresentation = std::variant<ProjectPresentation, WorkflowPresentation>;
 
-struct MachineRecoveryBlocked : std::runtime_error
-{
-    explicit MachineRecoveryBlocked(provisioning::MachineInstallResult evidence)
-        : std::runtime_error(evidence.reason), result(std::move(evidence))
-    {
-    }
-
-    provisioning::MachineInstallResult result;
-};
-
 struct Commands
 {
-    std::function<fs::path(const InitRequest &)> init;
-    std::function<CheckReport(const DefinitionRequest &)> check;
-    std::function<DoctorPresentation(const WorkflowCommand &)> doctor;
-    std::function<WorkflowPresentation(const WorkflowCommand &)> plan;
-    std::function<Outcome(const RunCommand &)> run;
-    std::function<std::optional<std::string>(const UgsConfigRequest &)> ugs_config;
+    std::function<Result<fs::path>(const InitRequest &)> init;
+    std::function<Result<CheckReport>(const DefinitionRequest &)> check;
+    std::function<Result<DoctorPresentation>(const WorkflowCommand &)> doctor;
+    std::function<Result<WorkflowPresentation>(const WorkflowCommand &)> plan;
+    std::function<Result<Outcome>(const RunCommand &)> run;
+    std::function<Result<std::optional<std::string>>(const UgsConfigRequest &)> ugs_config;
 };
 
-void add_input(DefinitionRequest &, std::string_view assignment);
-std::string_view snapshot_state(const SourceSnapshot &);
+Result<void> add_input(DefinitionRequest &, std::string_view assignment);
+Result<std::string_view> snapshot_state(const SourceSnapshot &);
 bool has_qualified_build(std::span<const ResolvedStep>);
 } // namespace dh::application

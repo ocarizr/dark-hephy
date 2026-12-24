@@ -3,10 +3,8 @@
 #include <algorithm>
 #include <application/secret_access.hpp>
 #include <environment/dependency_inspection.hpp>
-#include <fstream>
-#include <models/path_text.hpp>
 #include <platform_contracts/effects.hpp>
-#include <result/throwing_boundary.hpp>
+#include <platform_contracts/publication_paths.hpp>
 #include <unreal/environment.hpp>
 #include <unreal/package_evidence.hpp>
 
@@ -25,7 +23,7 @@ WorkflowRun::WorkflowRun(const WorkflowOptions &options, const Definition &defin
 {
 }
 
-void WorkflowRun::locate_engine()
+Result<void> WorkflowRun::locate_engine()
 {
     const auto steps = plan.steps();
     has_engine_steps = std::ranges::any_of(steps, [&](const auto &step) {
@@ -35,105 +33,289 @@ void WorkflowRun::locate_engine()
     isolated_ugs = !has_engine_steps && std::ranges::any_of(steps, [](const auto &step) {
         return step.editor_bundle.has_value();
     });
-    if (has_engine_steps)
+    if (!has_engine_steps)
     {
-        if (environment.engine_setup.empty())
+        return Result<void>::success();
+    }
+
+    if (environment.engine_setup.empty())
+    {
+        auto engine = locate_unreal(o, plan.engine(), plan.host(), plan.steps());
+        if (auto *error = engine.error_if())
         {
-            installed = locate_unreal(o, plan.engine(), plan.host(), plan.steps());
+            return Result<void>::failure(std::move(*error));
         }
-        else
+
+        installed = std::move(*engine.value_if());
+        return Result<void>::success();
+    }
+
+    auto resolved = unreal_project(o, plan.engine());
+    if (auto *error = resolved.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    const auto &project = *resolved.value_if();
+    if (project.extension() == unreal_project_extension)
+    {
+        auto regular = filesystem_test(project, fs::is_regular_file);
+        if (auto *error = regular.error_if())
         {
-            const auto project = unreal_project(o, plan.engine());
-            if (project.extension() != unreal_project_extension || !fs::is_regular_file(project))
-            {
-                throw std::runtime_error("Missing Unreal project: " + generic_path_utf8(project));
-            }
+            return Result<void>::failure(std::move(*error));
+        }
+
+        if (*regular.value_if())
+        {
+            return Result<void>::success();
         }
     }
+
+    auto display = platform::generic_path_to_utf8(project);
+    if (auto *error = display.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    return Result<void>::failure({ErrorCode::NotFound, "Missing Unreal project: " + *display.value_if()});
 }
 
-void WorkflowRun::select_output()
+Result<void> WorkflowRun::verify_perforce_output() const
+{
+    auto project = unreal_project(o, plan.engine());
+    if (auto *error = project.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    auto scope =
+        resolve_workflow_path(project.value_if()->parent_path(), fs::weakly_canonical, "weakly_canonical");
+    if (auto *error = scope.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    auto candidate = resolve_workflow_path(out, fs::weakly_canonical, "weakly_canonical");
+    if (auto *error = candidate.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    auto inside = artifacts::contains_physical_path(*scope.value_if(), *candidate.value_if());
+    if (auto *error = inside.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    if (*inside.value_if())
+    {
+        return Result<void>::failure(
+            {ErrorCode::InvalidInput,
+             "Use a run output directory outside the verified Perforce project scope"});
+    }
+
+    return Result<void>::success();
+}
+
+Result<void> WorkflowRun::select_output()
 {
     const auto id = std::to_string(platform::WallClock::now().time_since_epoch().count());
     const bool perforce_package = std::ranges::any_of(plan.steps(), requires_project_snapshot);
-    const auto default_parent = perforce_package ? fs::temp_directory_path() : o.file.parent_path();
-    out = fs::absolute(o.out.empty() ? default_parent / state_directory / run_directory / id : o.out);
-    if (perforce_package &&
-        dh::legacy::value_or_throw(artifacts::contains_physical_path(
-            fs::weakly_canonical(unreal_project(o, plan.engine()).parent_path()), fs::weakly_canonical(out))))
+    auto parent = o.file.parent_path();
+    if (perforce_package)
     {
-        throw std::invalid_argument("Use a run output directory outside the verified Perforce project scope");
+        std::error_code status;
+        parent = fs::temp_directory_path(status);
+        if (status)
+        {
+            return Result<void>::failure(
+                {ErrorCode::IoFailure, fs::filesystem_error("temp_directory_path", status).what()});
+        }
+    }
+
+    auto absolute = resolve_workflow_path(
+        o.out.empty() ? parent / state_directory / run_directory / id : o.out, fs::absolute, "absolute");
+    if (auto *error = absolute.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    out = std::move(*absolute.value_if());
+    if (perforce_package)
+    {
+        auto perforce_output = verify_perforce_output();
+        if (auto *error = perforce_output.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
     }
 
     if (installed &&
         std::ranges::any_of(plan.steps(), [](const auto &step) { return !step.package.scenes.empty(); }))
     {
-        dh::legacy::value_or_throw(dh::validate_unreal_package_output(installed->project, out));
+        auto valid = validate_unreal_package_output(installed->project, out);
+        if (auto *error = valid.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
     }
 
-    resolved_out = fs::weakly_canonical(out);
-    dependency_root = dh::legacy::value_or_throw(worker_dependency_root());
-    if (overlaps_worker_files(resolved_out))
+    auto resolved = resolve_workflow_path(out, fs::weakly_canonical, "weakly_canonical");
+    if (auto *error = resolved.error_if())
     {
-        throw std::invalid_argument("Run output overlaps operator dependency files");
+        return Result<void>::failure(std::move(*error));
     }
-}
 
-bool WorkflowRun::overlaps_worker_files(const fs::path &path) const
-{
-    const auto overlaps = [&](const fs::path &protected_path) {
-        return dh::legacy::value_or_throw(artifacts::contains_physical_path(path, protected_path)) ||
-               dh::legacy::value_or_throw(artifacts::contains_physical_path(protected_path, path));
-    };
-    return (std::ranges::any_of(environment.requirements,
-                                [](const auto &row) { return !row.dependency.from_engine; }) &&
-            overlaps(fs::weakly_canonical(dependency_root))) ||
-           std::ranges::any_of(environment.actions,
-                               [&](const auto &action) { return overlaps(action.source); });
-}
-
-void WorkflowRun::validate_directory_store(const fs::path &store, const fs::path &project) const
-{
-    if (dh::legacy::value_or_throw(artifacts::contains_physical_path(store, resolved_out)) ||
-        dh::legacy::value_or_throw(artifacts::contains_physical_path(resolved_out, store)) ||
-        dh::legacy::value_or_throw(artifacts::contains_physical_path(store, fs::canonical(project))) ||
-        overlaps_worker_files(store))
+    auto worker_root = worker_dependency_root();
+    if (auto *error = worker_root.error_if())
     {
-        throw std::invalid_argument("Artifact store overlaps the run output, Unreal project or "
-                                    "operator dependency files");
+        return Result<void>::failure(std::move(*error));
     }
 
-    dh::legacy::value_or_throw(dh::validate_unreal_package_output(project, store));
+    resolved_out = std::move(*resolved.value_if());
+    dependency_root = std::move(*worker_root.value_if());
+    auto overlap = overlaps_worker_files(resolved_out);
+    if (auto *error = overlap.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    if (*overlap.value_if())
+    {
+        return Result<void>::failure(
+            {ErrorCode::InvalidInput, "Run output overlaps operator dependency files"});
+    }
+
+    return Result<void>::success();
 }
 
-EnvironmentInspection WorkflowRun::inspect_source() const
+Result<bool> WorkflowRun::overlaps_worker_files(const fs::path &path) const
 {
-    require_machine_recovery_clear();
-    // The isolated producer revalidates its source itself. This check refreshes the machine requirements.
-    return inspect_source_handoff(
-        o, file, plan,
-        isolated_ugs ? *source_engine
-                     : dh::legacy::value_or_throw(reinspect_unreal_source(*source_engine, plan.host())));
+    if (std::ranges::any_of(environment.requirements,
+                            [](const auto &row) { return !row.dependency.from_engine; }))
+    {
+        auto root = resolve_workflow_path(dependency_root, fs::weakly_canonical, "weakly_canonical");
+        if (auto *error = root.error_if())
+        {
+            return Result<bool>::failure(std::move(*error));
+        }
+
+        auto overlap = paths_overlap(path, *root.value_if());
+        if (!overlap || *overlap.value_if())
+        {
+            return overlap;
+        }
+    }
+
+    for (const auto &action : environment.actions)
+    {
+        auto overlap = paths_overlap(path, action.source);
+        if (!overlap || *overlap.value_if())
+        {
+            return overlap;
+        }
+    }
+
+    return Result<bool>::success(false);
 }
 
-void WorkflowRun::prepare_output()
+Result<void> WorkflowRun::validate_directory_store(const fs::path &store, const fs::path &project) const
 {
-    stop_if_cancelled();
+    constexpr auto denied =
+        "Artifact store overlaps the run output, Unreal project or operator dependency files";
+    auto output = paths_overlap(store, resolved_out);
+    if (auto *error = output.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    if (*output.value_if())
+    {
+        return Result<void>::failure({ErrorCode::InvalidInput, denied});
+    }
+
+    auto descriptor = resolve_workflow_path(project, fs::canonical, "canonical");
+    if (auto *error = descriptor.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    auto contains = artifacts::contains_physical_path(store, *descriptor.value_if());
+    if (auto *error = contains.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    if (*contains.value_if())
+    {
+        return Result<void>::failure({ErrorCode::InvalidInput, denied});
+    }
+
+    auto worker = overlaps_worker_files(store);
+    if (auto *error = worker.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    if (*worker.value_if())
+    {
+        return Result<void>::failure({ErrorCode::InvalidInput, denied});
+    }
+
+    return validate_unreal_package_output(project, store);
+}
+
+Result<void> WorkflowRun::prepare_output()
+{
+    auto active = check_stop();
+    if (auto *error = active.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
     if (source_engine && environment.recipe_version)
     {
-        dh::legacy::value_or_throw(provisioning::verify_machine_requirements(inspect_source().requirements));
+        auto source = inspect_source();
+        if (auto *error = source.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        auto machine = provisioning::verify_machine_requirements(source.value_if()->requirements);
+        if (auto *error = machine.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
     }
 
-    fs::create_directories(out.parent_path());
-    if (!fs::create_directory(out))
+    std::error_code status;
+    fs::create_directories(out.parent_path(), status);
+    if (status)
     {
-        throw std::runtime_error("Output directory already exists: " + out.string());
+        return Result<void>::failure(filesystem_failure("create_directories", out.parent_path(), status));
     }
 
-    prepare_editor_resume();
+    if (!fs::create_directory(out, status))
+    {
+        if (status)
+        {
+            return Result<void>::failure(filesystem_failure("create_directory", out, status));
+        }
+
+        auto display = platform::path_to_utf8(out);
+        if (auto *error = display.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        return Result<void>::failure(
+            {ErrorCode::InvalidState, "Output directory already exists: " + *display.value_if()});
+    }
+
+    return prepare_editor_resume();
 }
 
-void WorkflowRun::qualify_step(const ResolvedStep &step)
+Result<void> WorkflowRun::qualify_step(const ResolvedStep &step)
 {
     if (step.build && step.build->target &&
         !ugs_build(plan.steps(), static_cast<size_t>(&step - plan.steps().data()) + 1))
@@ -141,132 +323,81 @@ void WorkflowRun::qualify_step(const ResolvedStep &step)
         const auto qualify =
             unreal_build_target_resolver(installed->tools.root, installed->project, plan.host(), false,
                                          nullptr, {}, o.providers.engine_source);
-        if (dh::legacy::value_or_throw(qualify(step.build->specification, step.package)) !=
-            *step.build->target)
+        auto target = qualify(step.build->specification, step.package);
+        if (auto *error = target.error_if())
         {
-            throw std::runtime_error("The qualified Unreal target changed during the run");
+            return Result<void>::failure(std::move(*error));
+        }
+
+        if (*target.value_if() != *step.build->target)
+        {
+            return Result<void>::failure(
+                {ErrorCode::InvalidState, "The qualified Unreal target changed during the run"});
         }
     }
+
+    return Result<void>::success();
 }
 
-void WorkflowRun::before_step() const
-{
-    if (source_engine)
-    {
-        require_machine_recovery_clear();
-    }
-}
-
-int WorkflowRun::perform_secret(execution::Step &current)
+Result<int> WorkflowRun::perform_secret(execution::Step &current)
 {
     const auto &step = current.resolved();
     return consume_secret(operator_profile, o.file, plan.workflow(), current.index(), *step.secret, process);
 }
 
-void WorkflowRun::prepare_source(const EnvironmentPlan &selected_plan, EnvironmentRunReport &report)
+Result<void> WorkflowRun::refresh_engine()
 {
-    if (!source_engine || !plan.environment_selection().setup)
+    auto adapter = workflow_adapter(o, file, plan.host());
+    if (auto *error = adapter.error_if())
     {
-        return;
+        return Result<void>::failure(std::move(*error));
     }
 
-    if (!selected_plan.engine_setup.empty())
+    auto capabilities = revalidate_capabilities(plan, *adapter.value_if());
+    if (auto *error = capabilities.error_if())
     {
-        o.report.path({application::RunPathKind::SourceToolsPreparation, out / source_setup_directory});
+        return Result<void>::failure(std::move(*error));
     }
 
-    const auto verify_prerequisites = [&](const UnrealEngineLifecycle &current) -> dh::Result<void> {
-        try
-        {
-            require_machine_recovery_clear();
-            if (selected_plan.recipe_version)
-            {
-                report.verification = inspect_source_handoff(o, file, plan, current);
-                activate_environment(selected_plan, report.verification, process, true);
-            }
-        }
-        catch (const std::runtime_error &error)
-        {
-            return dh::Result<void>::failure({dh::ErrorCode::DependencyFailure, error.what()});
-        }
-        catch (const std::logic_error &error)
-        {
-            return dh::Result<void>::failure({dh::ErrorCode::InvalidState, error.what()});
-        }
-
-        return dh::Result<void>::success();
-    };
-    dh::legacy::value_or_throw(prepare_unreal_source(
-        *source_engine, plan.host(), unreal_step_operations(plan.steps()), selected_plan.engine_setup,
-        out / source_setup_directory, process, verify_prerequisites));
-    if (selected_plan.recipe_version)
+    auto engine = locate_unreal(o, plan.engine(), plan.host(), plan.steps());
+    if (auto *error = engine.error_if())
     {
-        report.verification = inspect_source();
-        activate_environment(selected_plan, report.verification, process);
+        return Result<void>::failure(std::move(*error));
     }
+
+    installed = std::move(*engine.value_if());
+    return Result<void>::success();
 }
 
-void WorkflowRun::verify(const EnvironmentPlan &selected_plan)
+Result<application::Outcome> WorkflowRun::execute()
 {
-    EnvironmentRunReport report;
-    try
+    auto located = locate_engine();
+    if (auto *error = located.error_if())
     {
-        stop_if_cancelled();
-        const bool setup = plan.environment_selection().setup;
-        if (selected_plan.recipe_version)
-        {
-            report.verification = inspect_source();
-            dh::legacy::value_or_throw(
-                provisioning::verify_machine_requirements(report.verification.requirements));
-        }
-
-        prepare_workflow_dependencies(selected_plan.actions, operator_profile, report);
-        stop_if_cancelled();
-        if (!selected_plan.recipe_version)
-        {
-            report.verification = inspect_workflow_environment(o, file, plan.environment_selection(), true,
-                                                               setup && source_engine != nullptr);
-        }
-        else
-        {
-            report.verification = inspect_source();
-        }
-
-        activate_environment(selected_plan, report.verification, process,
-                             !selected_plan.engine_setup.empty());
-        prepare_source(selected_plan, report);
-
-        if (has_engine_steps)
-        {
-            revalidate_capabilities(plan, workflow_adapter(o, file, plan.host()));
-            installed = locate_unreal(o, plan.engine(), plan.host(), plan.steps());
-            for (const auto &step : plan.steps())
-            {
-                qualify_step(step);
-            }
-        }
-
-        stop_if_cancelled();
-    }
-    catch (const std::exception &error)
-    {
-        write_environment_report(out, selected_plan, report, error.what());
-        throw;
+        return Result<application::Outcome>::failure(std::move(*error));
     }
 
-    write_environment_report(out, selected_plan, report);
-    o.report.path({application::RunPathKind::VerifiedEnvironment, out / environment_report_filename});
-}
+    auto selected = select_output();
+    if (auto *error = selected.error_if())
+    {
+        return Result<application::Outcome>::failure(std::move(*error));
+    }
 
-application::Outcome WorkflowRun::execute()
-{
-    locate_engine();
-    select_output();
-    validate_publications();
-    prepare_output();
+    auto authorized = validate_publications();
+    if (auto *error = authorized.error_if())
+    {
+        return Result<application::Outcome>::failure(std::move(*error));
+    }
+
+    auto prepared = prepare_output();
+    if (auto *error = prepared.error_if())
+    {
+        return Result<application::Outcome>::failure(std::move(*error));
+    }
+
     execution::Effects effects{
-        .verify_environment = [&](const auto &selected_plan) { verify(selected_plan); },
-        .before_step = [&] { before_step(); },
+        .verify_environment = [&](const auto &selected_plan) { return verify(selected_plan); },
+        .before_step = [&] { return before_step(); },
         .secret = [&](auto &step) { return perform_secret(step); },
         .publish = [&](auto &step) { return perform_publish(step); },
         .engine = [&](auto &step) { return perform_engine(step); },
@@ -276,33 +407,58 @@ application::Outcome WorkflowRun::execute()
         effects.editor = [&](auto &step) { return perform_editor(step); };
     }
 
-    const auto result = application::execute_workflow(plan, effects);
-    if (const auto outcome = workflow_outcome(result); outcome != application::Outcome::Complete)
+    auto outcome = workflow_outcome(application::execute_workflow(plan, effects));
+    if (!outcome || *outcome.value_if() != application::Outcome::Complete)
     {
         return outcome;
     }
 
-    o.report.path({application::RunPathKind::Success, out});
-    return application::Outcome::Complete;
+    auto reported = o.report.path({application::RunPathKind::Success, out});
+    if (auto *error = reported.error_if())
+    {
+        return Result<application::Outcome>::failure(std::move(*error));
+    }
+
+    return outcome;
 }
 
-application::Outcome run(const WorkflowOptions &o, const Definition &file, const ResolvedPlan &plan,
-                         const Destinations &destinations, const OperatorProfile &operator_profile,
-                         const UnrealEngineLifecycle *source_engine)
+Result<application::Outcome> run(const WorkflowOptions &o, const Definition &file, const ResolvedPlan &plan,
+                                 const Destinations &destinations, const OperatorProfile &operator_profile,
+                                 const UnrealEngineLifecycle *source_engine)
 {
     const auto &environment = plan.environment();
     if (application::environment_unready(environment))
     {
-        o.report.environment(environment);
-        o.report.notice(application::RunNotice::EnvironmentBlocked);
-        return application::Outcome::Blocked;
+        auto reported = o.report.environment(environment);
+        if (auto *error = reported.error_if())
+        {
+            return Result<application::Outcome>::failure(std::move(*error));
+        }
+
+        auto notice = o.report.notice(application::RunNotice::EnvironmentBlocked);
+        if (auto *error = notice.error_if())
+        {
+            return Result<application::Outcome>::failure(std::move(*error));
+        }
+
+        return Result<application::Outcome>::success(application::Outcome::Blocked);
     }
 
     if (current_host_target() != HostTarget::Windows && !environment.actions.empty())
     {
-        o.report.environment(environment);
-        o.report.notice(application::RunNotice::UnsupportedPreparation);
-        return application::Outcome::Blocked;
+        auto reported = o.report.environment(environment);
+        if (auto *error = reported.error_if())
+        {
+            return Result<application::Outcome>::failure(std::move(*error));
+        }
+
+        auto notice = o.report.notice(application::RunNotice::UnsupportedPreparation);
+        if (auto *error = notice.error_if())
+        {
+            return Result<application::Outcome>::failure(std::move(*error));
+        }
+
+        return Result<application::Outcome>::success(application::Outcome::Blocked);
     }
 
     return WorkflowRun(o, file, plan, destinations, operator_profile, source_engine).execute();

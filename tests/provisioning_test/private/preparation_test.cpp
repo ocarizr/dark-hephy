@@ -6,7 +6,7 @@
 #include <cstdio>
 #include <fstream>
 #include <future>
-#include <result/throwing_boundary.hpp>
+#include <test_support/result_test/assertions.hpp>
 #include <thread>
 #include <utility>
 
@@ -103,12 +103,12 @@ TEST_CLASS(ProvisioningTests)
                            rejected.error_if()->code == dh::ErrorCode::DependencyFailure);
         }
 
-        const auto current = dh::legacy::value_or_throw(prep::detail::current_machine_boot());
+        const auto current = dh::testing::expect_value(prep::detail::current_machine_boot());
         Assert::IsFalse(current.id == prep::detail::MachineBootId{});
-        Assert::IsTrue(current.id == dh::legacy::value_or_throw(prep::detail::current_machine_boot()).id);
+        Assert::IsTrue(current.id == dh::testing::expect_value(prep::detail::current_machine_boot()).id);
         Assert::IsTrue(current.sequence > 0);
         Assert::AreEqual(current.sequence,
-                         dh::legacy::value_or_throw(prep::detail::current_machine_boot()).sequence);
+                         dh::testing::expect_value(prep::detail::current_machine_boot()).sequence);
     }
 
     TEST_METHOD(ManagedInstallerReceivesWindowsAndProfileFolders)
@@ -243,8 +243,7 @@ TEST_CLASS(ProvisioningTests)
         recipe.arguments.pop_back();
         Assert::IsTrue(std::get<prep::Unavailable>(preview()).failure == prep::Failure::Unavailable);
         recipe = approved;
-        recipe.payload.sha256 =
-            dh::legacy::value_or_throw(dh::artifacts::measure(recipe.payload.file)).sha256;
+        recipe.payload.sha256 = dh::testing::expect_value(dh::artifacts::measure(recipe.payload.file)).sha256;
         Assert::IsTrue(std::get<prep::Unavailable>(preview()).failure == prep::Failure::Unavailable);
     }
 
@@ -273,10 +272,10 @@ TEST_CLASS(ProvisioningTests)
                         ++exact_probes;
                     }
 
-                    return env::inspect(
+                    return dh::Result<env::Inspection>::success(env::inspect(
                         required, {detected ? env::ObservationState::present : env::ObservationState::missing,
                                    detected,
-                                   {}});
+                                   {}}));
                 },
                 [&] {
                     ++attempts;
@@ -350,7 +349,7 @@ TEST_CLASS(ProvisioningTests)
     {
         using enum prep::MachineInstallOutcome;
         const Worker worker;
-        if (dh::legacy::value_or_throw(prep::has_machine_install_authority()))
+        if (dh::testing::expect_value(prep::has_machine_install_authority()))
         {
             Assert::Fail(
                 L"[DarkHephy qualification skipped] This denial case requires a standard Windows worker.");
@@ -363,7 +362,7 @@ TEST_CLASS(ProvisioningTests)
         bool entered = false;
         const auto result = prep::run_machine_install_phase({}, [&](const auto &) {
             entered = true;
-            return false;
+            return dh::Result<bool>::success(false);
         });
         Assert::IsFalse(entered);
         Assert::IsTrue(result && result->outcome == Failed &&
@@ -387,22 +386,23 @@ TEST_CLASS(ProvisioningTests)
                          L"disposable elevated worker.");
         }
 
-        Assert::IsTrue(dh::legacy::value_or_throw(prep::has_machine_install_authority()),
+        Assert::IsTrue(dh::testing::expect_value(prep::has_machine_install_authority()),
                        L"Blocked: managed installer qualification requires an elevated worker.");
         const fs::path payload(protected_fixture);
         Assert::IsTrue(fs::is_regular_file(payload), L"Blocked: managed installer fixture is missing.");
-        Assert::IsTrue(dh::legacy::value_or_throw(dh::artifacts::measure(payload)).sha256 ==
-                       dh::legacy::value_or_throw(dh::artifacts::measure(fixture_binary())).sha256);
+        Assert::IsTrue(dh::testing::expect_value(dh::artifacts::measure(payload)).sha256 ==
+                       dh::testing::expect_value(dh::artifacts::measure(fixture_binary())).sha256);
         const ManagedFixture installer(payload, worker.target, "success");
         const std::array components{managed_scope.component};
         const auto blocked =
             prep::run_machine_install_phase(components, [&](const prep::MachineInstall &install) {
                 const auto result = install(
-                    installer.action, [&] { return installer.policy; },
-                    [&](auto) { return installer.probe(); }, false);
+                    installer.action,
+                    [&] { return dh::Result<prep::MachineInstallPolicy>::success(installer.policy); },
+                    [&](auto) { return dh::Result<env::Inspection>::success(installer.probe()); }, false);
                 Assert::IsTrue(result.outcome == Installed, dh::from_utf8(result.reason).c_str());
                 Assert::IsTrue(installer.probe().state == env::InspectionState::satisfied);
-                return true;
+                return dh::Result<bool>::success(true);
             });
         Assert::IsFalse(blocked.has_value(), blocked ? dh::from_utf8(blocked->reason).c_str() : L"");
     }
@@ -422,16 +422,16 @@ TEST_CLASS(ProvisioningTests)
                          L"disposable elevated worker.");
         }
 
-        Assert::IsTrue(dh::legacy::value_or_throw(prep::has_machine_install_authority()),
+        Assert::IsTrue(dh::testing::expect_value(prep::has_machine_install_authority()),
                        L"Blocked: managed installer qualification requires an elevated worker.");
 
         const fs::path payload(protected_fixture);
         Assert::IsTrue(fs::is_regular_file(payload), L"Blocked: managed installer fixture is missing.");
-        Assert::IsTrue(dh::legacy::value_or_throw(dh::artifacts::measure(payload)).sha256 ==
-                       dh::legacy::value_or_throw(dh::artifacts::measure(fixture_binary())).sha256);
-        Assert::IsFalse(dh::legacy::value_or_throw(prep::machine_recovery_blocker()).has_value(),
+        Assert::IsTrue(dh::testing::expect_value(dh::artifacts::measure(payload)).sha256 ==
+                       dh::testing::expect_value(dh::artifacts::measure(fixture_binary())).sha256);
+        Assert::IsFalse(dh::testing::expect_value(prep::machine_recovery_blocker()).has_value(),
                         L"Use a clean disposable worker");
-        const auto boot = dh::legacy::value_or_throw(prep::detail::current_machine_boot());
+        const auto boot = dh::testing::expect_value(prep::detail::current_machine_boot());
         Assert::IsTrue(boot.full && boot.sequence > 1, L"Start the disposable guest with Restart");
 
         const Worker worker;
@@ -439,39 +439,41 @@ TEST_CLASS(ProvisioningTests)
         const std::array components{managed_scope.component};
         const auto install_fixture = [&](const prep::MachineInstall &install) {
             return install(
-                fixture.action, [&] { return fixture.policy; }, [&](auto) { return fixture.probe(); }, false);
+                fixture.action,
+                [&] { return dh::Result<prep::MachineInstallPolicy>::success(fixture.policy); },
+                [&](auto) { return dh::Result<env::Inspection>::success(fixture.probe()); }, false);
         };
         const auto launch = prep::run_machine_install_phase(components, [&](const auto &install) {
             Assert::IsTrue(install_fixture(install).outcome == RestartRequired);
-            return false;
+            return dh::Result<bool>::success(false);
         });
         Assert::IsFalse(launch.has_value(), launch ? dh::from_utf8(launch->reason).c_str() : L"");
         Assert::IsTrue(fixture.probe().state == env::InspectionState::satisfied);
         bool entered = false;
         const auto early = prep::run_machine_install_phase(components, [&](const auto &) {
             entered = true;
-            return false;
+            return dh::Result<bool>::success(false);
         });
         Assert::IsFalse(entered);
         Assert::IsTrue(early && early->outcome == RestartRequired);
-        const auto standard = dh::legacy::value_or_throw(prep::machine_recovery_blocker());
+        const auto standard = dh::testing::expect_value(prep::machine_recovery_blocker());
         Assert::IsTrue(standard && standard->outcome == RestartRequired);
 
         // Decrement the fixture's saved boot sequence to simulate a reboot.
         simulate_recovery_after_restart(boot.sequence);
 
-        const auto post_boot = dh::legacy::value_or_throw(prep::machine_recovery_blocker());
+        const auto post_boot = dh::testing::expect_value(prep::machine_recovery_blocker());
         Assert::IsTrue(post_boot && post_boot->outcome == Failed);
         const std::array unrelated{prep::MachineComponent::VcRuntime};
-        const auto wrong_scope =
-            prep::run_machine_install_phase(unrelated, [](const auto &) { return false; });
+        const auto wrong_scope = prep::run_machine_install_phase(
+            unrelated, [](const auto &) { return dh::Result<bool>::success(false); });
         Assert::IsTrue(wrong_scope && wrong_scope->outcome == Failed);
         const auto recovered = prep::run_machine_install_phase(components, [&](const auto &install) {
             Assert::IsTrue(install_fixture(install).outcome == Reused);
-            return fixture.probe().state == env::InspectionState::satisfied;
+            return dh::Result<bool>::success(fixture.probe().state == env::InspectionState::satisfied);
         });
         Assert::IsFalse(recovered.has_value(), recovered ? dh::from_utf8(recovered->reason).c_str() : L"");
-        Assert::IsFalse(dh::legacy::value_or_throw(prep::machine_recovery_blocker()).has_value());
+        Assert::IsFalse(dh::testing::expect_value(prep::machine_recovery_blocker()).has_value());
     }
 
     TEST_METHOD(IndependentProcessContentionAndAbruptExitRecoverSafely)

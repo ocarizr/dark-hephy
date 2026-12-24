@@ -183,19 +183,22 @@
     ]
   },
   "test_dependencies": {
+    "test:application": ["test:result"],
+    "test:cli": ["test:result"],
+    "test:provisioning": ["test:result"],
     "test:language": ["test:result"],
     "test:syntax": ["test:result"],
     "test:build_specification": ["models", "test:result"],
-    "test:ugs": ["result"],
+    "test:ugs": ["test:result", "result"],
     "test:synthetic_engine": ["result"],
-    "test:execution": ["result"],
+    "test:execution": ["test:result", "result"],
     "test:workflow": ["execution", "test:result"],
-    "test:artifacts": ["application"],
-    "test:directory": ["result", "test:artifacts", "artifacts", "application", "unreal", "language", "workflow", "platform_services"],
-    "test:http": ["test:artifacts", "artifacts", "platform_services"],
+    "test:artifacts": ["test:result", "application"],
+    "test:directory": ["test:result", "result", "test:artifacts", "artifacts", "application", "unreal", "language", "workflow", "platform_services"],
+    "test:http": ["test:result", "test:artifacts", "artifacts", "platform_services"],
     "test:git": ["platform_services"],
     "test:perforce": ["platform_services"],
-    "test:unreal": ["perforce", "result"]
+    "test:unreal": ["test:result", "perforce", "result"]
   },
   "windows_native_boundaries": {
     "src/provisioning/private/installer_windows.cpp": {"project": "provisioning", "purpose": "Token-constrained child launch and its inherited streams"},

@@ -8,9 +8,8 @@
 #include <iostream>
 #include <perforce/source.hpp>
 #include <platform_contracts/effects.hpp>
-#include <platform_contracts/legacy/paths.hpp>
+#include <platform_contracts/paths.hpp>
 #include <platform_contracts/process.hpp>
-#include <result/throwing_boundary.hpp>
 #include <unreal/editor_bundle.hpp>
 #include <vector>
 
@@ -190,7 +189,7 @@ dh::production::Providers make_providers()
         editor_ports(),
         application_ports(),
         [](std::string_view depot, const fs::path &output) {
-            dh::legacy::value_or_throw(dh::source_control::validate_archive_publication_grant(depot, output));
+            return dh::source_control::validate_archive_publication_grant(depot, output);
         },
         [](std::string_view path, const dh::artifacts::ZipExport &archive,
            const dh::artifacts::ArchiveVersion &version, const std::filesystem::path &scratch,
@@ -216,6 +215,5 @@ int dh::production::start(std::span<const std::string> arguments)
 {
     constexpr dh::EngineAdapter engines[]{dh::unreal_adapter};
     return dh::cli::command_line(arguments, dh::production::commands(engines, make_providers()), std::cout,
-                                 std::cerr,
-                                 [] { dh::legacy::value_or_throw(dh::platform::binary_stdout()); });
+                                 std::cerr, dh::platform::binary_stdout);
 }

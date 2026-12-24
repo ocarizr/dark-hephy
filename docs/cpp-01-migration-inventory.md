@@ -205,7 +205,7 @@ Columns list the physical path and canonical logical include at each stage. Exis
 | Public path and include key | Owning change |
 | --- | --- |
 | `src/result/public/result.hpp`<br>`result/result.hpp` | [CPP-08 shared result contract](cpp-08-result-contract.md) |
-| `src/result/public/throwing_boundary.hpp`<br>`result/throwing_boundary.hpp` | [CPP-09 compatibility handoff](cpp-09-core-results.md#dependency-boundaries-and-handoff) |
+| `src/application/public/publication_metadata.hpp`<br>`application/publication_metadata.hpp` | Checked HTTP metadata rendering from verified build context (CPP-12). |
 
 ## Private production files in CPP-03
 

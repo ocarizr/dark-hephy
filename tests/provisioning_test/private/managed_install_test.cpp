@@ -1,5 +1,6 @@
 #include "managed_support.hpp"
 #include <array>
+#include <test_support/result_test/assertions.hpp>
 #include <thread>
 
 namespace tests
@@ -43,11 +44,14 @@ TEST_CLASS(ManagedProvisioningTests)
         const prep::MachineHandoff handoff{
             [&] {
                 ++probes;
-                return facts;
+                return dh::Result<std::vector<dh::DependencyInspection>>::success(facts);
             },
             {},
             {},
-            [&](const auto &, const auto &result) { outcomes.push_back(result.outcome); }};
+            [&](const auto &, const auto &result) {
+                outcomes.push_back(result.outcome);
+                return dh::Result<void>::success();
+            }};
         const prep::MachineInstall install = [&](const auto &, const auto &, const auto &, bool) {
             ++launches;
             return prep::MachineInstallResult{RestartRequired, 3010};
@@ -123,7 +127,7 @@ TEST_CLASS(ManagedProvisioningTests)
         ManagedFixture installer(payload, worker.target, "success");
         auto &recipe = installer.policy.recipes.at(installer.action.recipe);
         recipe.layout_sha256 =
-            dh::legacy::value_or_throw(prep::detail::machine_layout_identity(worker.source));
+            dh::testing::expect_value(prep::detail::machine_layout_identity(worker.source));
         installer.action.install = recipe;
         const auto preview = [&] {
             return prep::preview_machine_install(managed_scope.component, installer.action.required,
@@ -170,7 +174,8 @@ TEST_CLASS(ManagedProvisioningTests)
                     Assert::IsTrue(exact == version);
                     const auto state =
                         detected ? env::ObservationState::present : env::ObservationState::missing;
-                    return env::inspect(installer.action.required, {state, detected, {}});
+                    return dh::Result<env::Inspection>::success(
+                        env::inspect(installer.action.required, {state, detected, {}}));
                 },
                 [&] {
                     ++launches;

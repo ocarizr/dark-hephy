@@ -69,21 +69,9 @@ Result<void> check_cancellation(const Cancellation &stop)
         return Result<void>::success();
     }
 
-    // The cancellation source belongs to the caller.
-    try
+    if (stop())
     {
-        if (stop())
-        {
-            return Result<void>::failure({ErrorCode::Cancelled, cancellation_reason});
-        }
-    }
-    catch (const std::runtime_error &error)
-    {
-        return Result<void>::failure({ErrorCode::Unavailable, error.what()});
-    }
-    catch (const std::logic_error &error)
-    {
-        return Result<void>::failure({ErrorCode::InvalidState, error.what()});
+        return Result<void>::failure({ErrorCode::Cancelled, cancellation_reason});
     }
 
     return Result<void>::success();

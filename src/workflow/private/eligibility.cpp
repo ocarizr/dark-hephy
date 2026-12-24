@@ -128,8 +128,7 @@ Result<void> resolve_publication(const PlanStepContext &context, ResolvedStep &r
     const auto facts = store_facts(file, store, policy);
     if (facts.uses_archive_producer)
     {
-        auto bind_selected_archive_result =
-            bind_selected_archive(policy, file, steps, index, host, store->first);
+        auto bind_selected_archive_result = policy.bind_archive(file, steps, index, host, store->first);
         if (auto *error = bind_selected_archive_result.error_if())
         {
             return Result<void>::failure(std::move(*error));
@@ -323,8 +322,7 @@ Result<void> validate_publication(const Definition &file, const std::vector<Step
                  at_source(step.source, "Archive publication planning is unavailable")});
         }
 
-        auto bind_selected_archive_result =
-            bind_selected_archive(policy, file, steps, index, host, store->first);
+        auto bind_selected_archive_result = policy.bind_archive(file, steps, index, host, store->first);
         if (auto *error = bind_selected_archive_result.error_if())
         {
             return Result<void>::failure(std::move(*error));
@@ -377,7 +375,7 @@ Result<void> validate_product_step(const Definition &file, const std::vector<Ste
                 {ErrorCode::InvalidInput, at_source(step.source, "Editor bundle planning is unavailable")});
         }
 
-        auto read_selection_result = read_selection(policy, file, steps, index, host);
+        auto read_selection_result = policy.select_editor_bundle(file, steps, index, host);
         if (auto *error = read_selection_result.error_if())
         {
             return Result<void>::failure(std::move(*error));
@@ -392,7 +390,7 @@ Result<void> validate_product_step(const Definition &file, const std::vector<Ste
             {ErrorCode::InvalidInput, at_source(step.source, "Independent archive planning is unavailable")});
     }
 
-    auto validate_selected_archive_result = validate_selected_archive(policy, file, steps, index, host);
+    auto validate_selected_archive_result = policy.validate_independent_archive(file, steps, index, host);
     if (auto *error = validate_selected_archive_result.error_if())
     {
         return Result<void>::failure(std::move(*error));

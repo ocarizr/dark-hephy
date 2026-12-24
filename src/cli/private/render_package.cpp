@@ -15,12 +15,24 @@ void print_scene(std::ostream &out, const dh::ResolvedScene &scene)
     out << "{\"name\":" << std::quoted(scene.name) << ",\"asset_id\":" << std::quoted(scene.asset_id) << '}';
 }
 
-void print_content_policy(std::ostream &out, const ResolvedContentPolicy &selection, bool has_scenes,
-                          bool json)
+Result<void> print_content_policy(std::ostream &out, const ResolvedContentPolicy &selection, bool has_scenes,
+                                  bool json)
 {
     const auto &policy = selection.policy;
-    const auto editor = rendered_name(content::severity_name(policy.editor_content));
-    const auto restricted = rendered_name(content::severity_name(policy.restricted_content));
+    auto editor_name = content::severity_name(policy.editor_content);
+    if (auto *error = editor_name.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    const auto &editor = *editor_name.value_if();
+    auto restricted_name = content::severity_name(policy.restricted_content);
+    if (auto *error = restricted_name.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    const auto &restricted = *restricted_name.value_if();
     const std::string_view enforcement = has_scenes ? "qualified_package" : "requires_explicit_scenes";
     if (json)
     {
@@ -30,8 +42,14 @@ void print_content_policy(std::ostream &out, const ResolvedContentPolicy &select
             << ",\"enforcement\":" << std::quoted(enforcement);
         if (policy.unlisted_maps != content::Severity::Ignore)
         {
+            auto unlisted_name = content::severity_name(policy.unlisted_maps);
+            if (auto *error = unlisted_name.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+
             out << ',' << std::quoted(content::unlisted_maps_field) << ':'
-                << std::quoted(rendered_name(content::severity_name(policy.unlisted_maps)));
+                << std::quoted(*unlisted_name.value_if());
         }
     }
     else
@@ -40,8 +58,13 @@ void print_content_policy(std::ostream &out, const ResolvedContentPolicy &select
             << ", restricted_content = " << restricted;
         if (policy.unlisted_maps != content::Severity::Ignore)
         {
-            out << ", " << content::unlisted_maps_field << " = "
-                << rendered_name(content::severity_name(policy.unlisted_maps));
+            auto unlisted_name = content::severity_name(policy.unlisted_maps);
+            if (auto *error = unlisted_name.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+
+            out << ", " << content::unlisted_maps_field << " = " << *unlisted_name.value_if();
         }
     }
 
@@ -75,9 +98,11 @@ void print_content_policy(std::ostream &out, const ResolvedContentPolicy &select
     {
         out << "; enforcement " << enforcement << ')';
     }
+
+    return output_status(out);
 }
 
-void print_package_options(std::ostream &out, const dh::ResolvedPackageOptions &options)
+Result<void> print_package_options(std::ostream &out, const dh::ResolvedPackageOptions &options)
 {
     std::string_view separator;
     out << ",\"package\":{";
@@ -116,7 +141,13 @@ void print_package_options(std::ostream &out, const dh::ResolvedPackageOptions &
     if (options.content_policy)
     {
         out << separator << "\"content_policy\":";
-        print_content_policy(out, *options.content_policy, !options.scenes.empty(), true);
+        auto print_content_policy_result =
+            print_content_policy(out, *options.content_policy, !options.scenes.empty(), true);
+        if (auto *error = print_content_policy_result.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
         separator = ",";
     }
 
@@ -138,11 +169,49 @@ void print_package_options(std::ostream &out, const dh::ResolvedPackageOptions &
 
     if (options.archive)
     {
-        const auto path = std::string(artifacts::zip_export_directory) + "/" +
-                          rendered_name(artifacts::zip_filename(options.name.value()));
+        if (!options.name)
+        {
+            return Result<void>::failure({ErrorCode::InvalidState, "Missing planned package archive name"});
+        }
+
+        auto filename = artifacts::zip_filename(*options.name);
+        if (auto *error = filename.error_if())
+        {
+            return Result<void>::failure(std::move(*error));
+        }
+
+        const auto path = std::string(artifacts::zip_export_directory) + "/" + *filename.value_if();
         out << separator << "\"archive\":{\"format\":\"zip\",\"path\":" << dh::json_string(path) << '}';
     }
 
     out << '}';
+
+    return output_status(out);
 }
+
+Result<void> print_check(std::ostream &out, const application::CheckReport &report)
+{
+    out << "Definition valid\n";
+    for (const auto &item : report.content_policies)
+    {
+        out << item.workflow << " package step " << item.step << ": ";
+        if (item.policy)
+        {
+            auto rendered = print_content_policy(out, *item.policy, item.has_scenes, false);
+            if (auto *error = rendered.error_if())
+            {
+                return Result<void>::failure(std::move(*error));
+            }
+        }
+        else
+        {
+            out << "content_policy requires a runtime input";
+        }
+
+        out << '\n';
+    }
+
+    return output_status(out);
+}
+
 } // namespace dh::cli
