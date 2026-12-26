@@ -163,8 +163,13 @@ Result<Action> inspect_managed_payload(const environment::RequirementId &id, env
         return Result<Action>::failure(std::move(*error));
     }
 
-    if (source.value_if()->extension() != L".exe" ||
-        platform::windows_executable(*source.value_if()) != platform::WindowsExecutable::X64)
+    auto format = installer_format(*source.value_if());
+    if (auto *error = format.error_if())
+    {
+        return Result<Action>::failure(std::move(*error));
+    }
+
+    if (*format.value_if() != platform::WindowsExecutable::X64)
     {
         auto path = platform::path_to_utf8(*source.value_if());
         return Result<Action>::failure(

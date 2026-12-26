@@ -14,11 +14,6 @@ using environment::Observation;
 using environment::ObservationState;
 using environment::RequirementKind;
 
-bool executable_file(const fs::path &path)
-{
-    return platform::executable_file(path) || platform::windows_executable(path).has_value();
-}
-
 Result<bool> has_payload(const fs::path &payload, std::string_view display, bool is_tool)
 {
     std::error_code status;
@@ -176,10 +171,25 @@ Result<Observation> observe_custom_installation(const fs::path &installation, Re
             return Result<Observation>::failure({ErrorCode::IoFailure, "Cannot read " + *display.value_if()});
         }
 
-        if (!executable_file(payload))
+        auto executable = platform::executable_file(payload);
+        if (auto *error = executable.error_if())
         {
-            return Result<Observation>::success(Observation{
-                ObservationState::undetectable, {}, "Provide an executable at " + *display.value_if()});
+            return Result<Observation>::failure(std::move(*error));
+        }
+
+        if (!*executable.value_if())
+        {
+            auto format = platform::windows_executable(payload);
+            if (auto *error = format.error_if())
+            {
+                return Result<Observation>::failure(std::move(*error));
+            }
+
+            if (!*format.value_if())
+            {
+                return Result<Observation>::success(Observation{
+                    ObservationState::undetectable, {}, "Provide an executable at " + *display.value_if()});
+            }
         }
     }
 

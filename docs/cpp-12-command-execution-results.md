@@ -94,6 +94,7 @@ formatting gates passed. Native Unix verification runs in the hosted workflow.
 
 ## CPP-13 handoff
 
+[CPP-13 records the enforcement and reviewed scopes](cpp-13-explicit-errors.md).
 Review the narrowly scoped dependency translations above and enforce explicit
 internal error propagation with positive and negative policy fixtures.
 Preserve deliberate absence in optional observations, native exit codes,

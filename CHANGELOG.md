@@ -2,6 +2,13 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.33
+
+### Changed
+
+- Native development checks enforce typed error propagation, narrowly reviewed dependency exception handling, and checked filesystem effects. Git scratch-name generation and Unreal manifest conversion limit exception translation to the dependency calls.
+- Executable inspection reports unreadable files separately from missing or unsupported executables. Git preserves unknown cleanliness when inspection fails.
+
 ## 0.6.32
 
 ### Changed

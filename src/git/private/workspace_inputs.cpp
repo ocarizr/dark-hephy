@@ -13,17 +13,21 @@ using namespace std::string_view_literals;
 
 static Result<std::string> scratch_name()
 {
+    std::random_device::result_type first{}, second{};
     try
     {
         std::random_device random;
-        return Result<std::string>::success("darkhephy-git-" + std::to_string(random()) + "-" +
-                                            std::to_string(random()));
+        first = random();
+        second = random();
     }
     catch (const std::runtime_error &)
     {
         return Result<std::string>::failure(
             {ErrorCode::Unavailable, "Cannot generate Git observation scratch name"});
     }
+
+    return Result<std::string>::success("darkhephy-git-" + std::to_string(first) + "-" +
+                                        std::to_string(second));
 }
 
 Result<fs::path> reserve_observation_directory(const fs::path &workspace)

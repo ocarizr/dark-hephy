@@ -107,6 +107,13 @@ imports, evaluated link commands and archive parity. The syntax check has no com
 resolution or evaluated build graph. The native matrix checks the evaluated build inventory and physical archives on each supported host. The checker
 does not establish Natvis behavior, characterize the CLI, or run live qualification.
 
+## Native explicit errors
+
+The same command checks current production C++ for explicit internal error handling in every
+health run. Native parity exercises the compiler's discarded-result diagnostics and checks the
+CPP-07 compiler modes. See the specific dependency reviews, checked I/O rules, limitations,
+and reproduction commands in [CPP-13](cpp-13-explicit-errors.md).
+
 ## Debt review
 
 [The baseline](../python/engineering/baseline.json) records measured legacy debt with its

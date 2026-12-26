@@ -267,7 +267,7 @@ Result<engine::CompletedOperation> UnrealOperationPorts::run(
             return Result<CompletedOperation>::failure(*error);
         }
 
-        const int status = error ? 1 : *launched.value_if();
+        const int status = launched ? *launched.value_if() : 1;
         switch (step.operation)
         {
         case Operation::Test:

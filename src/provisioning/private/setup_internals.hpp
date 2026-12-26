@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <artifacts/models/file_evidence.hpp>
+#include <platform_contracts/effects.hpp>
 #include <provisioning/preparation.hpp>
 
 namespace dh::provisioning::detail
@@ -16,6 +17,7 @@ Result<Action> revalidate_action(const Action &action, const std::filesystem::pa
 Result<std::filesystem::path> resolve_preparation_path(const std::filesystem::path &root,
                                                        const std::filesystem::path &path);
 Result<std::filesystem::path> payload_file(const std::filesystem::path &file);
+Result<std::optional<platform::WindowsExecutable>> installer_format(const std::filesystem::path &path);
 Result<bool> exists(const std::filesystem::path &path);
 Result<void> require_local_ntfs(const std::filesystem::path &root);
 Result<std::string> staged_source_identity(const std::filesystem::path &source, const Cancellation &stop);

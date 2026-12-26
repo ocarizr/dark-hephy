@@ -263,6 +263,42 @@ def verify_negative_probes(compiler, options, mode, directory, host):
         )
 
 
+def verify_result_probes(compiler, flags, directory, windows):
+    source = directory / "result.cpp"
+    syntax = "/Zs" if windows else "-fsyntax-only"
+    command = [compiler, *flags, syntax, source]
+    header = "#include <result/result.hpp>\n"
+    source.write_text(
+        header
+        + """\
+struct Fallible { Fallible() {} };
+static_assert(noexcept(dh::Result<int>::success(1)));
+static_assert(!noexcept(dh::Result<Fallible>::success()));
+int checked(dh::Result<int> result)
+{
+    if (auto *error = result.error_if()) { return static_cast<int>(error->code); }
+    return *result.value_if();
+}
+bool checked_void(dh::Result<void> result) { return result.has_value(); }
+""",
+        encoding="utf-8",
+    )
+    run_probe(command, directory)
+
+    for expression in (
+        "dh::Result<int>::success(1)",
+        'dh::Result<void>::failure({dh::ErrorCode::IoFailure, "fixture"})',
+    ):
+        source.write_text(
+            header + f"void discard() {{ {expression}; }}\n", encoding="utf-8"
+        )
+        run_probe(
+            command,
+            directory,
+            diagnostic="C4834" if windows else "declared with 'nodiscard' attribute",
+        )
+
+
 def verify_compile_probes(compiler, options, mode, host, views, archives, link_options):
     with TemporaryDirectory(prefix="darkhephy-mode-") as temporary:
         directory = Path(temporary)
@@ -276,6 +312,7 @@ def verify_compile_probes(compiler, options, mode, host, views, archives, link_o
         windows = host == WINDOWS
         binary = directory / ("behavior.exe" if windows else "behavior")
         includes = [f"/I{view}" if windows else f"-I{view}" for view in views]
+        verify_result_probes(compiler, [*options, *mode, *includes], directory, windows)
         output = [f"/Fe{binary}"] if windows else ["-o", binary]
         run_probe(
             [
