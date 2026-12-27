@@ -1,0 +1,299 @@
+# CPP-14 Phase F engineering audit
+
+**OPEN / BLOCKED. CPP-14 and Phase F acceptance remain open.** The audit covers merged [`84d1f5285f1635df41092987c4a5d8d64ede4de7`](https://github.com/ocarizr/dark-hephy/commit/84d1f5285f1635df41092987c4a5d8d64ede4de7), version 0.6.33. The clean reusable checkout matched fetched `origin/main` before the audit branch was created. The branch contains documentation for the audit. Engineering and QA sign-off remains pending.
+
+The CLI returned success after buffering output that the destination could not flush. The UGS receipt reader inherited an Unreal-specific error from the portable Platform contract. Visual Studio runtime observations on Phase F's changed types and documented owner review are missing. The same-host performance comparison and exact-SHA macOS health remain open. The scorecard identifies the evidence available for each requirement. [Roadmap and acceptance scorecard](milestone-7-engineering.md#acceptance-scorecard)
+
+## Evidence and revisions
+
+- **Current local** means an audit run in the reusable checkout at the audited source tree. The Windows host was Windows 11 Pro build 26300 x64 on Intel Core Ultra 7 265KF, with Visual Studio Community 18.13.2, MSBuild 18.13.2, MSVC v145 14.52.37025, Windows-targeted Clang 22.1.3, CPython 3.14.3 and pytest 9.2.0. Logs and raw reports referenced by short name are under ignored `out/cpp14/`. The commands below reproduce them. The PR carries the sanitized observations and reproduction commands.
+- **Current hosted** means the [main push workflow](https://github.com/ocarizr/dark-hephy/actions/runs/52103459129) checked out `84d1f52`. Windows native and Linux native succeeded, and Ubuntu quality passed engineering, formatting, clang-tidy and ASan. macOS was cancelled before visible steps. Publish was skipped. That exact-SHA workflow is red. [Windows native](https://github.com/ocarizr/dark-hephy/actions/runs/52103459129/job/161109563421) · [Linux native](https://github.com/ocarizr/dark-hephy/actions/runs/52103459129/job/161109563689) · [Ubuntu quality](https://github.com/ocarizr/dark-hephy/actions/runs/52103459129/job/161109604153) · [Cancelled macOS](https://github.com/ocarizr/dark-hephy/actions/runs/52103459129/job/161109563701)
+- **Hosted carry-forward** means the successful macOS native job in CPP-13 tested GitHub's merge revision `5d4255a61b2b4d0387b8ff112fa568bc231abe7a` with CPP-12 as the base. The audited merge, the PR head `320dcda` and this tested merge share tree `04cdbb63a0feddc024ba0c9ea1058a3196f91329`; the diff is empty. This establishes native code health for the exact tree with the same workflow, including Apple Clang RTTI-free syntax, Release/Debug/ASan parity (75 standalone headers), and 779 pytest passes with 130 host/optional skips. The main-push cancellation and publication outcome are separate. [Successful CPP-13 run](https://github.com/ocarizr/dark-hephy/actions/runs/52014244315) · [macOS job](https://github.com/ocarizr/dark-hephy/actions/runs/52014244315/job/160909025130)
+- **Historical** evidence establishes prior sensitivity, design decisions and baselines. QA-03's macOS hosted job was cancelled. CPP-07, CPP-08 and CPP-12 subsequently passed the full hosted native matrix on their own PR test trees. The PRs inspected had no visible submitted review for QA-03, CPP-12 or CPP-13. Owner sign-off requires a separate review record. [QA-03 hosted baseline](https://github.com/ocarizr/dark-hephy/actions/runs/51117394926) · [CPP-07 hosted](https://github.com/ocarizr/dark-hephy/actions/runs/51314171693) · [CPP-08 hosted](https://github.com/ocarizr/dark-hephy/actions/runs/51328011570) · [CPP-12 hosted](https://github.com/ocarizr/dark-hephy/actions/runs/51626102567)
+- **Projected** Linux/macOS MSBuild runs on Windows are configuration evidence. The audit evaluated Release, Debug and Debug ASan for both, getting 27 targets, 121 sources, 111 registered headers of all kinds, 63 edges and 20 archives for each. The native Unix jobs above supply the build and test evidence. **Controlled** engine, publication and provisioning fixtures use local stand-ins. They establish application contracts under those inputs.
+
+```powershell
+git rev-parse '84d1f52^{tree}' '320dcda^{tree}' '5d4255a61b2b4d0387b8ff112fa568bc231abe7a^{tree}'
+git diff --exit-code 84d1f52 5d4255a61b2b4d0387b8ff112fa568bc231abe7a
+git ls-remote origin refs/tags/v0.6.0
+# Evaluate only. Run for both hosts with Release, Debug and Debug with Sanitize=true.
+dotnet msbuild build/native.proj -t:Plan -p:Host=linux -p:Configuration=Release -getItem:BuildTarget,BuildSource,BuildHeader,BuildEdge,Archive,LinkArchive
+```
+
+## Phase F handoffs
+
+| Handoff | Reconciled at the audited tree | Verdict |
+| --- | --- | --- |
+| CPP-01 `5dc633f` → CPP-02 `a610d0c` → CPP-03 `8da5c6f` → CPP-04 `9877b0f` | QA-03 had 590 tracked paths. Replayed the published move tables at their stage trees and reconciled 651 tracked paths at CPP-13 with zero case-folded collisions. The current table has 73 inherited public keys. CPP-06 retired SourceProof and CPP-08/12 added Result and publication metadata, for 75 exports. All 137 private move targets existed at CPP-04. CPP-11 deliberately consolidated three paths (`identity_evidence.cpp`, `identity_evidence.hpp` and `publication_stage.hpp`); the other 134 remain. All 73 test/Python moves remain. See layout and headers in the scorecard for include generation, IDE and discovery evidence. [CPP-01](https://github.com/ocarizr/dark-hephy/pull/101) · [CPP-02](https://github.com/ocarizr/dark-hephy/pull/102) · [CPP-03](https://github.com/ocarizr/dark-hephy/pull/103) · [CPP-04](https://github.com/ocarizr/dark-hephy/pull/104) · [Inventory](cpp-01-migration-inventory.md) | **Verified** for paths, evaluated IDE setup and tests. Fresh interactive navigation remains **unverified**. |
+| CPP-05 `b187085` → CPP-06 `19c5923` → CPP-07 `31888fa` | The retired proof has no production/test reference or public registration. Typed optional snapshots carry package evidence; Editor uses scoped summary/full evidence with checked full access at resumption, build and export. Engine, storage, ZIP and platform virtual contracts remain, with construction of concrete product adapters in startup. Verified mode, ABI and isolation below. [CPP-05](cpp-05-rtti-audit.md) · [CPP-06](https://github.com/ocarizr/dark-hephy/pull/106) · [CPP-07](cpp-07-production-rtti.md) | **Verified** for the tested tree. |
+| CPP-08 `94493a5` | Single header-only C++20 target and canonical `<result/result.hpp>`. Checked access borrows from lvalues, inactive alternatives return null, and both forms are nodiscard. The value type accepts move-only payloads, fixes the alternative at construction and deletes assignment. Execution's domain report is distinct from the shared error transport. Provisioning's former `Error` class is gone. Runtime debugger evidence remains due. [CPP-08](cpp-08-result-contract.md) | **Unverified** for runtime Natvis. Compiler and MSTest contract evidence verified. |
+| CPP-09 `5509388` → CPP-10 `b4882bb` → CPP-11 `996fe3e` → CPP-12 `0bf8e21` | Core parser, binder, build and plan return typed errors and retain spans and sequencing. Platform and providers use checked effect results. Observation and policy outcomes such as optional absence, unknown cleanliness, unsupported capability and native exit remain domain data. Artifact and downstream callbacks use checked checkpoints. Execution separates native exit, evidence and first typed fault. Temporary Language/Artifact/UGS and result-to-exception bridges were retired. Remaining end-to-end failures are listed below. [CPP-09](cpp-09-core-results.md) · [CPP-10](cpp-10-platform-dependency-results.md) · [CPP-11](cpp-11-artifact-adapter-results.md) · [CPP-12](cpp-12-command-execution-results.md) | **Failed** for owned I/O and a remaining provider boundary. |
+| CPP-13 `84d1f52` | Zero explicit production throws, eight reviewed dependency catches, 23 explicit noexcept sites and zero engineering debt and exception records. Syntax checks and compiler probes enforce their documented scope. A green source check coexists with two reproduced failures beyond its current patterns. [CPP-13 enforcement and handoff](cpp-13-explicit-errors.md#cpp-14-handoff) | **Failed** for the explicit-I/O acceptance criterion. |
+
+## Scorecard
+
+Here **verified** applies to the stated gate and evidence scope. **Failed** means the observed behavior missed the requirement. **Unverified** means evidence or required review remains open. Candidate release and live qualification are pending separately.
+
+| Gate | Expected | Observed and status |
+| --- | --- | --- |
+| Architecture and ownership | No disallowed edges, private crossings, provider or host leakage; negative fixtures and a reviewed composition root | **Failed** on provider vocabulary crossing a shared Platform boundary (F14-2). The release checker found zero graph/visibility violations. Reviewed `startup.cpp` construction, six command ports, scoped virtual providers, test-only adapter wiring and the actual synthetic link read set. Negative fixtures cover owner/case/direct edge, conditional native leakage, private/test support and references/cycles. Owner review remains open (F14-4). [Rules and limits](engineering-quality.md#architecture-enforcement) · [Composition root](../src/darkhephy/private/startup.cpp) |
+| Size, complexity and duplication | All scoped files measured, zero hard findings or exceptions and documented owner dispositions | **Unverified** for manual disposition (F14-4). Committed release check measured 559 files, 1,138 advisories, zero legacy identities, zero exception records and zero blocking findings. Both registers are empty. Tests exercise exact callable-body clones and size and complexity limits. Renamed/partial and cross-language duplication require manual review. [Coverage](engineering-quality.md#counting-and-coverage) |
+| Formats, generated includes and headers | Formatter and spacing pass; independently compile every public header and validate visibility, build/IDE mapping | **Verified** for automation. Formatter exit 0. Windows and both native Unix jobs compiled 75 headers in isolation with the appropriate public view. CPP-02 generated forwarders use target/configuration keys. Local preparation and VS design-time evaluation succeeded. Production has its own private root; explicitly registered test subjects add white-box access. Artifacts shared support is exposed only to the Artifacts, Directory and HTTP MSTest targets. Include fixtures exercise simultaneous publication, changed membership and rejected forwarders. Interactive navigation has no new evidence (F14-3). [Naming and includes](naming-and-includes.md) · [Native include fixtures](../python/tests/build_checks/test_native_includes.py) |
+| Native parity and compiler mode | Shared project/source/edge/archive inventory across real hosts, correct compiler and ABI modes, all deltas accountable | **Verified** for the code tree; exact-SHA hosted status open (F14-5). Local v145 Release analysis rebuilt with 0 warnings/errors and reported 0.6.33. Parity reconciled 50 Windows targets, 196 sources, 114 edges, 20 archives and 75 standalone headers with real compiler, analysis, link and librarian evidence. Native Linux and tree-identical native macOS reconciled 27/121/63/20 and 75 headers. Windows production is `/GR- /EHsc`, Linux `-fno-rtti -fexceptions`. The approved Darwin ABI uses `-frtti -fexceptions` for linked builds and a distinct `-fno-rtti` source/header syntax gate. On Windows repo-owned test/fixture callers share the production mode when linking those objects. Standalone controls opt into test-only modes where intentionally testing RTTI or throwing. Parity verified checked virtual/variant/callback behavior, typed catch and unwinding across compiled code, system-library filesystem exception ABI, and rejected intentional casts and discarded Result forms. Declared host deltas cover Windows test/fixture DLLs, Win32 adapters and POSIX implementations. [CPP-07 build policy](cpp-07-production-rtti.md) |
+| Native MSTest | All owning Release DLLs, discovery reconciles with pass and explicit optional outcomes | **Verified**. Fresh local VSTest discovered 292 from 21 DLLs; TRX has 281 passed, 11 not executed, and zero failed/blocked. The 11 require an opt-in worker, mounted store/HTTP, real engine/P4, or ZIP64 prerequisites, or are wrapper-owned tests invoked separately. Hosted Windows found the same total with 276 passed and 16 opt-in skips in its environment. The synthetic DLL read set contained Application, Artifacts, Build Specification, Content Policy Contracts, Environment Contracts, Execution, Language, Syntax and Workflow, with zero Unreal link inputs. [QA-02 isolation](milestone-7-qa02-conformance.md#build-and-isolation) |
+| Pytest and qualifications | Current compatible suite and documented skip reasons per native binary; distinguish optional, blocked and completed | **Verified** for controlled coverage. Windows collected 909; local passed 764 with 75 skips and 16 existing Python 3.14 deprecation warnings in the Perforce source helper, plus 70 offline release-check passes in a separate process. Exact hosted Windows passed 834 with 75 skipped. Linux exact SHA and macOS same-tree PR each passed 779 with 130 platform-specific or opt-in skips. Tests exercised unrequested/blocked/completed reporting. The normal Windows pass excludes separately run performance characterization. Requested live vendor or host jobs are tracked separately. [ENG-05 reporting](milestone-7-eng05-qualification.md#run-qualification) |
+| Sanitizer and static analysis | Passing ASan with applicable tests and clean warnings-as-errors/static checks | **Verified** for the required code checks. Exact Linux quality ran clang-tidy then the Debug ASan binary with 779 pytest passes and 130 skips. Local v145 analysis and exact hosted Windows analysis passed; exact Windows Debug and Release ASan build/parity passed. Tree-identical macOS Debug ASan built and passed parity, with normal CLI pytest run on its Release binary. The matching sanitizer configuration coverage is reflected in the verification record below. [Health commands and required checks](../.github/workflows/health.yml) |
+| Natvis | Schema, exactly one shared registration, representative compact/expanded Visual Studio review and redaction | **Unverified**. Local schema validated 131 types. Parity evaluated one shared registration per native project. Current pytest verified summary guards and restricted expansions. QA-03 saw working compact/expanded views on the prior types. Current runtime inspection of changed types and sensitive marker behavior is missing (F14-3). [QA-03](milestone-7-qa03-quality.md#visual-studio-debugger-observations) · [Static tests](../python/tests/build_checks/test_natvis.py) |
+| Compatibility and conformance | Baseline behavior/diagnostics, both formats, receipt schemas, authorized deltas, QA-01 and QA-02 | **Verified** within controlled coverage; command failure gap separately blocks explicit I/O. ENG-04 passed six against the retained hashed 0.6.0 executable and six on the rebuilt candidate. Corpus covers plan, invalid language/spans, CLI streams/exits, environment/setup, controlled package and directory receipt/replay. The baseline's empty Smoke report acceptance is the explicit QA-01 behavioral delta. Focused candidate run passed 69 including 21 parametrized Automation cases (pass, absent/log mismatch, malformed/zero/failed/incomplete and nonzero child exit) and synthetic/controlled production substitution and provenance. Source cleanliness and optional reporting are the other tracked authorized changes. [ENG-04](milestone-7-eng04-characterization.md) · [QA-02 conformance](milestone-7-qa02-conformance.md) |
+| Manual review and performance | Same-host/toolchain repeated 0.6.0 comparison, causes or disposition for every regression >10%, domain review | **Unverified** while review and performance dispositions are open. F14-6 records the three-batch timing comparison and the repeated archive/link work. [ENG-04 performance protocol](milestone-7-eng04-characterization.md#dist-02-performance-reference) |
+| Live qualification and release | Release candidate, real UE products and receipts, independent delivery readback and supported-host qualification | **Unverified / DIST-02 pending** by design. This audit tested 0.6.33 and controlled fixtures. The live work and actual release candidate remain separately scoped below. |
+
+### Reproduce the local engineering and regression runs
+
+Run in an x64 Visual Studio 2026 Developer PowerShell from the repository root. Commands assume the checked-in requirements are already installed and `out/cpp14` exists. The native and Python reports retain per-case outcomes and skip reasons. Review the native link read set under `out/windows-x64/Release/obj/synthetic_engine_test`.
+
+```powershell
+msbuild DarkHephy.sln /t:Rebuild /m:6 /nr:false /p:Configuration=Release /p:Platform=x64 /p:RunCodeAnalysis=true /fl '/flp:logfile=out/cpp14/msvc-release.log;verbosity=normal'
+msbuild build/prepare-includes.proj /t:PrepareNativeIncludes /p:Configuration=Release /p:Platform=x64
+msbuild build/cli.vcxproj /p:Configuration=Release /p:Platform=x64 /p:DesignTimeBuild=true /getItem:ClInclude,Natvis /getProperty:NativeIncludeDirectory
+py python/build/native_parity.py --msvc-analysis --report out/cpp14/windows-parity.json
+py -m python.engineering.check_engineering --base 0bf8e21 --revision 84d1f52 --release
+py -m python.formatting.check_format
+$suites = (Get-ChildItem out/windows-x64/Release/*_test.dll).FullName
+$runner = (Get-Command vstest.console.exe).Source
+& $runner /ListTests @suites
+py python/tests/build_checks/run_native_tests.py --runner $runner --report out/cpp14/mstest.trx @suites
+$env:DARKHEPHY_BINARY = (Resolve-Path out/windows-x64/Release/darkhephy.exe).Path
+$env:DARKHEPHY_TEST_VSTEST = $runner
+py -m pytest --collect-only -q python
+py -m pytest python --ignore=python/tests/release_checks -rs --junitxml=out/cpp14/pytest.xml
+py -m pytest python/tests/release_checks --junitxml=out/cpp14/release.xml
+py -m pytest python/tests/characterization/test_characterization.py python/tests/cli/test_engine_conformance.py python/tests/cli/test_cli_unreal_execution.py python/tests/build_checks/test_synthetic_link_isolation.py python/tests/build_checks/test_natvis.py --junitxml=out/cpp14/regression.xml
+```
+
+Use the same focused characterization command with only `test_characterization.py` and `DARKHEPHY_BINARY` set to the retained 0.6.0 executable. Its SHA-256 matched the ENG-04 record (`1FD65113C71B71B9D1538B5CE1680EBA33A783FCC7B7260BB619FC74293D677A4`). The rebuilt audit executable hash was `9BC27AB91B1B75AE8177471E0C0960DD1A87019EC16C724D389B3CFF22E57142`.
+
+Local native Windows Debug, native Linux/macOS and whole-solution Windows ASan were covered by the linked hosted evidence. Native Unix checks relied on the linked hosted jobs. The hosted scorecard verifies Ubuntu analysis/ASan and macOS deployment target 14.0; the local Unix plans exercise only evaluation. The current Windows hosted ASan tests are parity/compiler probes; broad Windows ASan test execution is historical from QA-03/CPP-07 unless repeated on the audit tree in the verification below.
+
+
+## Open findings and closure criteria
+
+### F14-1 · High · CLI can report success for failed output
+
+[CLI dispatch](../src/cli/private/command_line.cpp) writes version and help, dispatches command effects and checks stream state at return. [Presenter status](../src/cli/private/render_names.hpp) also reads state without flushing. [Production startup](../src/darkhephy/private/startup.cpp) supplies buffered `std::cout` and returns the status to the operating system. Short output can still be buffered when that status is selected.
+
+A v145 x64 fixture linked against the rebuilt CLI archives called the public command entry with `--version` and an output stream whose buffer accepts writes but returns `-1` from `sync()`. Expected exit 3 with a write diagnostic. Actual `exit=0 checked_syncs=0 bad_after_flush=1 bytes=17 diagnostic_bytes=0`. This exercises a delayed stream failure with no device configuration, and differs from a stream already in a failed state during insertion. The production command owns the output success condition.
+
+1. CLI owner adds a failing native regression using the fixture below and an ordinary successful buffer as a control. Include help and one short text or JSON command. Exercise immediate write failure and delayed sync failure separately.
+2. CLI and Application owners establish the checked final-output boundary on success and preserve the original command failure when rendering or flushing its diagnostic also fails. Keep the agreed code and stream mapping, redaction, and ordinary output bytes. Review streaming run events and config output for effects that rely on an early write.
+3. Close after the controlled failure returns the documented nonzero I/O exit and writes the diagnostic to an available error stream, successful commands preserve ENG-04 streams and exit codes, and native CLI plus all-host controlled regressions pass. The engineering owner verifies the regression belongs to the required health path.
+
+Minimal test fixture using the public CLI header. Build it in ignored scratch with the Release CLI target's generated include view, the Release archive dependency list and the same x64 v145 C++20/CRT settings as the test target. Invoke `probe.exe`. In the audit fixture exit zero means the defect was reproduced.
+
+```cpp
+#include <cli/command_line.hpp>
+#include <iostream>
+#include <sstream>
+
+struct RejectFlush : std::stringbuf
+{
+    int calls = 0;
+    int sync() override { ++calls; return -1; }
+};
+
+int main()
+{
+    RejectFlush buffer;
+    std::ostream out(&buffer);
+    std::ostringstream err;
+    const std::string args[]{"darkhephy", "--version"};
+    const int code = dh::cli::command_line(args, {}, out, err);
+    const int before = buffer.calls;
+    out.flush();
+    std::cout << code << ' ' << before << ' ' << out.bad() << ' ' << err.str().size() << '\n';
+    return code == 0 && before == 0 && out.bad() && err.str().empty() ? 0 : 1;
+}
+```
+
+### F14-2 · Medium · Platform metadata errors carry Unreal policy into UGS
+
+[`dh::platform::read_metadata`](../src/platform_contracts/public/bounded_metadata.hpp) owns a generic file read and embeds Unreal wording in its size, I/O and close errors. [`pinned_receipt`](../src/ugs/private/receipts.cpp) calls it and propagates the result verbatim to both UGS resume paths. Platform supplies portable file effects under the ownership matrix. The provider owns the interpretation and message for this receipt. The typed error is checked and stops the next effect, but the operator is directed to the wrong domain.
+
+Reproduced on Windows with a canonical local receipt outside the source and run roots. Write one byte at offset `16 * 1024 * 1024` so the file is one byte over the reader's limit. Call `dh::ugs::detail::pinned_receipt(sourceRoot, runRoot / "out", receipt, "")` from an owning fixture linked to the Release UGS archive. The read fails before digest comparison. Expected a bounded UGS receipt failure. Actual `InvalidInput` and `Unreal metadata exceeds the read limit`. The source is in `out/cpp14/ugs-diagnostic-probe.cpp` locally.
+
+1. Platform Contracts, UGS, Unreal and Source owners agree the generic file operation, limits and caller context. Keep stable-read, byte-limit, close status and redaction behavior.
+2. Put provider diagnostic context at the consumer boundary and preserve the existing Unreal diagnostics where they form part of its public behavior. Check UGS Editor and application resume, and review Perforce's intentionally redacted projection.
+3. Add native tests for over-limit and unreadable retained UGS receipts and a successful pinned receipt. Close when both UGS resume paths return a correctly attributed typed error without build, reuse or publication on failure, the normal fixture still replays, and the Unreal characterization and architecture gates pass.
+
+### F14-3 · Required evidence · Visual Studio Natvis and IDE navigation
+
+QA-03 observed compact and expanded views for pre-Phase-F values. Its observation remains useful for unchanged types, including Smoke, process requests and source spans. CPP-08 explicitly records that **the result fixture compiled but Locals could not be inspected on a locked desktop**. The audit host also had a locked console. The editor source stamp's summary/full variant was introduced in CPP-06. Execution carries a new first-failure field and Provisioning now uses typed failure categories. XML parsing, Visual Studio's schema, source privacy tests and evaluated registration do not exercise MSVC debugger view dispatch. Current first-open generation succeeded, while navigation to a tracked header is an interactive check. [QA-03 observations](milestone-7-qa03-quality.md#visual-studio-debugger-observations) · [CPP-08 Natvis](cpp-08-result-contract.md#natvis) · [Current Natvis](../build/DarkHephy.natvis)
+
+1. QA and Build owners use an unlocked VS 2026 v145 x64 Debug session with current symbols and the registered Natvis file. Run the existing disposable CPP-08 fixture recipe and adapt QA-03's invented values for summary/full `EditorSourceStamp`, absent source, typed failed Execution, and representative Provisioning failure and empty/unavailable states.
+2. Record compact strings and named expansions for value success/failure, void success/failure, `dh::Error`, active Editor evidence and representative changed report states. Use invented marker payload/diagnostics. Check the inactive branch stays hidden, no debugger function evaluation occurs and ordinary Locals expansions expose neither marker nor sensitive fields. Verify CPP-02 header navigation follows the generated forwarding header to its tracked source.
+3. Close with a QA/Build-reviewed, sanitized result tied to the exact tested tree, VS/STL versions and fixture inputs, with schema/registration tests still green. A mismatch requires an owning Natvis or build correction and a new observation.
+
+### F14-4 · Required evidence · Domain review of semantics and quality
+
+The release engineering gate leaves 1,138 preferred-limit advisories. These are outside its hard thresholds, but the scorecard separately requires a documented review of above-preferred values, actionable duplicates and manual cross-domain semantics. QA-03's owner review was pending. The audited timeline did not supply current owner dispositions. The architecture checker cannot infer the meanings of unrelated types, diagnostics or dependency calls, as F14-2 illustrates. Engineering reviewed representative ordinal planning and execution, composition, typed evidence, cancellation and uncertain-commit paths here. That review does not substitute for the owning approvals.
+
+1. Engineering exports the current advisory inventory grouped by owner and responsibility. Each owning reviewer records accepted cohesive cases and actionable cases, with exact paths and reasons. Review repeated fragments, renamed/cross-language policy, and private/OS contracts in addition to exact duplicate bodies.
+2. Engineering and QA route F14-1 and F14-2 to their owners. Reconcile the remaining I/O survey, including native errors and cleanup, optional/error projections, template/variant/pointer invariants, and checked callbacks. Record intentionally best-effort cleanup and stable rollback/retry behavior at each affected boundary.
+3. Close when every required owner and a reviewer link exact-tree dispositions, all actionable violations have resolved follow-up evidence, the zero-debt release gate is green, and representative failed-effect, retained first failure, retry, no-follow-on and redaction tests pass.
+
+### F14-5 · Required evidence · Hosted merged-SHA matrix incomplete
+
+Build and Release owners should retain the exact-SHA macOS cancellation record and the tree-identical passing PR job. The latter is sufficient code-tree evidence for macOS parity, ABI and CLI behavior. Required hosted main health as a whole still lacks a successful result. The audit found no macOS job log for the cancelled run and assigns no failure cause.
+
+1. Build owner confirms the cancellation cause with the available runner/Actions records, then verifies the macOS native lane on the exact candidate requiring sign-off. Check Release and Debug, RTTI-disabled syntax, ABI exception control, ASan build/parity and CLI counts.
+2. Close with a successful required macOS result for that SHA and exact checkout, and a reconciled three-host health result alongside already-passing Windows, Linux and quality. Any code correction needs a fresh matrix. This is a health-evidence item and confers no release-host qualification.
+
+## Result and exception reconciliation
+
+The census uses the CPP-08 lexer and syntax-tree agreement check against archived Git bytes. The historical report regenerated byte-for-byte. Its Markdown renderer expects the original owner list and raises `StopIteration` on current `src/result`. The census below used the same `native_sources` and `exception_sites` functions directly to count and list current sites, independent of the CPP-13 allowlist. The direct census covers the new Result owner while preserving the historical report.
+
+| Merged production revision | Throw/rethrow | Catch | Try | Explicit noexcept |
+| --- | ---: | ---: | ---: | ---: |
+| `31888fa`, CPP-08 audit base | 738 | 84 | 72 | 13 |
+| `94493a5`, shared Result | 738 | 84 | 72 | 24 |
+| `5509388`, core migration | 646 | 89 | 77 | 24 |
+| `b4882bb`, platform/dependencies | 465 | 80 | 69 | 23 |
+| `996fe3e`, artifacts/adapters | 123 | 31 | 23 | 23 |
+| `0bf8e21`, commands and execution | 0 | 8 | 8 | 23 |
+| `84d1f52`, enforcement | 0 | 8 | 8 | 23 |
+
+There are no production uses of `exception_ptr`, `current_exception`, `rethrow_exception` or the old result-to-exception include. There is one canonical C++20 Result definition. The unit test and parity controls cover active value/void, checked observation, conditional construction, discarded value and void forms, and deliberately throwing test-only controls. Production exceptions remain enabled for C++ dependency translation and unwinding.
+
+### Reviewed catch sites
+
+| Site | Checked dependency and disposition |
+| --- | --- |
+| [CLI `argument_path`](../src/cli/private/command_line.cpp#L232) | Native UTF-8 path construction can fail. `filesystem_error` becomes `IoFailure` at argument conversion. |
+| [CLI `display_path`](../src/cli/private/render_names.hpp#L17) | Generic/native UTF-8 encoding uses the appropriately selected filesystem conversion; its specific encoding error becomes a CLI diagnostic. |
+| [CLI `native_display_path`](../src/cli/private/render_names.hpp#L30) | Native narrow conversion preserves the existing presentation contract. The matching encoding error becomes `IoFailure`. |
+| [Platform `path_from_utf8`](../src/platform_contracts/public/paths.hpp#L18) | UTF-8 validation precedes path construction. The host encoding error is projected as `IoFailure` with code context. |
+| [Platform `path_to_utf8`](../src/platform_contracts/public/paths.hpp#L31) | Native-to-UTF-8 conversion returns owned bytes or `IoFailure`. |
+| [Platform `generic_path_to_utf8`](../src/platform_contracts/public/publication_paths.hpp#L17) | Generic UTF-8 conversion preserves separator semantics for publication. Catch maps its encoding failure. |
+| [Git `scratch_name`](../src/git/private/workspace_inputs.cpp#L17) | Random-device construction and draws may throw `std::runtime_error`. The boundary returns a fixed `Unavailable` diagnostic. Formatting sits outside the handler. |
+| [Unreal `manifest_text`](../src/unreal/private/build_evidence.cpp#L48) | Bounded UTF-16 manifest path decoding catches the dependency encoding failure. The separate checked UTF-8 conversion follows it. |
+
+The CLI/Platform standard path conversions have no error-code overload. Local string and result construction can also allocate inside the protected regions, and these handlers do not catch allocation failure. CPP-13 verifies one typed handler with a direct failure return, exact callable/path/tokens and reviewed scope. The review found no internal exception adapters or catch-all path.
+
+### Reviewed noexcept sites
+
+| Site(s) | Individual guarantees |
+| --- | --- |
+| [Models declaration](../src/models/public/legacy/host_target.hpp#L6), [Windows definition](../src/platform_services/private/effects_windows.cpp#L19), [POSIX definition](../src/platform_services/private/effects_posix.cpp#L16) | Each host query returns a compile-time enum literal and the declarations match. |
+| [Platform cancellation declaration](../src/platform_contracts/public/effects.hpp#L17), [Windows](../src/platform_services/private/effects_windows.cpp#L55), [POSIX](../src/platform_services/private/effects_posix.cpp#L57) | Matching signatures and a nonthrowing relaxed atomic load or signal flag read, respectively. |
+| [Credential clearing declaration](../src/platform_contracts/public/network_logon.hpp#L18), [Windows](../src/platform_services/private/network_logon_windows.cpp#L106), [POSIX](../src/platform_services/private/network_logon_posix.cpp#L16) | Matching signatures. Windows uses span access and a native clear; POSIX iterates and stores through volatile memory. |
+| [Discard open file](../src/platform_contracts/public/windows_files.hpp#L258), [handle deleter](../src/platform_services/private/windows_handle.hpp#L9), [staging handle move](../src/provisioning/private/setup_staging_windows.hpp#L33) | Best-effort native discard and release do not introduce a C++ throw; separate checked paths own commit and the primary outcome. Move exchanges the handle and sentinel. |
+| [Result construction](../src/result/public/result.hpp#L24) | `Error` moves its already-constructed default-allocator string. Forwarded `success(Args...)` and private in-place construction condition the guarantee on the exact selected alternative and argument categories. Void success constructs `monostate`. Failure moves the owned Error into storage. Argument construction remains outside each guarantee. |
+| [Result observation](../src/result/public/result.hpp#L74) | `has_value` reads the index. Boolean conversion delegates to it. Both lvalue `value_if` overloads and both lvalue `error_if` overloads use nonthrowing `get_if`. Temporary access is deleted. |
+
+The current enforcement tests represent raw/macro throws, forbidden dependency transport, review fingerprints, noexcept, Result discards and guard patterns, filesystem overloads and stream handling. Review still owns aliasing, cross-function propagation, overload resolution, callback presence, native status and short I/O, destructor-only cleanup and template instantiations. Manual tracing sampled Platform reads and Windows PE inspection, fallible Application input, source snapshots and provisioning receipt recovery, UGS pinned reuse, Directory/HTTP commit/readback and Execution first-failure/stop behavior. Some optional and best-effort projections are intentional. F14-1 and F14-2 are observed contract failures outside the automated patterns.
+
+```powershell
+py -m python.engineering.exception_sites 31888fa --output out/cpp14/cpp08-replay.md
+git diff --no-index docs/cpp-08-exception-sites.md out/cpp14/cpp08-replay.md
+git grep -n -w -E 'dynamic_cast|typeid|type_info|type_index|dynamic_pointer_cast|bad_cast|any_cast|get_deleter|target_type|SourceProof|exception_ptr|current_exception|rethrow_exception' 84d1f52 -- src tests build
+```
+
+For a revision-independent census, run the following from the checkout root with the pinned engineering dependencies, setting `rev` to each revision in the table. Expected on `84d1f52` are zero throw sites, eight tries and catches, and 23 explicit noexcept entries. A keyword-only listing is insufficient for both preprocessor and literal cases.
+
+```python
+from collections import Counter
+
+from tree_sitter import Language, Parser
+from python.engineering.exception_sites import CPP, exception_sites, native_sources
+
+rev = "84d1f52"
+parser = Parser(Language(CPP.language()))
+counts = Counter()
+for path, source in native_sources(rev):
+    if path.startswith("src/"):
+        for site in exception_sites(parser, source):
+            counts[site.kind] += 1
+            print(path, site.line, site.kind, site.scope)
+print(counts)
+```
+
+
+## Supplemental local verification
+
+- The focused engineering/build selection passed 182 with seven skips. Five platform fixture skips and one native linker-read skip came from the absence of a selected binary in that process. Those cases ran against the Release binary in the full and focused passes. The seventh case requires a native Unix toolchain and is exercised by the hosted Unix lanes. [Policy fixtures](../python/tests/engineering_checks/test_explicit_errors.py) · [Build checks](../python/tests/build_checks)
+- A fresh v145 Windows Release AddressSanitizer build of the owning `result_test` project ran six tests with zero skips or failures. The whole-solution Windows instrumented build and parity came from exact hosted health. Local clang-tidy was not repeated because exact hosted Linux ran the required analysis against the same tree and inventory, and local MSVC code analysis covered the Windows solution. [Static-analysis and sanitizer jobs](../.github/workflows/health.yml)
+- A separate optional run of ZIP interoperability/readback, interrupted publication and the local directory interruption/competing-publisher fixture passed four. Two ZIP64 cases, the retained live UGS receipt and the mounted-directory variant stayed skipped. All operations in the optional run used disposable local data. [ZIP fixtures](../python/tests/artifacts/test_verified_zip.py) · [Directory worker fixture](../python/tests/artifact_qualification_checks/test_directory_worker_qualification.py)
+- The ignored Natvis fixture was rebuilt from current headers and linked with the current Natvis file. Visual Studio opened the executable project. The console showed the lock screen and window activation failed. No Locals or Watch values were observed.
+
+```powershell
+py -m pytest python/tests/engineering_checks python/tests/build_checks -rs --junitxml=out/cpp14/gates.xml
+$asan = (New-Item -ItemType Directory -Force out/cpp14/windows-asan).FullName
+msbuild build/result_test.vcxproj /m:2 /p:Configuration=Release /p:Platform=x64 /p:EnableASAN=true "/p:OutDir=$asan/"
+py python/tests/build_checks/run_native_tests.py --runner $runner --report out/cpp14/windows-asan-result.trx "$asan/result_test.dll"
+$env:DARKHEPHY_QUALIFY_VSTEST = $runner
+$env:DARKHEPHY_QUALIFICATION_OUT = (New-Item -ItemType Directory -Force out/cpp14/local-fixtures).FullName
+py -m pytest python/tests/artifacts/test_verified_zip.py python/tests/artifact_qualification_checks/test_directory_worker_qualification.py -rs
+```
+
+
+## F14-6 · High · Same-host CLI and Windows incremental performance
+
+**Open.** The reference is the confirmed `v0.6.0` commit `f856ba0047257afb7e8623ed16eb489c7c8b69cb`. Its rebuilt executable was `C1C7962F847B2F3439C0D7CA8A3F3427B166BE31CA611C765DBE2142B1570C07`. The matching plain Release candidate was `0251284B027443FFE587DB65F6860024D61F78A42A3EDB70399E3B02C6ADF673`. Both used the same current v145 toolchain and Release x64 build on the Windows host listed above. Candidate plain Release rebuild was isolated in its own ignored output directory. The separate code-analysis build remained the source of the primary Windows validation evidence.
+
+The ENG-04 CLI fixture ran in three seven-trial batches per version, alternating which executable ran first in each pair. Cold means the first command invocation in a fresh trial fixture; warm means a new CLI process repeats the command with a fresh output directory and reusable fixture products. Wall time includes controlled Python stand-ins. Peak working set is sampled for the CLI process only. No host cache flush or system changes were used. Raw samples are in local `paired-*.jsonl`.
+
+| Command | Condition | 0.6.0 median ms | 0.6.33 median ms | Wall change | 0.6.0 → 0.6.33 peak MiB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Startup | Cold | 24.35 | 27.29 | **+12.1%** | 7.41 → 7.44 |
+| Startup | Warm | 23.06 | 26.36 | **+14.3%** | 7.40 → 7.45 |
+| Check | Cold | 20.26 | 24.80 | **+22.4%** | 7.82 → 7.97 |
+| Check | Warm | 18.64 | 19.11 | +2.5% | 7.81 → 7.96 |
+| Plan | Cold | 21.62 | 22.89 | +5.9% | 8.21 → 8.52 |
+| Plan | Warm | 20.33 | 22.13 | +8.9% | 8.21 → 8.52 |
+| Preflight | Cold | 387.47 | 413.85 | +6.8% | 8.88 → 9.40 |
+| Preflight | Warm | 242.57 | 322.83 | **+33.1%** | 8.65 → 9.14 |
+| Package | Cold | 158.53 | 166.03 | +4.7% | 8.88 → 9.26 |
+| Package | Warm | 155.43 | 161.92 | +4.2% | 8.88 → 9.27 |
+
+The first comparison, with the analysis-built candidate, had 14 samples per revision/cell and exceeded 10% for cold startup (+12.3%), warm check (+37.9%) and cold package (+12.8%). The matching plain Release run reduced warm check and cold package to +2.5% and +4.7%. Those initial signals were sensitive to the repeat conditions. Warm startup and cold check crossed the threshold in the matching run with overlapping distributions and batch medians that reversed direction once each. Cold startup moved in the same direction in all three matching batches and shifted by 2.94 ms in aggregate. The candidate executable grew from 4.15 MB to 5.32 MB. Launch/loader and fixture noise remain possible, and the data does not attribute the startup or check changes to image size. Warm preflight increased in all three matching batches (+42.4%, +12.4% and +41.7%). The 0.6.0 source only required that the report exist and the log name a positive count. The candidate performs the authorized QA-01 report and log validation in addition to other readiness and execution work. The aggregate run does not attribute the 80.25 ms delta to any one phase.
+
+A separate Windows no-change build comparison used three subsequent `/t:Build` samples per revision, with /m:8 and normal logging. The baseline wall median was 2.124 s and parent peak working set 109.90 MiB. The candidate medians were 6.639 s (**+212.6%**) and 131.05 MiB (**+19.2%**). Each baseline issued zero compiler, librarian or linker invocations. Each candidate issued zero compiler, 20 librarian and 22 linker invocations. The diagnostic build confirmed `MinimalRebuildFromTracking=False` on the static librarian, with linker input tracking reporting newly written archives newer than their consumers. This setting dates to ENG-03 and protects against stale members after source removal. No-change work has increased since ENG-04's initial 0.6.1 observation. Clean-build durations were collected for provenance in different run conditions and are excluded from this comparison. [Static librarian configuration](../build/native-visual-studio.props) · [ENG-04 native build baseline](milestone-7-eng04-characterization.md#native-solution-build)
+
+The v145 probe called the candidate's real `read_smoke_evidence(0, path)` 501 times on the same completed one-case report and asserted the returned evidence on every call. Median was 0.081 ms and p95 0.264 ms. This warm in-process measurement makes repeated report parsing alone an unlikely explanation for the preflight delta in these fixtures. It leaves launch, observations, child work and inter-step overhead to isolate. CPP-13 source is unchanged by the probe.
+
+
+Reproduce in the reusable checkout with the same v145 Developer PowerShell and ENG-04 Python dependencies. Use a fresh ignored archive/output path for each repeat. Give each performance batch its own scratch output.
+
+```powershell
+$reference = (New-Item -ItemType Directory -Force out/cpp14/reference).FullName
+git archive --format=tar -o out/cpp14/reference.tar f856ba0047257afb7e8623ed16eb489c7c8b69cb
+tar -xf out/cpp14/reference.tar -C $reference
+$candidate = (New-Item -ItemType Directory -Force out/cpp14/perf-candidate).FullName
+msbuild "$reference/DarkHephy.sln" /t:Build /m:8 /nr:false /p:Configuration=Release /p:Platform=x64
+msbuild DarkHephy.sln /t:Build /m:8 /nr:false /p:Configuration=Release /p:Platform=x64 "/p:OutDir=$candidate/"
+# Alternate executable order across three seven-trial pairs.
+$env:DARKHEPHY_BINARY = "$reference/out/windows-x64/Release/darkhephy.exe"
+$env:DARKHEPHY_PERFORMANCE_OUT = (Join-Path (Resolve-Path out/cpp14).Path 'paired-reference-1.jsonl')
+py -m pytest python/tests/characterization/test_characterization_performance.py
+# Use $candidate/darkhephy.exe and a fresh JSONL for the other revision and each later batch.
+# For no-change comparison, time three alternating Build invocations with the same per-revision options.
+# Save MSBuild normal logs and parent peak working set. Use /flp:verbosity=diagnostic once to trace relinks.
+```
+
+1. Engineering and QA owners profile controllable startup, ready environment observation, Editor launches and per-step overhead on the same fixture. Separate process launch from parser/workflow and native child time. Repeat with fixed machine load and alternating order, retaining command and stage timings. Cover cold/warm startup and check, warm preflight and the earlier warm-check/cold-package signals. Keep QA-01 evidence acceptance and verify the same behavior corpus after any performance change.
+2. Build owner gates static archive recreation on real member/content changes while keeping stale-member protection. Use compiler and librarian traces before and after, and retain removal/rename, incremental and concurrent include/build fixtures. Confirm an unchanged second build issues zero librarian and linker work, then rerun parity.
+3. Close after three or more matched batches for both revisions show the affected medians within 10% or the Release maintainer records the measured impact, cause and an explicit disposition per residual cell. For the no-change build, measure at least three samples, verify the zero-command invariant after the fix or secure an explicit Build/Release disposition, and preserve the stale-member rejection. Keep this open until cause/mitigation or disposition is recorded.
+
+
+## Release boundary and follow-ups
+
+DIST-02 owns the release-candidate SHA and fresh release-host qualification. It also owns real Harbor Unreal preflight and completed Smoke, Launcher and pinned-source strict packages with Pak/IoStore and content/boot evidence, production Perforce and UGS, SMB and HTTP delivery and independent readback, elevated installation and restart, and large ZIP64 payload qualification. Those cases were outside the controlled local runs. The required Phase F issues above stay with their Phase F owners. [DIST-02 scorecard](milestone-7-engineering.md#phase-g--qualification-and-release) · [0.6.0 live baseline](milestone-6-acceptance.md#acceptance-matrix)
+
+Smallest proposed follow-ups for approval:
+
+1. CLI typed output completion and its regression tests (F14-1).
+2. Platform and UGS receipt diagnostic ownership and focused error/replay tests (F14-2).
+3. QA/Build Natvis and IDE evidence, exact-SHA macOS health evidence and owner dispositions (F14-3 through F14-5).
+4. Runtime performance investigation and the independent Build incremental-archive correction (F14-6).
+
+The draft records evidence and closure steps. Phase F acceptance remains open until every applicable gate has adequate evidence and its owner and reviewer have recorded the disposition.
