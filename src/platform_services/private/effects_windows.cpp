@@ -125,39 +125,73 @@ bool read_executable_header(std::ifstream &executable, IMAGE_FILE_HEADER &file, 
            signature == IMAGE_NT_SIGNATURE && (file.Characteristics & IMAGE_FILE_EXECUTABLE_IMAGE) &&
            !(file.Characteristics & IMAGE_FILE_DLL) && file.NumberOfSections;
 }
-} // namespace
 
-std::optional<WindowsExecutable> windows_executable(const std::filesystem::path &path)
+using ExecutableFormat = Result<std::optional<WindowsExecutable>>;
+
+ExecutableFormat inspect_unopened_executable(const fs::path &path)
 {
-    std::ifstream executable(path, std::ios::binary);
-    IMAGE_DOS_HEADER dos{};
-    IMAGE_FILE_HEADER file{};
-    WORD format{};
-    if (!executable.read(reinterpret_cast<char *>(&dos), sizeof dos) || dos.e_magic != IMAGE_DOS_SIGNATURE ||
-        dos.e_lfanew < static_cast<LONG>(sizeof dos))
+    std::error_code status;
+    const auto file = fs::status(path, status);
+    if (status == std::errc::no_such_file_or_directory || status == std::errc::not_a_directory ||
+        (!status && !fs::is_regular_file(file)))
     {
-        return {};
+        return ExecutableFormat::success();
     }
 
+    return ExecutableFormat::failure({ErrorCode::IoFailure, "Cannot open Windows executable for inspection"});
+}
+
+ExecutableFormat header_read_failure(const std::ifstream &file)
+{
+    if (file.eof() && !file.bad())
+    {
+        return ExecutableFormat::success();
+    }
+
+    return ExecutableFormat::failure({ErrorCode::IoFailure, "Cannot read Windows executable header"});
+}
+} // namespace
+
+Result<std::optional<WindowsExecutable>> windows_executable(const std::filesystem::path &path)
+{
+    std::ifstream executable(path, std::ios::binary);
+    if (!executable)
+    {
+        return inspect_unopened_executable(path);
+    }
+
+    IMAGE_DOS_HEADER dos{};
+    if (!executable.read(reinterpret_cast<char *>(&dos), sizeof dos))
+    {
+        return header_read_failure(executable);
+    }
+
+    if (dos.e_magic != IMAGE_DOS_SIGNATURE || dos.e_lfanew < static_cast<LONG>(sizeof dos))
+    {
+        return ExecutableFormat::success();
+    }
+
+    IMAGE_FILE_HEADER file{};
+    WORD format{};
     executable.seekg(dos.e_lfanew);
     if (!read_executable_header(executable, file, format))
     {
-        return {};
+        return executable ? ExecutableFormat::success() : header_read_failure(executable);
     }
 
     if (file.Machine == IMAGE_FILE_MACHINE_AMD64 && format == IMAGE_NT_OPTIONAL_HDR64_MAGIC &&
         file.SizeOfOptionalHeader >= sizeof(IMAGE_OPTIONAL_HEADER64))
     {
-        return WindowsExecutable::X64;
+        return ExecutableFormat::success(WindowsExecutable::X64);
     }
 
     if (file.Machine == IMAGE_FILE_MACHINE_I386 && format == IMAGE_NT_OPTIONAL_HDR32_MAGIC &&
         file.SizeOfOptionalHeader >= sizeof(IMAGE_OPTIONAL_HEADER32))
     {
-        return WindowsExecutable::X86;
+        return ExecutableFormat::success(WindowsExecutable::X86);
     }
 
-    return {};
+    return ExecutableFormat::success();
 }
 
 std::string_view executable_suffix()
@@ -165,11 +199,23 @@ std::string_view executable_suffix()
     return ".exe";
 }
 
-bool executable_file(const std::filesystem::path &path)
+Result<bool> executable_file(const std::filesystem::path &path)
 {
     DWORD type{};
-    return GetBinaryTypeW(std::filesystem::path(path).make_preferred().c_str(), &type) &&
-           (type == SCS_32BIT_BINARY || type == SCS_64BIT_BINARY);
+    if (GetBinaryTypeW(fs::path(path).make_preferred().c_str(), &type))
+    {
+        return Result<bool>::success(type == SCS_32BIT_BINARY || type == SCS_64BIT_BINARY);
+    }
+
+    const auto status = GetLastError();
+    if (status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND || status == ERROR_BAD_EXE_FORMAT)
+    {
+        return Result<bool>::success(false);
+    }
+
+    const std::error_code error(static_cast<int>(status), std::system_category());
+    return Result<bool>::failure(
+        {ErrorCode::IoFailure, "Cannot inspect executable type: " + error.message()});
 }
 
 std::error_code move_file(const std::filesystem::path &from, const std::filesystem::path &to, bool replace)

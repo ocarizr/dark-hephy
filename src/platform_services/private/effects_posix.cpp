@@ -75,9 +75,9 @@ Result<std::optional<std::string>> environment_value(std::string_view name)
     return Result<std::optional<std::string>>::success();
 }
 
-std::optional<WindowsExecutable> windows_executable(const std::filesystem::path &)
+Result<std::optional<WindowsExecutable>> windows_executable(const std::filesystem::path &)
 {
-    return {};
+    return Result<std::optional<WindowsExecutable>>::success();
 }
 
 std::filesystem::path native_path_for_io(const std::filesystem::path &path)
@@ -90,11 +90,24 @@ std::string_view executable_suffix()
     return "";
 }
 
-bool executable_file(const std::filesystem::path &path)
+Result<bool> executable_file(const std::filesystem::path &path)
 {
     using std::filesystem::perms;
     constexpr auto execute = perms::owner_exec | perms::group_exec | perms::others_exec;
-    return (std::filesystem::status(path).permissions() & execute) != perms::none;
+    std::error_code status;
+    const auto file = fs::status(path, status);
+    if (status == std::errc::no_such_file_or_directory || status == std::errc::not_a_directory)
+    {
+        return Result<bool>::success(false);
+    }
+
+    if (status)
+    {
+        return Result<bool>::failure(
+            {ErrorCode::IoFailure, "Cannot inspect executable type: " + status.message()});
+    }
+
+    return Result<bool>::success(fs::is_regular_file(file) && (file.permissions() & execute) != perms::none);
 }
 
 struct ExclusiveFileLock::State

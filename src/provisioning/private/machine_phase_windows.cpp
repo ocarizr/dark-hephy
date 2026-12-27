@@ -339,11 +339,21 @@ Result<void> detail::verify_machine_install_inputs(const MachineInstallAction &a
 
     const auto &measured = *measured_result.value_if();
 
-    if (measured.sha256 != action.install.payload.sha256 || file.extension() != L".exe" ||
-        !platform::windows_executable(file))
+    constexpr auto incompatible = "The approved installer payload changed or is not a compatible .exe";
+    if (measured.sha256 != action.install.payload.sha256)
     {
-        return Result<void>::failure({ErrorCode::DependencyFailure,
-                                      "The approved installer payload changed or is not a compatible .exe"});
+        return Result<void>::failure({ErrorCode::DependencyFailure, incompatible});
+    }
+
+    auto format = installer_format(file);
+    if (auto *error = format.error_if())
+    {
+        return Result<void>::failure(std::move(*error));
+    }
+
+    if (!*format.value_if())
+    {
+        return Result<void>::failure({ErrorCode::DependencyFailure, incompatible});
     }
 
     const auto &layout_pin = action.install.layout_sha256;

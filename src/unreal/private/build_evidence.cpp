@@ -44,15 +44,18 @@ Result<std::string> manifest_text(const fs::path &manifest)
         wide += static_cast<char16_t>(low | (high << 8));
     }
 
+    fs::path decoded;
     try
     {
-        return platform::path_to_utf8(fs::path(wide));
+        decoded = fs::path(wide);
     }
     catch (const fs::filesystem_error &error)
     {
         return Result<std::string>::failure(
             {ErrorCode::IoFailure, "Invalid UTF-16 Unreal build manifest: " + error.code().message()});
     }
+
+    return platform::path_to_utf8(decoded);
 }
 
 Result<std::string> xml_path(std::string_view value)

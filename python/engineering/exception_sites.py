@@ -117,24 +117,47 @@ def describe(node, source):
     return ""
 
 
-def exception_sites(parser, source):
-    root = parser.parse(source).root_node
+def exception_tokens(root, source, *, adapted=False):
     tokens = {
         node.start_byte: node
         for node in walk(root)
-        if node.type in KEYWORDS and not node.children
+        if not node.children
+        and (
+            node.type in KEYWORDS
+            or node.type == "identifier"
+            and node.text == b"noexcept"
+        )
     }
     offsets = {
-        match.start()
+        match.start(): match.group("keyword")
         for match in LEXEMES.finditer(source)
         if match.group("keyword") is not None
     }
-    if offsets != tokens.keys():
-        lines = sorted(
-            source.count(b"\n", 0, start) + 1 for start in offsets ^ tokens.keys()
+    # Grammar adaptations can shift byte offsets but preserve line numbers.
+    if adapted:
+        lexed = Counter(
+            (source.count(b"\n", 0, start) + 1, kind) for start, kind in offsets.items()
         )
+        syntax = Counter(
+            (node.start_point.row + 1, node.text) for node in tokens.values()
+        )
+        lines = sorted(
+            {line for line, _ in (lexed - syntax).keys() | (syntax - lexed).keys()}
+        )
+    else:
+        lines = sorted(
+            source.count(b"\n", 0, start) + 1
+            for start in offsets.keys() ^ tokens.keys()
+        )
+
+    if lines:
         raise ValueError(f"lexer and syntax tree disagree at lines {lines}")
 
+    return tokens.values()
+
+
+def exception_sites(parser, source):
+    root = parser.parse(source).root_node
     return [
         Site(
             node.type,
@@ -142,7 +165,7 @@ def exception_sites(parser, source):
             callable_scope(node.parent),
             describe(node, source),
         )
-        for node in tokens.values()
+        for node in exception_tokens(root, source)
     ]
 
 

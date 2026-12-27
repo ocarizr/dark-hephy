@@ -77,7 +77,6 @@ Result<void> revalidate_capabilities(const ResolvedPlan &, const EngineAdapter &
 
 Result<void> check_stop();
 application::Outcome machine_outcome(provisioning::MachineInstallOutcome);
-Result<void> record_machine_recovery(const WorkflowOptions &, provisioning::MachineInstallResult);
 FindPreparation preparation_preview(OperatorProfile &);
 Result<void> require_machine_recovery_clear(const WorkflowOptions &);
 Result<EnvironmentInspection> inspect_source_handoff(const WorkflowOptions &, const Definition &,

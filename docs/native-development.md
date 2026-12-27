@@ -94,6 +94,9 @@ Production and its in-process consumers compile with C++ exceptions enabled. Win
 RTTI. macOS retains RTTI for system C++ exceptions and runs a syntax-only check with RTTI disabled.
 Native parity verifies the evaluated compile mode, actual build inputs and standalone public headers.
 Use the [CPP-07 verification commands](cpp-07-production-rtti.md#reproduce) to retain compiler and linker evidence.
+Run `python -m python.engineering.check_engineering --base origin/main --release` for the
+[production explicit-error rules](cpp-13-explicit-errors.md). The native parity run also
+checks both shared Result forms for enforced discarded-result diagnostics.
 
 The shared MSVC settings enable level-four warnings as errors, standards-conforming preprocessing, the standard C++ version macro and STL hardening across all libraries. Use the x64 native tools environment and add `/p:EnableASAN=true` to a separate Release build to run MSVC AddressSanitizer. The native Unix driver accepts `-p:Sanitize=true`. Visual Studio loads the shared Natvis definitions for pipeline definitions, tool paths, command options and parser position.
 

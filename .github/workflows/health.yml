@@ -239,7 +239,7 @@ jobs:
           BASE: ${{ needs.version.outputs.base }}
         run: |
           python -m pytest --version
-          python -m pytest python/tests/engineering_checks/test_engineering_quality.py python/tests/engineering_checks/test_source_layout.py python/tests/build_checks
+          python -m pytest python/tests/engineering_checks/test_explicit_errors.py python/tests/engineering_checks/test_engineering_quality.py python/tests/engineering_checks/test_source_layout.py python/tests/build_checks
           python -m python.engineering.check_engineering --base "$BASE" --revision "$GITHUB_SHA" --release
       - name: Formatting and static analysis
         run: |

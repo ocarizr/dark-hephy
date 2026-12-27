@@ -67,6 +67,31 @@ TEST_CLASS(PlatformStorage)
         Assert::IsTrue(outcome.error_if()->message == "Cannot read fixture input");
     }
 
+    TEST_METHOD(ExecutableInspectionSeparatesAbsenceFromInaccessibleFile)
+    {
+        Workspace workspace;
+        const auto path = workspace.root / "plain-text.exe";
+        const auto missing = executable_file(path);
+        Assert::IsTrue(missing.value_if() && !*missing.value_if());
+        const auto missing_header = windows_executable(path);
+        Assert::IsTrue(missing_header.value_if() && !*missing_header.value_if());
+
+        std::ofstream{path} << "not a program";
+        const auto non_executable = executable_file(path);
+        Assert::IsTrue(non_executable.value_if() && !*non_executable.value_if());
+        const auto invalid_header = windows_executable(path);
+        Assert::IsTrue(invalid_header.value_if() && !*invalid_header.value_if());
+
+        std::error_code status;
+        const auto locked = ExclusiveFileLock::try_open(path, status);
+        Assert::IsTrue(locked && !status);
+        const auto unavailable = executable_file(path);
+        Assert::IsTrue(unavailable.error_if() && unavailable.error_if()->code == ErrorCode::IoFailure);
+        const auto unreadable_header = windows_executable(path);
+        Assert::IsTrue(unreadable_header.error_if() &&
+                       unreadable_header.error_if()->code == ErrorCode::IoFailure);
+    }
+
     TEST_METHOD(FileReadPreservesBinaryAndEmptyContent)
     {
         Workspace workspace;

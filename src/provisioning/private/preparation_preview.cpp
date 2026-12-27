@@ -361,6 +361,16 @@ MachineInstallPreview detail::select_machine_install(MachineComponent component,
     return MachineInstallAction{name, std::move(install), required};
 }
 
+Result<std::optional<platform::WindowsExecutable>> detail::installer_format(const fs::path &path)
+{
+    if (path.extension() != L".exe")
+    {
+        return Result<std::optional<platform::WindowsExecutable>>::success();
+    }
+
+    return platform::windows_executable(path);
+}
+
 MachineInstallPreview preview_machine_install(MachineComponent component,
                                               const environment::VersionConstraint &required,
                                               const MachineInstallPolicy &policy)
@@ -386,7 +396,13 @@ MachineInstallPreview preview_machine_install(MachineComponent component,
                                    action->recipe};
         }
 
-        if (source.extension() != L".exe" || !platform::windows_executable(source))
+        auto format = detail::installer_format(source);
+        if (auto *error = format.error_if())
+        {
+            return unavailable(*error);
+        }
+
+        if (!*format.value_if())
         {
             return Unavailable{Failure::Unavailable,
                                "Use a Win64-compatible .exe payload for " + action->recipe};

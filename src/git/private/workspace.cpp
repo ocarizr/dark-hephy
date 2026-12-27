@@ -491,7 +491,18 @@ Result<Cleanliness> stable_status(const GitStatusQuery &query)
 Result<Cleanliness> observe_workspace(const fs::path &root, const fs::path &executable,
                                       std::string_view revision)
 {
-    if (!executable.is_absolute() || !platform::executable_file(executable))
+    if (!executable.is_absolute())
+    {
+        return Result<Cleanliness>::success(Cleanliness::Unknown);
+    }
+
+    auto runnable = platform::executable_file(executable);
+    if (auto *error = runnable.error_if())
+    {
+        return Result<Cleanliness>::failure(std::move(*error));
+    }
+
+    if (!*runnable.value_if())
     {
         return Result<Cleanliness>::success(Cleanliness::Unknown);
     }

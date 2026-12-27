@@ -22,6 +22,7 @@ from python.engineering.debt import (
     observed,
     validate_register,
 )
+from python.engineering.explicit_errors import production_issues
 from python.engineering.metrics import GRAMMARS, analyze, duplicates
 from python.engineering.source_layout import source_layout
 
@@ -264,6 +265,10 @@ def run(args):
         print(json.dumps(entries, indent=2, ensure_ascii=False))
         return 0
 
+    error_issues = list(production_issues(files))
+    for message in error_issues:
+        print(f"explicit errors: {message}", file=sys.stderr)
+
     baseline, trusted, base_active = trusted_state(args.base, policy)
     candidate = read_register(REGISTER, args.revision)
     exceptions = read_register(EXCEPTIONS, args.revision, exceptions=True)
@@ -293,9 +298,9 @@ def run(args):
 
     print(
         f"{len(files)} files, {len(advisories)} advisories, {len(grandfathered)} legacy identities, "
-        f"{len(exceptions)} exception records, {len(issues)} blocking findings"
+        f"{len(exceptions)} exception records, {len(issues) + len(error_issues)} blocking findings"
     )
-    return int(bool(issues))
+    return int(bool(issues or error_issues))
 
 
 def main():

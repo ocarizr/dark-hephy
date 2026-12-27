@@ -41,7 +41,7 @@ Outcome machine_outcome(provisioning::MachineInstallOutcome outcome)
     }
 }
 
-Result<void> record_machine_recovery(const WorkflowOptions &o, provisioning::MachineInstallResult evidence)
+static Error record_machine_recovery(const WorkflowOptions &o, provisioning::MachineInstallResult evidence)
 {
     auto reason = evidence.reason;
     if (o.recovery)
@@ -49,7 +49,7 @@ Result<void> record_machine_recovery(const WorkflowOptions &o, provisioning::Mac
         o.recovery->emplace(std::move(evidence));
     }
 
-    return Result<void>::failure({ErrorCode::Unavailable, std::move(reason)});
+    return {ErrorCode::Unavailable, std::move(reason)};
 }
 
 Result<void> require_machine_recovery_clear(const WorkflowOptions &o)
@@ -62,7 +62,7 @@ Result<void> require_machine_recovery_clear(const WorkflowOptions &o)
 
     if (auto &blocked = *recovery.value_if())
     {
-        return record_machine_recovery(o, std::move(*blocked));
+        return Result<void>::failure(record_machine_recovery(o, std::move(*blocked)));
     }
 
     return Result<void>::success();
@@ -237,8 +237,7 @@ Result<Outcome> install_machine_requirements(const WorkflowOptions &o, const Res
     if (auto blocker =
             provisioning::run_machine_install_phase(components, work, platform::cancellation_requested))
     {
-        auto stopped = record_machine_recovery(o, std::move(*blocker));
-        return Result<Outcome>::failure(std::move(*stopped.error_if()));
+        return Result<Outcome>::failure(record_machine_recovery(o, std::move(*blocker)));
     }
 
     if (status == Outcome::Complete)
