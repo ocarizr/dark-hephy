@@ -111,7 +111,37 @@ The previous head and candidate each built from empty output directories with ze
 
 To reproduce, archive the previous PR head into a short path, warm the reference and both 0.6.34 revisions using separate outputs, and repeat the no-change procedure above. For the isolated comparison, use the candidate inventory and outputs for both modes and alternate only the two revisions of build/native-visual-studio.props. The local out/cpp14/reference-scheduling directory contains the timing CSVs, clean builds, detailed reference traces and verification logs.
 
-For closure, Build and Release must record a disposition for the measured wall and memory cells or rerun the matched comparison after further reduction. The remaining trace work is to distinguish readiness waits in VC project-information requests from work in the reference projects, while preserving the full solution and named-target fixture behavior. Hosted candidate verification and documented domain-owner review are still required.
+For closure, Build and Release must record a disposition for the measured wall and memory cells or rerun the matched comparison after further reduction. The VC project-information follow-up below traces request timing alongside the wait observed by callers. Hosted candidate verification and documented domain-owner review are still required.
+
+### Windows VC project-information wait trace
+
+**F14-6 remains open.** Moving the [five header-only projects](https://github.com/ocarizr/dark-hephy/commit/ab72bb36099972abd6dc87337a5b7e501a0bba01) immediately after the CLI entry reduced the pooled no-change wall median by **12.0%** from the [previous PR head](https://github.com/ocarizr/dark-hephy/commit/d83c20fcdab2b6d03afdc02d21b9381cf7af5700). The matched wall gap to 0.6.0 fell from **65.1% to 45.4%**. The parent MSBuild peak working set rose **2.9%** from the previous head, widening the matched memory gap to 0.6.0 from **16.1% to 19.5%**.
+
+| Windows x64 Release build | Batch 1 median s | Batch 2 median s | Pooled median s | Pooled range s | Median parent peak MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0.6.0 reference | 1.924 | 1.849 | 1.900 | 1.710–2.308 | 110.23 |
+| 0.6.34 prior solution order | 2.861 | 3.195 | 3.139 | 2.686–3.324 | 128.03 |
+| 0.6.34 header-only projects first | 2.650 | 2.841 | 2.763 | 2.528–2.893 | 131.75 |
+
+The two batches interleaved and reversed six warm no-change samples per revision using the same x64 v145 MSBuild and normal-verbosity command logs. Both 0.6.34 modes used the same checkout, solution path, generated views and warmed outputs. Only the project declaration order differed. The wall median fell 7.4% and 11.1% in the respective batches. All 36 timed builds launched zero compilers, librarians or linkers. Parent peak working set was sampled every 25 ms and covers the parent MSBuild process.
+
+A binary-log replay paired each caller MSBuild task with its child GetProjectInfoForReference events using the build event context IDs. In the opening trace, the result_test request took 311.5 ms. Its result child first appeared 241.5 ms after the caller started and completed 1.5 ms later. In a repeated prior-order trace, syntax waited 1,245.4 ms for models, whose child start and finish had the same recorded timestamp. Across the traces, the longest calls spent most of their elapsed time outside the observed child execution span. Those intervals include dispatch, project readiness and return of results. The event timestamps provide the boundaries of those intervals. [MSBuild build and reference scheduling](https://learn.microsoft.com/en-us/visualstudio/msbuild/build-process-overview?view=visualstudio)
+
+| Binary trace case | VC MSBuild calls | Child requests | Aggregate caller task elapsed ms | Aggregate child span ms |
+| --- | ---: | ---: | ---: | ---: |
+| 0.6.0 reference | 15 | 37 | 250 | 22 |
+| Prior order, two matched traces | 41 | 114 | 1,199–6,732 | 36–107 |
+| Header-only projects first, two matched traces | 41 | 114 | 1,842–1,871 | 26–38 |
+
+These totals sum concurrent spans. The revised order shifted the longest VC information waits and its two traces fell within the span of prior-order results. The separate performance summaries showed aggregate ResolveProjectReferences time falling from 30.8–34.8 s to about 18.1 s. All 164 MSBuild calls and 50 include-view preparations remained in the diagnostic builds. The measured wall gain applies to the whole solution schedule.
+
+The CLI remains the first solution project. The five header-only prerequisites now follow it, and the other project declarations preserve their relative order. Project GUIDs and configuration entries match the prior solution exactly. The six-sample alternatives screen favored the five-project order over moving nine observed prerequisites or deferring tests. It had the lowest wall median and a smaller parent memory increase than the nine-project order. [Windows solution](../DarkHephy.sln) · [Native inventory](../build/native-inventory.props)
+
+A fresh v145 Release solution build completed with zero warnings and errors and produced both provisioning fixture executables. Windows parity matched 50 targets, 196 sources, 114 dependencies, 20 archives and 75 standalone public headers. Native tests passed 285 cases with 11 opt-in skips. The focused build and synthetic-link regression selection passed 25 cases with one host skip. Formatting, release classification, changelog validation and the engineering gate passed with zero blocking findings.
+
+For reproduction, use the same warmed 0.6.34 output directory and alternate the tracked solution revisions. Use the 0.6.0 archive for the reference, and run diagnostics separately from timed builds. Capture binary logs with ProjectImports=None and correlate TaskStarted, ProjectStarted and ProjectFinished events for this VC target. The ignored out/cpp14/vc-reference-waits directory contains the CSVs, binary traces, event replay and validation logs.
+
+Build and Release still need to address or explicitly accept the two residual performance cells, including the parent-memory trade-off. The hosted candidate verification and documented domain reviews remain required for closure.
 
 ## Evidence and revisions
 
