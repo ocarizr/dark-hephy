@@ -251,6 +251,7 @@ def windows_archive_project(root):
     return project_file
 
 
+@pytest.mark.windows_native_build
 @pytest.mark.skipif(sys.platform != "win32", reason="requires Windows MSVC v145")
 def test_windows_archive_skips_noop_builds_and_drops_removed_members(
     windows_archive_root,
@@ -293,13 +294,13 @@ def test_windows_archive_skips_noop_builds_and_drops_removed_members(
     ]
 
     def run_build():
-        subprocess.run(
+        result = subprocess.run(
             [*command, "/t:Build", "/v:minimal"],
             cwd=build,
-            check=True,
             capture_output=True,
             text=True,
         )
+        assert result.returncode == 0, result.stdout + result.stderr
 
     select_sources(sources)
     run_build()

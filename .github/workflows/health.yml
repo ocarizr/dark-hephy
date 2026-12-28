@@ -117,6 +117,10 @@ jobs:
       - name: Install current pytest
         shell: pwsh
         run: python -m pip install --upgrade -r python/testing/requirements.txt
+      - name: Verify Windows incremental archives
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: python -m pytest python -m windows_native_build
       - name: Validate Natvis schema
         if: runner.os == 'Windows'
         shell: pwsh
