@@ -13,6 +13,7 @@ from native_parity import (
     check_projection,
     layout_issue,
     object_name,
+    query,
     validate_inventory,
     validate_windows_natvis,
 )
@@ -334,3 +335,85 @@ def test_windows_archive_skips_noop_builds_and_drops_removed_members(
     select_sources(sources)
     run_build()
     assert members() == {object_name(path, ".obj") for path in sources}
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires Windows MSVC v145")
+def test_only_solution_builds_skip_recursive_header_only_references():
+    msbuild = shutil.which("msbuild")
+    if not msbuild:
+        pytest.skip("MSBuild is required to evaluate Windows references")
+
+    def references(project_file, *properties):
+        data = query(
+            [msbuild],
+            f"build/{project_file}.vcxproj",
+            "Release",
+            "-p:Platform=x64",
+            "-getItem:ProjectReference",
+            *properties,
+        )
+        return {item["Identity"]: item for item in data["Items"]["ProjectReference"]}
+
+    solution_build = "-p:BuildingSolutionFile=true"
+    scheduled = references("ugs", solution_build)
+    assert {
+        name
+        for name, item in scheduled.items()
+        if item.get("BuildReference") == "false"
+    } == {
+        "engine_contracts.vcxproj",
+        "models.vcxproj",
+        "platform_contracts.vcxproj",
+        "source_evidence.vcxproj",
+    }
+
+    for properties in (
+        (),
+        (solution_build, "-p:BuildingInsideVisualStudio=true"),
+        (solution_build, "-p:DesignTimeBuild=true"),
+        (solution_build, "-p:IsGraphBuild=true"),
+    ):
+        regular = references("ugs", *properties)
+        assert regular.keys() == scheduled.keys()
+        assert all(item.get("BuildReference") != "false" for item in regular.values())
+
+    fixtures = references("provisioning_test", solution_build)
+    for name in ("provisioning_fixture.vcxproj", "provisioning_worker_fixture.vcxproj"):
+        assert fixtures[name]["LinkLibraryDependencies"] == "false"
+        assert fixtures[name].get("BuildReference") != "false"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires Windows MSBuild")
+def test_header_only_scheduling_keeps_projects_with_build_inputs(tmp_path):
+    msbuild = shutil.which("msbuild")
+    if not msbuild:
+        pytest.skip("MSBuild is required to evaluate Windows references")
+
+    fixture = tmp_path / "consumer.proj"
+    fixture.write_text(
+        """<Project>
+  <ItemGroup>
+    <NativeTarget Include="header_leaf;with_source;with_reference" Kind="Utility" HeaderOnly="true" />
+    <NativeTarget Include="archive" Kind="StaticLibrary" HeaderOnly="true" />
+    <NativeSource Include="../src/with_source/private/source.cpp" Owner="with_source" />
+    <NativeEdge Include="archive.vcxproj" Owner="with_reference" />
+    <NativeEdge Include="header_leaf.vcxproj;with_source.vcxproj;with_reference.vcxproj;archive.vcxproj" Owner="consumer" />
+  </ItemGroup>
+  <Import Project="$(NativeProperties)" />
+</Project>
+""",
+        encoding="utf-8",
+    )
+    data = query(
+        [msbuild],
+        str(fixture),
+        "Release",
+        f"-p:NativeProperties={ROOT / 'build/native-visual-studio.props'}",
+        "-p:BuildingSolutionFile=true",
+        "-getItem:ProjectReference",
+    )
+    references = data["Items"]["ProjectReference"]
+    assert len(references) == 4
+    assert {
+        item["Identity"] for item in references if item.get("BuildReference") == "false"
+    } == {"header_leaf.vcxproj"}

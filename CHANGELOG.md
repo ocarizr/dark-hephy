@@ -10,6 +10,7 @@ These sections track versions in source. Published builds appear in [GitHub Rele
 - Identify unreadable and oversized retained receipts as UGS resume errors.
 - Skip redundant Windows static-library rebuilds when inputs are unchanged. Wake Windows process supervision promptly when the leader exits while continuing to wait for its descendants.
 - Reduce incremental Windows build overhead by scoping object-name evaluation to project sources and reusing paths during include-map validation.
+- Avoid repeated Windows solution build requests for header-only projects.
 
 ## 0.6.33
 
