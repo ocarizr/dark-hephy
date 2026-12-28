@@ -25,7 +25,7 @@
   <ItemGroup>
     <BuildTarget Include="@(NativeTarget->WithMetadataValue('Host', ''))" />
     <BuildTarget Include="@(NativeTarget->WithMetadataValue('Host', '$(Host)'))" Condition="'$(Host)' != ''" />
-    <HostSource Include="@(NativeSource->WithMetadataValue('Host', ''));@(NativeSource->WithMetadataValue('Host', '$(Host)'));@(NativeSource->WithMetadataValue('Host', 'posix'))" Condition="'$(Host)' != ''" />
+    <HostSource Include="@(NativeObjectSource->WithMetadataValue('Host', ''));@(NativeObjectSource->WithMetadataValue('Host', '$(Host)'));@(NativeObjectSource->WithMetadataValue('Host', 'posix'))" Condition="'$(Host)' != ''" />
     <HostHeader Include="@(NativeHeader->WithMetadataValue('Host', ''));@(NativeHeader->WithMetadataValue('Host', '$(Host)'))" Condition="'$(Host)' != ''" />
     <HostEdge Include="@(NativeEdge->WithMetadataValue('Host', ''));@(NativeEdge->WithMetadataValue('Host', '$(Host)'))" Condition="'$(Host)' != ''" />
   </ItemGroup>

@@ -5,7 +5,7 @@
     <RemoveDir Directories="$(NativeViewStore)/$(MSBuildProjectName)" />
   </Target>
   <ItemGroup>
-    <WindowsSource Include="@(NativeSource->WithMetadataValue('Host', ''));@(NativeSource->WithMetadataValue('Host', 'windows-x64'))" />
+    <WindowsSource Include="@(NativeObjectSource->WithMetadataValue('Host', ''));@(NativeObjectSource->WithMetadataValue('Host', 'windows-x64'))" />
     <ClCompile Include="@(WindowsSource->WithMetadataValue('Owner', '$(MSBuildProjectName)'))" />
     <ClCompile Update="@(ClCompile)">
       <AdditionalIncludeDirectories Condition="'@(NativeWhiteBoxDirectory)' != ''">@(NativeWhiteBoxDirectory->'$(NativeCheckout)/%(Identity)');%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>

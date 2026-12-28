@@ -194,3 +194,27 @@ def test_invalid_include_view_fails_closed(include_project, mutation):
 
     forwarder.write_text('#include "unexpected.hpp"\n', encoding="utf-8")
     prepare(checkout, error="Unexpected native include forwarder")
+
+
+def test_checkout_paths_are_rechecked_after_view_generation(include_project):
+    checkout, _ = include_project
+    prepare(checkout)
+    public = checkout / "src/facts/public"
+    renamed = public.with_name("ordinary")
+    public.rename(renamed)
+    wrong_case = public.with_name("Public")
+    renamed.rename(wrong_case)
+    prepare(checkout, error="Missing, wrong-case or redirected native path")
+    wrong_case.rename(renamed)
+
+    if os.name == "nt":
+        subprocess.run(
+            ["cmd", "/d", "/c", "mklink", "/J", str(public), str(renamed)],
+            check=True,
+            capture_output=True,
+            timeout=10,
+        )
+    else:
+        public.symlink_to(renamed, target_is_directory=True)
+
+    prepare(checkout, error="Missing, wrong-case or redirected native path")
