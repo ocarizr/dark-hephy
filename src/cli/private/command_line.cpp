@@ -554,7 +554,7 @@ Result<int> dispatch(const Options &o, const Commands &app, std::ostream &out, s
 
 int diagnostic(std::ostream &out, const Error &error)
 {
-    out << error.message << '\n';
+    out << error.message << '\n' << std::flush;
     return error.code == ErrorCode::InvalidInput ? 2 : 3;
 }
 } // namespace
@@ -569,11 +569,13 @@ int command_line(std::span<const std::string> args, const application::Commands 
     }
 
     const auto result = dispatch(*selected.value_if(), app, out, diagnostics, binary_output);
+    out.flush();
     if (const auto *failure = result.error_if())
     {
         return diagnostic(diagnostics, *failure);
     }
 
+    diagnostics.flush();
     if (!out || !diagnostics)
     {
         return diagnostic(diagnostics, {ErrorCode::IoFailure, "Cannot write command output"});

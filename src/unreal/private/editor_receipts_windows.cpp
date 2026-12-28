@@ -23,7 +23,7 @@ Result<std::string_view> required_string(const metadata::Fields &fields, std::st
 
 Result<metadata::Fields> read_fields(const fs::path &path, std::string &storage)
 {
-    auto text = platform::read_metadata(path);
+    auto text = platform::read_metadata(path, "Unreal metadata");
     if (auto *error = text.error_if())
     {
         return Result<metadata::Fields>::failure(std::move(*error));

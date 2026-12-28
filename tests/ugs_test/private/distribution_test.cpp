@@ -34,6 +34,15 @@ void write(const fs::path &path, std::string_view bytes)
     file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
 }
 
+void write_oversized_receipt(const fs::path &receipt)
+{
+    std::ofstream file(receipt, std::ios::binary);
+    file.seekp(16 * 1024 * 1024);
+    file.put('\n');
+    file.close();
+    Assert::IsTrue(file.good());
+}
+
 struct Scratch
 {
     fs::path root =
@@ -221,6 +230,24 @@ TEST_CLASS(UgsDistribution)
         Assert::IsTrue(fs::is_empty(fixture.run));
     }
 
+    TEST_METHOD(ApplicationRejectsOversizedAndUnreadableReceiptsBeforeReuse)
+    {
+        ApplicationFixture fixture;
+        fixture.produce();
+        write(fixture.source / "no-build", "");
+        write_oversized_receipt(fixture.receipt);
+        dh::testing::expect_failure(fixture.resume(artifacts::UgsChannel::Preview, "", "too-large"),
+                                    "UGS resume receipt exceeds the read limit");
+
+        const auto unreadable = fixture.producer / "receipt-directory";
+        fs::create_directory(unreadable);
+        dh::testing::expect_failure(resume_application(fixture.source, artifacts::UgsChannel::Preview,
+                                                       fixture.run / "unreadable", unreadable, "",
+                                                       fixture.checkpoint, fixture.ports),
+                                    ErrorCode::IoFailure, "Cannot read stable UGS resume receipt");
+        Assert::IsTrue(fs::is_empty(fixture.run));
+    }
+
     TEST_METHOD(EditorReusesContentOnlyHistoryAndRejectsChangedCodeAndWorkspaceCollisions)
     {
         Scratch scratch;
@@ -282,6 +309,12 @@ TEST_CLASS(UgsDistribution)
         dh::testing::expect_operation_failure(resume_editor(
             source, project, build, bundle, run / "tampered-zip", receipt, new_pin, checkpoint, ports));
         Assert::IsFalse(fs::exists(run / "tampered-zip"));
+
+        write_oversized_receipt(receipt);
+        dh::testing::expect_failure(
+            resume_editor(source, project, build, bundle, run / "too-large", receipt, pin, checkpoint, ports),
+            "UGS resume receipt exceeds the read limit");
+        Assert::IsFalse(fs::exists(run / "too-large"));
     }
 
     TEST_METHOD(EditorResumeAndExportRequireFullFreshSourceBeforeWriting)

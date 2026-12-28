@@ -21,10 +21,10 @@
     <ClInclude Include="@(NativeHeader->WithMetadataValue('Owner', '$(MSBuildProjectName)'))" />
     <ProjectReference Include="@(NativeEdge->WithMetadataValue('Owner', '$(MSBuildProjectName)'))" />
   </ItemGroup>
+  <!-- The MSVC tracker compares the complete archive input set before running LIB. -->
   <ItemDefinitionGroup Condition="'$(NativeKind)' == 'StaticLibrary'">
-    <!-- LIB recreates the archive from the current inputs even when a source was removed. -->
     <Lib>
-      <MinimalRebuildFromTracking>false</MinimalRebuildFromTracking>
+      <MinimalRebuildFromTracking>true</MinimalRebuildFromTracking>
     </Lib>
   </ItemDefinitionGroup>
 </Project>

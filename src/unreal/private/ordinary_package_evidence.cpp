@@ -293,7 +293,7 @@ Result<fs::path> named_package_receipt(const UnrealTools &tools, const ResolvedB
     }
 
     const auto &receipt = *path.value_if();
-    auto text = platform::read_metadata(receipt);
+    auto text = platform::read_metadata(receipt, "Unreal metadata");
     if (auto *error = text.error_if())
     {
         return Result<fs::path>::failure(std::move(*error));

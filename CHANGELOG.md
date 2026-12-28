@@ -2,6 +2,14 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.34
+
+### Fixed
+
+- Report a CLI I/O failure when buffered output cannot be flushed. Preserve the primary command error and its exit code.
+- Identify unreadable and oversized retained receipts as UGS resume errors.
+- Skip redundant Windows static-library rebuilds when inputs are unchanged. Wake Windows process supervision promptly when the leader exits while continuing to wait for its descendants.
+
 ## 0.6.33
 
 ### Changed

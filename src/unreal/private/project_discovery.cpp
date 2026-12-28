@@ -61,7 +61,7 @@ void read_native_target(const fs::path &file, std::string_view name, ProjectEvid
 {
     evidence.kind = UnrealProjectKind::Native;
     const auto target = std::string(name.substr(0, name.size() - target_suffix.size()));
-    auto text = platform::read_metadata(file);
+    auto text = platform::read_metadata(file, "Unreal metadata");
     if (!text)
     {
         add_unresolved_rule(file, evidence);
@@ -266,7 +266,7 @@ Result<std::string> read_project_descriptor(const fs::path &project)
             {ErrorCode::Unavailable, "Supply an existing .uproject descriptor"});
     }
 
-    return platform::read_metadata(project);
+    return platform::read_metadata(project, "Unreal metadata");
 }
 
 Result<metadata::Fields> parse_project_descriptor(std::string_view text)

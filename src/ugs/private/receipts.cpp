@@ -106,7 +106,7 @@ Result<std::string> pinned_receipt(const fs::path &root, const fs::path &output,
              "UGS resume requires a bounded receipt outside the source and run roots"});
     }
 
-    auto text = platform::read_metadata(receipt);
+    auto text = platform::read_metadata(receipt, "UGS resume receipt");
     if (!text)
     {
         return text;
