@@ -2,7 +2,7 @@
 
 **OPEN / BLOCKED. CPP-14 and Phase F acceptance remain open.** The audit covers merged [`84d1f5285f1635df41092987c4a5d8d64ede4de7`](https://github.com/ocarizr/dark-hephy/commit/84d1f5285f1635df41092987c4a5d8d64ede4de7), version 0.6.33. The clean reusable checkout matched fetched `origin/main` before the audit branch was created. The initial audit examined 0.6.33. PR #114 also carries the 0.6.34 corrections reviewed below. Engineering and QA sign-off remains pending.
 
-The corrected CLI checks output completion before returning. The corrected UGS receipt reader labels metadata failures at the provider boundary. Visual Studio runtime views and generated-header navigation were subsequently verified. Documented owner review remains open. Corrected CLI timings are within the 10% threshold and unnecessary archive/link work is gone. The follow-up reduced the Windows no-change cost. The remaining gap to 0.6.0 and the corrected hosted matrix remain open. The scorecard identifies the evidence available for each requirement. [Roadmap and acceptance scorecard](milestone-7-engineering.md#acceptance-scorecard)
+The corrected CLI checks output completion before returning. The corrected UGS receipt reader labels metadata failures at the provider boundary. Visual Studio runtime views and generated-header navigation were subsequently verified. Documented owner review remains open. Corrected CLI timings are within the 10% threshold and unnecessary archive/link work is gone. The build and scheduling follow-ups reduced the Windows no-change cost. The remaining gap to 0.6.0 and the corrected hosted matrix remain open. The scorecard identifies the evidence available for each requirement. [Roadmap and acceptance scorecard](milestone-7-engineering.md#acceptance-scorecard)
 
 ## 0.6.34 correction evidence
 
@@ -90,6 +90,28 @@ To repeat the solution comparison, extract the two reference revisions with git 
 1. Build and Release maintainers must record the measured wall and memory residuals and their disposition. If further reduction is required, start with the reference scheduling cost in the full solution graph. Preserve clean and no-change builds, source removal and re-addition, include-map validation, parity and link isolation.
 2. Rerun the matched comparison after any further change. Require zero native tool launches on every no-change trial and medians within 10% of the reference, or an explicit disposition covering the remaining measured cells.
 3. Finish candidate hosted verification and record the domain owners' reviews before closing CPP-14 and Phase F.
+
+### Windows project-reference scheduling follow-up
+
+**F14-6 remains open.** The [scheduling change](https://github.com/ocarizr/dark-hephy/commit/f8fc82d8543c2d302c8887c8230e877fcb046c64) cut pooled no-change wall time by **8.3%** and parent peak working set by **3.25%** from the [previous PR head](https://github.com/ocarizr/dark-hephy/commit/11e6d74c69423d84231803cb33517531a92c812f). In this matched comparison, the 0.6.0 wall gap narrowed from **77.6% to 62.7%** and the peak-memory gap narrowed from **20.3% to 16.4%**. Both metrics remain above the 10% budget.
+
+| Windows x64 Release build | Batch 1 median s | Batch 2 median s | Pooled median s | Pooled range s | Pooled parent peak MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0.6.0 reference | 1.920 | 1.893 | 1.908 | 1.784–1.972 | 110.36 |
+| 0.6.34 before scheduling change | 3.364 | 3.408 | 3.388 | 3.134–3.585 | 132.77 |
+| 0.6.34 after scheduling change | 3.117 | 3.069 | 3.105 | 2.944–3.320 | 128.46 |
+
+The repeated comparison used 12 warm samples per revision with the same rotated and reversed ordering, v145 host, output tracking and 25 ms peak-working-set sampling as the previous follow-up. A separate six-sample-per-mode comparison in the candidate checkout switched only the Visual Studio reference projection. That comparison held the inventory, generated views and outputs fixed. Its median fell from 3.327 s to 3.212 s (3.5%) and from 133.22 to 128.78 MiB (3.3%). All 48 measured builds launched zero compiler, librarian and linker commands. The sampled ranges overlap and the wall improvement is modest.
+
+The command-line solution build retains each ProjectReference and suppresses recursive build and manifest requests for five explicitly registered header-only Utility projects. The solution still schedules all 50 projects and checks all 50 include views. A marked project with sources or outgoing native references stays on the regular build path. Direct project, IDE, design-time and static graph builds use their regular scheduling. [Native target inventory](../build/native-inventory.props) · [Windows reference projection](../build/native-visual-studio.props) · [MSBuild build process](https://learn.microsoft.com/en-us/visualstudio/msbuild/build-process-overview)
+
+MSBuild task calls fell from 174 to 164 in all three diagnostic comparisons. The detailed trace showed 41 to 36 native manifest request tasks and 41 VC project-information request tasks in both trees. Aggregate ResolveProjectReferences time ranged from 38.9–51.9 s before the change and 34.0–37.1 s after it. The aggregate VC project-information target took 1.8–2.2 s before and 3.7–5.1 s after. Both totals include wait time across nodes. The wall measurements remain the basis for assessing the residual. The tested solution orderings, synthetic-reference setting and nested serialization gave smaller or less consistent improvements.
+
+The previous head and candidate each built from empty output directories with zero warnings or errors. The single clean builds took 3:02 and 3:16 respectively while local validation was also in progress. The named provisioning_test solution target rebuilt both missing fixture executables. The 50 generated build views and 1,588 forwarders matched the previous head byte for byte. Windows native parity matched 50 targets, 196 sources, 114 references, 20 archives and 75 standalone headers. Linux and macOS Release, Debug and Debug ASan projections matched on Windows. VSTest passed 285 cases with 11 opt-in skips. Windows pytest passed 769 with 76 skips and 16 known Python warnings, and the offline release suite passed all 70. The final reference regressions cover the ordinary solution path, direct and IDE paths, design-time and static graph builds, and marked projects with their own sources or references. Formatting, release classification and the engineering gate passed with zero blocking findings. [Windows scheduling regressions](../python/tests/build_checks/test_build_parity.py)
+
+To reproduce, archive the previous PR head into a short path, warm the reference and both 0.6.34 revisions using separate outputs, and repeat the no-change procedure above. For the isolated comparison, use the candidate inventory and outputs for both modes and alternate only the two revisions of build/native-visual-studio.props. The local out/cpp14/reference-scheduling directory contains the timing CSVs, clean builds, detailed reference traces and verification logs.
+
+For closure, Build and Release must record a disposition for the measured wall and memory cells or rerun the matched comparison after further reduction. The remaining trace work is to distinguish readiness waits in VC project-information requests from work in the reference projects, while preserving the full solution and named-target fixture behavior. Hosted candidate verification and documented domain-owner review are still required.
 
 ## Evidence and revisions
 
