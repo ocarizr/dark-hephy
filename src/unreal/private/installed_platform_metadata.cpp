@@ -240,7 +240,7 @@ Result<void> check_installed_overrides(const fs::path &root, const NativePlatfor
             continue;
         }
 
-        auto ini = dh::platform::read_metadata(path);
+        auto ini = dh::platform::read_metadata(path, "Unreal metadata");
         if (auto *error = ini.error_if())
         {
             return Result<void>::failure(std::move(*error));
@@ -268,7 +268,7 @@ Result<std::vector<metadata::InstalledVariant>> observe_installed_variants(const
         return Result<std::vector<metadata::InstalledVariant>>::failure(std::move(*error));
     }
 
-    auto ini = dh::platform::read_metadata(root / "Engine/Config/BaseEngine.ini");
+    auto ini = dh::platform::read_metadata(root / "Engine/Config/BaseEngine.ini", "Unreal metadata");
     if (auto *error = ini.error_if())
     {
         return Result<std::vector<metadata::InstalledVariant>>::failure(std::move(*error));

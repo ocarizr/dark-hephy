@@ -1,7 +1,9 @@
 """Cli entry."""
 
+import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import pytest
 from classify_version import declared_version
@@ -13,6 +15,23 @@ def test_binary_reports_checked_in_version(run):
     assert (
         run("--version").strip() == f"darkhephy {declared_version(header.read_text())}"
     )
+
+
+@pytest.mark.skipif(not Path("/dev/full").is_char_device(), reason="requires /dev/full")
+def test_version_reports_a_failed_standard_output_flush(tmp_path):
+    binary = Path(os.environ["DARKHEPHY_BINARY"]).resolve(strict=True)
+    with Path("/dev/full").open("wb") as output:
+        result = subprocess.run(
+            [binary, "--version"],
+            cwd=tmp_path,
+            stdout=output,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=15,
+        )
+
+    assert result.returncode == 3
+    assert result.stderr == "Cannot write command output\n"
 
 
 def test_init_writes_a_format_two_definition(project, run):

@@ -227,7 +227,7 @@ Result<bool> matches_staged_receipt(const fs::path &receipt, const fs::path &pro
         return Result<bool>::failure(std::move(*error));
     }
 
-    auto text = platform::read_metadata(receipt);
+    auto text = platform::read_metadata(receipt, "Unreal metadata");
     if (auto *error = text.error_if())
     {
         return Result<bool>::failure(std::move(*error));

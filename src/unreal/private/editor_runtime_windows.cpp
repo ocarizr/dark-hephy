@@ -28,7 +28,7 @@ Result<void> verify_public_certificate(const fs::path &work, const fs::path &rel
 
     if (lower_ascii(std::move(*extension.value_if())) == ".pem")
     {
-        auto certificates = platform::read_metadata(work / relative);
+        auto certificates = platform::read_metadata(work / relative, "Unreal metadata");
         if (auto *error = certificates.error_if())
         {
             return Result<void>::failure(std::move(*error));

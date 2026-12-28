@@ -112,7 +112,7 @@ Result<void> classify_distribution(UnrealEngineLifecycle &evidence, const fs::pa
 
 Result<void> inspect_distribution(UnrealEngineLifecycle &evidence, const fs::path &root)
 {
-    auto version = platform::read_metadata(root / build_version);
+    auto version = platform::read_metadata(root / build_version, "Unreal metadata");
     if (auto *error = version.error_if())
     {
         return Result<void>::failure(std::move(*error));
@@ -174,7 +174,7 @@ void observe_source(UnrealEngineLifecycle &evidence, const source_control::Engin
 void inspect_editor_module(UnrealEngineLifecycle &evidence, const fs::path &modules)
 {
     // Module identity is optional for lifecycle inspection. Recipe matching checks its fingerprint.
-    auto manifest = platform::read_metadata(modules);
+    auto manifest = platform::read_metadata(modules, "Unreal metadata");
     if (manifest)
     {
         auto fields = metadata::json_fields(*manifest.value_if());

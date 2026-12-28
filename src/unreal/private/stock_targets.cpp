@@ -107,7 +107,7 @@ Result<std::optional<UnrealDiscoveredTarget>> stock_receipt(const fs::path &root
         return Result<std::optional<UnrealDiscoveredTarget>>::success(std::nullopt);
     }
 
-    auto text = dh::platform::read_metadata(receipt);
+    auto text = dh::platform::read_metadata(receipt, "Unreal metadata");
     if (auto *error = text.error_if())
     {
         return Result<std::optional<UnrealDiscoveredTarget>>::failure(std::move(*error));

@@ -50,7 +50,7 @@ Start from the QA-03 merge and retain its evidence and required gates. Each task
 | CPP-11 [Artifact and adapter result migration](cpp-11-artifact-adapter-results.md) | Artifacts, Storage, Engine Contracts, Unreal and UGS owners | Migrate artifact verification and storage providers, Unreal and UGS. Verify typed failure, receipts, stop behavior and publication or replay verification. |
 | [CPP-12 Application, execution and CLI result migration](cpp-12-command-execution-results.md) | Application, Execution and CLI owners | Propagate explicit errors through command use cases, effect sequencing and rendering. Preserve exit codes, diagnostics and linked adapter isolation. |
 | [CPP-13 Explicit error enforcement](cpp-13-explicit-errors.md) | Engineering and domain owners | Enforce explicit results for fallible internal operations including own I/O. Check `noexcept` only where guaranteed safe, and justify catches that translate throwing dependencies at the boundary. Add checks and negative fixtures, retaining compiler exception support. |
-| CPP-14 Phase F audit | Engineering and QA owners | Reconcile final paths, RTTI, explicit errors, exceptions, Natvis and all regression evidence against the scorecard. Carry the candidate evidence and remaining live qualification into Phase G. |
+| [CPP-14 Phase F audit](milestone-7-cpp14-phase-f-audit.md) | Engineering and QA owners | Reconcile final paths, RTTI, explicit errors, exceptions, Natvis and all regression evidence against the scorecard. Carry the candidate evidence and remaining live qualification into Phase G. |
 
 ## Phase G · Qualification and release
 

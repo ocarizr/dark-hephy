@@ -24,8 +24,8 @@ public sealed class PrepareIncludeViews : Task
 
     private static readonly Regex ProjectName = new Regex(@"^[a-z][a-z0-9_]*$");
     private static readonly Regex HeaderKey = new Regex(@"^(?:[a-z][a-z0-9_]*/)+[a-z][a-z0-9_]*\.hpp$");
-    private readonly Dictionary<string, HashSet<string>> directoryEntries =
-        new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+    private readonly Dictionary<string, Dictionary<string, FileSystemInfo>> directoryEntries =
+        new Dictionary<string, Dictionary<string, FileSystemInfo>>(StringComparer.Ordinal);
 
     public override bool Execute()
     {
@@ -40,22 +40,27 @@ public sealed class PrepareIncludeViews : Task
                 throw new InvalidOperationException("Invalid, duplicate or unavailable native include target.");
             }
 
-            var exports = (Headers ?? Array.Empty<ITaskItem>()).Where(item =>
+            var activeTargets = new HashSet<string>(targets, StringComparer.Ordinal);
+            var publicHeaders = (Headers ?? Array.Empty<ITaskItem>()).Where(item =>
                 Applies(item) && item.GetMetadata("Public") == "true" &&
-                targets.Contains(item.GetMetadata("Owner"), StringComparer.Ordinal))
-                .Select(PublicExport).ToArray();
+                activeTargets.Contains(item.GetMetadata("Owner")));
+            var exports = new List<KeyValuePair<string, string>>();
+            var contractKeys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (ITaskItem item in publicHeaders)
+            {
+                var export = PublicExport(item);
+                exports.Add(export);
+                if (item.GetMetadata("Contract") == "true" || item.GetMetadata("ContractDependency") == "true")
+                {
+                    contractKeys.Add(export.Key);
+                }
+            }
+
             var testExports = (TestHeaders ?? Array.Empty<ITaskItem>()).Where(Applies)
                 .Select(item => TestExport(item, targets)).ToArray();
             CheckUnique(exports.Concat(testExports.Select(test => test.Item2)));
-            var contractKeys = new HashSet<string>(
-                (Headers ?? Array.Empty<ITaskItem>()).Where(item =>
-                    Applies(item) && item.GetMetadata("Public") == "true" &&
-                    targets.Contains(item.GetMetadata("Owner"), StringComparer.Ordinal) &&
-                    (item.GetMetadata("Contract") == "true" || item.GetMetadata("ContractDependency") == "true"))
-                    .Select(item => PublicExport(item).Key),
-                StringComparer.Ordinal);
             var edges = (Edges ?? Array.Empty<ITaskItem>()).Where(item =>
-                Applies(item) && targets.Contains(item.GetMetadata("Owner"), StringComparer.Ordinal))
+                Applies(item) && activeTargets.Contains(item.GetMetadata("Owner")))
                 .ToLookup(item => item.GetMetadata("Owner"), StringComparer.Ordinal);
             Views = targets.Where(name => String.IsNullOrEmpty(Entry) || name == Entry)
                 .Select(name => Prepare(name, exports, edges, testExports, contractKeys)).ToArray();
@@ -128,19 +133,19 @@ public sealed class PrepareIncludeViews : Task
         string current = Checkout;
         foreach (string component in relativePath.Split('/'))
         {
-            if (!directoryEntries.TryGetValue(current, out var names))
+            if (!directoryEntries.TryGetValue(current, out var entries))
             {
-                names = new HashSet<string>(
-                    Directory.EnumerateFileSystemEntries(current).Select(Path.GetFileName),
-                    StringComparer.Ordinal);
-                directoryEntries.Add(current, names);
+                entries = new DirectoryInfo(current).EnumerateFileSystemInfos()
+                    .ToDictionary(entry => entry.Name, StringComparer.Ordinal);
+                directoryEntries.Add(current, entries);
             }
 
-            current = Path.Combine(current, component);
-            if (!names.Contains(component) || (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+            if (!entries.TryGetValue(component, out var entry) || (entry.Attributes & FileAttributes.ReparsePoint) != 0)
             {
                 throw new InvalidOperationException("Missing, wrong-case or redirected native path: " + relativePath);
             }
+
+            current = entry.FullName;
         }
 
         return current;
@@ -205,7 +210,7 @@ public sealed class PrepareIncludeViews : Task
             (all || contracts.Contains(key) || key.Substring(separator + 1).StartsWith("contracts/", StringComparison.Ordinal));
     }
 
-    private ITaskItem Prepare(string entry, KeyValuePair<string, string>[] exports,
+    private ITaskItem Prepare(string entry, IReadOnlyList<KeyValuePair<string, string>> exports,
         ILookup<string, ITaskItem> edges, Tuple<string[], KeyValuePair<string, string>, string>[] testExports,
         HashSet<string> contracts)
     {

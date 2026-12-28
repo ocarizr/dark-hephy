@@ -1,7 +1,9 @@
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
-    <NativeSource Update="@(NativeSource)">
+    <NativeObjectSource Include="@(NativeSource)" Condition="'$(MSBuildProjectExtension)' != '.vcxproj'" />
+    <NativeObjectSource Include="@(NativeSource->WithMetadataValue('Owner', '$(MSBuildProjectName)'))" Condition="'$(MSBuildProjectExtension)' == '.vcxproj'" />
+    <NativeObjectSource Update="@(NativeObjectSource)">
       <ObjectStem>$([System.String]::Copy('%(Identity)').Replace('\', '/').Substring(3).Replace('/', '!'))</ObjectStem>
-    </NativeSource>
+    </NativeObjectSource>
   </ItemGroup>
 </Project>

@@ -10,7 +10,20 @@ import pytest
 
 
 @pytest.mark.parametrize(
-    "mode", ["isolation", "failures", "cancellation", "timeout", "files"]
+    "mode",
+    [
+        "isolation",
+        "failures",
+        "cancellation",
+        "timeout",
+        pytest.param(
+            "completion",
+            marks=pytest.mark.skipif(
+                os.name != "nt", reason="exercises Windows job completion"
+            ),
+        ),
+        "files",
+    ],
 )
 def test_platform_service(mode, tmp_path, monkeypatch):
     binary = os.environ.get("DARKHEPHY_BINARY")

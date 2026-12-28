@@ -211,6 +211,17 @@ int fixture(const std::vector<std::string> &arguments)
         return delayed_child();
     }
 
+    if (arguments[1] == "completion")
+    {
+        const auto root = from_utf8(arguments[2]);
+        const auto self = fs::absolute(from_utf8(arguments[0]));
+        const std::vector<std::string> descendants{"descendant"};
+        const platform::ProcessContext context{};
+        const auto finished =
+            platform::run_process({self, descendants, context, root / "tree.log", root, 5s});
+        return finished && *finished.value_if() == 0 && fs::is_regular_file(root / "escaped.txt") ? 0 : 1;
+    }
+
     return exercise(fs::absolute(from_utf8(arguments[0])), from_utf8(arguments[2]), arguments[1]);
 }
 } // namespace

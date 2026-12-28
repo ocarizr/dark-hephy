@@ -5,7 +5,7 @@
     <RemoveDir Directories="$(NativeViewStore)/$(MSBuildProjectName)" />
   </Target>
   <ItemGroup>
-    <WindowsSource Include="@(NativeSource->WithMetadataValue('Host', ''));@(NativeSource->WithMetadataValue('Host', 'windows-x64'))" />
+    <WindowsSource Include="@(NativeObjectSource->WithMetadataValue('Host', ''));@(NativeObjectSource->WithMetadataValue('Host', 'windows-x64'))" />
     <ClCompile Include="@(WindowsSource->WithMetadataValue('Owner', '$(MSBuildProjectName)'))" />
     <ClCompile Update="@(ClCompile)">
       <AdditionalIncludeDirectories Condition="'@(NativeWhiteBoxDirectory)' != ''">@(NativeWhiteBoxDirectory->'$(NativeCheckout)/%(Identity)');%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
@@ -19,12 +19,24 @@
       <ForcedIncludeFiles>$(NativeModeHeader);%(ForcedIncludeFiles)</ForcedIncludeFiles>
     </ClCompile>
     <ClInclude Include="@(NativeHeader->WithMetadataValue('Owner', '$(MSBuildProjectName)'))" />
+  </ItemGroup>
+  <!-- The solution already builds these header-only leaves. Keep their references for VC project information. -->
+  <ItemGroup Condition="'$(BuildingSolutionFile)' == 'true' and '$(BuildingInsideVisualStudio)' != 'true' and '$(DesignTimeBuild)' != 'true' and '$(IsGraphBuild)' != 'true'">
+    <NativeHeaderOnlyTarget Include="@(NativeTarget->WithMetadataValue('HeaderOnly', 'true')->WithMetadataValue('Kind', 'Utility'))">
+      <Owner>%(Identity)</Owner>
+    </NativeHeaderOnlyTarget>
+    <NativeHeaderOnlyTarget Remove="@(NativeSource);@(NativeEdge)" MatchOnMetadata="Owner" />
+    <NativeEdge Update="@(NativeHeaderOnlyTarget->'%(Identity).vcxproj')">
+      <BuildReference Condition="'%(Owner)' == '$(MSBuildProjectName)'">false</BuildReference>
+    </NativeEdge>
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="@(NativeEdge->WithMetadataValue('Owner', '$(MSBuildProjectName)'))" />
   </ItemGroup>
+  <!-- The MSVC tracker compares the complete archive input set before running LIB. -->
   <ItemDefinitionGroup Condition="'$(NativeKind)' == 'StaticLibrary'">
-    <!-- LIB recreates the archive from the current inputs even when a source was removed. -->
     <Lib>
-      <MinimalRebuildFromTracking>false</MinimalRebuildFromTracking>
+      <MinimalRebuildFromTracking>true</MinimalRebuildFromTracking>
     </Lib>
   </ItemDefinitionGroup>
 </Project>

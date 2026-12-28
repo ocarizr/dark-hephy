@@ -447,11 +447,6 @@ Result<void> read_response(HANDLE reader, std::span<std::byte> response, size_t 
 
 Result<int> read_exit(const ProcessRequest &request, HANDLE process, HANDLE reader, size_t &received)
 {
-    if (WaitForSingleObject(process, INFINITE) != WAIT_OBJECT_0)
-    {
-        return Result<int>::failure(process_error("Failed waiting for process"));
-    }
-
     if (reader)
     {
         auto read = read_response(reader, request.private_response, received);
@@ -478,9 +473,16 @@ Result<int> read_exit(const ProcessRequest &request, HANDLE process, HANDLE read
 Result<int> wait_for_exit(const ProcessRequest &request, ProcessTree &tree, HANDLE reader)
 {
     const auto deadline = MonotonicClock::now() + request.timeout;
+    constexpr DWORD poll_interval = 10;
     size_t received = 0;
     for (;;)
     {
+        const auto waited = WaitForSingleObject(tree.process.get(), poll_interval);
+        if (waited != WAIT_TIMEOUT && waited != WAIT_OBJECT_0)
+        {
+            return Result<int>::failure(tree.stop(process_error("Failed waiting for process")));
+        }
+
         if (request.context.cancelled && request.context.cancelled())
         {
             return Result<int>::failure(tree.stop({ErrorCode::Cancelled, "Run cancelled"}));
@@ -500,6 +502,11 @@ Result<int> wait_for_exit(const ProcessRequest &request, ProcessTree &tree, HAND
             }
         }
 
+        if (waited == WAIT_TIMEOUT)
+        {
+            continue;
+        }
+
         auto empty = job_empty(tree.job.get());
         if (auto *error = empty.error_if())
         {
@@ -517,7 +524,7 @@ Result<int> wait_for_exit(const ProcessRequest &request, ProcessTree &tree, HAND
             return result;
         }
 
-        Sleep(10);
+        Sleep(poll_interval);
     }
 }
 

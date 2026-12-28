@@ -17,7 +17,7 @@ constexpr auto engine_directory_marker = "$(EngineDir)/"sv;
 
 Result<std::string> manifest_text(const fs::path &manifest)
 {
-    auto read = platform::read_metadata(manifest);
+    auto read = platform::read_metadata(manifest, "Unreal metadata");
     if (auto *error = read.error_if())
     {
         return Result<std::string>::failure(std::move(*error));
@@ -485,7 +485,7 @@ Result<BuildEvidence> collect_build_evidence(const fs::path &manifest, const Res
     }
 
     const auto &receipt = *selected.value_if();
-    auto text = dh::platform::read_metadata(receipt);
+    auto text = dh::platform::read_metadata(receipt, "Unreal metadata");
     if (auto *error = text.error_if())
     {
         return Result<BuildEvidence>::failure(std::move(*error));

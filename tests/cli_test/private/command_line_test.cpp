@@ -7,6 +7,25 @@ namespace dh::cli::tests
 {
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 
+class BufferedOutput : public std::stringbuf
+{
+  public:
+    explicit BufferedOutput(bool reject_flush) : reject_flush(reject_flush)
+    {
+    }
+
+    int flushes = 0;
+
+  private:
+    int sync() override
+    {
+        ++flushes;
+        return reject_flush ? -1 : 0;
+    }
+
+    bool reject_flush;
+};
+
 TEST_CLASS(CommandLine)
 {
   public:
@@ -62,6 +81,72 @@ TEST_CLASS(CommandLine)
         Assert::AreEqual(0, command_line(ugs, app, out, error));
         Assert::AreEqual(std::string("[Archives]\r\n"), out.str());
         Assert::IsTrue(error.str().empty());
+    }
+
+    TEST_METHOD(ChecksOutputCompletionForStandaloneCommands)
+    {
+        for (const std::string option : {"--version", "--help"})
+        {
+            const std::string args[]{"darkhephy", option};
+            BufferedOutput accepted(false);
+            std::ostream durable(&accepted);
+            std::ostringstream diagnostics;
+            Assert::AreEqual(0, command_line(args, {}, durable, diagnostics));
+            Assert::IsTrue(accepted.flushes > 0 && accepted.str().starts_with("darkhephy "));
+            Assert::IsTrue(diagnostics.str().empty());
+
+            BufferedOutput rejected(true);
+            std::ostream buffered(&rejected);
+            Assert::AreEqual(3, command_line(args, {}, buffered, diagnostics));
+            Assert::IsTrue(rejected.flushes > 0 && buffered.bad());
+            Assert::AreEqual(std::string("Cannot write command output\n"), diagnostics.str());
+        }
+    }
+
+    TEST_METHOD(ChecksOutputForCommandsWithApplicationReports)
+    {
+        application::Commands app;
+        app.check = [](const application::DefinitionRequest &) {
+            return Result<application::CheckReport>::success();
+        };
+        const std::string args[]{"darkhephy", "check"};
+        BufferedOutput rejected(true);
+        std::ostream buffered(&rejected);
+        std::ostringstream diagnostics;
+        Assert::AreEqual(3, command_line(args, app, buffered, diagnostics));
+        Assert::AreEqual(std::string("Definition valid\n"), rejected.str());
+        Assert::AreEqual(std::string("Cannot write command output\n"), diagnostics.str());
+
+        struct Unwritable : std::streambuf
+        {
+        } unwritable;
+
+        std::ostream out(&unwritable);
+        diagnostics.str({});
+        Assert::AreEqual(3, command_line(args, app, out, diagnostics));
+        Assert::AreEqual(std::string("Cannot write command output\n"), diagnostics.str());
+    }
+
+    TEST_METHOD(FlushesDiagnosticsAndPreservesTheFirstCommandError)
+    {
+        std::ostringstream out;
+        BufferedOutput rejected(true);
+        std::ostream diagnostics(&rejected);
+        const std::string invalid[]{"darkhephy", "help"};
+        Assert::AreEqual(2, command_line(invalid, {}, out, diagnostics));
+        Assert::IsTrue(rejected.flushes > 0 && diagnostics.bad());
+        Assert::AreEqual(std::string("Unknown command. Run darkhephy --help\n"), rejected.str());
+
+        application::Commands app;
+        app.run = [](const application::RunCommand &request) {
+            dh::testing::expect_value(request.report.notice(application::RunNotice::EnvironmentBlocked));
+            return Result<application::Outcome>::success(application::Outcome::Blocked);
+        };
+        BufferedOutput deferred(true);
+        std::ostream run_diagnostics(&deferred);
+        const std::string run[]{"darkhephy", "run", "qa"};
+        Assert::AreEqual(3, command_line(run, app, out, run_diagnostics));
+        Assert::IsTrue(deferred.flushes > 0 && run_diagnostics.bad());
     }
 
     TEST_METHOD(StandaloneCommandsAndUnknownAlias)

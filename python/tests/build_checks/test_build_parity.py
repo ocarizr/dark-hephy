@@ -2,6 +2,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 import pytest
 
@@ -12,6 +13,7 @@ from native_parity import (
     check_projection,
     layout_issue,
     object_name,
+    query,
     validate_inventory,
     validate_windows_natvis,
 )
@@ -207,3 +209,212 @@ def test_support_header_requires_a_registration(registered):
 
 def test_inventory_accepts_registered_support_headers():
     assert not validate_inventory(parse_inventory(ROOT))
+
+
+@pytest.fixture
+def windows_archive_root():
+    # MSVC's file tracker excludes files under the system temporary directory.
+    scratch = ROOT / "out"
+    scratch.mkdir(exist_ok=True)
+    with TemporaryDirectory(prefix="archive-test-", dir=scratch) as directory:
+        yield Path(directory)
+
+
+def windows_archive_project(root):
+    build = root / "build"
+    build.mkdir()
+    for filename in (
+        "native-common.props",
+        "native-compile-mode.props",
+        "native_compile_mode.hpp",
+        "native-include-map.cs",
+        "native-include-map.targets",
+        "native-include-settings.props",
+        "native-objects.props",
+        "native-visual-studio.props",
+    ):
+        shutil.copyfile(ROOT / "build" / filename, build / filename)
+
+    (build / "native-include-edges.props").write_text("<Project />", encoding="utf-8")
+    project_file = build / "example.vcxproj"
+    project_file.write_text(
+        """<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="native-inventory.props" />
+  <PropertyGroup Label="Globals"><NativeKind>StaticLibrary</NativeKind></PropertyGroup>
+  <Import Project="native-common.props" />
+  <Import Project="native-visual-studio.props" />
+  <Import Project="$(VCTargetsPath)/Microsoft.Cpp.targets" />
+</Project>
+""",
+        encoding="utf-8",
+    )
+    return project_file
+
+
+@pytest.mark.windows_native_build
+@pytest.mark.skipif(sys.platform != "win32", reason="requires Windows MSVC v145")
+def test_windows_archive_skips_noop_builds_and_drops_removed_members(
+    windows_archive_root,
+):
+    msbuild = shutil.which("msbuild")
+    if not msbuild:
+        pytest.skip("MSBuild is required for the Windows archive fixture")
+
+    project_file = windows_archive_project(windows_archive_root)
+    build = project_file.parent
+    inventory = build / "native-inventory.props"
+    sources = [
+        "../src/example/private/one.cpp",
+        "../src/example/private/two.cpp",
+    ]
+    for number, name in enumerate(sources):
+        source = build / name
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text(
+            f"int member_{number}() {{ return {number}; }}\n", encoding="utf-8"
+        )
+
+    def select_sources(paths):
+        items = "".join(
+            f'<NativeSource Include="{path}" Owner="example" />' for path in paths
+        )
+        inventory.write_text(
+            '<Project><ItemGroup><NativeTarget Include="example" Kind="StaticLibrary" />'
+            f"{items}</ItemGroup></Project>",
+            encoding="utf-8",
+        )
+
+    command = [
+        msbuild,
+        str(project_file),
+        "/nologo",
+        "/nr:false",
+        "/p:Configuration=Release",
+        "/p:Platform=x64",
+    ]
+
+    def run_build():
+        result = subprocess.run(
+            [*command, "/t:Build", "/v:minimal"],
+            cwd=build,
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    select_sources(sources)
+    run_build()
+    archive = windows_archive_root / "out/windows-x64/Release/example.lib"
+    tools = subprocess.check_output(
+        [*command, "/getProperty:VCToolsInstallDir"], cwd=build, text=True
+    ).strip()
+    librarian = Path(tools) / "bin/Hostx64/x64/lib.exe"
+
+    def members():
+        return {
+            Path(line.strip()).name
+            for line in subprocess.check_output(
+                [str(librarian), "/nologo", "/list", str(archive)], text=True
+            ).splitlines()
+            if line.strip()
+        }
+
+    assert members() == {object_name(path, ".obj") for path in sources}
+    timestamp = archive.stat().st_mtime_ns
+    run_build()
+    assert archive.stat().st_mtime_ns == timestamp, (
+        "an unchanged build rewrote the archive"
+    )
+
+    select_sources(sources[:1])
+    run_build()
+    assert members() == {object_name(sources[0], ".obj")}
+    timestamp = archive.stat().st_mtime_ns
+    run_build()
+    assert archive.stat().st_mtime_ns == timestamp
+
+    select_sources(sources)
+    run_build()
+    assert members() == {object_name(path, ".obj") for path in sources}
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires Windows MSVC v145")
+def test_only_solution_builds_skip_recursive_header_only_references():
+    msbuild = shutil.which("msbuild")
+    if not msbuild:
+        pytest.skip("MSBuild is required to evaluate Windows references")
+
+    def references(project_file, *properties):
+        data = query(
+            [msbuild],
+            f"build/{project_file}.vcxproj",
+            "Release",
+            "-p:Platform=x64",
+            "-getItem:ProjectReference",
+            *properties,
+        )
+        return {item["Identity"]: item for item in data["Items"]["ProjectReference"]}
+
+    solution_build = "-p:BuildingSolutionFile=true"
+    scheduled = references("ugs", solution_build)
+    assert {
+        name
+        for name, item in scheduled.items()
+        if item.get("BuildReference") == "false"
+    } == {
+        "engine_contracts.vcxproj",
+        "models.vcxproj",
+        "platform_contracts.vcxproj",
+        "source_evidence.vcxproj",
+    }
+
+    for properties in (
+        (),
+        (solution_build, "-p:BuildingInsideVisualStudio=true"),
+        (solution_build, "-p:DesignTimeBuild=true"),
+        (solution_build, "-p:IsGraphBuild=true"),
+    ):
+        regular = references("ugs", *properties)
+        assert regular.keys() == scheduled.keys()
+        assert all(item.get("BuildReference") != "false" for item in regular.values())
+
+    fixtures = references("provisioning_test", solution_build)
+    for name in ("provisioning_fixture.vcxproj", "provisioning_worker_fixture.vcxproj"):
+        assert fixtures[name]["LinkLibraryDependencies"] == "false"
+        assert fixtures[name].get("BuildReference") != "false"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires Windows MSBuild")
+def test_header_only_scheduling_keeps_projects_with_build_inputs(tmp_path):
+    msbuild = shutil.which("msbuild")
+    if not msbuild:
+        pytest.skip("MSBuild is required to evaluate Windows references")
+
+    fixture = tmp_path / "consumer.proj"
+    fixture.write_text(
+        """<Project>
+  <ItemGroup>
+    <NativeTarget Include="header_leaf;with_source;with_reference" Kind="Utility" HeaderOnly="true" />
+    <NativeTarget Include="archive" Kind="StaticLibrary" HeaderOnly="true" />
+    <NativeSource Include="../src/with_source/private/source.cpp" Owner="with_source" />
+    <NativeEdge Include="archive.vcxproj" Owner="with_reference" />
+    <NativeEdge Include="header_leaf.vcxproj;with_source.vcxproj;with_reference.vcxproj;archive.vcxproj" Owner="consumer" />
+  </ItemGroup>
+  <Import Project="$(NativeProperties)" />
+</Project>
+""",
+        encoding="utf-8",
+    )
+    data = query(
+        [msbuild],
+        str(fixture),
+        "Release",
+        f"-p:NativeProperties={ROOT / 'build/native-visual-studio.props'}",
+        "-p:BuildingSolutionFile=true",
+        "-getItem:ProjectReference",
+    )
+    references = data["Items"]["ProjectReference"]
+    assert len(references) == 4
+    assert {
+        item["Identity"] for item in references if item.get("BuildReference") == "false"
+    } == {"header_leaf.vcxproj"}
