@@ -1,8 +1,61 @@
 # CPP-14 Phase F engineering audit
 
-**OPEN / BLOCKED. CPP-14 and Phase F acceptance remain open.** The audit covers merged [`84d1f5285f1635df41092987c4a5d8d64ede4de7`](https://github.com/ocarizr/dark-hephy/commit/84d1f5285f1635df41092987c4a5d8d64ede4de7), version 0.6.33. The clean reusable checkout matched fetched `origin/main` before the audit branch was created. The branch contains documentation for the audit. Engineering and QA sign-off remains pending.
+**OPEN / BLOCKED. CPP-14 and Phase F acceptance remain open.** The audit covers merged [`84d1f5285f1635df41092987c4a5d8d64ede4de7`](https://github.com/ocarizr/dark-hephy/commit/84d1f5285f1635df41092987c4a5d8d64ede4de7), version 0.6.33. The clean reusable checkout matched fetched `origin/main` before the audit branch was created. The initial audit examined 0.6.33. PR #114 also carries the 0.6.34 corrections reviewed below. Engineering and QA sign-off remains pending.
 
-The CLI returned success after buffering output that the destination could not flush. The UGS receipt reader inherited an Unreal-specific error from the portable Platform contract. Visual Studio runtime views and generated-header navigation were subsequently verified. Documented owner review remains open. Performance regressions and exact-SHA macOS health remain open. The scorecard identifies the evidence available for each requirement. [Roadmap and acceptance scorecard](milestone-7-engineering.md#acceptance-scorecard)
+The corrected CLI checks output completion before returning. The corrected UGS receipt reader labels metadata failures at the provider boundary. Visual Studio runtime views and generated-header navigation were subsequently verified. Documented owner review remains open. Corrected CLI timings are within the 10% threshold and unnecessary archive/link work is gone. Residual MSBuild cost and the corrected hosted matrix remain open. The scorecard identifies the evidence available for each requirement. [Roadmap and acceptance scorecard](milestone-7-engineering.md#acceptance-scorecard)
+
+## 0.6.34 correction evidence
+
+The product changes are at [`bc81807799f0a3bc6f10cd374a4fa8a0d1aedaa6`](https://github.com/ocarizr/dark-hephy/commit/bc81807799f0a3bc6f10cd374a4fa8a0d1aedaa6). The 0.6.34 correction uses the required patch increment and retains the 0.6.33 audit below as the baseline for the findings. Final spacing corrections leave the implementation tokens unchanged. Raw local reports are in ignored `out/cpp14/corrections/`.
+
+| Finding | Correction and verification |
+| --- | --- |
+| F14-1 · CLI output completion | **Locally verified.** The CLI flushes output before checking a completed command and flushes each final diagnostic. A prior typed command failure retains its code and message. Three Windows MSTest regressions failed against the uncorrected CLI and passed after the correction, covering help/version, `check`, immediate write rejection, deferred sync failure and primary diagnostic precedence. The binary-level `/dev/full` regression requires a host with that character device and skipped on Windows. [Command entry](../src/cli/private/command_line.cpp) · [Native regressions](../tests/cli_test/private/command_line_test.cpp) · [Host regression](../python/tests/cli/test_cli_entry.py) |
+| F14-2 · UGS receipt diagnostics | **Locally verified.** Platform takes a neutral subject label. UGS supplies its resume receipt label, Unreal retains its existing metadata diagnostic and Perforce still projects the redacted provider message. The application and Editor resume regressions failed with the old label, then verified the typed size failure and no reuse output. The application suite also checks a canonical but unreadable-as-file receipt and successful replay and promotion. [Platform reader](../src/platform_contracts/public/bounded_metadata.hpp) · [UGS boundary](../src/ugs/private/receipts.cpp) · [Replay regressions](../tests/ugs_test/private/distribution_test.cpp) |
+| F14-4 · Manual owner review | **Open.** The committed engineering gate measured 559 files, 1,142 advisories, zero legacy identities, zero exception records and zero blocking findings. The changed advisories cover the archive fixture sequence, Windows process wait loop, shared metadata reader and extended platform and UGS test cases. The fixture sequences keep ownership and before/after evidence together. The wait loop keeps wait, cancellation, timeout, response and job-state failures explicit. Maintainer and domain dispositions for the candidate remain required. |
+| F14-5 · Hosted health | **Open.** The Windows verification below exercised the corrected locally built revision. The earlier tree-identical macOS run is evidence for 0.6.33. The full required hosted matrix and reviewer approvals are due on the corrected tree. |
+
+The v145 x64 Release code-analysis build finished with zero reported warnings and errors. Native parity verified 50 targets, 196 sources, 114 edges, 20 archives and 75 standalone public headers, including Windows compiler and analysis command evidence. VSTest discovered 296 cases and recorded 285 passes, 11 opt-in skips and zero failures or blocked cases. The regular Windows pytest selection returned 766 passes and 76 skips, with 16 known Python 3.14 deprecation warnings. The offline release selection passed all 70. On Windows ASan, 19 focused CLI and UGS tests passed, and the parent-before-descendant fixture verified the job remained supervised through descendant completion. Formatting, the committed zero-debt check, the release classifier and the changelog check passed. The checked behavior includes failed-process mapping, cancellation, timeout, controlled ENG-04/QA-01/QA-02, and isolation. The corrected sources preserve the audited Natvis layout and logical include mapping. Linux and macOS Release, Debug and ASan MSBuild projections again matched the expected inventory. The projections record evaluation on Windows.
+
+```powershell
+msbuild DarkHephy.sln /m /p:Configuration=Release /p:Platform=x64 /p:RunCodeAnalysis=true
+py python/build/native_parity.py --msvc-analysis --report out/cpp14/corrections/windows-parity.json
+$runner = (Get-Command vstest.console.exe).Source
+$suites = (Get-ChildItem out/windows-x64/Release/*_test.dll).FullName
+& $runner /ListTests @suites
+py python/tests/build_checks/run_native_tests.py --runner $runner --report out/cpp14/corrections/native.trx @suites
+$env:DARKHEPHY_BINARY = (Resolve-Path out/windows-x64/Release/darkhephy.exe).Path
+$env:DARKHEPHY_TEST_VSTEST = $runner
+py -m pytest python --ignore=python/tests/release_checks -rs
+py -m pytest python/tests/release_checks
+py -m python.formatting.check_format
+py -m python.engineering.check_engineering --base origin/main --revision HEAD --release
+py python/release/classify_version.py origin/main HEAD
+py python/release/changelog.py check --base origin/main
+```
+
+### Corrected Windows timing
+
+The ENG-04 harness ran three seven-trial batches each for 0.6.0, 0.6.33, and 0.6.34, rotating their order on the same host and toolchain. The reference binary SHA-256 was `C1C7962F847B2F3439C0D7CA8A3F3427B166BE31CA611C765DBE2142B1570C07`. The corrected plain Release binary SHA-256 was `2AA476081F185B2832A451FD688AD1E39E4BC4FEB13432D7B28D82AC273BE29B`. The raw batches are `timing-*.jsonl` and the comparison is `metrics.log` in the correction evidence directory.
+
+| Command | Condition | 0.6.0 median ms | 0.6.33 median ms | 0.6.34 median ms | Wall change vs 0.6.0 | 0.6.0 → 0.6.34 peak MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Startup | Cold | 12.74 | 12.72 | 12.48 | −2.0% | 7.52 → 7.55 |
+| Startup | Warm | 11.94 | 11.95 | 11.68 | −2.1% | 7.52 → 7.55 |
+| Check | Cold | 13.22 | 12.88 | 13.04 | −1.4% | 7.94 → 8.08 |
+| Check | Warm | 11.85 | 12.33 | 12.60 | +6.4% | 7.93 → 8.08 |
+| Plan | Cold | 15.51 | 15.53 | 15.72 | +1.3% | 8.33 → 8.66 |
+| Plan | Warm | 14.15 | 14.23 | 13.64 | −3.6% | 8.33 → 8.66 |
+| Preflight | Cold | 268.92 | 277.26 | 265.96 | −1.1% | 8.98 → 9.50 |
+| Preflight | Warm | 191.69 | 201.87 | 199.63 | +4.1% | 8.72 → 9.25 |
+| Package | Cold | 124.00 | 126.38 | 129.97 | +4.8% | 9.00 → 9.48 |
+| Package | Warm | 119.97 | 123.51 | 121.11 | +1.0% | 9.01 → 9.49 |
+
+Every corrected CLI wall and memory median is within 10%. Windows now waits on the leader handle for up to the existing polling interval, then checks cancellation, deadline, response and job completion. It still waits for surviving job members and rejects failures. In the like-for-like rerun, cold and warm preflight were 4.1% and 1.1% faster than 0.6.33. The earlier +33.1% warm preflight difference did not recur when 0.6.33 was included as a control. [Windows process supervision](../src/platform_services/private/process_windows.cpp) · [Platform tests](../python/tests/build_checks/test_platform.py)
+
+**F14-6 · Incremental archive work corrected, residual build cost open for disposition.** The Windows v145 librarian now tracks its full input set. The regression fixture checks an unchanged build, removal of a member, another unchanged build and re-addition. A solution build with no edits issued **zero compiler, librarian and linker invocations in all three corrected trials**. The wall median was 3.210 s versus 1.892 s for 0.6.0 (+69.6%), and MSBuild parent peak working set was 135.28 MiB versus 110.13 MiB (+22.8%). The prior audit recorded 20 librarians and 22 linkers on each no-change candidate trial. The corrected build still evaluates 50 projects versus 19. The diagnostic summary showed 174 MSBuild task calls versus 65 and 50 include-view preparations on the corrected tree. Those parallel task totals are diagnostic counts and durations. The wall samples still show residual project evaluation, reference resolution and include validation cost. Build and Release owners must record a disposition or reduce the residual and rerun the three-sample no-change comparison. [Windows archive settings](../build/native-visual-studio.props) · [Archive regression fixture](../python/tests/build_checks/test_build_parity.py#L254)
+
+For the corrected timing repeat, keep the same ENG-04 build and fixture commands below and run three seven-trial batches per executable, rotating 0.6.0, 0.6.33 and 0.6.34. For each of 0.6.0 and 0.6.34, alternate three no-change `/t:Build /m:8 /nr:false /p:Configuration=Release /p:Platform=x64` samples with the same output directory used for its build. Count `CL.exe /c`, `Lib.exe /` and `link.exe /` from normal-verbosity logs. Run an extra no-change pair with `/clp:PerformanceSummary /ds` to capture evaluation and task execution. The local reproduction script is `out/cpp14/corrections/measure-candidate.ps1`.
 
 ## Evidence and revisions
 
@@ -30,7 +83,7 @@ dotnet msbuild build/native.proj -t:Plan -p:Host=linux -p:Configuration=Release 
 | CPP-09 `5509388` → CPP-10 `b4882bb` → CPP-11 `996fe3e` → CPP-12 `0bf8e21` | Core parser, binder, build and plan return typed errors and retain spans and sequencing. Platform and providers use checked effect results. Observation and policy outcomes such as optional absence, unknown cleanliness, unsupported capability and native exit remain domain data. Artifact and downstream callbacks use checked checkpoints. Execution separates native exit, evidence and first typed fault. Temporary Language/Artifact/UGS and result-to-exception bridges were retired. Remaining end-to-end failures are listed below. [CPP-09](cpp-09-core-results.md) · [CPP-10](cpp-10-platform-dependency-results.md) · [CPP-11](cpp-11-artifact-adapter-results.md) · [CPP-12](cpp-12-command-execution-results.md) | **Failed** for owned I/O and a remaining provider boundary. |
 | CPP-13 `84d1f52` | Zero explicit production throws, eight reviewed dependency catches, 23 explicit noexcept sites and zero engineering debt and exception records. Syntax checks and compiler probes enforce their documented scope. A green source check coexists with two reproduced failures beyond its current patterns. [CPP-13 enforcement and handoff](cpp-13-explicit-errors.md#cpp-14-handoff) | **Failed** for the explicit-I/O acceptance criterion. |
 
-## Scorecard
+## Audit scorecard at 0.6.33
 
 Here **verified** applies to the stated gate and evidence scope. **Failed** means the observed behavior missed the requirement. **Unverified** means evidence or required review remains open. Candidate release and live qualification are pending separately.
 
@@ -103,7 +156,7 @@ For IDE navigation, `msbuild build/prepare-includes.proj /t:PrepareNativeInclude
 
 The runtime Natvis and navigation checks passed. The focused Natvis suite passed all 19 tests again. Engineering and QA owner review remains pending under F14-4.
 
-## Open findings and closure criteria
+## Original findings and closure criteria
 
 ### F14-1 · High · CLI can report success for failed output
 
@@ -308,11 +361,9 @@ py -m pytest python/tests/characterization/test_characterization_performance.py
 
 DIST-02 owns the release-candidate SHA and fresh release-host qualification. It also owns real Harbor Unreal preflight and completed Smoke, Launcher and pinned-source strict packages with Pak/IoStore and content/boot evidence, production Perforce and UGS, SMB and HTTP delivery and independent readback, elevated installation and restart, and large ZIP64 payload qualification. Those cases were outside the controlled local runs. The required Phase F issues above stay with their Phase F owners. [DIST-02 scorecard](milestone-7-engineering.md#phase-g--qualification-and-release) · [0.6.0 live baseline](milestone-6-acceptance.md#acceptance-matrix)
 
-Smallest proposed follow-ups for approval:
+Remaining closure work:
 
-1. CLI typed output completion and its regression tests (F14-1).
-2. Platform and UGS receipt diagnostic ownership and focused error/replay tests (F14-2).
-3. Owner dispositions and exact-SHA macOS health evidence (F14-4 and F14-5).
-4. Runtime performance investigation and the independent Build incremental-archive correction (F14-6).
-
-The draft records evidence and closure steps. Phase F acceptance remains open until every applicable gate has adequate evidence and its owner and reviewer have recorded the disposition.
+1. Build and Release disposition or a measured correction for the residual no-change solution cost (F14-6).
+2. Engineering, QA and domain-owner dispositions on the corrected tree (F14-4).
+3. Required hosted results for the corrected tree (F14-5).
+The verification of the corrected candidate above takes precedence over the historical findings. Phase F acceptance remains open until every applicable gate has evidence and its owner and reviewer have recorded the disposition.

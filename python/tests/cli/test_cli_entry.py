@@ -29,6 +29,7 @@ def test_version_reports_a_failed_standard_output_flush(tmp_path):
             text=True,
             timeout=15,
         )
+
     assert result.returncode == 3
     assert result.stderr == "Cannot write command output\n"
 

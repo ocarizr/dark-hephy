@@ -221,6 +221,7 @@ int fixture(const std::vector<std::string> &arguments)
             platform::run_process({self, descendants, context, root / "tree.log", root, 5s});
         return finished && *finished.value_if() == 0 && fs::is_regular_file(root / "escaped.txt") ? 0 : 1;
     }
+
     return exercise(fs::absolute(from_utf8(arguments[0])), from_utf8(arguments[2]), arguments[1]);
 }
 } // namespace

@@ -482,6 +482,7 @@ Result<int> wait_for_exit(const ProcessRequest &request, ProcessTree &tree, HAND
         {
             return Result<int>::failure(tree.stop(process_error("Failed waiting for process")));
         }
+
         if (request.context.cancelled && request.context.cancelled())
         {
             return Result<int>::failure(tree.stop({ErrorCode::Cancelled, "Run cancelled"}));
@@ -505,6 +506,7 @@ Result<int> wait_for_exit(const ProcessRequest &request, ProcessTree &tree, HAND
         {
             continue;
         }
+
         auto empty = job_empty(tree.job.get());
         if (auto *error = empty.error_if())
         {
