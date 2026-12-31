@@ -72,7 +72,6 @@ class WorkflowRun
     UnrealProcessContext process;
     std::map<size_t, artifacts::VerifiedProduct> editor_builds;
     std::map<size_t, ugs::Archive> editor_archives;
-    std::optional<std::string> resume_receipt;
-    std::optional<std::string> resume_pin;
+    std::optional<ugs::ResumeReceipt> editor_resume;
 };
 } // namespace dh::production
