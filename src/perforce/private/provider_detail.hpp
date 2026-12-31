@@ -107,6 +107,12 @@ class Client
   public:
     friend Result<void> bind_client(Client &client, std::string_view destination);
 
+    using Launch = std::function<Result<int>(const platform::ProcessRequest &)>;
+
+    explicit Client(Launch launch = platform::run_process) : launch(std::move(launch))
+    {
+    }
+
   private:
     Result<void> validate_connection() const;
     Result<void> configure_process(std::string_view destination);
@@ -132,7 +138,7 @@ class Client
         auto invocation = request(args, timeout);
         invocation.private_response = contents;
         invocation.allow_empty_response = allow_empty;
-        auto outcome = platform::run_process(invocation);
+        auto outcome = launch(invocation);
         if (const auto *error = outcome.error_if();
             error && error->code != ErrorCode::Unavailable && error->code != ErrorCode::IoFailure)
         {
@@ -172,7 +178,7 @@ class Client
         args.insert(args.end(), command.begin(), command.end());
         auto invocation = request(args, timeout);
         invocation.private_input = input;
-        const auto outcome = platform::run_process(invocation);
+        const auto outcome = launch(invocation);
         if (!outcome || *outcome.value_if() != 0)
         {
             return Result<void>::failure(
@@ -219,6 +225,9 @@ class Client
     fs::path publication_file;
     std::string port, name, user, stream;
     platform::ProcessContext process;
+
+  private:
+    Launch launch;
 };
 
 Result<Client> connect(std::string_view destination = {});
