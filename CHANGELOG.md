@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.35
+
+### Fixed
+
+- Preserve the managed worker restart exit code when flushing its CLI report fails.
+
 ## 0.6.34
 
 ### Fixed

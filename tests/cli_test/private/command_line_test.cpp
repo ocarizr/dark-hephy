@@ -218,6 +218,24 @@ TEST_CLASS(CommandLine)
         Assert::IsTrue(error.str().empty());
     }
 
+    TEST_METHOD(PreservesRestartExitWhenRecoveryReportFlushFails)
+    {
+        application::Commands app;
+        app.run = [](const application::RunCommand &request) {
+            dh::testing::expect_value(request.report.machine_recovery(
+                {provisioning::MachineInstallOutcome::RestartRequired, 3010, "Restart the worker"}));
+            return Result<application::Outcome>::success(application::Outcome::RestartRequired);
+        };
+
+        BufferedOutput rejected(true);
+        std::ostream out(&rejected);
+        std::ostringstream diagnostics;
+        const std::string args[]{"darkhephy", "run", "qa", "--managed-setup-only"};
+        Assert::AreEqual(4, command_line(args, app, out, diagnostics));
+        Assert::IsTrue(rejected.flushes > 0 && out.bad());
+        Assert::AreEqual(std::string("Cannot write command output\n"), diagnostics.str());
+    }
+
     TEST_METHOD(RunMapsTypedOutcome)
     {
         application::Commands app;
