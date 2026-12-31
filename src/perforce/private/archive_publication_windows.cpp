@@ -360,6 +360,15 @@ static Result<std::string> submit_archive(const Client &client, const std::strin
             evidence_error("Perforce ZIP HEAD changed while staging the submit"));
     }
 
+    if (checkpoint)
+    {
+        auto ready = checkpoint();
+        if (auto *error = ready.error_if())
+        {
+            return Result<std::string>::failure(std::move(*error));
+        }
+    }
+
     // The client response can be lost after the server commits the change. Read the head once.
     auto submission = client.write({"submit", "-c", pending.change}, archive_timeout_ms);
     auto submitted_result = archive_head(client, path);
@@ -413,17 +422,17 @@ static Result<std::string> submit_archive(const Client &client, const std::strin
     return Result<std::string>::success(publication_receipt(path, *submitted, pending.evidence, false));
 }
 
-static Result<void> prepare_scratch(const artifacts::ZipExport &archive, const fs::path &local,
-                                    const fs::path &scratch,
+static Result<void> prepare_scratch(const fs::path &archive, const artifacts::FileEvidence &expected,
+                                    const fs::path &local, const fs::path &scratch,
                                     const std::function<dh::Result<void>()> &checkpoint)
 {
     constexpr auto mismatch = "Perforce ZIP, mapped file or isolated scratch does not match the grant";
-    if (archive.path.filename() != local.filename())
+    if (archive.filename() != local.filename())
     {
         return Result<void>::failure(evidence_error(mismatch));
     }
 
-    auto file_result = redact_artifact_failure(artifacts::measure(archive.path, checkpoint), mismatch);
+    auto file_result = redact_artifact_failure(artifacts::measure(archive, checkpoint), mismatch);
     if (auto *error = file_result.error_if())
     {
         return Result<void>::failure(std::move(*error));
@@ -432,7 +441,7 @@ static Result<void> prepare_scratch(const artifacts::ZipExport &archive, const f
     const auto &file = *file_result.value_if();
 
     std::error_code status;
-    if (file != archive.archive || !fs::create_directory(scratch, status))
+    if (file != expected || !fs::create_directory(scratch, status))
     {
         return Result<void>::failure(
             {status ? ErrorCode::IoFailure : ErrorCode::DependencyFailure, mismatch});
@@ -441,32 +450,19 @@ static Result<void> prepare_scratch(const artifacts::ZipExport &archive, const f
     return Result<void>::success();
 }
 
-Result<std::string> publish_archive(std::string_view depot_path, const artifacts::ZipExport &archive,
-                                    const artifacts::ArchiveVersion &version, const fs::path &scratch,
-                                    const std::function<dh::Result<void>()> &checkpoint)
+Result<std::string> detail::publish_bound_archive(const Client &client, const std::string &path,
+                                                  const fs::path &archive, const ArchiveEvidence &evidence,
+                                                  const fs::path &scratch,
+                                                  const std::function<Result<void>()> &checkpoint)
 {
-    auto grant_result = validate_archive_publication_grant(depot_path, scratch);
-    if (auto *error = grant_result.error_if())
-    {
-        return Result<std::string>::failure(std::move(*error));
-    }
-
-    auto client_result = connect(depot_path);
-    if (auto *error = client_result.error_if())
-    {
-        return Result<std::string>::failure(std::move(*error));
-    }
-
-    const auto &client = *client_result.value_if();
     auto lock_result = lock_publisher(client.root);
     if (auto *error = lock_result.error_if())
     {
         return Result<std::string>::failure(std::move(*error));
     }
 
-    const std::string path(depot_path);
     const auto &local = client.publication_file;
-    auto scratch_ready_result = prepare_scratch(archive, local, scratch, checkpoint);
+    auto scratch_ready_result = prepare_scratch(archive, evidence.file, local, scratch, checkpoint);
     if (auto *error = scratch_ready_result.error_if())
     {
         return Result<std::string>::failure(std::move(*error));
@@ -482,7 +478,7 @@ Result<std::string> publish_archive(std::string_view depot_path, const artifacts
 
     if (head)
     {
-        auto reused_result = verify_prior_archive(client, path, *head, version, scratch, checkpoint);
+        auto reused_result = verify_prior_archive(client, path, *head, evidence.version, scratch, checkpoint);
         if (auto *error = reused_result.error_if())
         {
             return Result<std::string>::failure(std::move(*error));
@@ -504,7 +500,6 @@ Result<std::string> publish_archive(std::string_view depot_path, const artifacts
             {ErrorCode::IoFailure, "Cannot prepare the mapped Perforce upload"});
     }
 
-    const ArchiveEvidence evidence{version, archive.archive};
     auto pending_result = prepare_submit(client, path, local, archive, head, evidence, scratch, checkpoint);
     if (auto *error = pending_result.error_if())
     {
@@ -514,5 +509,25 @@ Result<std::string> publish_archive(std::string_view depot_path, const artifacts
     const auto &pending = *pending_result.value_if();
 
     return submit_archive(client, path, head, pending, scratch, checkpoint);
+}
+
+Result<std::string> publish_archive(std::string_view depot_path, const artifacts::ZipExport &archive,
+                                    const artifacts::ArchiveVersion &version, const fs::path &scratch,
+                                    const std::function<Result<void>()> &checkpoint)
+{
+    auto grant_result = validate_archive_publication_grant(depot_path, scratch);
+    if (auto *error = grant_result.error_if())
+    {
+        return Result<std::string>::failure(std::move(*error));
+    }
+
+    auto client_result = connect(depot_path);
+    if (auto *error = client_result.error_if())
+    {
+        return Result<std::string>::failure(std::move(*error));
+    }
+
+    return publish_bound_archive(*client_result.value_if(), std::string(depot_path), archive.path,
+                                 {version, archive.archive}, scratch, checkpoint);
 }
 } // namespace dh::source_control

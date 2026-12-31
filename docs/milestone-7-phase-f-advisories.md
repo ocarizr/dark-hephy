@@ -1,7 +1,7 @@
 # M7-QUAL-01 advisory inventory
 
-Candidate ` c9a5eaaadbb5dc5bbc10a9d86cfc448052b9c5f9 `, tree ` 98419fc3acec14c84c4fe9004b423f6ceded8abf `.
-Every preferred-limit advisory from the committed release engineering run is listed below. See the [review record](milestone-7-phase-f-owner-review.md#preferred-limits-and-repeated-policy) for technical dispositions and open owner decisions.
+Candidate ` aaecd8f7a9eb4015973c722de0ca458fc20907d2 `, tree ` 67382ffa0b035bd3babab755490c250a947dce37 `.
+Every preferred-limit advisory from the committed release engineering run is listed below. See the [review record](milestone-7-phase-f-owner-review.md#preferred-limits-and-repeated-policy) for technical dispositions and open owner decisions. The [0.6.34 inventory](https://github.com/ocarizr/dark-hephy/blob/53c759df19547078f3099900024f5e37cb273c69/docs/milestone-7-phase-f-advisories.md) is retained as historical evidence.
 
 Native routing follows the [architecture matrix](architecture-ownership.md#target-matrix) and [test subject map](../python/engineering/ownership_matrix.json). QA covers cross-system pytest and the synthetic engine, with domain review for the behavior under test. Build covers build checks and CI examples. Engineering covers policy and format tooling. Release covers release tooling and checks. Provisioning owns its Python helper. The worker runner is routed with application composition.
 
@@ -20,14 +20,14 @@ Native routing follows the [architecture matrix](architecture-ownership.md#targe
 | [Language and syntax](#language-and-syntax) | 128 | 25 | 12 | 65 | 49 | 2 |
 | [Platform](#platform) | 19 | 7 | 4 | 9 | 6 | 0 |
 | [Provisioning](#provisioning) | 90 | 18 | 12 | 52 | 24 | 2 |
-| [QA](#qa) | 148 | 47 | 17 | 111 | 15 | 5 |
+| [QA](#qa) | 149 | 47 | 17 | 112 | 15 | 5 |
 | [Release](#release) | 8 | 5 | 1 | 4 | 2 | 1 |
-| [Source](#source) | 92 | 16 | 10 | 50 | 32 | 0 |
+| [Source](#source) | 92 | 17 | 11 | 50 | 31 | 0 |
 | [Storage](#storage) | 55 | 12 | 6 | 35 | 13 | 1 |
 | [UGS distribution](#ugs-distribution) | 38 | 7 | 5 | 22 | 10 | 1 |
 | [Unreal](#unreal) | 243 | 42 | 30 | 130 | 80 | 3 |
 | [Workflow](#workflow) | 38 | 10 | 5 | 21 | 12 | 0 |
-| **Total** | **1143** | **265** | **132** | **639** | **347** | **25** |
+| **Total** | **1144** | **266** | **133** | **640** | **346** | **25** |
 
 ## Application and composition
 
@@ -135,8 +135,8 @@ Native routing follows the [architecture matrix](architecture-ownership.md#targe
 
 | Line | Scope | Metric | Observed | Preferred |
 | ---: | --- | --- | ---: | ---: |
-| [48](../src/darkhephy/private/production/ugs_run_windows.cpp#L48) | ` dh::production::namespace_definition::ugs_output(WorkflowOptions, fs::path) ` | function-lines | 45 | 40 |
-| [172](../src/darkhephy/private/production/ugs_run_windows.cpp#L172) | ` dh::production::run_ugs_application(WorkflowOptions, ResolvedPlan) ` | function-lines | 56 | 40 |
+| [64](../src/darkhephy/private/production/ugs_run_windows.cpp#L64) | ` dh::production::namespace_definition::ugs_output(WorkflowOptions, fs::path) ` | function-lines | 45 | 40 |
+| [174](../src/darkhephy/private/production/ugs_run_windows.cpp#L174) | ` dh::production::run_ugs_application(WorkflowOptions, ResolvedPlan) ` | function-lines | 56 | 40 |
 
 ### [src/darkhephy/private/production/unreal_observation.cpp](../src/darkhephy/private/production/unreal_observation.cpp)
 
@@ -173,9 +173,9 @@ Native routing follows the [architecture matrix](architecture-ownership.md#targe
 
 | Line | Scope | Metric | Observed | Preferred |
 | ---: | --- | --- | ---: | ---: |
-| [42](../src/darkhephy/private/production/workflow_run_editor_windows.cpp#L42) | ` dh::production::WorkflowRun::perform_editor(execution::Step) ` | complexity | 13 | 10 |
-| [42](../src/darkhephy/private/production/workflow_run_editor_windows.cpp#L42) | ` dh::production::WorkflowRun::perform_editor(execution::Step) ` | function-lines | 90 | 40 |
-| [133](../src/darkhephy/private/production/workflow_run_editor_windows.cpp#L133) | ` dh::production::WorkflowRun::perform_editor_build(execution::Step) ` | function-lines | 51 | 40 |
+| [41](../src/darkhephy/private/production/workflow_run_editor_windows.cpp#L41) | ` dh::production::WorkflowRun::perform_editor(execution::Step) ` | complexity | 13 | 10 |
+| [41](../src/darkhephy/private/production/workflow_run_editor_windows.cpp#L41) | ` dh::production::WorkflowRun::perform_editor(execution::Step) ` | function-lines | 90 | 40 |
+| [132](../src/darkhephy/private/production/workflow_run_editor_windows.cpp#L132) | ` dh::production::WorkflowRun::perform_editor_build(execution::Step) ` | function-lines | 51 | 40 |
 
 ### [src/darkhephy/private/production/workflow_run_engine.cpp](../src/darkhephy/private/production/workflow_run_engine.cpp)
 
@@ -469,14 +469,14 @@ Native routing follows the [architecture matrix](architecture-ownership.md#targe
 
 | Line | Scope | Metric | Observed | Preferred |
 | ---: | --- | --- | ---: | ---: |
-| [1](../src/cli/private/command_line.cpp#L1) | ` file ` | file-lines | 586 | 300 |
-| [146](../src/cli/private/command_line.cpp#L146) | ` dh::cli::namespace_definition::print_help(std::ostream) ` | function-lines | 65 | 40 |
-| [242](../src/cli/private/command_line.cpp#L242) | ` dh::cli::namespace_definition::read_option(Options, CommandSpec, std::span<const std::string>, size_t, std::set<Option>) ` | complexity | 14 | 10 |
-| [242](../src/cli/private/command_line.cpp#L242) | ` dh::cli::namespace_definition::read_option(Options, CommandSpec, std::span<const std::string>, size_t, std::set<Option>) ` | function-lines | 45 | 40 |
-| [288](../src/cli/private/command_line.cpp#L288) | ` dh::cli::namespace_definition::options(std::span<const std::string>) ` | complexity | 13 | 10 |
-| [288](../src/cli/private/command_line.cpp#L288) | ` dh::cli::namespace_definition::options(std::span<const std::string>) ` | function-lines | 53 | 40 |
-| [359](../src/cli/private/command_line.cpp#L359) | ` dh::cli::namespace_definition::render_doctor(std::ostream, DoctorPresentation, bool) ` | complexity | 13 | 10 |
-| [359](../src/cli/private/command_line.cpp#L359) | ` dh::cli::namespace_definition::render_doctor(std::ostream, DoctorPresentation, bool) ` | function-lines | 56 | 40 |
+| [1](../src/cli/private/command_line.cpp#L1) | ` file ` | file-lines | 590 | 300 |
+| [147](../src/cli/private/command_line.cpp#L147) | ` dh::cli::namespace_definition::print_help(std::ostream) ` | function-lines | 65 | 40 |
+| [243](../src/cli/private/command_line.cpp#L243) | ` dh::cli::namespace_definition::read_option(Options, CommandSpec, std::span<const std::string>, size_t, std::set<Option>) ` | complexity | 14 | 10 |
+| [243](../src/cli/private/command_line.cpp#L243) | ` dh::cli::namespace_definition::read_option(Options, CommandSpec, std::span<const std::string>, size_t, std::set<Option>) ` | function-lines | 45 | 40 |
+| [289](../src/cli/private/command_line.cpp#L289) | ` dh::cli::namespace_definition::options(std::span<const std::string>) ` | complexity | 13 | 10 |
+| [289](../src/cli/private/command_line.cpp#L289) | ` dh::cli::namespace_definition::options(std::span<const std::string>) ` | function-lines | 53 | 40 |
+| [360](../src/cli/private/command_line.cpp#L360) | ` dh::cli::namespace_definition::render_doctor(std::ostream, DoctorPresentation, bool) ` | complexity | 13 | 10 |
+| [360](../src/cli/private/command_line.cpp#L360) | ` dh::cli::namespace_definition::render_doctor(std::ostream, DoctorPresentation, bool) ` | function-lines | 56 | 40 |
 
 ### [src/cli/private/render_environment.cpp](../src/cli/private/render_environment.cpp)
 
@@ -1472,12 +1472,13 @@ Native routing follows the [architecture matrix](architecture-ownership.md#targe
 
 | Line | Scope | Metric | Observed | Preferred |
 | ---: | --- | --- | ---: | ---: |
-| [1](../python/tests/provisioning/test_perforce_publication.py#L1) | ` file ` | file-lines | 428 | 300 |
+| [1](../python/tests/provisioning/test_perforce_publication.py#L1) | ` file ` | file-lines | 510 | 300 |
 | [92](../python/tests/provisioning/test_perforce_publication.py#L92) | ` test_ugs_config_cli_proposes_and_exclusively_writes ` | function-lines | 49 | 40 |
-| [143](../python/tests/provisioning/test_perforce_publication.py#L143) | ` prepare_publisher ` | function-lines | 85 | 40 |
-| [230](../python/tests/provisioning/test_perforce_publication.py#L230) | ` verify_publisher_access ` | function-lines | 43 | 40 |
-| [275](../python/tests/provisioning/test_perforce_publication.py#L275) | ` test_native_perforce_publication ` | function-lines | 52 | 40 |
-| [329](../python/tests/provisioning/test_perforce_publication.py#L329) | ` test_ugs_studio_source_and_unrelated_changes ` | function-lines | 100 | 40 |
+| [143](../python/tests/provisioning/test_perforce_publication.py#L143) | ` test_ugs_update_selects_resume_only_with_both_inputs ` | function-lines | 80 | 40 |
+| [225](../python/tests/provisioning/test_perforce_publication.py#L225) | ` prepare_publisher ` | function-lines | 85 | 40 |
+| [312](../python/tests/provisioning/test_perforce_publication.py#L312) | ` verify_publisher_access ` | function-lines | 43 | 40 |
+| [357](../python/tests/provisioning/test_perforce_publication.py#L357) | ` test_native_perforce_publication ` | function-lines | 52 | 40 |
+| [411](../python/tests/provisioning/test_perforce_publication.py#L411) | ` test_ugs_studio_source_and_unrelated_changes ` | function-lines | 100 | 40 |
 
 ### [python/tests/provisioning/test_perforce_source.py](../python/tests/provisioning/test_perforce_source.py)
 
@@ -1686,7 +1687,7 @@ Native routing follows the [architecture matrix](architecture-ownership.md#targe
 
 | Line | Scope | Metric | Observed | Preferred |
 | ---: | --- | --- | ---: | ---: |
-| [1](../src/perforce/private/archive_publication_windows.cpp#L1) | ` file ` | file-lines | 518 | 300 |
+| [1](../src/perforce/private/archive_publication_windows.cpp#L1) | ` file ` | file-lines | 533 | 300 |
 | [20](../src/perforce/private/archive_publication_windows.cpp#L20) | ` dh::source_control::detail::parse_archive_description(std::string_view) ` | complexity | 13 | 10 |
 | [20](../src/perforce/private/archive_publication_windows.cpp#L20) | ` dh::source_control::detail::parse_archive_description(std::string_view) ` | function-lines | 46 | 40 |
 | [71](../src/perforce/private/archive_publication_windows.cpp#L71) | ` dh::source_control::namespace_definition::archive_head(Client, std::string) ` | complexity | 15 | 10 |
@@ -1695,10 +1696,9 @@ Native routing follows the [architecture matrix](architecture-ownership.md#targe
 | [161](../src/perforce/private/archive_publication_windows.cpp#L161) | ` dh::source_control::namespace_definition::read_archive(Client, std::string, Head, fs::path, std::function<dh::Result<void>()>) ` | function-lines | 45 | 40 |
 | [237](../src/perforce/private/archive_publication_windows.cpp#L237) | ` dh::source_control::namespace_definition::verify_legacy_migration(Client, Head, artifacts::FileEvidence, artifacts::ArchiveVersion) ` | function-lines | 53 | 40 |
 | [291](../src/perforce/private/archive_publication_windows.cpp#L291) | ` dh::source_control::namespace_definition::verify_prior_archive(Client, std::string, Head, artifacts::ArchiveVersion, fs::path, std::function<dh::Result<void>()>) ` | function-lines | 50 | 40 |
-| [344](../src/perforce/private/archive_publication_windows.cpp#L344) | ` dh::source_control::submit_archive(Client, std::string, std::optional<Head>, PendingArchive, fs::path, std::function<dh::Result<void>()>) ` | complexity | 11 | 10 |
-| [344](../src/perforce/private/archive_publication_windows.cpp#L344) | ` dh::source_control::submit_archive(Client, std::string, std::optional<Head>, PendingArchive, fs::path, std::function<dh::Result<void>()>) ` | function-lines | 71 | 40 |
-| [444](../src/perforce/private/archive_publication_windows.cpp#L444) | ` dh::source_control::publish_archive(std::string_view, artifacts::ZipExport, artifacts::ArchiveVersion, fs::path, std::function<dh::Result<void>()>) ` | complexity | 11 | 10 |
-| [444](../src/perforce/private/archive_publication_windows.cpp#L444) | ` dh::source_control::publish_archive(std::string_view, artifacts::ZipExport, artifacts::ArchiveVersion, fs::path, std::function<dh::Result<void>()>) ` | function-lines | 74 | 40 |
+| [344](../src/perforce/private/archive_publication_windows.cpp#L344) | ` dh::source_control::submit_archive(Client, std::string, std::optional<Head>, PendingArchive, fs::path, std::function<dh::Result<void>()>) ` | complexity | 13 | 10 |
+| [344](../src/perforce/private/archive_publication_windows.cpp#L344) | ` dh::source_control::submit_archive(Client, std::string, std::optional<Head>, PendingArchive, fs::path, std::function<dh::Result<void>()>) ` | function-lines | 80 | 40 |
+| [453](../src/perforce/private/archive_publication_windows.cpp#L453) | ` dh::source_control::detail::publish_bound_archive(Client, std::string, fs::path, ArchiveEvidence, fs::path, std::function<Result<void>()>) ` | function-lines | 60 | 40 |
 
 ### [src/perforce/private/client.cpp](../src/perforce/private/client.cpp)
 
@@ -1762,8 +1762,8 @@ Native routing follows the [architecture matrix](architecture-ownership.md#targe
 
 | Line | Scope | Metric | Observed | Preferred |
 | ---: | --- | --- | ---: | ---: |
-| [125](../src/perforce/private/provider_detail.hpp#L125) | ` dh::source_control::detail::Client::read(std::vector<std::string>, std::initializer_list<std::string_view>, bool, size_t) ` | complexity | 11 | 10 |
-| [125](../src/perforce/private/provider_detail.hpp#L125) | ` dh::source_control::detail::Client::read(std::vector<std::string>, std::initializer_list<std::string_view>, bool, size_t) ` | function-lines | 42 | 40 |
+| [131](../src/perforce/private/provider_detail.hpp#L131) | ` dh::source_control::detail::Client::read(std::vector<std::string>, std::initializer_list<std::string_view>, bool, size_t) ` | complexity | 11 | 10 |
+| [131](../src/perforce/private/provider_detail.hpp#L131) | ` dh::source_control::detail::Client::read(std::vector<std::string>, std::initializer_list<std::string_view>, bool, size_t) ` | function-lines | 42 | 40 |
 
 ### [src/perforce/private/publication_pending_windows.cpp](../src/perforce/private/publication_pending_windows.cpp)
 
@@ -1772,9 +1772,9 @@ Native routing follows the [architecture matrix](architecture-ownership.md#targe
 | [1](../src/perforce/private/publication_pending_windows.cpp#L1) | ` file ` | file-lines | 336 | 300 |
 | [59](../src/perforce/private/publication_pending_windows.cpp#L59) | ` dh::source_control::detail::open_pending(Client, std::string, fs::path) ` | complexity | 11 | 10 |
 | [59](../src/perforce/private/publication_pending_windows.cpp#L59) | ` dh::source_control::detail::open_pending(Client, std::string, fs::path) ` | function-lines | 67 | 40 |
-| [127](../src/perforce/private/publication_pending_windows.cpp#L127) | ` dh::source_control::detail::stage_pending(Client, std::string, fs::path, artifacts::ZipExport, std::optional<Head>, ArchiveEvidence, fs::path, std::function<dh::Result<void>()>) ` | function-lines | 63 | 40 |
-| [254](../src/perforce/private/publication_pending_windows.cpp#L254) | ` dh::source_control::detail::prepare_submit(Client, std::string, fs::path, artifacts::ZipExport, std::optional<Head>, ArchiveEvidence, fs::path, std::function<dh::Result<void>()>) ` | complexity | 12 | 10 |
-| [254](../src/perforce/private/publication_pending_windows.cpp#L254) | ` dh::source_control::detail::prepare_submit(Client, std::string, fs::path, artifacts::ZipExport, std::optional<Head>, ArchiveEvidence, fs::path, std::function<dh::Result<void>()>) ` | function-lines | 81 | 40 |
+| [127](../src/perforce/private/publication_pending_windows.cpp#L127) | ` dh::source_control::detail::stage_pending(Client, std::string, fs::path, fs::path, std::optional<Head>, ArchiveEvidence, fs::path, std::function<dh::Result<void>()>) ` | function-lines | 63 | 40 |
+| [254](../src/perforce/private/publication_pending_windows.cpp#L254) | ` dh::source_control::detail::prepare_submit(Client, std::string, fs::path, fs::path, std::optional<Head>, ArchiveEvidence, fs::path, std::function<dh::Result<void>()>) ` | complexity | 12 | 10 |
+| [254](../src/perforce/private/publication_pending_windows.cpp#L254) | ` dh::source_control::detail::prepare_submit(Client, std::string, fs::path, fs::path, std::optional<Head>, ArchiveEvidence, fs::path, std::function<dh::Result<void>()>) ` | function-lines | 81 | 40 |
 
 ### [src/perforce/private/snapshot.cpp](../src/perforce/private/snapshot.cpp)
 
@@ -1814,6 +1814,12 @@ Native routing follows the [architecture matrix](architecture-ownership.md#targe
 | [308](../src/perforce/private/ugs_application_windows.cpp#L308) | ` dh::source_control::verify_application(Client, fs::path, fs::path, std::function<dh::Result<void>()>, ApplicationEngine, std::string_view, bool) ` | complexity | 11 | 10 |
 | [308](../src/perforce/private/ugs_application_windows.cpp#L308) | ` dh::source_control::verify_application(Client, fs::path, fs::path, std::function<dh::Result<void>()>, ApplicationEngine, std::string_view, bool) ` | function-lines | 68 | 40 |
 | [407](../src/perforce/private/ugs_application_windows.cpp#L407) | ` dh::source_control::materialize_ugs_application(fs::path, GitRevisionView, fs::path, std::function<dh::Result<void>()>) ` | function-lines | 42 | 40 |
+
+### [tests/perforce_test/private/source_and_publication_test.cpp](../tests/perforce_test/private/source_and_publication_test.cpp)
+
+| Line | Scope | Metric | Observed | Preferred |
+| ---: | --- | --- | ---: | ---: |
+| [1](../tests/perforce_test/private/source_and_publication_test.cpp#L1) | ` file ` | file-lines | 320 | 300 |
 
 
 ## Storage
@@ -1999,15 +2005,15 @@ Native routing follows the [architecture matrix](architecture-ownership.md#targe
 
 | Line | Scope | Metric | Observed | Preferred |
 | ---: | --- | --- | ---: | ---: |
-| [90](../src/ugs/private/receipts.cpp#L90) | ` dh::ugs::detail::pinned_receipt(fs::path, fs::path, fs::path, std::string_view) ` | function-lines | 47 | 40 |
+| [116](../src/ugs/private/receipts.cpp#L116) | ` dh::ugs::detail::pinned_receipt(fs::path, fs::path, fs::path, std::string_view) ` | function-lines | 47 | 40 |
 
 ### [tests/ugs_test/private/distribution_test.cpp](../tests/ugs_test/private/distribution_test.cpp)
 
 | Line | Scope | Metric | Observed | Preferred |
 | ---: | --- | --- | ---: | ---: |
-| [1](../tests/ugs_test/private/distribution_test.cpp#L1) | ` file ` | file-lines | 412 | 300 |
-| [251](../tests/ugs_test/private/distribution_test.cpp#L251) | ` tests::UgsDistribution::EditorReusesContentOnlyHistoryAndRejectsChangedCodeAndWorkspaceCollisions() ` | function-lines | 68 | 40 |
-| [320](../tests/ugs_test/private/distribution_test.cpp#L320) | ` tests::UgsDistribution::EditorResumeAndExportRequireFullFreshSourceBeforeWriting() ` | function-lines | 44 | 40 |
+| [1](../tests/ugs_test/private/distribution_test.cpp#L1) | ` file ` | file-lines | 478 | 300 |
+| [292](../tests/ugs_test/private/distribution_test.cpp#L292) | ` tests::UgsDistribution::EditorReusesContentOnlyHistoryAndRejectsChangedCodeAndWorkspaceCollisions() ` | function-lines | 77 | 40 |
+| [370](../tests/ugs_test/private/distribution_test.cpp#L370) | ` tests::UgsDistribution::EditorResumeAndExportRequireFullFreshSourceBeforeWriting() ` | function-lines | 44 | 40 |
 
 
 ## Unreal

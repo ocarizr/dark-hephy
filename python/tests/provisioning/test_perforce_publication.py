@@ -140,6 +140,88 @@ def test_ugs_config_cli_proposes_and_exclusively_writes(binary, tmp_path, modern
     assert not rejected_output.exists()
 
 
+@pytest.mark.parametrize(
+    ("receipt", "pin", "code", "diagnostic"),
+    [
+        (None, None, 3, "Cannot verify Perforce workspace paths"),
+        (
+            "relative.json",
+            None,
+            2,
+            "Set both the UGS resume receipt and its independent SHA-256 pin",
+        ),
+        (
+            None,
+            "0" * 64,
+            2,
+            "Set both the UGS resume receipt and its independent SHA-256 pin",
+        ),
+        (
+            "relative.json",
+            "0" * 64,
+            2,
+            "UGS resume requires a bounded receipt outside the source and run roots",
+        ),
+        (
+            "retained",
+            "0" * 64,
+            2,
+            "UGS resume receipt differs from the independent operator SHA-256 pin",
+        ),
+    ],
+)
+def test_ugs_update_selects_resume_only_with_both_inputs(
+    binary, tmp_path, monkeypatch, receipt, pin, code, diagnostic
+):
+    definition = tmp_path / "update.dh"
+    definition.write_text(
+        "format 2\npipeline update_ugs { ugs_update { channel = preview } }\n",
+        encoding="utf-8",
+    )
+    engine = tmp_path / "EngineRoot"
+    engine.mkdir()
+    output = tmp_path / "run"
+    retained = tmp_path / "retained.json"
+    retained.write_bytes(b"{}")
+    monkeypatch.setenv("DARKHEPHY_P4_ROOT", str(tmp_path / "missing-workspace"))
+    for key, value in (
+        (
+            "DARKHEPHY_UGS_RESUME_RECEIPT",
+            str(retained.resolve()) if receipt == "retained" else receipt,
+        ),
+        ("DARKHEPHY_UGS_RESUME_SHA256", pin),
+    ):
+        if value is None:
+            monkeypatch.delenv(key, raising=False)
+        else:
+            monkeypatch.setenv(key, value)
+
+    result = subprocess.run(
+        [
+            binary,
+            "run",
+            "update_ugs",
+            "--file",
+            definition,
+            "--engine",
+            engine,
+            "--out",
+            output,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert result.returncode == code, (result.stdout, result.stderr)
+    assert result.stderr == f"{diagnostic}\n"
+    assert result.stdout == ""
+    # The fresh-build path creates its output before finding the absent source workspace.
+    assert [path.name for path in output.iterdir()] == (
+        ["step-1"] if receipt is None and pin is None else []
+    )
+
+
 def prepare_publisher(server, tmp_path, relative):
     workspace, env, p4, executable = server
     publisher = "fixture-publisher"

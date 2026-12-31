@@ -125,7 +125,7 @@ Result<std::string> open_pending(const Client &client, const std::string &desc, 
 }
 
 Result<void> stage_pending(const Client &client, const std::string &path, const fs::path &local,
-                           const artifacts::ZipExport &archive, const std::optional<Head> &head,
+                           const fs::path &archive, const std::optional<Head> &head,
                            const ArchiveEvidence &candidate, const fs::path &scratch,
                            const std::function<dh::Result<void>()> &checkpoint)
 {
@@ -144,7 +144,7 @@ Result<void> stage_pending(const Client &client, const std::string &path, const 
         return Result<void>::failure({ErrorCode::IoFailure, "Cannot stage the mapped Perforce upload"});
     }
 
-    auto file_result = redact_artifact_failure(artifacts::copy_verified_file(archive.path, local, checkpoint),
+    auto file_result = redact_artifact_failure(artifacts::copy_verified_file(archive, local, checkpoint),
                                                "Cannot copy the verified Perforce archive");
     if (auto *error = file_result.error_if())
     {
@@ -153,7 +153,7 @@ Result<void> stage_pending(const Client &client, const std::string &path, const 
 
     const auto &file = *file_result.value_if();
 
-    if (file != archive.archive)
+    if (file != candidate.file)
     {
         return Result<void>::failure(evidence_error("Archive changed while staging the Perforce upload"));
     }
@@ -224,7 +224,7 @@ Result<std::string> verify_pending_file(const Rows &open, const std::string &pat
 }
 
 Result<Rows> pending_files(const Client &client, const std::string &path, const fs::path &local,
-                           const artifacts::ZipExport &archive, const std::optional<Head> &head,
+                           const fs::path &archive, const std::optional<Head> &head,
                            const ArchiveEvidence &candidate, const fs::path &scratch,
                            const std::function<dh::Result<void>()> &checkpoint)
 {
@@ -252,7 +252,7 @@ static bool matches_pending(const Row &row, const Client &client, const ArchiveE
 }
 
 Result<PendingArchive> prepare_submit(const Client &client, const std::string &path, const fs::path &local,
-                                      const artifacts::ZipExport &archive, const std::optional<Head> &head,
+                                      const fs::path &archive, const std::optional<Head> &head,
                                       const ArchiveEvidence &candidate, const fs::path &scratch,
                                       const std::function<dh::Result<void>()> &checkpoint)
 {
