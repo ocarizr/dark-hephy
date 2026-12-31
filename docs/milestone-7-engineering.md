@@ -64,6 +64,10 @@ All rows start **pending** for 0.7.0. Record green only after the owner and revi
 
 QA-03 records zero local debt and exceptions, representative compact and expanded views in Visual Studio, and the Windows verification results. The QA-03 evidence records the status of hosted checks and domain review at the time of that audit. Phase F adds the CPP-14 audit. The release-candidate and live qualification rows remain pending for Phase G's DIST-02. [QA-03 evidence](milestone-7-qa03-quality.md)
 
+The 0.6.37 F14-5 hosted qualification is **OPEN / BLOCKED**. The exact candidate lacks a successful three-host
+record. The Task 02 evidence records the observed gates, retained artifacts and candidate handoff.
+[M7-QUAL-02 evidence](milestone-7-exact-commit-health.md#scorecard-and-handoff)
+
 | Gate | 0.6.0 baseline or gap | Green requires | Evidence owner |
 | --- | --- | --- | --- |
 | Architecture and ownership | Coupling and undeclared edges listed in the [baseline](architecture-ownership.md#observed-in-060) | Zero disallowed includes, private header crossings, core references to concrete providers, cross-domain cycles or OS leakage. Reconcile the include and build graphs with the matrix. Test that each rule rejects a representative fixture. Review the production composition root manually. | Engineering maintainer with domain owners |

@@ -22,7 +22,7 @@ if ($AsWorker) {
         $env:GIT_CONFIG_KEY_0 = 'safe.directory'
         $env:GIT_CONFIG_VALUE_0 = $settings.Workspace
         Set-Location -LiteralPath $settings.Workspace
-        & $settings.Python -m pytest python -m 'not windows_native_build' > "$Scratch/pytest.log" 2>&1
+        & $settings.Python -m pytest python -m 'not windows_native_build' -rs > "$Scratch/pytest.log" 2>&1
         $result = $LASTEXITCODE
     } catch {
         $_ | Out-String | Add-Content -LiteralPath "$Scratch/pytest.log"
