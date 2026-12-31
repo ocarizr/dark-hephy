@@ -44,6 +44,7 @@ enum class Option
 
 constexpr auto executable_name = "darkhephy";
 constexpr auto default_definition = "Build.dh";
+constexpr int restart_required_exit_code = 4;
 
 struct Options
 {
@@ -348,7 +349,7 @@ Result<int> exit_code(Outcome outcome)
     case Outcome::Blocked:
         return Result<int>::success(3);
     case Outcome::RestartRequired:
-        return Result<int>::success(4);
+        return Result<int>::success(restart_required_exit_code);
     case Outcome::Failed:
         return Result<int>::success(1);
     }
@@ -575,12 +576,15 @@ int command_line(std::span<const std::string> args, const application::Commands 
         return diagnostic(diagnostics, *failure);
     }
 
+    const int status = *result.value_if();
     diagnostics.flush();
     if (!out || !diagnostics)
     {
-        return diagnostic(diagnostics, {ErrorCode::IoFailure, "Cannot write command output"});
+        const int output_failure =
+            diagnostic(diagnostics, {ErrorCode::IoFailure, "Cannot write command output"});
+        return status == restart_required_exit_code ? status : output_failure;
     }
 
-    return *result.value_if();
+    return status;
 }
 } // namespace dh::cli
