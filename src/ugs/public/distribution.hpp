@@ -10,6 +10,17 @@ namespace dh::ugs
 {
 using Checkpoint = std::function<Result<void>()>;
 
+struct ResumeReceipt
+{
+    std::string path_utf8;
+    std::string pin;
+
+    Result<std::filesystem::path> path() const;
+};
+
+Result<std::optional<ResumeReceipt>> select_resume_receipt(std::optional<std::string> receipt,
+                                                           std::optional<std::string> pin);
+
 struct Archive
 {
     artifacts::ZipExport zip;

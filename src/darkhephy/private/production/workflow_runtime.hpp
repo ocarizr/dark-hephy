@@ -81,8 +81,7 @@ FindPreparation preparation_preview(OperatorProfile &);
 Result<void> require_machine_recovery_clear(const WorkflowOptions &);
 Result<EnvironmentInspection> inspect_source_handoff(const WorkflowOptions &, const Definition &,
                                                      const ResolvedPlan &, const UnrealEngineLifecycle &);
-inline constexpr auto ugs_resume_receipt = "DARKHEPHY_UGS_RESUME_RECEIPT";
-inline constexpr auto ugs_resume_sha256 = "DARKHEPHY_UGS_RESUME_SHA256";
+Result<std::optional<ugs::ResumeReceipt>> read_ugs_resume_receipt();
 Result<void> record_perforce_publication(const Providers &, const ArchiveBinding &,
                                          const artifacts::ZipExport &, const artifacts::ArchiveVersion &,
                                          const fs::path &, const application::RunReports &);

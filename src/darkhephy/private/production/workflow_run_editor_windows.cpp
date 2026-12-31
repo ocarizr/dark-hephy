@@ -1,7 +1,6 @@
 #include "production/workflow_run.hpp"
 #include <algorithm>
 #include <platform_contracts/effects.hpp>
-#include <platform_contracts/paths.hpp>
 #include <unreal/editor_bundle.hpp>
 
 namespace dh::production
@@ -45,7 +44,7 @@ Result<int> WorkflowRun::perform_editor(execution::Step &current)
     const auto index = current.index();
     const auto product = out / (step_directory_prefix + std::to_string(index));
     const auto &bundle = *step.editor_bundle;
-    if (resume_receipt)
+    if (editor_resume)
     {
         const auto &build = plan.steps()[bundle.build_step - 1].build;
         auto root = require_engine_root(o);
@@ -60,15 +59,15 @@ Result<int> WorkflowRun::perform_editor(execution::Step &current)
             return Result<int>::failure(std::move(*error));
         }
 
-        auto receipt = platform::path_from_utf8(*resume_receipt);
+        auto receipt = editor_resume->path();
         if (auto *error = receipt.error_if())
         {
             return Result<int>::failure(std::move(*error));
         }
 
-        auto reused =
-            ugs::resume_editor(*root.value_if(), *project.value_if(), *build, bundle, product,
-                               *receipt.value_if(), *resume_pin, check_stop, o.providers.editor_distribution);
+        auto reused = ugs::resume_editor(*root.value_if(), *project.value_if(), *build, bundle, product,
+                                         *receipt.value_if(), editor_resume->pin, check_stop,
+                                         o.providers.editor_distribution);
         if (auto *error = reused.error_if())
         {
             return Result<int>::failure(std::move(*error));
@@ -141,7 +140,7 @@ Result<std::optional<int>> WorkflowRun::perform_editor_build(execution::Step &cu
         return Result<std::optional<int>>::success();
     }
 
-    if (resume_receipt)
+    if (editor_resume)
     {
         auto reported = o.report.verify_retained_bundle(step.operation);
         if (auto *error = reported.error_if())
@@ -184,26 +183,13 @@ Result<std::optional<int>> WorkflowRun::perform_editor_build(execution::Step &cu
 
 Result<void> WorkflowRun::prepare_editor_resume()
 {
-    auto receipt = public_environment(ugs_resume_receipt);
-    if (auto *error = receipt.error_if())
+    auto resume = read_ugs_resume_receipt();
+    if (auto *error = resume.error_if())
     {
         return Result<void>::failure(std::move(*error));
     }
 
-    auto pin = public_environment(ugs_resume_sha256);
-    if (auto *error = pin.error_if())
-    {
-        return Result<void>::failure(std::move(*error));
-    }
-
-    resume_receipt = std::move(*receipt.value_if());
-    resume_pin = std::move(*pin.value_if());
-    if (resume_receipt.has_value() != resume_pin.has_value())
-    {
-        return Result<void>::failure(
-            {ErrorCode::InvalidInput, "Set both the UGS resume receipt and its independent SHA-256 pin"});
-    }
-
+    editor_resume = std::move(*resume.value_if());
     return Result<void>::success();
 }
 } // namespace dh::production

@@ -96,6 +96,35 @@ def test_unreal_shared_pipeline_runs_in_order_and_collects_products(
     assert (output / "step-3/archive/packaged.bin").read_bytes() == b"package"
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows workflow resume inputs")
+@pytest.mark.parametrize("configured", ["none", "receipt", "pin", "both"])
+def test_windows_workflow_checks_ugs_resume_pair_before_effects(
+    tmp_path, run, unreal_conformance, monkeypatch, configured
+):
+    trace = unreal_conformance[0](encode_report(smoke_report()))
+    for key, selected, value in (
+        ("DARKHEPHY_UGS_RESUME_RECEIPT", "receipt", "retained.json"),
+        ("DARKHEPHY_UGS_RESUME_SHA256", "pin", "0" * 64),
+    ):
+        if configured in {selected, "both"}:
+            monkeypatch.setenv(key, value)
+        else:
+            monkeypatch.delenv(key, raising=False)
+
+    args = ("run", "qa", "--out", "pipeline", *INPUT)
+    if configured in {"receipt", "pin"}:
+        run(
+            *args,
+            code=2,
+            stderr="Set both the UGS resume receipt and its independent SHA-256 pin\n",
+        )
+        assert not trace.exists()
+        assert not any((tmp_path / "pipeline").iterdir())
+    else:
+        run(*args)
+        assert trace.read_text(encoding="utf-8").splitlines() == ["validate", "test"]
+
+
 def test_unreal_shared_compile_and_preflight_collect_evidence(
     tmp_path, run, unreal_conformance
 ):

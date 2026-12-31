@@ -1,10 +1,26 @@
 #include "production/workflow_runtime.hpp"
 #include <platform_contracts/effects.hpp>
-#include <platform_contracts/paths.hpp>
 #include <unreal/package_evidence.hpp>
 
 namespace dh::production
 {
+Result<std::optional<ugs::ResumeReceipt>> read_ugs_resume_receipt()
+{
+    auto receipt = public_environment("DARKHEPHY_UGS_RESUME_RECEIPT");
+    if (auto *error = receipt.error_if())
+    {
+        return Result<std::optional<ugs::ResumeReceipt>>::failure(std::move(*error));
+    }
+
+    auto pin = public_environment("DARKHEPHY_UGS_RESUME_SHA256");
+    if (auto *error = pin.error_if())
+    {
+        return Result<std::optional<ugs::ResumeReceipt>>::failure(std::move(*error));
+    }
+
+    return ugs::select_resume_receipt(std::move(*receipt.value_if()), std::move(*pin.value_if()));
+}
+
 Result<void> record_perforce_publication(const Providers &providers, const ArchiveBinding &effect,
                                          const artifacts::ZipExport &archive,
                                          const artifacts::ArchiveVersion &version, const fs::path &output,
@@ -133,35 +149,21 @@ Result<void> prepare_ugs_output(const WorkflowOptions &o, const ResolvedPlan &pl
 Result<ugs::Archive> ugs_application_archive(const WorkflowOptions &o, const fs::path &engine,
                                              artifacts::UgsChannel channel, const fs::path &step_output)
 {
-    auto receipt = public_environment(ugs_resume_receipt);
-    if (auto *error = receipt.error_if())
+    auto selected = read_ugs_resume_receipt();
+    if (auto *error = selected.error_if())
     {
         return Result<ugs::Archive>::failure(std::move(*error));
     }
 
-    auto pin = public_environment(ugs_resume_sha256);
-    if (auto *error = pin.error_if())
+    if (const auto &resume = *selected.value_if())
     {
-        return Result<ugs::Archive>::failure(std::move(*error));
-    }
-
-    const auto &resume_receipt = *receipt.value_if();
-    const auto &resume_pin = *pin.value_if();
-    if (resume_receipt.has_value() != resume_pin.has_value())
-    {
-        return Result<ugs::Archive>::failure(
-            {ErrorCode::InvalidInput, "Set both the UGS resume receipt and its independent SHA-256 pin"});
-    }
-
-    if (resume_receipt)
-    {
-        auto path = platform::path_from_utf8(*resume_receipt);
+        auto path = resume->path();
         if (auto *error = path.error_if())
         {
             return Result<ugs::Archive>::failure(std::move(*error));
         }
 
-        return ugs::resume_application(engine, channel, step_output, *path.value_if(), *resume_pin,
+        return ugs::resume_application(engine, channel, step_output, *path.value_if(), resume->pin,
                                        check_stop, o.providers.ugs_application);
     }
 

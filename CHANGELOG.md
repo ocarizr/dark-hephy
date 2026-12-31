@@ -2,6 +2,12 @@
 
 These sections track versions in source. Published builds appear in [GitHub Releases](https://github.com/ocarizr/dark-hephy/releases).
 
+## 0.6.37
+
+### Changed
+
+- Use one receipt-and-pin validation path for retained UGS Editor bundles and application updates.
+
 ## 0.6.36
 
 ### Fixed

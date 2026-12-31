@@ -3,6 +3,32 @@
 #include <fstream>
 #include <limits>
 #include <platform_contracts/bounded_metadata.hpp>
+#include <platform_contracts/paths.hpp>
+
+namespace dh::ugs
+{
+Result<std::filesystem::path> ResumeReceipt::path() const
+{
+    return platform::path_from_utf8(path_utf8);
+}
+
+Result<std::optional<ResumeReceipt>> select_resume_receipt(std::optional<std::string> receipt,
+                                                           std::optional<std::string> pin)
+{
+    if (receipt.has_value() != pin.has_value())
+    {
+        return Result<std::optional<ResumeReceipt>>::failure(
+            {ErrorCode::InvalidInput, "Set both the UGS resume receipt and its independent SHA-256 pin"});
+    }
+
+    if (!receipt)
+    {
+        return Result<std::optional<ResumeReceipt>>::success();
+    }
+
+    return Result<std::optional<ResumeReceipt>>::success(ResumeReceipt{std::move(*receipt), std::move(*pin)});
+}
+} // namespace dh::ugs
 
 namespace dh::ugs::detail
 {

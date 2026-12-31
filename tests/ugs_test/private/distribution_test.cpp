@@ -158,6 +158,15 @@ artifacts::VerifiedProduct editor_stage(const fs::path &stage, const fs::path &r
         {artifacts::EditorBundle{}, std::move(origin), std::move(files), {}, bundle.name}, stage);
 }
 
+ResumeReceipt configured_resume(const fs::path &path, std::string pin)
+{
+    const auto utf8 = path.u8string();
+    auto selected = dh::testing::expect_value(
+        select_resume_receipt(std::string(utf8.begin(), utf8.end()), std::move(pin)));
+    Assert::IsTrue(selected.has_value());
+    return std::move(*selected);
+}
+
 struct ApplicationFixture
 {
     Scratch scratch;
@@ -183,7 +192,9 @@ struct ApplicationFixture
     dh::Result<Archive> resume(artifacts::UgsChannel channel, std::string_view pin,
                                std::string_view output) const
     {
-        return resume_application(source, channel, run / output, receipt, pin, checkpoint, ports);
+        const auto resume = configured_resume(receipt, std::string(pin));
+        return resume_application(source, channel, run / output, dh::testing::expect_value(resume.path()),
+                                  resume.pin, checkpoint, ports);
     }
 };
 } // namespace
@@ -191,6 +202,36 @@ struct ApplicationFixture
 TEST_CLASS(UgsDistribution)
 {
   public:
+    TEST_METHOD(ResumeReceiptRequiresTheCompletePair)
+    {
+        const auto none = dh::testing::expect_value(select_resume_receipt({}, {}));
+        Assert::IsFalse(none.has_value());
+
+        constexpr auto pair_required = "Set both the UGS resume receipt and its independent SHA-256 pin";
+        dh::testing::expect_failure(select_resume_receipt("retained.json", {}), pair_required);
+        dh::testing::expect_failure(select_resume_receipt({}, "operator pin"), pair_required);
+        dh::testing::expect_failure(select_resume_receipt(std::string(1, static_cast<char>(0xff)), {}),
+                                    pair_required);
+
+        const auto empty = dh::testing::expect_value(select_resume_receipt("", ""));
+        Assert::IsTrue(empty.has_value());
+        Assert::IsTrue(dh::testing::expect_value(empty->path()).empty());
+        Assert::IsTrue(empty->pin.empty());
+    }
+
+    TEST_METHOD(ResumeReceiptDecodesItsPathAndPreservesThePin)
+    {
+        const fs::path path(u8"retained/\u00e9diteur.json");
+        const auto selected = configured_resume(path, "operator pin");
+        Assert::IsTrue(dh::testing::expect_value(selected.path()) == path);
+        Assert::IsTrue(selected.pin == "operator pin");
+
+        const auto malformed = dh::testing::expect_value(
+            select_resume_receipt(std::string(1, static_cast<char>(0xff)), "operator pin"));
+        Assert::IsTrue(malformed.has_value());
+        dh::testing::expect_failure(malformed->path(), ErrorCode::IoFailure, "Cannot decode UTF-8 path");
+    }
+
     TEST_METHOD(ApplicationReplaysPreviewAndPromotesIdenticalBytesWithoutBuilding)
     {
         ApplicationFixture fixture;
@@ -273,12 +314,21 @@ TEST_CLASS(UgsDistribution)
         const auto receipt = producer / "editor-bundle.json";
         const auto pin = dh::testing::expect_value(artifacts::measure(receipt, checkpoint)).sha256;
         const EditorPorts ports{inspect_editor, editor_payload, editor_identity, nullptr};
+        const auto resume = configured_resume(receipt, pin);
         const auto resumed = dh::testing::expect_value(
-            resume_editor(source, project, build, bundle, run / "reuse", receipt, pin, checkpoint, ports));
+            resume_editor(source, project, build, bundle, run / "reuse",
+                          dh::testing::expect_value(resume.path()), resume.pin, checkpoint, ports));
         Assert::IsTrue(resumed.zip.path == original.archive.path);
         Assert::IsTrue(resumed.version == *original.version);
         Assert::IsTrue(resumed.version.code_change == 41 && resumed.version.project_change == 42);
         Assert::IsTrue(fs::exists(run / "reuse/archive-reuse.json"));
+        const auto relative_resume = configured_resume("relative.json", pin);
+        dh::testing::expect_failure(resume_editor(source, project, build, bundle, run / "relative",
+                                                  dh::testing::expect_value(relative_resume.path()),
+                                                  relative_resume.pin, checkpoint, ports),
+                                    "UGS resume requires a bounded receipt outside the source and run roots");
+        Assert::IsFalse(fs::exists(run / "relative"));
+
         const auto change_during_resume = [&] {
             write(source / "inputs-changed", "");
             return dh::Result<void>::success();
