@@ -47,6 +47,7 @@ jobs:
           version=$(python3 python/release/classify_version.py "$base" "$GITHUB_SHA")
           if [[ -n "$version" ]]; then
             python3 python/release/changelog.py check --base "$base"
+            echo "Release version required: $version"
             echo "version=$version" >>"$GITHUB_OUTPUT"
           else
             echo "No release version required for these changes"
@@ -120,7 +121,7 @@ jobs:
       - name: Verify Windows incremental archives
         if: runner.os == 'Windows'
         shell: pwsh
-        run: python -m pytest python -m windows_native_build
+        run: python -m pytest python -m windows_native_build -rs
       - name: Validate Natvis schema
         if: runner.os == 'Windows'
         shell: pwsh
@@ -139,7 +140,10 @@ jobs:
             $reader.Dispose()
           }
 
+          Write-Output 'DarkHephy.natvis passed the installed Visual Studio schema.'
+
       - name: Validate native build parity
+        id: parity
         shell: pwsh
         env:
           MACOSX_DEPLOYMENT_TARGET: '14.0'
@@ -149,6 +153,10 @@ jobs:
             $install = & $locator -latest -version '[18.0,19.0)' -property installationPath
             Import-Module "$install/Common7/Tools/Microsoft.VisualStudio.DevShell.dll"
             Enter-VsDevShell -VsInstallPath $install -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+            Write-Output "MSVC cl.exe $((Get-Command cl.exe).FileVersionInfo.ProductVersion)"
+          } else {
+            dotnet --version
+            clang++ --version
           }
 
           if ($IsWindows) {
@@ -162,7 +170,7 @@ jobs:
               exit $LASTEXITCODE
             }
 
-            python python/build/native_parity.py --configuration Debug
+            python python/build/native_parity.py --configuration Debug --report out/native-debug-parity.json
             if ($LASTEXITCODE -ne 0) {
               exit $LASTEXITCODE
             }
@@ -173,47 +181,58 @@ jobs:
               exit $LASTEXITCODE
             }
 
-            python python/build/native_parity.py --sanitize --output-directory $asan
+            python python/build/native_parity.py --sanitize --output-directory $asan --report out/native-asan-parity.json
           } else {
             python python/build/native_parity.py --build-log out/native-release.log --report out/native-parity.json
             if ($LASTEXITCODE -ne 0) {
               exit $LASTEXITCODE
             }
 
-            python python/build/native_parity.py --configuration Debug --build-log out/native-debug.log
+            python python/build/native_parity.py --configuration Debug --build-log out/native-debug.log --report out/native-debug-parity.json
             if ($LASTEXITCODE -ne 0) {
               exit $LASTEXITCODE
             }
 
             if ($IsMacOS) {
-              python python/build/native_parity.py --configuration Debug --sanitize --output-directory out/macos/asan --build-log out/native-asan.log
+              python python/build/native_parity.py --configuration Debug --sanitize --output-directory out/macos/asan --build-log out/native-asan.log --report out/native-asan-parity.json
             }
           }
 
           exit $LASTEXITCODE
-      - uses: actions/upload-artifact@v4
-        with:
-          name: native-parity-${{ matrix.host }}
-          path: out/native-parity.json
-          if-no-files-found: error
       - name: Exercise CLI contracts
         shell: pwsh
         run: |
-          $dir = 'out/${{ matrix.host }}/Release'
+          $hostName = '${{ matrix.host }}'
+          $dir = "out/$hostName/Release"
           $ext = if ($IsWindows) { '.exe' } else { '' }
 
           $env:DARKHEPHY_BINARY = "$dir/darkhephy$ext"
+          $binaryHash = (Get-FileHash -LiteralPath $env:DARKHEPHY_BINARY).Hash.ToLowerInvariant()
           if ($IsWindows) {
             # Check the denied administrator path before exercising standard-worker workflows.
-            python -m pytest python/tests/cli/test_cli_managed_source_install.py
+            python -m pytest python/tests/cli/test_cli_managed_source_install.py -rs
             if ($LASTEXITCODE -ne 0) {
               exit $LASTEXITCODE
             }
 
             & ./.github/scripts/run-windows-cli-tests.ps1
           } else {
-            python -m pytest python
+            python -m pytest python -rs
           }
+
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
+          & ./.github/scripts/record-native-health.ps1 -HostName $hostName -Binary $env:DARKHEPHY_BINARY -ExpectedSha256 $binaryHash
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.parity.outcome == 'success'
+        with:
+          name: native-parity-${{ matrix.host }}
+          path: |
+            out/native*-parity.json
+            out/native-health.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push'
         with:
@@ -243,15 +262,23 @@ jobs:
           BASE: ${{ needs.version.outputs.base }}
         run: |
           python -m pytest --version
-          python -m pytest python/tests/engineering_checks/test_explicit_errors.py python/tests/engineering_checks/test_engineering_quality.py python/tests/engineering_checks/test_source_layout.py python/tests/build_checks
+          python -m pytest python/tests/engineering_checks/test_explicit_errors.py python/tests/engineering_checks/test_engineering_quality.py python/tests/engineering_checks/test_source_layout.py python/tests/build_checks -rs
           python -m python.engineering.check_engineering --base "$BASE" --revision "$GITHUB_SHA" --release
       - name: Formatting and static analysis
         run: |
           python -m python.formatting.check_format
           mkdir -p out
+          dotnet --version
+          clang++ --version
+          clang-tidy-18 --version
           dotnet msbuild build/native.proj -t:Analyze -p:Analyzer=clang-tidy-18 '-flp:logfile=out/native-analysis.log;verbosity=normal'
       - name: AddressSanitizer
         run: |
           dotnet msbuild build/native.proj -p:Configuration=Debug -p:Sanitize=true '-flp:logfile=out/native-asan.log;verbosity=normal'
-          python python/build/native_parity.py --configuration Debug --sanitize --build-log out/native-asan.log --analysis-log out/native-analysis.log --analyzer clang-tidy-18
-          DARKHEPHY_BINARY=out/linux/Debug/darkhephy python -m pytest python
+          python python/build/native_parity.py --configuration Debug --sanitize --build-log out/native-asan.log --analysis-log out/native-analysis.log --analyzer clang-tidy-18 --report out/quality-asan-parity.json
+          DARKHEPHY_BINARY=out/linux/Debug/darkhephy python -m pytest python -rs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: health-quality-linux
+          path: out/quality-asan-parity.json
+          if-no-files-found: error

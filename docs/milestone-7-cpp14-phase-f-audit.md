@@ -311,6 +311,9 @@ The release engineering gate leaves 1,138 preferred-limit advisories. These are 
 
 ### F14-5 · Required evidence · Hosted merged-SHA matrix incomplete
 
+The corrected 0.6.37 candidate has its own hosted qualification record. F14-5 remains **OPEN / BLOCKED**.
+[M7-QUAL-02 exact-commit evidence](milestone-7-exact-commit-health.md)
+
 Build and Release owners should retain the exact-SHA macOS cancellation record and the tree-identical passing PR job. The latter is sufficient code-tree evidence for macOS parity, ABI and CLI behavior. Required hosted main health as a whole still lacks a successful result. The audit found no macOS job log for the cancelled run and assigns no failure cause.
 
 1. Build owner confirms the cancellation cause with the available runner/Actions records, then verifies the macOS native lane on the exact candidate requiring sign-off. Check Release and Debug, RTTI-disabled syntax, ABI exception control, ASan build/parity and CLI counts.
