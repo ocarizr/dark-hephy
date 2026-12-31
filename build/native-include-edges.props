@@ -84,6 +84,8 @@
     <NativeIncludeEdge Include="result" Owner="perforce_test" />
     <NativeIncludeEdge Include="platform_contracts" Owner="perforce" />
     <NativeIncludeEdge Include="source_evidence" Owner="perforce" Public="true" />
+    <NativeIncludeEdge Include="artifacts" Owner="perforce_test" Scope="contracts" />
+    <NativeIncludeEdge Include="platform_contracts" Owner="perforce_test" />
     <NativeIncludeEdge Include="perforce" Owner="perforce_test" />
     <NativeIncludeEdge Include="models" Owner="platform_contracts" Public="true" />
     <NativeIncludeEdge Include="result" Owner="platform_contracts" Public="true" />

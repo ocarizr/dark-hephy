@@ -393,6 +393,22 @@ TEST_CLASS(UgsDistribution)
         Assert::IsTrue(fs::is_empty(fixture.run));
     }
 
+    TEST_METHOD(PublisherCancellationDoesNotWriteALocalReceipt)
+    {
+        ApplicationFixture fixture;
+        const auto archive = fixture.produce();
+        const auto cancelled = dh::ugs::publish_archive(
+            "//Depot/Editor.zip", archive.zip, archive.version, fixture.run,
+            [] { return dh::Result<void>::success(); },
+            [](std::string_view, const artifacts::ZipExport &, const artifacts::ArchiveVersion &,
+               const fs::path &, const Checkpoint &) {
+                return dh::Result<std::string>::failure({dh::ErrorCode::Cancelled, "Run cancelled"});
+            });
+        Assert::IsTrue(cancelled.error_if() && cancelled.error_if()->code == dh::ErrorCode::Cancelled);
+        Assert::IsTrue(cancelled.error_if()->message == "Run cancelled");
+        Assert::IsTrue(fs::is_empty(fixture.run));
+    }
+
     TEST_METHOD(PublicationRejectsDowngradeWrongChannelAndSameVersionInputConflicts)
     {
         using artifacts::ArchiveVersion;

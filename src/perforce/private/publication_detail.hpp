@@ -32,7 +32,12 @@ Result<std::optional<ArchiveEvidence>> parse_archive_description(std::string_vie
 Result<artifacts::EditorArchiveDecision> archive_decision(const artifacts::ArchiveVersion &candidate,
                                                           const artifacts::ArchiveVersion &previous);
 Result<PendingArchive> prepare_submit(const Client &client, const std::string &path, const fs::path &local,
-                                      const artifacts::ZipExport &archive, const std::optional<Head> &head,
+                                      const fs::path &archive, const std::optional<Head> &head,
                                       const ArchiveEvidence &candidate, const fs::path &scratch,
                                       const std::function<dh::Result<void>()> &checkpoint);
+// The caller supplies a client already bound to the granted depot path.
+Result<std::string> publish_bound_archive(const Client &client, const std::string &path,
+                                          const fs::path &archive, const ArchiveEvidence &evidence,
+                                          const fs::path &scratch,
+                                          const std::function<Result<void>()> &checkpoint);
 } // namespace dh::source_control::detail
