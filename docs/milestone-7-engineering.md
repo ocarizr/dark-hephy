@@ -22,6 +22,7 @@ Target 0.7.0. The [engineering constitution](engineering-constitution.md) sets t
 | APP-03 Execution | Execution owner | Move step sequencing, cancellation and evidence collection. Verify effects stop after a failed step and collected evidence is traceable to plan and operation. |
 | APP-04 Thin CLI | CLI and Application owners | Limit CLI to input, presentation and exit mapping. Isolate production wiring and verify adapter selection exists only there. |
 | ADP-01 Artifacts | Artifact owner | Separate product identity, verification and receipts from delivery, and prove verified replay plus rejection of mismatches. Deliver transport ports to ADP-02. |
+| [LAYOUT-01 Repository layout](https://github.com/ocarizr/dark-hephy/pull/91) | Build and QA owners | Keep native tests and fixtures with their owning project and organize Python tooling, requirements and tests by purpose. Verify discovery, build, engineering, CI and release entry points. |
 | ADP-02 Storage | Storage owner | Isolate directory/SMB and HTTP implementations. Verify copy/move, conflict, confirmation and replay semantics. Mark changed live paths for DIST-02. |
 | ADP-03 Git and Perforce | Source owner | Isolate provider evidence and scoped P4 effects. Characterize pinned snapshots and show clean, dirty and unknown Git in doctor, plan and receipts with unchanged failure rules. |
 | ADP-04 UE discovery | Unreal owner | Separate project, engine identity and target discovery from build execution. Cover Launcher, source and invalid discovery evidence and hand typed targets to ADP-05. |
@@ -56,7 +57,7 @@ Start from the QA-03 merge and retain its evidence and required gates. Each task
 
 | Task | Owner | Acceptance and handoff |
 | --- | --- | --- |
-| DIST-02 Qualification, audit and 0.7.0 | Release maintainer | Complete every scorecard row, audit the candidate and prepare the milestone release through the contribution and release policy. Record blockers if any gate cannot close. |
+| [DIST-02 Qualification and audit](milestone-7-dist02-acceptance.md) | Release maintainer | Complete every scorecard row, audit the candidate and prepare the milestone release through the contribution and release policy. Record blockers if any gate cannot close. |
 
 ## Acceptance scorecard
 
