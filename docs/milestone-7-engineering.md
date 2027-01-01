@@ -65,9 +65,8 @@ All rows start **pending** for 0.7.0. Record green only after the owner and revi
 
 QA-03 records zero local debt and exceptions, representative compact and expanded views in Visual Studio, and the Windows verification results. The QA-03 evidence records the status of hosted checks and domain review at the time of that audit. Phase F adds the CPP-14 audit. The release-candidate and live qualification rows remain pending for Phase G's DIST-02. [QA-03 evidence](milestone-7-qa03-quality.md)
 
-The 0.6.37 F14-5 hosted qualification is **OPEN / BLOCKED**. The exact candidate lacks a successful three-host
-record. The Task 02 evidence records the observed gates, retained artifacts and candidate handoff.
-[M7-QUAL-02 evidence](milestone-7-exact-commit-health.md#scorecard-and-handoff)
+The M7-QUAL-08 decision is **NO-GO at 0.6.37**. DIST-02 and the 0.7.0 version decision remain open. The final scorecard records the exact candidate, verified scopes, missing approvals and remaining qualification.
+[DIST-02 requalification](milestone-7-dist02-acceptance.md#final-acceptance-scorecard)
 
 | Gate | 0.6.0 baseline or gap | Green requires | Evidence owner |
 | --- | --- | --- | --- |
