@@ -22,6 +22,7 @@ Target 0.7.0. The [engineering constitution](engineering-constitution.md) sets t
 | APP-03 Execution | Execution owner | Move step sequencing, cancellation and evidence collection. Verify effects stop after a failed step and collected evidence is traceable to plan and operation. |
 | APP-04 Thin CLI | CLI and Application owners | Limit CLI to input, presentation and exit mapping. Isolate production wiring and verify adapter selection exists only there. |
 | ADP-01 Artifacts | Artifact owner | Separate product identity, verification and receipts from delivery, and prove verified replay plus rejection of mismatches. Deliver transport ports to ADP-02. |
+| [LAYOUT-01 Repository layout](https://github.com/ocarizr/dark-hephy/pull/91) | Build and QA owners | Keep native tests and fixtures with their owning project and organize Python tooling, requirements and tests by purpose. Verify discovery, build, engineering, CI and release entry points. |
 | ADP-02 Storage | Storage owner | Isolate directory/SMB and HTTP implementations. Verify copy/move, conflict, confirmation and replay semantics. Mark changed live paths for DIST-02. |
 | ADP-03 Git and Perforce | Source owner | Isolate provider evidence and scoped P4 effects. Characterize pinned snapshots and show clean, dirty and unknown Git in doctor, plan and receipts with unchanged failure rules. |
 | ADP-04 UE discovery | Unreal owner | Separate project, engine identity and target discovery from build execution. Cover Launcher, source and invalid discovery evidence and hand typed targets to ADP-05. |
@@ -56,7 +57,7 @@ Start from the QA-03 merge and retain its evidence and required gates. Each task
 
 | Task | Owner | Acceptance and handoff |
 | --- | --- | --- |
-| DIST-02 Qualification, audit and 0.7.0 | Release maintainer | Complete every scorecard row, audit the candidate and prepare the milestone release through the contribution and release policy. Record blockers if any gate cannot close. |
+| [DIST-02 Qualification and audit](milestone-7-dist02-acceptance.md) | Release maintainer | Complete every scorecard row, audit the candidate and prepare the milestone release through the contribution and release policy. Record blockers if any gate cannot close. |
 
 ## Acceptance scorecard
 
@@ -64,9 +65,8 @@ All rows start **pending** for 0.7.0. Record green only after the owner and revi
 
 QA-03 records zero local debt and exceptions, representative compact and expanded views in Visual Studio, and the Windows verification results. The QA-03 evidence records the status of hosted checks and domain review at the time of that audit. Phase F adds the CPP-14 audit. The release-candidate and live qualification rows remain pending for Phase G's DIST-02. [QA-03 evidence](milestone-7-qa03-quality.md)
 
-The 0.6.37 F14-5 hosted qualification is **OPEN / BLOCKED**. The exact candidate lacks a successful three-host
-record. The Task 02 evidence records the observed gates, retained artifacts and candidate handoff.
-[M7-QUAL-02 evidence](milestone-7-exact-commit-health.md#scorecard-and-handoff)
+The M7-QUAL-08 decision is **NO-GO at 0.6.37**. DIST-02 and the 0.7.0 version decision remain open. The final scorecard records the exact candidate, verified scopes, missing approvals and remaining qualification.
+[DIST-02 requalification](milestone-7-dist02-acceptance.md#final-acceptance-scorecard)
 
 | Gate | 0.6.0 baseline or gap | Green requires | Evidence owner |
 | --- | --- | --- | --- |
