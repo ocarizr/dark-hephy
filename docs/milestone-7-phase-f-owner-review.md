@@ -1,6 +1,6 @@
 # M7-QUAL-01 Phase F owner review
 
-**F14-4 is OPEN / BLOCKED on human dispositions.** The three implementation findings have technical closure evidence on 0.6.37. Engineering, QA and affected domain owners still need to sign off on the exact tree and advisory dispositions.
+**F14-4 remains OPEN / BLOCKED.** The three implementation findings have technical closure evidence on 0.6.37. The Engineering maintainer has approved item 1 for the exact candidate. QA and the affected domain and Release dispositions are pending.
 
 ## Candidate and scope
 
@@ -80,13 +80,13 @@ Reproduce the census and schema validation with the [methods from the original r
 
 ## Human owner dispositions and DIST-02 handoff
 
-On 2026-12-31, the review, inline thread and conversation listings for [#116](https://github.com/ocarizr/dark-hephy/pull/116), [#117](https://github.com/ocarizr/dark-hephy/pull/117), [#118](https://github.com/ocarizr/dark-hephy/pull/118) and [#119](https://github.com/ocarizr/dark-hephy/pull/119) returned no submitted human review, thread or issue comment at the evidence snapshot. The merged fixes and automated results supply technical closure evidence. No exact-tree human dispositions were found.
+On 2026-12-31, the review, inline thread and conversation listings for [#116](https://github.com/ocarizr/dark-hephy/pull/116), [#117](https://github.com/ocarizr/dark-hephy/pull/117), [#118](https://github.com/ocarizr/dark-hephy/pull/118) and [#119](https://github.com/ocarizr/dark-hephy/pull/119) returned no submitted human review, thread or issue comment at the evidence snapshot. The merged fixes and automated results supply technical closure evidence. No exact-tree human dispositions were found at that snapshot. On 2027-01-02 the Engineering maintainer approved item 1 after reviewing the code and advisory values. The [review evidence](milestone-7-owner-review-evidence.md) maps named tests and observed results to the other rows.
 
 Fill each row with a **human reviewer, decision and rationale, exact tree, checked paths or symbols, and a permanent link**. If the eventual candidate changes, identify the rerun evidence and reviewed paths whose evidence carries forward. The reviewer roles and scope come from the [ownership matrix](architecture-ownership.md#target-matrix) and [acceptance scorecard](milestone-7-engineering.md#acceptance-scorecard).
 
 | Required review role | Remaining decision | Reviewer · tree · decision · paths · permalink |
 | --- | --- | --- |
-| Engineering maintainer | Approve the graph and production composition, refreshed file/symbol advisory dispositions, duplicate-policy decisions, explicit-error census and release gate. Confirm the three technical closures and link the review. | Pending |
+| Engineering maintainer | Approve the graph and production composition, refreshed file/symbol advisory dispositions, duplicate-policy decisions, explicit-error census and release gate. Confirm the three technical closures and link the review. | **Approved, item 1.** Engineering maintainer, 2027-01-02 UTC, tree `67382ffa0b035bd3babab755490c250a947dce37`. Review covered the code and the reported advisory values under this row. [Recorded decision](milestone-7-owner-review-evidence.md) |
 | QA owner | Approve the exact-tree first-failure, no-follow-on, retry and redaction controls and all three closures. Disposition carry-forward of compact and expanded Natvis observations against the current schema and registrations. | Pending |
 | CLI and Application owners | Approve restart exit 4 with a flush failure, retained typed diagnostics, and checked receipt-and-pin selection and lifetimes in both Windows callers. | Pending |
 | Platform owner | Approve native status, child stop and private output cleanup, bounded reads and typed path boundaries. | Pending |
